@@ -29,7 +29,9 @@ def noisy_model(path):
         helper.make_node("Add", ["x", "r"], ["y"]),
     ]
     inits.append(numpy_helper.from_array(np.array([0], np.int64), "ax"))
-    m = helper.make_model(helper.make_graph(nodes, "g", [x], [y], inits), opset_imports=[helper.make_opsetid("", 17)])
+    m = helper.make_model(
+        helper.make_graph(nodes, "g", [x], [y], inits), opset_imports=[helper.make_opsetid("", 17)], ir_version=8
+    )
     onnx.save(m, str(path))
 
 

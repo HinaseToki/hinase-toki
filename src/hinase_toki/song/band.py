@@ -141,6 +141,13 @@ def render_soundfont(midi: Path, melody_track: int, sf: Path, work: Path) -> tup
 
 
 def stereo(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    """Left and right at SR. A WAV reads without ffmpeg; any other format needs ffmpeg."""
+    if Path(path).suffix.lower() == ".wav" and shutil.which("ffmpeg") is None:
+        from .._audio import read_wav_channels, resample
+
+        x, sr = read_wav_channels(path)
+        left, right = x[:, 0], x[:, -1]
+        return resample(left, sr).astype(np.float32), resample(right, sr).astype(np.float32)
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(path), "-ac", "2", "-ar", str(SR), "-f", "f32le", "-"],
         capture_output=True,
