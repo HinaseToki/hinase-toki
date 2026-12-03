@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import argparse
 import glob
 import json
@@ -182,7 +184,7 @@ def process(
 ) -> tuple[np.ndarray, np.ndarray, dict]:
     """(recorded vocal, dry vocal before the booth, report)."""
     v = v.astype(float).copy()
-    rep = {"before": jd.summary(jd.analyse(v, sr, notes))}
+    rep: dict[str, Any] = {"before": jd.summary(jd.analyse(v, sr, notes))}
     if "splice" in steps:
         rep["spliced"] = splice(v, takes or {}, sr, notes)
     if "attacks" in steps:

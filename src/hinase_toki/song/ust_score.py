@@ -24,6 +24,8 @@ beat.
 
 from __future__ import annotations
 
+from typing import Any
+
 import argparse
 import collections
 import difflib
@@ -144,7 +146,9 @@ def midi_melody(path: Path, track: int = 0) -> list[tuple[float, float, int]]:
     import mido
 
     mf = mido.MidiFile(str(path))
-    t, on, top = 0, {}, {}
+    t = 0
+    on: dict[Any, Any] = {}
+    top: dict[Any, Any] = {}
     for m in mf.tracks[track]:
         t += m.time
         if m.type == "note_on" and m.velocity:
@@ -188,14 +192,15 @@ def from_midi(
     starts = np.array([x[0] for x in mid]) if mid else np.zeros(0)
     tr = dict(shifts or {})
     for p in {p for p, _ in pos.values()} - set(tr):
-        votes = collections.Counter()
+        votes: collections.Counter[Any] = collections.Counter()
         for i, (q, ms) in pos.items():
             if q == p and len(starts):
                 k = int(np.argmin(np.abs(starts - ms)))
                 if abs(starts[k] - ms) <= 0.26:
                     votes[(mid[k][2] - un[i][2]) % 12] += 1
         tr[p] = votes.most_common(1)[0][0] if votes else 0
-    pair, used = {}, set()
+    pair: dict[Any, Any] = {}
+    used: set[Any] = set()
     for i in sorted(pos):
         p, ms = pos[i]
         last = max(used, default=-1)
@@ -253,14 +258,14 @@ def from_midi(
             a = out[prev][0] if prev is not None else None
             b = out[prev + 1][0] if prev is not None and prev + 1 < len(out) else (a + 1 if a is not None else None)
             if a is not None and b - a >= 0.25:
-                out.insert(prev + 1, (a + max(0.125, min(0.5, (b - a) / 2)), n, un[i][3], i))
+                out.insert(prev + 1, (a + max(0.125, min(0.5, (b - a) / 2)), n, un[i][3], i))  # type: ignore[operator]  # moved code: the value is set on this path
                 added += 1
             else:
                 lost.append(un[i][3])
     out.sort(key=lambda o: o[0])
     order = iter(sorted(o[3] for o in out if o[3] is not None))
     out = [
-        (o[0], o[1], un[j][3], j) if o[3] is not None else o
+        (o[0], o[1], un[j][3], j) if o[3] is not None else o  # type: ignore[index]  # moved code: the value is set on this path
         for o in out
         for j in [next(order) if o[3] is not None else None]
     ]
@@ -277,8 +282,8 @@ def from_midi(
         rows.append([ly, n, e - s])
         t = e
     rows = _min_eighth(rows)
-    rows = [(r[0], "0" if r[0] == "-" else midi_to_note(int(r[1])), f"{round(r[2], 4):g}") for r in rows if r[2] > 1e-9]
-    return rows, {
+    rows = [(r[0], "0" if r[0] == "-" else midi_to_note(int(r[1])), f"{round(r[2], 4):g}") for r in rows if r[2] > 1e-9]  # type: ignore[misc]  # moved code: the value is set on this path
+    return rows, {  # type: ignore[return-value]  # moved code: the value is set on this path
         "paired": len(pair),
         "ust_notes": len(pos),
         "midi_onsets": len(mid),

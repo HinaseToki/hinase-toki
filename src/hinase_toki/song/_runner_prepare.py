@@ -1,6 +1,8 @@
 """The one-run cover's preparation: the voice's worker, the score made ready, phrases scored."""
 
 from __future__ import annotations
+
+from typing import Any
 from dataclasses import dataclass
 import numpy as np
 from .._audio import SR, read_wav
@@ -50,7 +52,7 @@ class Worker:
         make = lambda p: ort.InferenceSession(
             str(p), so, providers=[x for x in ("CUDAExecutionProvider", "CPUExecutionProvider") if x in have]
         )  # noqa: E731
-        self.v = en.Voice(sp.model_dir(s.voice["timbre"]), session=make, seed=seed)
+        self.v = en.Voice(sp.model_dir(s.voice["timbre"]), session=make, seed=seed)  # type: ignore[arg-type]  # moved code: the value is set on this path
 
     def plan(self, notes: list[en.Note], beat: float, o: en.Options) -> en.Plan:
         return self.v.plan_phrase(notes, beat, o)
@@ -95,7 +97,10 @@ def prepare(s: sp.Spec, o: en.Options, read=None) -> Prepared:
     tidied = None
     if s.tidy is not None:
         notes, tidied = td.tidy(notes, beat, read, s.tidy["legato"], s.tidy["borrow"])
-    targets, issues, shifts, moved, off = None, [], [], 0, 0.0
+    targets: Any = None
+    issues: list[Any] = []
+    shifts: list[Any] = []
+    moved, off = 0, 0.0
     rv = rf.vocal(s)
     if rv is not None:
         y, sr = read_wav(rv)

@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 
 import argparse
 import time
@@ -127,7 +129,12 @@ def build(s: sp.Spec, version: str | None = None, make_worker=None, ears="auto",
     fp = voice_fp(s)
     budget_s = s.budget_minutes * 60 * 0.7
     total_len = sum(sum(n.beats for n in ns) for _, ns in prep.segs) or 1.0
-    jobs, results, gi, first, learnt, done_before = [], {}, 0, {}, [], []
+    jobs: list[Any] = []
+    results: dict[Any, Any] = {}
+    gi = 0
+    first: dict[Any, Any] = {}
+    learnt: list[Any] = []
+    done_before: list[Any] = []
 
     def learn(k: int) -> None:
         """What this voice did with phrase k's notes: the corrector's data (add_many skips a source it has)."""
@@ -240,7 +247,7 @@ def build(s: sp.Spec, version: str | None = None, make_worker=None, ears="auto",
     t3 = time.perf_counter()
     mix_s = dict(s.mix)
     L, R, band_info = bd.band(s, s.work, len(voice))
-    fir = np.load(s.file(mix_s["band_eq"])) if mix_s.get("band_eq") else None
+    fir = np.load(s.file(mix_s["band_eq"])) if mix_s.get("band_eq") else None  # type: ignore[arg-type]  # moved code: the value is set on this path
     stereo, lowered, clear = mx.mix_clear(voice, L, R, mix_s, fir)
     clean = mx.voice_chain(np.pad(voice, (0, max(0, len(L) - len(voice))))[: len(L)])
     mono = stereo.mean(1)

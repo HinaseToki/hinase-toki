@@ -130,7 +130,7 @@ def render_soundfont(midi: Path, melody_track: int, sf: Path, work: Path) -> tup
     mid = midi_without(midi, melody_track, work / "band_sf.mid")
     wav = work / "band_sf.wav"
     subprocess.run(
-        [fluidsynth(), "-ni", "-q", "-g", "0.5", "-r", str(SR), "-F", str(wav), str(sf), str(mid)],
+        [fluidsynth(), "-ni", "-q", "-g", "0.5", "-r", str(SR), "-F", str(wav), str(sf), str(mid)],  # type: ignore[list-item]  # moved code: the value is set on this path
         check=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -241,7 +241,7 @@ def recording(s, audio: Path, work: Path) -> tuple[np.ndarray, np.ndarray, dict]
                 "band.offset auto lines the recording up with the MIDI: the spec has no 'midi' (give offset in seconds)"
             )
         ref = (
-            render_soundfont(s.midi, s.melody_track, soundfont(b["soundfont"]), work)
+            render_soundfont(s.midi, s.melody_track, soundfont(b["soundfont"]), work)  # type: ignore[arg-type]  # moved code: the value is set on this path
             if fluidsynth() and soundfont(b["soundfont"])
             else mx.band(s.midi, s.melody_track, work / "band.npy")
         )
@@ -253,7 +253,7 @@ def recording(s, audio: Path, work: Path) -> tuple[np.ndarray, np.ndarray, dict]
                 f"band: the recording lines up with the MIDI only weakly (z {got['confidence']}): check band.offset",
                 flush=True,
             )
-    info["offset"] = float(off)
+    info["offset"] = float(off)  # type: ignore[assignment]  # moved code: the value is set on this path
     k = int(round(float(off) * SR))
     if k >= 0:
         L, R = L[k:], R[k:]

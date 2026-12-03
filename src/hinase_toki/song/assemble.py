@@ -8,6 +8,8 @@ note that stops dead is let go.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 from . import judge as jd
@@ -36,7 +38,7 @@ def choose(
     takes = list(rows)
     owner = owner if owner is not None else list(range(len(groups)))
     have = have or {}
-    size = {}
+    size: dict[Any, Any] = {}
     for j, p in enumerate(owner):
         size[p] = size.get(p, 0) + len(groups[j])
     low = {}

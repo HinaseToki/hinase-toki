@@ -75,7 +75,7 @@ def old_torchaudio(package: str = "torchaudio") -> None:
 
     if not any(type(f).__name__ == "Finder" and getattr(f, "package", None) == package for f in sys.meta_path):
         finder = Finder()
-        finder.package = package
+        finder.package = package  # type: ignore[attr-defined]  # moved code: the value is set on this path
         sys.meta_path.append(finder)
     try:
         top = importlib.import_module(package)

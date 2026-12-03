@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+
 from dataclasses import dataclass
 
 import numpy as np
@@ -27,7 +28,7 @@ WIN = 2048
 @dataclass
 class Sung:
     lyric: str
-    midi: int
+    midi: int | None  # None: a rest (never among the sung notes that are measured)
     start: float
     dur: float
     whisper: bool = False  # voi <= WHISPER: its vowel is meant to be unvoiced (a devoiced mora)
@@ -269,13 +270,13 @@ def manner(y: np.ndarray, sr: int, notes: list[Sung], tr=None) -> dict:
             k = min(41, len(c) // 2 * 2 - 1)
             res = c - np.convolve(np.pad(c, k // 2, mode="edge"), np.ones(k) / k, "valid")[: len(c)]
             vib.append(np.std(res[len(res) // 3 :]) * 100)
-    lev = np.array(lev)
+    levels = np.array(lev)
     p = lambda v: [round(float(np.percentile(v, q)), 1) for q in (10, 50, 90)] if len(v) else []  # noqa: E731
     return {
         "movement": p(move),
         "vibrato": p(vib),
-        "level_spread": round(float(lev.std()), 1) if len(lev) else 0.0,
-        "level_step": round(float(np.abs(np.diff(lev)).mean()), 1) if len(lev) > 1 else 0.0,
+        "level_spread": round(float(levels.std()), 1) if len(levels) else 0.0,
+        "level_step": round(float(np.abs(np.diff(levels)).mean()), 1) if len(levels) > 1 else 0.0,
     }
 
 

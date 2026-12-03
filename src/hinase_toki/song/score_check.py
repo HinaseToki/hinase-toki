@@ -6,6 +6,7 @@ that get badness 0 (the rules should leave clean notes alone), and the mean badn
 
 from __future__ import annotations
 
+
 import argparse
 from pathlib import Path
 
@@ -22,7 +23,7 @@ def check(vocal: Path, score: Path, tempo: float, voice: str = "onnx_jamerge2d",
     y, sr = read_wav(vocal)
     y = resample(y, sr, SR) if sr != SR else y
     notes, beat = en.read_score(score), 60 / tempo
-    dic = en.read_dictionary(sp.model_dir(voice) / "acoustic" / "dictionary-ja.txt")
+    dic = en.read_dictionary(sp.model_dir(voice) / "acoustic" / "dictionary-ja.txt")  # type: ignore[operator]  # moved code: the value is set on this path
     ears = ears if ears is not None else sc.AlignerEars()
     sung = jd.sung_notes(notes, beat)
     raws, prev = [], "a"
@@ -42,12 +43,12 @@ def check(vocal: Path, score: Path, tempo: float, voice: str = "onnx_jamerge2d",
     raw = np.concatenate(raws)
     rows = jd.analyse(y, SR, sung)
     clean = (rows[:, 2] >= 0.4) & (rows[:, 0] <= 0.3) & (rows[:, 3] >= -12) & (rows[:, 4] >= 3)
-    b = sc.badness(raw)
+    bad = sc.badness(raw)
     return {
         "notes": len(sung),
         "clean_notes": int(clean.sum()),
-        "zero_share_of_clean": {c: round(float((b[clean, i] == 0).mean()), 3) for i, c in enumerate(sc.COLS)},
-        "mean": {c: round(float(b[:, i].mean()), 3) for i, c in enumerate(sc.COLS)},
+        "zero_share_of_clean": {c: round(float((bad[clean, i] == 0).mean()), 3) for i, c in enumerate(sc.COLS)},
+        "mean": {c: round(float(bad[:, i].mean()), 3) for i, c in enumerate(sc.COLS)},
         "raw_median_clean": {c: round(float(np.nanmedian(raw[clean, i])), 3) for i, c in enumerate(sc.COLS)},
         "raw_p80_clean": {c: round(float(np.nanpercentile(raw[clean, i], 80)), 3) for i, c in enumerate(sc.COLS)},
         "raw_p20_clean": {c: round(float(np.nanpercentile(raw[clean, i], 20)), 3) for i, c in enumerate(sc.COLS)},

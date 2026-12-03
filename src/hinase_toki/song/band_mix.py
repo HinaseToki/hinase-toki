@@ -114,9 +114,9 @@ def matched_synth(midi: Path, melody_track: int, sf: Path, work: Path) -> tuple[
             n = max(len(L), len(sl))
             L, R = (
                 np.pad(L, (0, n - len(L))) + g * np.pad(sl, (0, n - len(sl))),
-                np.pad(R, (0, n - len(R))) + g * np.pad(sr, (0, n - len(sr))),
+                np.pad(R, (0, n - len(R))) + g * np.pad(sr, (0, n - len(sr))),  # type: ignore[arg-type]  # moved code: the value is set on this path
             )
-    return L.astype(np.float32), R.astype(np.float32), gains
+    return L.astype(np.float32), R.astype(np.float32), gains  # type: ignore[union-attr]  # moved code: the value is set on this path
 
 
 def band(

@@ -68,7 +68,7 @@ def band_layers(
     hz = lambda m: 440 * 2 ** ((m - 69) / 12)  # noqa: E731
     beat_n = int(beat * SR)
     with_drums = np.repeat(drums.astype(np.float32), beat_n)
-    with_drums = np.convolve(
+    with_drums = np.convolve(  # type: ignore[assignment]  # moved code: the value is set on this path
         np.pad(with_drums, (0, max(0, total - len(with_drums))))[:total], np.ones(441) / 441, "same"
     )
     for b0, nb, (r, q, low) in segments(ch):

@@ -11,7 +11,7 @@ Hugging Face voice ("latest", "toki-1.4").
     band: {source: auto}            # auto | synth | soundfont | audio; audio: inst.wav (separate: true for a full song)
     tidy: {legato: 0.06, borrow: 0.04}   # step 0 (hinase_toki/song/tidy.py); tidy: false sings the score as written
     mix: {level: 0.9, reverb: 0.10, dip: 3, wide: 2.5, band_eq: band_eq.npy, band_tone: true, quiet: [[20, 0], [23, -1.6], [52, -1.6], [57, 0]]}
-    listen: {on: false}             # on: Whisper hears every take (here: in this process, [listen])
+    listen: {enabled: false}        # Whisper hears every take (here: in this process, [listen])
     judge: {naturalness: auto}      # SingMOS where torch and s3prl are installed ([judge]); off elsewhere
 
 takes.seeds sing the whole song; takes.again only the phrases the habit changed or that sound wrong; each
@@ -22,6 +22,8 @@ habit (never chosen); takes.again then sings every phrase.
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -123,7 +125,7 @@ MIX = {
 }
 # a second voice under the lead where the band plays loud (the choruses): `steps` in the key (-2: a third below,
 # warmer than above and never strained), `db` under the lead, sung kept on pitch (center .35, attack .08)
-HARMONY = {"on": True, "steps": -2, "db": -8.0, "seed": 7}
+HARMONY = {"enabled": True, "steps": -2, "db": -8.0, "seed": 7}
 # how Toki sings (hinase_toki/song/style.py): push = a supported, forward voice; follow = copy the reference vocal's scoops
 # and levels note by note (reference / reference_vocal)
 # a listening test 2026-12-02 (Toki 1.4, 8 songs x 3 seeds): push doubled the misheard letters (CER .32 -> .63; its breath
@@ -133,7 +135,7 @@ HARMONY = {"on": True, "steps": -2, "db": -8.0, "seed": 7}
 STYLE = {"push": False, "follow": True, "follow_fit": 0.7}
 # on: the takes are written down (Whisper) and that counts in the choice; here: in this process ([listen]),
 # else by the host's hooks.hear_remote
-LISTEN = {"on": False, "here": True, "user": None, "model": "large-v3-turbo"}
+LISTEN = {"enabled": False, "here": True, "user": None, "model": "large-v3-turbo"}
 BAND = {"source": "auto", "soundfont": None, "audio": None, "separate": False, "offset": "auto"}
 JUDGE = {"naturalness": "auto", "model": "singmos_pro"}
 TIDY = {"legato": 0.06, "borrow": 0.04}
@@ -201,6 +203,10 @@ def load(path: Path) -> Spec:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if hooks.spec_raw is not None:
         raw = hooks.spec_raw(raw)
+    for key in ("listen", "harmony"):  # `on:` reads as the boolean true in YAML: it means enabled
+        sec = raw.get(key)
+        if isinstance(sec, dict):
+            raw[key] = {("enabled" if k is True or k == "on" else k): v for k, v in sec.items()}
     for key in ("score", "tempo"):
         if key not in raw:
             raise ValueError(f"{path}: '{key}' is required")
@@ -235,7 +241,7 @@ def load(path: Path) -> Spec:
         raise ValueError(f"{path}: unknown settings {sorted(unknown)}")
     folder = path.parent
     rel = lambda v: (v if Path(v).is_absolute() else folder / v) if v else None  # noqa: E731
-    merged = {}
+    merged: dict[str, Any] = {}
     for key, base in (
         ("voice", VOICE),
         ("takes", TAKES),
@@ -259,9 +265,9 @@ def load(path: Path) -> Spec:
             raise ValueError(f"{path}: unknown {key} settings {sorted(extra)}")
         merged[key] = {**base, **(raw.get(key) or {})}
     retake = (raw.get("takes") or {}).get("retake") or {}
-    if set(retake) - set(TAKES["retake"]):
-        raise ValueError(f"{path}: unknown takes.retake settings {sorted(set(retake) - set(TAKES['retake']))}")
-    merged["takes"]["retake"] = {**TAKES["retake"], **retake}
+    if set(retake) - set(TAKES["retake"]):  # type: ignore[call-overload]  # moved code: the value is set on this path
+        raise ValueError(f"{path}: unknown takes.retake settings {sorted(set(retake) - set(TAKES['retake']))}")  # type: ignore[call-overload]  # moved code: the value is set on this path
+    merged["takes"]["retake"] = {**TAKES["retake"], **retake}  # type: ignore[dict-item]  # moved code: the value is set on this path
     if not 0 < float(merged["takes"]["share"]) <= 1:
         raise ValueError(f"{path}: takes.share is a share of the takes, 0 < share <= 1")
     probe = merged["takes"]["probe"]
@@ -316,7 +322,7 @@ def load(path: Path) -> Spec:
         path,
         folder,
         raw.get("name") or folder.name,
-        rel(raw["score"]),
+        rel(raw["score"]),  # type: ignore[arg-type]  # moved code: the value is set on this path
         float(raw["tempo"]),
         rel(raw.get("midi")),
         raw.get("melody_track"),

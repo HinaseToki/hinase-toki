@@ -44,7 +44,7 @@ def score(notes: list[en.Note], beat: float, spans: list[tuple[float, float]], s
 def sing(s, lead_score: Path, band: np.ndarray, sr: int) -> tuple[Path | None, dict]:
     """(the harmony take, info) for a spec; None when harmony is off or the song has no loud part."""
     h = s.harmony
-    if not h.get("on"):
+    if not h.get("enabled"):
         return None, {"harmony": "off"}
     notes = en.read_score(lead_score)
     spans = loud_spans(notes, s.beat, band, sr)

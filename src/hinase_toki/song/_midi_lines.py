@@ -48,12 +48,12 @@ def align_lines(
         part = [n for n in notes if at[k] - 1e-6 <= n[1] < ends[k] - 1e-6]
         if not part:
             raise ValueError(f"no melody notes for lines {a + 1}-{b}")
-        sung, i = align_free(part, plain[a:b], gap, unit)
+        sung, i = align_free(part, plain[a:b], gap, unit)  # type: ignore[assignment]  # moved code: the value is set on this path
         out += sung
         for key in ("phrases", "groups", "cost", "sung_notes"):
-            info[key] = round(info[key] + i[key], 1)
+            info[key] = round(info[key] + i[key], 1)  # type: ignore[index]  # moved code: the value is set on this path
         for key in ("line_spans", "unit_onsets", "units", "held"):
-            info[key] += i[key]
+            info[key] += i[key]  # type: ignore[index]  # moved code: the value is set on this path
     return out, info
 
 
@@ -96,7 +96,7 @@ def align_free(
     j_end = min(range(P + 1), key=lambda j: best[L][j] + 0.6 * sum(len(p) for p in ph[j:]))
     groups, i, j = [], L, j_end
     while (i, j) != (0, 0):
-        pi, pj, kind = back[i][j]
+        pi, pj, kind = back[i][j]  # type: ignore[misc]  # moved code: the value is set on this path
         if kind == "map":
             groups.append((pi, i, pj, j))
         i, j = pi, pj

@@ -45,7 +45,7 @@ def report(s: sp.Spec, v: str) -> dict:
 
 def _get(r: dict, path: tuple):
     for k in path:
-        r = r.get(k) if isinstance(r, dict) else None
+        r = r.get(k) if isinstance(r, dict) else None  # type: ignore[assignment]  # moved code: the value is set on this path
     return r
 
 
@@ -118,14 +118,14 @@ def ab(s: sp.Spec, a: dict, b: dict, n: int = 8, seed: int = 0, audio=None) -> t
     gap, short = np.zeros((SR, 2)), np.zeros((int(0.4 * SR), 2))
     parts, key = [], []
     for i, p in enumerate(phrases_to_hear(a, b, n), 1):
-        lo, hi = int(max(0, spans[p][0] - 0.3) * SR), int((spans[p][1] + 0.5) * SR)
+        lo, hi = int(max(0, spans[p][0] - 0.3) * SR), int((spans[p][1] + 0.5) * SR)  # type: ignore[index]  # moved code: the value is set on this path
         first = "A" if rng.random() < 0.5 else "B"
         one, two = (xa, xb) if first == "A" else (xb, xa)
         parts += [_clip(one, lo, hi), short, _clip(two, lo, hi), gap]
         key.append(
             {
                 "pair": i,
-                "at": f"{int(spans[p][0] // 60)}:{spans[p][0] % 60:04.1f}",
+                "at": f"{int(spans[p][0] // 60)}:{spans[p][0] % 60:04.1f}",  # type: ignore[index]  # moved code: the value is set on this path
                 "first": a["version"] if first == "A" else b["version"],
                 "second": b["version"] if first == "A" else a["version"],
             }

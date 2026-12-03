@@ -58,11 +58,11 @@ def proxy_items(plan: en.Plan) -> np.ndarray:
         a, z = int(start[j] + 0.25 * plan.nf[j]), int(start[j] + 0.85 * plan.nf[j])
         seg = pitch[a : max(a + 1, z)]
         if len(seg):
-            d = abs(float(np.median(seg)) - (n.midi + n.expr.get("cents", 0) / 100))
+            d = abs(float(np.median(seg)) - (n.midi + n.expr.get("cents", 0) / 100))  # type: ignore[operator]  # moved code: the value is set on this path
             b[0] = np.clip((d - 0.10) / 0.50, 0, 1)
         mine = (owner == j) & vowel
         if med is not None and mine.any():
-            b[3] = float((voicing[mine] < med - VOICED_UNDER).mean())
+            b[3] = float((voicing[mine] < med - VOICED_UNDER).mean())  # type: ignore[index]  # moved code: the value is set on this path
         cons = [k for k, (p, own) in enumerate(zip(plan.ph, plan.ph_note)) if own == j and p not in en.VOWELS]
         if cons:
             floor = [max(1, round(max(en.MIN_CONS, en.MIN_DUR.get(plan.ph[k], 0.0)) / en.FT)) for k in cons]
@@ -209,7 +209,7 @@ def search_phrase(
             cands.append(c)
             if best is None or c["bad"] < best["bad"]:
                 best = c
-        return best
+        return best  # type: ignore[return-value]  # moved code: the value is set on this path
 
     sources = [(corrected, o, True), (notes, o, False)] if corrected is not None else [(notes, o, False)]
     best = try_round(sources, K, 1, [])

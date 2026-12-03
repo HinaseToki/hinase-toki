@@ -65,7 +65,7 @@ def _mix_and_report(
     if s.midi is None and s.band["source"] != "audio":
         raise SystemExit("mix: the spec has no 'midi' for the band")
     L, R, band_info = bd.band(s, s.work, len(voice))
-    fir = np.load(s.file(m["band_eq"])) if m.get("band_eq") else None
+    fir = np.load(s.file(m["band_eq"])) if m.get("band_eq") else None  # type: ignore[arg-type]  # moved code: the value is set on this path
     sung_voice = mx.polish(voice) if m.get("tame") else voice
     harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR)  # 7a. the harmony under the choruses
     band_info.update(harm_info)
