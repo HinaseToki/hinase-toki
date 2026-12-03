@@ -1,0 +1,72 @@
+"""Predicting part of a plan again around what is kept: the pitch and variance graphs' retake masks."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from ._audio import FT, Array
+from ._lanes import apply as apply_lane
+from ._lanes import frame_times, per_note
+from ._types import Options, Plan
+
+
+def _fill_rests(mids: list[int | None]) -> list[int]:
+    from ._voice import fill_rests
+
+    return fill_rests(mids)
+
+
+if TYPE_CHECKING:
+    from ._voice import Voice
+
+
+def repredict(v: Voice, plan: Plan, o: Options, pitch: Array | None, curves: Array | None) -> Plan:
+    """The plan with its pitch (frames where `pitch` [n] is True) and its voice curves (where `curves` [n] is
+    True) predicted again around what is kept; None: kept as they are. The phonemes and their lengths stay."""
+    idx = np.array([v.ids[x] for x in plan.ph], np.int64)[None]
+    div = np.array([[len(w) for w in plan.words]], np.int64)
+    wdur = np.array([plan.nf], np.int64)
+    enc, _ = v.run("linguistic", {"tokens": idx, "word_div": div, "word_dur": wdur})
+    ph_dur = np.array([plan.durs], np.int64)
+    n = int(sum(plan.durs))
+    mids = _fill_rests([x.midi for x in plan.notes])
+    new_pitch = np.array(plan.pitch, copy=True)
+    if pitch is not None and pitch.any():
+        times = frame_times(v.t0, n, FT)
+        expr = per_note(plan.nf, [x.expr.get("expr", 1.0) for x in plan.notes])
+        expr = apply_lane(expr, v.lanes.get("expr"), times)
+        got = v.run(
+            "pitch",
+            {
+                "encoder_out": enc,
+                "ph_dur": ph_dur,
+                "note_midi": np.array([mids], np.float32),
+                "note_rest": np.array([[x.midi is None for x in plan.notes]]),
+                "note_dur": wdur,
+                "pitch": plan.pitch.astype(np.float32),
+                "expr": expr.astype(np.float32),
+                "retake": pitch[None].astype(bool),
+                "steps": np.array(o.vsteps, np.int64),
+            },
+        )[0]
+        new_pitch[0, pitch] = got[0, pitch]
+    new_curves = {k: np.array(v, copy=True) for k, v in plan.curves.items()}
+    if curves is not None and curves.any():
+        kinds = v._kinds()
+        got_c = v.run(
+            "variance",
+            {
+                "encoder_out": enc,
+                "ph_dur": ph_dur,
+                "pitch": new_pitch.astype(np.float32),
+                **{k: plan.curves[k].astype(np.float32) for k in kinds},
+                "retake": np.repeat(curves[None, :, None], len(kinds), axis=2).astype(bool),
+                "steps": np.array(o.vsteps, np.int64),
+            },
+        )
+        for k, arr in zip(kinds, got_c):
+            new_curves[k][0, curves] = arr[0, curves]
+    return replace(plan, pitch=new_pitch, curves=new_curves)

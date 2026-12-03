@@ -93,7 +93,7 @@ module = ["hinase_toki.song.*"]
 ignore_errors = true
 
 [[tool.mypy.overrides]]
-module = ["onnxruntime.*", "mido.*", "pykakasi.*"]
+module = ["onnxruntime.*", "onnx.*", "mido.*", "pykakasi.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

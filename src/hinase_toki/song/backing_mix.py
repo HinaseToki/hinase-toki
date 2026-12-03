@@ -15,7 +15,7 @@ import argparse
 
 import numpy as np
 
-from .._audio import SR, load
+from .._audio import SR
 from ._midi import MidiFile
 from .master import lufs, master, write
 
@@ -318,129 +318,6 @@ def backing(midi_path: str, melody_track: int):
     return L, R
 
 
-def double(v: np.ndarray, cents: float = 9.0, level_: float = 0.35) -> tuple[np.ndarray, np.ndarray]:
-    """Two quiet copies, a little sharp on one side and flat on the other, a few ms late: a wider voice
-    (the pitch moves by a slowly drifting delay, so the timing stays)."""
-    out = []
-    n = np.arange(len(v))
-    for side, (c, base, rate) in enumerate(((cents, 0.018, 0.31), (-cents, 0.026, 0.37))):
-        depth = (2 ** (abs(c) / 1200) - 1) / (2 * np.pi * rate)  # peak pitch change = c cents
-        d = (base + depth * (1 + np.sin(2 * np.pi * rate * n / SR + side * 2))) * SR
-        out.append((level_ * np.interp(n - d, n, v, left=0.0)).astype("float32"))
-    return out[0], out[1]
-
-
-def delay(v: np.ndarray, seconds: float, feedback: float = 0.3, repeats: int = 4) -> np.ndarray:
-    """Darkening echoes every `seconds` (the voice itself is not in it)."""
-    out = np.zeros_like(v)
-    e, d = v, int(seconds * SR)
-    for k in range(1, repeats + 1):
-        e = _lowpass(e, 5000) * (feedback if k > 1 else 1.0)
-        a = d * k
-        if a >= len(v):
-            break
-        out[a:] += e[: len(v) - a]
-    return out
-
-
-def reverb_ir(sec=1.8, decay=3.2, seed=1):
-    from scipy.signal import butter, sosfilt
-
-    rng = np.random.default_rng(seed)
-    t = np.arange(int(sec * SR)) / SR
-    lp = butter(2, 6000, "low", fs=SR, output="sos")  # darker tail
-    out = []
-    for _ in range(2):  # decorrelated left / right
-        x = sosfilt(lp, rng.standard_normal(len(t)) * np.exp(-t * decay))
-        out.append(np.concatenate([np.zeros(int(0.025 * SR)), x / np.sqrt(np.sum(x**2))]).astype(np.float32))
-    return out
-
-
-def compress(x: np.ndarray, threshold_db=-20.0, ratio=3.0, attack=0.01, release=0.12) -> np.ndarray:
-    """Gentle compression so quiet words come forward (block-wise envelope follower)."""
-    env, e, B = np.zeros_like(x), 0.0, 64
-    att, rel = np.exp(-B / (attack * SR)), np.exp(-B / (release * SR))  # per block of B samples
-    ax = np.abs(x)
-    for i in range(0, len(x), B):
-        v = ax[i : i + B].max()
-        e = att * e + (1 - att) * v if v > e else rel * e + (1 - rel) * v
-        env[i : i + B] = e
-    thr = 10 ** (threshold_db / 20) * ax.max()
-    gain = np.where(env > thr, thr * (env / thr) ** (1 / ratio) / np.maximum(env, 1e-9), 1.0)
-    return (x * gain).astype(np.float32)
-
-
-def de_ess(x: np.ndarray, freq: float = 5500.0, share: float = 0.3, ratio: float = 4.0) -> np.ndarray:
-    """Takes the edge off harsh s/sh: where the band above `freq` carries more than `share` of the
-    energy, that band is turned down (4:1 above the threshold); the rest of the voice is untouched."""
-    from scipy.signal import butter, sosfiltfilt
-
-    hi = sosfiltfilt(butter(4, freq, "high", fs=SR, output="sos"), x).astype("float32")
-    lo = x - hi  # zero-phase split: lo + hi == x
-    B = 256
-    n = len(x) // B * B
-    e_hi = np.sqrt(np.mean(hi[:n].reshape(-1, B) ** 2, 1)) + 1e-9
-    e_all = np.sqrt(np.mean(x[:n].reshape(-1, B) ** 2, 1)) + 1e-9
-    r = e_hi / e_all
-    g = np.where(r > share, (share / r) ** (1 - 1 / ratio), 1.0)
-    g = np.convolve(g, np.ones(5) / 5, mode="same")  # smooth (about 30 ms)
-    gain = np.ones(len(x), "float32")
-    gain[:n] = np.repeat(g, B)
-    return (lo + hi * gain).astype("float32")
-
-
-def level(x: np.ndarray, window: float = 2.0, limit_db: float = 3.0) -> np.ndarray:
-    """Evens out the vocal from phrase to phrase (lines were rendered separately): each stretch is
-    nudged toward the song's typical sung level, by at most `limit_db`, changing slowly."""
-    B = int(0.05 * SR)
-    n = len(x) // B * B
-    e = np.sqrt(np.mean(x[:n].reshape(-1, B) ** 2, 1)) + 1e-9
-    sung = e > 0.1 * e.max()
-    if not sung.any():
-        return x
-    target = np.median(e[sung])
-    w = max(1, int(window / 0.05))
-    ker = np.ones(w) / w
-    local = np.sqrt(
-        np.convolve(np.where(sung, e**2, 0), ker, "same") / np.maximum(np.convolve(sung * 1.0, ker, "same"), 1e-3)
-    )
-    g = np.clip(target / np.maximum(local, 1e-9), 10 ** (-limit_db / 20), 10 ** (limit_db / 20))
-    g = np.convolve(g, ker, "same")
-    gain = np.ones(len(x), "float32")
-    gain[:n] = np.repeat(g, B)
-    return (x * gain).astype("float32")
-
-
-def ducking(voc: np.ndarray, depth_db: float = 2.5) -> np.ndarray:
-    """Backing gain: down by up to `depth_db` while the voice is loud (20 ms down, 250 ms back up)."""
-    B = 256
-    n = len(voc) // B * B
-    e = np.sqrt(np.mean(voc[:n].reshape(-1, B) ** 2, 1))
-    e = e / (np.percentile(e[e > 0], 95) + 1e-9) if (e > 0).any() else e
-    target = 1 - (1 - 10 ** (-depth_db / 20)) * np.clip(e, 0, 1)
-    g, out = 1.0, np.empty_like(target)
-    att, rel = np.exp(-B / (0.02 * SR)), np.exp(-B / (0.25 * SR))
-    for i, v in enumerate(target):
-        g = att * g + (1 - att) * v if v < g else rel * g + (1 - rel) * v
-        out[i] = g
-    gain = np.ones(len(voc), "float32")
-    gain[:n] = np.repeat(out, B)
-    return gain
-
-
-def read_vocal(path: str, total: int) -> np.ndarray:
-    voc = np.asarray(load(path), np.float32)
-    return np.pad(voc, (0, max(0, total - len(voc))))[:total]
-
-
-def vocal_chain(voc: np.ndarray) -> np.ndarray:
-    from scipy.signal import butter, sosfilt
-
-    voc = sosfilt(butter(2, 90, "high", fs=SR, output="sos"), voc).astype(np.float32)  # no rumble
-    voc = compress(level(de_ess(voc)))
-    return voc / max(1e-6, float(np.abs(voc).max()))
-
-
 def mix(
     midi_path: str,
     melody_track: int,
@@ -477,6 +354,9 @@ def mix(
     st = master(st, target)
     write(out, st)
     print(f"wrote {out}: {total / SR:.1f} s stereo, backing level {backing_level}, {lufs(st):.1f} LUFS")
+
+
+from ._vocal_chain import compress, de_ess, delay, double, ducking, level, read_vocal, reverb_ir, vocal_chain  # noqa: E402,F401  (moved; the names stay)
 
 
 def main():

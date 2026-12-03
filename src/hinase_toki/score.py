@@ -243,46 +243,18 @@ class Score(Sequence[Note]):
             text = p.read_text(encoding="utf-8")
         except (ValueError, UnicodeDecodeError) as e:
             raise ScoreError(f"{p}: {e}") from None
-        return cls([Note._from_engine(n) for n in notes], _tempo_lines(text))
+        from ._score_io import tempo_lines
+
+        return cls([Note._from_engine(n) for n in notes], tempo_lines(text))
 
     @classmethod
     def from_midi(cls, path: str | Path, *, track: int | None = None, lyrics: str) -> Score:
         """A MIDI melody (track: its index; default the first with notes) sung with these lyrics (kana or Korean
         spelling; one syllable per note, っ and ゃゅょ joined to the syllable before; extra notes hold the vowel)."""
-        import mido
+        from ._score_io import from_midi
 
-        from ._text import hangul_to_kana
-
-        mid = mido.MidiFile(str(path))
-        tracks = [i for i, tr in enumerate(mid.tracks) if any(m.type == "note_on" and m.velocity for m in tr)]
-        if not tracks:
-            raise ScoreError(f"{path}: no notes")
-        tr = mid.tracks[track if track is not None else tracks[0]]
-        tpb, tick, on, notes_t = mid.ticks_per_beat, 0, {}, []
-        tempos = [(0.0, 120.0)]
-        for tr2 in mid.tracks:
-            t2 = 0
-            for m in tr2:
-                t2 += m.time
-                if m.type == "set_tempo":
-                    tempos.append((t2 / tpb, mido.tempo2bpm(m.tempo)))
-        for m in tr:
-            tick += m.time
-            if m.type == "note_on" and m.velocity:
-                on[m.note] = tick
-            elif m.type in ("note_off", "note_on") and m.note in on:
-                notes_t.append((on.pop(m.note), tick, m.note))
-        notes_t.sort()
-        syl = _syllables(hangul_to_kana(lyrics))
-        out: list[Note] = []
-        pos = 0
-        for i, (a, b, midi) in enumerate(notes_t):
-            if a > pos:
-                out.append(Note.rest((a - pos) / tpb))
-            out.append(Note(syl[i] if i < len(syl) else "ー", midi, (b - a) / tpb))
-            pos = b
-        tmap = sorted({b: bpm for b, bpm in tempos if not (b == 0 and bpm == 120.0 and len(tempos) > 1)}.items())
-        return cls(out, tmap if len(tmap) > 1 else tmap[0][1])
+        out: Score = from_midi(cls, Note, path, track, lyrics)
+        return out
 
     def save(self, path: str | Path) -> None:
         """Writes the score: ``.txt`` (notes and tempo), ``.toki.yaml`` (everything) or ``.ustx`` (OpenUtau)."""
@@ -376,34 +348,3 @@ class Score(Sequence[Note]):
 
     def __repr__(self) -> str:
         return f"Score({len(self._notes)} notes, tempo={self.tempo})"
-
-
-def _tempo_lines(text: str) -> float | list[tuple[float, float]] | None:
-    """`tempo: 120` and, for later changes, `tempo: 140 at 32` (beats)."""
-    out: list[tuple[float, float]] = []
-    for line in text.splitlines():
-        if line.lower().startswith("tempo:"):
-            v = line.split(":", 1)[1].split()
-            try:
-                out.append((float(v[2]) if len(v) >= 3 and v[1] == "at" else 0.0, float(v[0])))
-            except (IndexError, ValueError):
-                raise ScoreError(f"bad tempo line {line!r}") from None
-    if not out:
-        return None
-    return out[0][1] if len(out) == 1 else out
-
-
-_SMALL = set("ぁぃぅぇぉゃゅょゎァィゥェォャュョヮっッー")
-
-
-def _syllables(text: str) -> list[str]:
-    """Kana as sung syllables: small kana and っ join the syllable before."""
-    out: list[str] = []
-    for c in text:
-        if c.isspace() or c in "、。！？!?・「」『』,.":
-            continue
-        if out and c in _SMALL:
-            out[-1] += c
-        else:
-            out.append(c)
-    return out
