@@ -192,44 +192,155 @@ class Curve:
 
 
 class Score(Sequence[Note]):
-    """Notes and a tempo (beats per minute).
+    """Notes and a tempo: beats per minute, or a tempo map ``[(beat, bpm), ...]`` (the first at beat 0).
 
     >>> s = Score([Note("か", "A4", 1), Note.rest(1)], tempo=120)
     >>> len(s), s.seconds
     (2, 1.0)
+    >>> Score([Note("か", "A4", 2)], tempo=[(0, 60), (1, 120)]).seconds
+    1.5
     """
 
-    def __init__(self, notes: Iterable[Note], tempo: float | None = None) -> None:
+    def __init__(self, notes: Iterable[Note], tempo: float | Sequence[tuple[float, float]] | None = None) -> None:
         self._notes = tuple(notes)
-        if tempo is not None and tempo <= 0:
-            raise ScoreError(f"tempo must be positive, not {tempo}")
-        self.tempo = tempo
+        if isinstance(tempo, (int, float)):
+            if tempo <= 0:
+                raise ScoreError(f"tempo must be positive, not {tempo}")
+            tempo = float(tempo)
+        elif tempo is not None:
+            tempo = [(float(b), float(bpm)) for b, bpm in sorted(tempo)]
+            if not tempo or tempo[0][0] != 0 or any(bpm <= 0 for _, bpm in tempo):
+                raise ScoreError("a tempo map starts at beat 0 and every tempo is positive")
+            if len(tempo) == 1:
+                tempo = tempo[0][1]
+        self.tempo: float | list[tuple[float, float]] | None = tempo
+        self.meta: dict[str, Any] = {}  # what a project file says besides the notes (voice, seed, options, ...)
         self.curves: dict[
             str, Curve
         ] = {}  # lane -> Curve: pitch, dynamics, breathiness, voicing, gender, velocity, expr
         self.phrase_seeds: dict[int, int] = {}  # phrase (0, 1, ...) -> its own seed
 
     @classmethod
-    def load(cls, path: str | Path) -> Score:
-        """Reads a ``.txt`` score."""
+    def load(cls, path: str | Path, *, lyrics: str | None = None, track: int | None = None) -> Score:
+        """Reads a score: ``.txt``, ``.toki.yaml`` (a whole project), ``.ustx`` (OpenUtau), or ``.mid`` with
+        ``lyrics`` (kana, one syllable per note) and ``track``."""
         p = Path(path)
+        name = p.name.lower()
+        if name.endswith(".toki.yaml") or name.endswith(".toki.yml"):
+            from . import _project
+
+            return _project.load(p)
+        if name.endswith(".ustx"):
+            from . import _ustx
+
+            return _ustx.load(p)
+        if name.endswith((".mid", ".midi")):
+            if lyrics is None:
+                raise ScoreError(f"{p}: a MIDI file needs lyrics=")
+            return cls.from_midi(p, track=track, lyrics=lyrics)
         try:
             notes = _score.read_score(p)
-            tempo = _score.score_tempo(p)
+            text = p.read_text(encoding="utf-8")
         except (ValueError, UnicodeDecodeError) as e:
             raise ScoreError(f"{p}: {e}") from None
-        return cls([Note._from_engine(n) for n in notes], tempo)
+        return cls([Note._from_engine(n) for n in notes], _tempo_lines(text))
+
+    @classmethod
+    def from_midi(cls, path: str | Path, *, track: int | None = None, lyrics: str) -> Score:
+        """A MIDI melody (track: its index; default the first with notes) sung with these lyrics (kana or Korean
+        spelling; one syllable per note, っ and ゃゅょ joined to the syllable before; extra notes hold the vowel)."""
+        import mido
+
+        from ._text import hangul_to_kana
+
+        mid = mido.MidiFile(str(path))
+        tracks = [i for i, tr in enumerate(mid.tracks) if any(m.type == "note_on" and m.velocity for m in tr)]
+        if not tracks:
+            raise ScoreError(f"{path}: no notes")
+        tr = mid.tracks[track if track is not None else tracks[0]]
+        tpb, tick, on, notes_t = mid.ticks_per_beat, 0, {}, []
+        tempos = [(0.0, 120.0)]
+        for tr2 in mid.tracks:
+            t2 = 0
+            for m in tr2:
+                t2 += m.time
+                if m.type == "set_tempo":
+                    tempos.append((t2 / tpb, mido.tempo2bpm(m.tempo)))
+        for m in tr:
+            tick += m.time
+            if m.type == "note_on" and m.velocity:
+                on[m.note] = tick
+            elif m.type in ("note_off", "note_on") and m.note in on:
+                notes_t.append((on.pop(m.note), tick, m.note))
+        notes_t.sort()
+        syl = _syllables(hangul_to_kana(lyrics))
+        out: list[Note] = []
+        pos = 0
+        for i, (a, b, midi) in enumerate(notes_t):
+            if a > pos:
+                out.append(Note.rest((a - pos) / tpb))
+            out.append(Note(syl[i] if i < len(syl) else "ー", midi, (b - a) / tpb))
+            pos = b
+        tmap = sorted({b: bpm for b, bpm in tempos if not (b == 0 and bpm == 120.0 and len(tempos) > 1)}.items())
+        return cls(out, tmap if len(tmap) > 1 else tmap[0][1])
 
     def save(self, path: str | Path) -> None:
-        """Writes a ``.txt`` score."""
-        _score.write_score(Path(path), self._engine_notes(), self.tempo)
+        """Writes the score: ``.txt`` (notes and tempo), ``.toki.yaml`` (everything) or ``.ustx`` (OpenUtau)."""
+        p = Path(path)
+        name = p.name.lower()
+        if name.endswith(".toki.yaml") or name.endswith(".toki.yml"):
+            from . import _project
+
+            return _project.save(self, p)
+        if name.endswith(".ustx"):
+            from . import _ustx
+
+            return _ustx.save(self, p)
+        first = self.tempo if isinstance(self.tempo, float) or self.tempo is None else self.tempo[0][1]
+        _score.write_score(p, self._engine_notes(), first)
+        if isinstance(self.tempo, list):
+            extra = "".join(f"tempo: {bpm:g} at {b:g}\n" for b, bpm in self.tempo[1:])
+            text = p.read_text(encoding="utf-8").splitlines(keepends=True)
+            p.write_text(text[0] + extra + "".join(text[1:]), encoding="utf-8")
+
+    @property
+    def tempo_map(self) -> list[tuple[float, float]]:
+        """[(beat, bpm), ...] from beat 0."""
+        if self.tempo is None:
+            raise ScoreError("the score has no tempo")
+        return [(0.0, self.tempo)] if isinstance(self.tempo, float) else list(self.tempo)
+
+    def time_at(self, beat: float) -> float:
+        """Seconds at this beat."""
+        out, (b0, bpm) = 0.0, self.tempo_map[0]
+        for b1, nxt in self.tempo_map[1:]:
+            if beat <= b1:
+                break
+            out += (b1 - b0) * 60 / bpm
+            b0, bpm = b1, nxt
+        return out + (beat - b0) * 60 / bpm
 
     @property
     def seconds(self) -> float:
         """The score's length at its tempo."""
-        if self.tempo is None:
-            raise ScoreError("the score has no tempo")
-        return sum(n.beats for n in self._notes) * 60 / self.tempo
+        return self.time_at(sum(n.beats for n in self._notes))
+
+    def _for_engine(self, tempo: float | None = None) -> tuple[float, list[_score.Note]]:
+        """(bpm, notes) to sing: a tempo map becomes one tempo with every length measured in its beats."""
+        if tempo:
+            return float(tempo), self._engine_notes()
+        tmap = self.tempo_map
+        bpm0 = tmap[0][1]
+        if len(tmap) == 1:
+            return bpm0, self._engine_notes()
+        notes, pos = [], 0.0
+        for n in self._notes:
+            e = n._engine()
+            secs = self.time_at(pos + n.beats) - self.time_at(pos)
+            pos += n.beats
+            e.beats = secs * bpm0 / 60
+            notes.append(e)
+        return bpm0, notes
 
     def transpose(self, semitones: int) -> Score:
         """Every sung note moved by this many semitones."""
@@ -238,7 +349,7 @@ class Score(Sequence[Note]):
     def _with(self, notes: Iterable[Note]) -> Score:
         """These notes with this score's tempo, curves and phrase seeds."""
         out = Score(notes, self.tempo)
-        out.curves, out.phrase_seeds = dict(self.curves), dict(self.phrase_seeds)
+        out.curves, out.phrase_seeds, out.meta = dict(self.curves), dict(self.phrase_seeds), dict(self.meta)
         return out
 
     def _engine_notes(self) -> list[_score.Note]:
@@ -265,3 +376,34 @@ class Score(Sequence[Note]):
 
     def __repr__(self) -> str:
         return f"Score({len(self._notes)} notes, tempo={self.tempo})"
+
+
+def _tempo_lines(text: str) -> float | list[tuple[float, float]] | None:
+    """`tempo: 120` and, for later changes, `tempo: 140 at 32` (beats)."""
+    out: list[tuple[float, float]] = []
+    for line in text.splitlines():
+        if line.lower().startswith("tempo:"):
+            v = line.split(":", 1)[1].split()
+            try:
+                out.append((float(v[2]) if len(v) >= 3 and v[1] == "at" else 0.0, float(v[0])))
+            except (IndexError, ValueError):
+                raise ScoreError(f"bad tempo line {line!r}") from None
+    if not out:
+        return None
+    return out[0][1] if len(out) == 1 else out
+
+
+_SMALL = set("ぁぃぅぇぉゃゅょゎァィゥェォャュョヮっッー")
+
+
+def _syllables(text: str) -> list[str]:
+    """Kana as sung syllables: small kana and っ join the syllable before."""
+    out: list[str] = []
+    for c in text:
+        if c.isspace() or c in "、。！？!?・「」『』,.":
+            continue
+        if out and c in _SMALL:
+            out[-1] += c
+        else:
+            out.append(c)
+    return out

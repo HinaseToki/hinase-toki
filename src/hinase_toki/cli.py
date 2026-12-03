@@ -50,6 +50,17 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ)")
     s.add_argument("--no-rules", action="store_true", help="sing the score exactly as written")
     s.add_argument("--json", action="store_true", help="print a JSON summary")
+    r = sub.add_parser(
+        "render",
+        help="sing a project (.toki.yaml) or an OpenUtau project (.ustx)",
+        description="Sing a .toki.yaml or .ustx file with the voice, seed, options and rules it names.",
+        epilog="example: toki render song.ustx -o vocal.wav",
+    )
+    r.add_argument("project", type=Path)
+    r.add_argument("-o", "--out", type=Path, required=True, help="output .wav")
+    r.add_argument("--voice", help="voice name or export folder (default: the project's, else latest)")
+    r.add_argument("--seed", type=int, help="the take (default: the project's, else 1)")
+    r.add_argument("--no-rules", action="store_true", help="sing the notes exactly as written")
     sub.add_parser("voices", help="list cached and known voices")
     d = sub.add_parser("download", help="download a voice into the cache")
     d.add_argument("name")
@@ -82,6 +93,21 @@ def _sing(a: argparse.Namespace) -> int:
                 }
             )
         )
+    return 0
+
+
+def _render(a: argparse.Namespace) -> int:
+    from .options import SingOptions
+    from .score import Score
+    from .voice import load
+
+    score = Score.load(a.project)
+    meta = score.meta
+    voice = load(a.voice or meta.get("voice") or "latest")
+    rules = False if a.no_rules else meta.get("rules", True)
+    opts = SingOptions(**meta["options"]) if meta.get("options") else None
+    song = voice.sing(score, lyrics=meta.get("lyrics"), rules=rules, options=opts, seed=a.seed or meta.get("seed"))
+    print(song.save(a.out))
     return 0
 
 
@@ -171,6 +197,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if a.cmd == "sing":
             return _sing(a)
+        if a.cmd == "render":
+            return _render(a)
         if a.cmd == "voices":
             return _voices()
         return _download(a.name)

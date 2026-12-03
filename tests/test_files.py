@@ -1,0 +1,62 @@
+"""Tempo maps, .toki.yaml and .ustx round trips, MIDI with lyrics."""
+
+import mido
+import pytest
+
+import hinase_toki as toki
+
+
+def song():
+    s = toki.Score(
+        [toki.Note("か", "A4", 1, vib=0.3), toki.Note.rest(0.5), toki.Note("ら", "C5", 2, phonemes=["r", "a"])],
+        tempo=[(0, 120), (1.5, 90)],
+    )
+    s.curves["pitch"] = toki.Curve([(0.2, 0), (0.6, 50)], unit="cents")
+    s.phrase_seeds = {0: 7}
+    s.meta = {"voice": "toki-1.4", "seed": 3, "options": {"vowel_br": -6}}
+    return s
+
+
+def test_tempo_map_places_notes():
+    s = song()
+    assert s.time_at(1.5) == pytest.approx(0.75) and s.seconds == pytest.approx(0.75 + 2 * 60 / 90)
+    bpm, notes = s._for_engine()
+    assert bpm == 120 and notes[2].beats == pytest.approx(2 * 120 / 90)
+
+
+def test_toki_yaml_keeps_everything(tmp_path):
+    s = song()
+    s.save(tmp_path / "p.toki.yaml")
+    back = toki.Score.load(tmp_path / "p.toki.yaml")
+    assert back == s and back.tempo == s.tempo and back.curves == s.curves
+    assert back.phrase_seeds == {0: 7} and back.meta["options"] == {"vowel_br": -6}
+
+
+def test_ustx_round_trip_keeps_notes_tempo_phonemes_and_add_curves(tmp_path):
+    s = song()
+    s.save(tmp_path / "p.ustx")
+    back = toki.Score.load(tmp_path / "p.ustx")
+    assert [(n.lyric, n.midi, n.beats, n.phonemes) for n in back] == [(n.lyric, n.midi, n.beats, n.phonemes) for n in s]
+    assert back.tempo == s.tempo
+    assert [round(v) for _, v in back.curves["pitch"].points] == [0, 50]
+
+
+def test_txt_keeps_a_tempo_map(tmp_path):
+    s = song()
+    s.save(tmp_path / "p.txt")
+    assert toki.Score.load(tmp_path / "p.txt").tempo == s.tempo
+
+
+def test_midi_with_lyrics(tmp_path):
+    mid = mido.MidiFile(ticks_per_beat=480)
+    tr = mido.MidiTrack([mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(100))])
+    for i, n in enumerate((69, 71, 72)):
+        tr += [
+            mido.Message("note_on", note=n, velocity=90, time=240 if i else 0),
+            mido.Message("note_off", note=n, time=480),
+        ]
+    mid.tracks.append(tr)
+    mid.save(tmp_path / "m.mid")
+    s = toki.Score.load(tmp_path / "m.mid", lyrics="きゃっと")
+    sung = [n for n in s if n.midi is not None]
+    assert [n.lyric for n in sung] == ["きゃっ", "と", "ー"] and s.tempo == 100
