@@ -91,7 +91,7 @@ def shift_phrases(
 ) -> tuple[list[en.Note], list[float]]:
     """Each phrase moved by the half-beat shift whose (duration-weighted) share of notes the reference sings within
     .6 semitones is best, if that beats no shift by .1; the rests around it give and take the beats."""
-    out = [en.Note(n.lyric, n.midi, n.beats, dict(n.expr)) for n in notes]
+    out = [n.copy() for n in notes]
     starts, shifts = _starts(out), []
     for a, b in _phrases(out):
 
@@ -132,7 +132,7 @@ def snap(
     notes: list[en.Note], beat: float, ref_onsets: np.ndarray, off: float, limit: float = 0.06
 ) -> tuple[list[en.Note], int]:
     """Each sung note's start onto the nearest reference onset within `limit` s; the note before absorbs it."""
-    out = [en.Note(n.lyric, n.midi, n.beats, dict(n.expr)) for n in notes]
+    out = [n.copy() for n in notes]
     moved, pos = 0, 0.0
     for i, n in enumerate(out):
         start = pos

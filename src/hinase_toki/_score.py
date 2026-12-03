@@ -2,14 +2,37 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
 from ._audio import FT, midi_to_note, note_to_midi
 
-EXPRESSION = ("vib", "cents", "scoop", "fall", "dyn", "br", "gen", "ten", "high", "center", "vs", "voi", "flat")
+EXPRESSION = (
+    "vib",
+    "cents",
+    "scoop",
+    "fall",
+    "dyn",
+    "br",
+    "gen",
+    "ten",
+    "high",
+    "center",
+    "vs",
+    "voi",
+    "flat",
+    # since 0.1: consonant speed, pitch expressiveness, vibrato shape, portamento
+    "vel",
+    "expr",
+    "vib_rate",
+    "vib_delay",
+    "vib_in",
+    "vib_out",
+    "port",
+)
+LISTS = ("ph", "ph_len")  # a note's own phonemes, and their lengths (s; empty: the model's)
 
 
 @dataclass
@@ -18,6 +41,18 @@ class Note:
     midi: int | None
     beats: float
     expr: dict[str, float] = field(default_factory=dict)
+    phonemes: list[str] | None = None  # sung instead of the lyric's reading
+    ph_len: list[float | None] | None = None  # seconds per phoneme (None: as the model says)
+
+    def copy(self, **changes: object) -> Note:
+        """A copy (its own expression and lists), with these fields changed."""
+        n = replace(
+            self,
+            expr=dict(self.expr),
+            phonemes=list(self.phonemes) if self.phonemes is not None else None,
+            ph_len=list(self.ph_len) if self.ph_len is not None else None,
+        )
+        return replace(n, **changes) if changes else n  # type: ignore[arg-type]
 
     @property
     def sung(self) -> bool:
@@ -34,14 +69,21 @@ def read_score(path: Path) -> list[Note]:
             continue
         if len(p) < 3:
             raise ValueError(f"line {i}: expected 'lyric NOTE beats', got {line!r}")
-        expr = {}
+        expr: dict[str, float] = {}
+        ph: list[str] | None = None
+        ph_len: list[float | None] | None = None
         for kv in p[3:]:
             k, _, v = kv.partition("=")
-            if k not in EXPRESSION:
-                raise ValueError(f"line {i}: unknown expression {k!r} (one of {', '.join(EXPRESSION)})")
-            expr[k] = float(v)
+            if k == "ph":
+                ph = [x for x in v.split(",") if x]
+            elif k == "ph_len":
+                ph_len = [float(x) if x else None for x in v.split(",")]
+            elif k in EXPRESSION:
+                expr[k] = float(v)
+            else:
+                raise ValueError(f"line {i}: unknown expression {k!r} (one of {', '.join(EXPRESSION + LISTS)})")
         rest = p[0] in ("-", "R")
-        out.append(Note("" if rest else p[0], None if rest else note_to_midi(p[1]), float(p[2]), expr))
+        out.append(Note("" if rest else p[0], None if rest else note_to_midi(p[1]), float(p[2]), expr, ph, ph_len))
     return out
 
 
@@ -49,6 +91,10 @@ def write_score(path: Path, notes: list[Note], tempo: float | None = None) -> No
     lines = [f"tempo: {tempo:g}"] if tempo else []
     for n in notes:
         kv = "".join(f" {k}={v:g}" for k, v in n.expr.items())
+        if n.phonemes:
+            kv += " ph=" + ",".join(n.phonemes)
+        if n.ph_len:
+            kv += " ph_len=" + ",".join("" if x is None else f"{x:g}" for x in n.ph_len)
         lines.append(f"- 0 {n.beats:.6g}" if n.midi is None else f"{n.lyric} {midi_to_note(n.midi)} {n.beats:.6g}{kv}")
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -128,7 +174,7 @@ def phrases(
                 if ap:
                     cur[-1].beats -= ap / beat
                     cur.append(Note("AP", None, ap / beat))
-            cur.append(Note(n.lyric, n.midi, n.beats, dict(n.expr)))
+            cur.append(n.copy())
         t += n.beats
     if cur:
         out.append((start, cur))

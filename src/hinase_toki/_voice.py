@@ -8,7 +8,7 @@ import os
 import time
 import warnings
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -24,8 +24,11 @@ from ._curves import (
     high_notes,
     phoneme_curve,
     scale_durations,
+    set_lengths,
     vowel_breath,
 )
+from ._lanes import Lane, frame_times, per_note
+from ._lanes import apply as apply_lane
 from ._pitch import add_vibrato, center_notes, flatten_notes, lift_attacks, shape_pitch, sing_long, steady_notes
 from ._score import Note, frame_counts
 from ._text import VOWELS, kana_phonemes, last_vowel, read_dictionary
@@ -87,6 +90,7 @@ class Plan:
     words: list[list[str]]
     pitch: np.ndarray
     curves: dict[str, np.ndarray]
+    raw_pitch: np.ndarray | None = None  # the pitch graph's own line, before the engine shaped it
 
 
 # ---------------------------------------------------------------- the exported voice
@@ -196,6 +200,8 @@ class Voice:
         meta = self.dir / "toki.json"
         self.noise_inputs = bool(meta.exists() and json.loads(meta.read_text(encoding="utf-8")).get("noise_inputs"))
         self.phrase = 0  # the phrase being sung (render sets it): part of the noise's key
+        self.lanes: dict[str, Lane] = {}  # curves over the song (Score.curves), by lane
+        self.t0 = 0.0  # where the phrase's first frame is in the song (s); render sets it
 
     def run(self, kind: str, feeds: dict[str, Array]) -> list[Array]:
         """Runs one graph (linguistic, dur, pitch, variance, acoustic, vocoder), loading it the first time."""
@@ -239,18 +245,17 @@ class Voice:
     def sing_phrase(self, notes: list[Note], beat: float, o: Options) -> Phrase:
         return self.voice_phrase(self.plan_phrase(notes, beat, o), o)
 
-    def plan_phrase(self, notes: list[Note], beat: float, o: Options) -> Plan:
-        """The cheap part of singing a phrase: phonemes, their lengths, the melody and the voice curves (the
-        linguistic, duration, pitch and variance graphs). voice_phrase sings it."""
-        notes = [Note("", None, PAD / beat), *notes, Note("", None, PAD / beat)]
-        nf = frame_counts([n.beats * beat for n in notes])
-        mids = fill_rests([n.midi for n in notes])
+    def _phonemes(self, notes: list[Note]) -> tuple[list[list[str]], list[str], list[int]]:
+        """Words (a note's leading consonants belong to the word before), phonemes, and the note of each."""
         words: list[list[str]] = [[]]
         ph: list[str] = []
         ph_note: list[int] = []
         prev = "a"
         for i, n in enumerate(notes):  # a note's leading consonants belong to the previous word
-            p = ["AP"] if n.lyric == "AP" else self.kana_phonemes(n.lyric, prev) if n.lyric else ["SP"]
+            if n.phonemes:
+                p = list(n.phonemes)
+            else:
+                p = ["AP"] if n.lyric == "AP" else self.kana_phonemes(n.lyric, prev) if n.lyric else ["SP"]
             prev = last_vowel(p) or prev
             k = next((j for j, x in enumerate(p) if x in VOWELS), len(p))
             if k == len(p):
@@ -262,6 +267,15 @@ class Voice:
                 words[0] += p[k:]
             ph += p if i else p[k:]
             ph_note += [i] * (len(p) if i else len(p) - k)
+        return words, ph, ph_note
+
+    def plan_phrase(self, notes: list[Note], beat: float, o: Options) -> Plan:
+        """The cheap part of singing a phrase: phonemes, their lengths, the melody and the voice curves (the
+        linguistic, duration, pitch and variance graphs). voice_phrase sings it."""
+        notes = [Note("", None, PAD / beat), *notes, Note("", None, PAD / beat)]
+        nf = frame_counts([n.beats * beat for n in notes])
+        mids = fill_rests([n.midi for n in notes])
+        words, ph, ph_note = self._phonemes(notes)
 
         def i64(x: Any) -> Array:
             return np.array([x], np.int64)
@@ -284,8 +298,13 @@ class Voice:
             k += len(w)
         if o.clamp:
             durs = clamp_durations(ph, durs, words, o.vowel_share, [n.expr.get("vs") for n in notes])
+        if any(n.ph_len for n in notes):  # the note's own phoneme lengths win over the model's and clamp's
+            durs = set_lengths(ph, durs, words, ph_note, notes)
         ph_dur, n_frames = i64(durs), sum(durs)
         base = np.concatenate([np.full(f, m, np.float32) for f, m in zip(nf, mids)])[None]
+        times = frame_times(self.t0, int(base.shape[1]), FT)
+        expr = per_note(nf, [n.expr.get("expr", 1.0) for n in notes])
+        expr = apply_lane(expr, self.lanes.get("expr"), times)
         pitch = self.run(
             "pitch",
             {
@@ -295,11 +314,12 @@ class Voice:
                 "note_rest": np.array([[n.midi is None for n in notes]]),
                 "note_dur": wdur,
                 "pitch": base,
-                "expr": np.ones_like(base),
+                "expr": expr.astype(np.float32),
                 "retake": np.ones(base.shape, bool),
                 "steps": np.array(o.vsteps, np.int64),
             },
         )[0]
+        raw_pitch = np.array(pitch, copy=True)
         limits = [n.expr.get("center") for n in notes]
         if o.center is not None or any(x is not None for x in limits):
             pitch = center_notes(
@@ -325,6 +345,13 @@ class Voice:
         if o.hold_late:
             pitch = steady_notes(pitch, nf, notes, o.attack, o.hold)
         pitch = shape_pitch(pitch, nf, notes)
+        pitch = apply_lane(
+            pitch,
+            self.lanes.get("pitch"),
+            frame_times(self.t0, int(pitch.shape[1]), FT),
+            0.01 if self.lanes.get("pitch") is not None and self.lanes["pitch"].mode == "add" else 1.0,
+            base,
+        )
         z = np.zeros((1, n_frames), np.float32)
         kinds = [
             k for k in ("energy", "breathiness", "voicing", "tension") if self.flags.get(f"predict_{k}", k != "tension")
@@ -345,11 +372,78 @@ class Voice:
                 ),
             )
         )
-        return Plan(notes, nf, ph, durs, ph_note, words, pitch, curves)
+        return Plan(notes, nf, ph, durs, ph_note, words, pitch, curves, raw_pitch)
+
+    def _kinds(self) -> list[str]:
+        return [
+            k for k in ("energy", "breathiness", "voicing", "tension") if self.flags.get(f"predict_{k}", k != "tension")
+        ]
+
+    def repredict(self, plan: Plan, o: Options, pitch: Array | None, curves: Array | None) -> Plan:
+        """The plan with its pitch (frames where `pitch` [n] is True) and its voice curves (where `curves` [n] is
+        True) predicted again around what is kept; None: kept as they are. The phonemes and their lengths stay."""
+        idx = np.array([self.ids[x] for x in plan.ph], np.int64)[None]
+        div = np.array([[len(w) for w in plan.words]], np.int64)
+        wdur = np.array([plan.nf], np.int64)
+        enc, _ = self.run("linguistic", {"tokens": idx, "word_div": div, "word_dur": wdur})
+        ph_dur = np.array([plan.durs], np.int64)
+        n = int(sum(plan.durs))
+        mids = fill_rests([x.midi for x in plan.notes])
+        new_pitch = np.array(plan.pitch, copy=True)
+        if pitch is not None and pitch.any():
+            times = frame_times(self.t0, n, FT)
+            expr = per_note(plan.nf, [x.expr.get("expr", 1.0) for x in plan.notes])
+            expr = apply_lane(expr, self.lanes.get("expr"), times)
+            got = self.run(
+                "pitch",
+                {
+                    "encoder_out": enc,
+                    "ph_dur": ph_dur,
+                    "note_midi": np.array([mids], np.float32),
+                    "note_rest": np.array([[x.midi is None for x in plan.notes]]),
+                    "note_dur": wdur,
+                    "pitch": plan.pitch.astype(np.float32),
+                    "expr": expr.astype(np.float32),
+                    "retake": pitch[None].astype(bool),
+                    "steps": np.array(o.vsteps, np.int64),
+                },
+            )[0]
+            new_pitch[0, pitch] = got[0, pitch]
+        new_curves = {k: np.array(v, copy=True) for k, v in plan.curves.items()}
+        if curves is not None and curves.any():
+            kinds = self._kinds()
+            got_c = self.run(
+                "variance",
+                {
+                    "encoder_out": enc,
+                    "ph_dur": ph_dur,
+                    "pitch": new_pitch.astype(np.float32),
+                    **{k: plan.curves[k].astype(np.float32) for k in kinds},
+                    "retake": np.repeat(curves[None, :, None], len(kinds), axis=2).astype(bool),
+                    "steps": np.array(o.vsteps, np.int64),
+                },
+            )
+            for k, v in zip(kinds, got_c):
+                new_curves[k][0, curves] = v[0, curves]
+        return replace(plan, pitch=new_pitch, curves=new_curves)
 
     def voice_phrase(self, plan: Plan, o: Options) -> Phrase:
-        """The expensive part: the acoustic graph and the vocoder on a plan (its notes' br, dyn, gen and ten
-        are read here, so changing them needs no new plan)."""
+        """The expensive part: the acoustic graph and the vocoder on a plan."""
+        mel, f0, dyn = self.acoustic(plan, o)
+        wav = self.vocode(mel, f0)
+        gain = dynamics_gain(dyn[0])[: len(wav)]
+        wav = wav * np.pad(gain, (0, len(wav) - len(gain)), constant_values=1.0)
+        return Phrase(
+            0.0, gate(wav, plan.ph, plan.durs, o.gate_soft) if o.gate else wav, plan.ph, plan.durs, plan.pitch[0]
+        )
+
+    def vocode(self, mel: Array, f0: Array) -> Array:
+        """The waveform of a mel spectrogram and its f0 [1, n] (Hz)."""
+        return np.asarray(self.run("vocoder", {"mel": mel, "f0": f0})[0][0], np.float32)
+
+    def acoustic(self, plan: Plan, o: Options) -> tuple[Array, Array, Array]:
+        """The mel spectrogram, f0 [1, n] (Hz) and the dynamics (dB per frame) of a plan (its notes' br, dyn, gen and
+        ten are read here, so changing them needs no new plan)."""
         notes, nf, ph, durs, ph_note, pitch, curves = (
             plan.notes,
             plan.nf,
@@ -381,12 +475,18 @@ class Voice:
         if o.dyn_timbre:  # louder is also a fuller, less airy voice
             d = curve("dyn", True)
             voicing, breath = voicing + o.dyn_timbre * d, breath - o.dyn_timbre * d
+        times = frame_times(self.t0, n_frames, FT)
+        breath = apply_lane(breath, self.lanes.get("breathiness"), times)
+        voicing = apply_lane(voicing, self.lanes.get("voicing"), times)
         f0 = (440 * 2 ** ((pitch - 69) / 12)).astype(np.float32)
         extra = {}
         if self.flags.get("use_key_shift_embed"):
-            extra["gender"] = curve("gen")
+            extra["gender"] = apply_lane(curve("gen"), self.lanes.get("gender"), times)
         if self.flags.get("use_speed_embed"):
-            extra["velocity"] = fast_velocity(nf, o.speed) if o.speed != 1.0 else np.ones((1, n_frames), np.float32)
+            vel = fast_velocity(nf, o.speed) if o.speed != 1.0 else np.ones((1, n_frames), np.float32)
+            if any("vel" in n.expr for n in notes):
+                vel = vel * per_note(nf, [n.expr.get("vel", 1.0) for n in notes])
+            extra["velocity"] = apply_lane(vel, self.lanes.get("velocity"), times).astype(np.float32)
         if self.flags.get("use_energy_embed"):
             extra["energy"] = curves["energy"].astype(np.float32)
         if self.flags.get("use_tension_embed"):
@@ -408,10 +508,7 @@ class Voice:
                 "steps": np.array(o.steps, np.int64),
             },
         )[0]
-        wav = np.asarray(self.run("vocoder", {"mel": mel, "f0": f0})[0][0], np.float32)
-        gain = dynamics_gain(curve("dyn")[0])[: len(wav)]
-        wav = wav * np.pad(gain, (0, len(wav) - len(gain)), constant_values=1.0)
-        return Phrase(0.0, gate(wav, ph, durs, o.gate_soft) if o.gate else wav, ph, durs, pitch[0])
+        return mel, f0, apply_lane(curve("dyn"), self.lanes.get("dynamics"), times)
 
 
 def fill_rests(mids: list[int | None]) -> list[int]:

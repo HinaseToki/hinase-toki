@@ -11,11 +11,13 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from . import _score
+from . import _lanes, _score
 from ._audio import midi_to_note, note_to_midi
 from .errors import ScoreError
 
-__all__ = ["EXPRESSION", "Note", "Score"]
+__all__ = ["EXPRESSION", "LANES", "Curve", "Note", "Score"]
+
+LANES: tuple[str, ...] = _lanes.LANES
 
 EXPRESSION: tuple[str, ...] = _score.EXPRESSION
 
@@ -29,13 +31,26 @@ class Note:
     True
     """
 
-    __slots__ = ("_expr", "beats", "lyric", "midi")
+    __slots__ = ("_expr", "beats", "lyric", "midi", "ph_len", "phonemes")
     lyric: str
     midi: int | None
     beats: float
+    phonemes: tuple[str, ...] | None
+    ph_len: tuple[float | None, ...] | None
     _expr: Mapping[str, float]
 
-    def __init__(self, lyric: str, pitch: str | int | None, beats: float, **expr: float) -> None:
+    def __init__(
+        self,
+        lyric: str,
+        pitch: str | int | None,
+        beats: float,
+        *,
+        phonemes: Sequence[str] | None = None,
+        ph_len: Sequence[float | None] | None = None,
+        **expr: float,
+    ) -> None:
+        """phonemes: sung instead of the lyric's reading (the voice's phoneme names, e.g. ``["k", "a"]``).
+        ph_len: seconds for each of the note's phonemes (None: as the model says)."""
         if beats < 0:
             raise ScoreError(f"note {lyric!r}: negative length {beats}")
         bad = set(expr) - set(EXPRESSION)
@@ -49,7 +64,11 @@ class Note:
         object.__setattr__(self, "lyric", lyric)
         object.__setattr__(self, "midi", pitch)
         object.__setattr__(self, "beats", float(beats))
+        if ph_len is not None and phonemes is None and not lyric:
+            raise ScoreError(f"note {lyric!r}: ph_len on a rest")
         object.__setattr__(self, "_expr", MappingProxyType({k: float(v) for k, v in expr.items()}))
+        object.__setattr__(self, "phonemes", tuple(phonemes) if phonemes else None)
+        object.__setattr__(self, "ph_len", tuple(ph_len) if ph_len else None)
 
     @classmethod
     def rest(cls, beats: float) -> Note:
@@ -83,9 +102,11 @@ class Note:
         lyric = changes.pop("lyric", self.lyric)
         pitch = changes.pop("pitch", self.midi)
         beats = changes.pop("beats", self.beats)
+        phonemes = changes.pop("phonemes", self.phonemes)
+        ph_len = changes.pop("ph_len", self.ph_len)
         if changes:
             raise TypeError(f"unknown fields {sorted(changes)}")
-        return Note(lyric, pitch, beats, **expr)
+        return Note(lyric, pitch, beats, phonemes=phonemes, ph_len=ph_len, **expr)
 
     def __setattr__(self, name: str, value: object) -> None:
         raise AttributeError("Note is immutable; use .replace()")
@@ -93,27 +114,81 @@ class Note:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Note):
             return NotImplemented
-        return (self.lyric, self.midi, self.beats, dict(self._expr)) == (
+        return (self.lyric, self.midi, self.beats, dict(self._expr), self.phonemes, self.ph_len) == (
             other.lyric,
             other.midi,
             other.beats,
             dict(other._expr),
+            other.phonemes,
+            other.ph_len,
         )
 
     def __hash__(self) -> int:
-        return hash((self.lyric, self.midi, self.beats, tuple(sorted(self._expr.items()))))
+        return hash((self.lyric, self.midi, self.beats, tuple(sorted(self._expr.items())), self.phonemes, self.ph_len))
 
     def __repr__(self) -> str:
         pitch = repr(midi_to_note(self.midi)) if self.midi is not None else "None"
         kv = "".join(f", {k}={v:g}" for k, v in self._expr.items())
+        if self.phonemes:
+            kv += f", phonemes={list(self.phonemes)!r}"
+        if self.ph_len:
+            kv += f", ph_len={list(self.ph_len)!r}"
         return f"Note({self.lyric!r}, {pitch}, {self.beats!r}{kv})"
 
     def _engine(self) -> _score.Note:
-        return _score.Note(self.lyric, self.midi, self.beats, dict(self._expr))
+        return _score.Note(
+            self.lyric,
+            self.midi,
+            self.beats,
+            dict(self._expr),
+            list(self.phonemes) if self.phonemes else None,
+            list(self.ph_len) if self.ph_len else None,
+        )
 
     @classmethod
     def _from_engine(cls, n: _score.Note) -> Note:
-        return cls(n.lyric, n.midi, n.beats, **n.expr)
+        return cls(n.lyric, n.midi, n.beats, phonemes=n.phonemes, ph_len=n.ph_len, **n.expr)
+
+
+class Curve:
+    """A lane of automation over the whole song: points (seconds, value), how to join them, how to apply them.
+
+    unit: ``"cents"`` (pitch, mode add), ``"midi"`` (pitch, mode replace), ``"dB"`` (dynamics, breathiness,
+    voicing), or ``""`` (gender -1..1, velocity, expr). mode: ``add`` to what the voice sings, ``scale`` it (pitch:
+    the movement around the notes), or ``replace`` it. interp: ``linear``, ``step`` or ``smooth``. Before the first
+    point the curve does nothing; after the last it holds the last value.
+
+    >>> Curve([(12.0, 0), (12.4, 80), (12.8, 0)], unit="cents").mode
+    'add'
+    """
+
+    __slots__ = ("interp", "mode", "points", "unit")
+
+    def __init__(
+        self, points: Iterable[tuple[float, float]], *, unit: str = "", mode: str = "add", interp: str = "linear"
+    ) -> None:
+        pts = tuple(sorted((float(t), float(v)) for t, v in points))
+        if not pts:
+            raise ScoreError("a curve needs at least one point")
+        if mode not in _lanes.MODES:
+            raise ScoreError(f"curve mode {mode!r}: one of {', '.join(_lanes.MODES)}")
+        if interp not in _lanes.INTERPS:
+            raise ScoreError(f"curve interp {interp!r}: one of {', '.join(_lanes.INTERPS)}")
+        self.points, self.unit, self.mode, self.interp = pts, unit, mode, interp
+
+    def _lane(self) -> _lanes.Lane:
+        return _lanes.Lane(self.points, self.mode, self.interp)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Curve):
+            return NotImplemented
+        return (self.points, self.unit, self.mode, self.interp) == (other.points, other.unit, other.mode, other.interp)
+
+    def __hash__(self) -> int:
+        return hash((self.points, self.unit, self.mode, self.interp))
+
+    def __repr__(self) -> str:
+        return f"Curve({list(self.points)!r}, unit={self.unit!r}, mode={self.mode!r}, interp={self.interp!r})"
 
 
 class Score(Sequence[Note]):
@@ -129,6 +204,10 @@ class Score(Sequence[Note]):
         if tempo is not None and tempo <= 0:
             raise ScoreError(f"tempo must be positive, not {tempo}")
         self.tempo = tempo
+        self.curves: dict[
+            str, Curve
+        ] = {}  # lane -> Curve: pitch, dynamics, breathiness, voicing, gender, velocity, expr
+        self.phrase_seeds: dict[int, int] = {}  # phrase (0, 1, ...) -> its own seed
 
     @classmethod
     def load(cls, path: str | Path) -> Score:
@@ -154,9 +233,13 @@ class Score(Sequence[Note]):
 
     def transpose(self, semitones: int) -> Score:
         """Every sung note moved by this many semitones."""
-        return Score(
-            [n.replace(pitch=n.midi + semitones) if n.midi is not None else n for n in self._notes], self.tempo
-        )
+        return self._with([n.replace(pitch=n.midi + semitones) if n.midi is not None else n for n in self._notes])
+
+    def _with(self, notes: Iterable[Note]) -> Score:
+        """These notes with this score's tempo, curves and phrase seeds."""
+        out = Score(notes, self.tempo)
+        out.curves, out.phrase_seeds = dict(self.curves), dict(self.phrase_seeds)
+        return out
 
     def _engine_notes(self) -> list[_score.Note]:
         return [n._engine() for n in self._notes]

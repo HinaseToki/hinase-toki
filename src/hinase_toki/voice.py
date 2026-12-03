@@ -12,12 +12,14 @@ from typing import Any
 
 import numpy as np
 
-from . import _render, _voice
+from . import _voice
+from . import plan as _plan
 from . import rules as _rules
 from ._audio import SR, Array, write_wav
-from .errors import LyricError, ScoreError, VoiceNotFound
+from .errors import LyricError, ScoreError, UnsupportedControl, VoiceNotFound
 from .options import SingOptions
-from .score import Note, Score
+from .plan import PhrasePlan, Plan
+from .score import LANES, Note, Score
 
 __all__ = ["DEFAULT_SEED", "Song", "Voice", "VoiceInfo", "load"]
 
@@ -48,6 +50,8 @@ class Song:
     sample_rate: int
     phrases: list[_voice.Phrase]
     seed: int
+    plan: Plan | None = None  # what was sung, for Voice.retake
+    gain: float = 1.0  # how far the song was turned down to stay under the ceiling
 
     @property
     def seconds(self) -> float:
@@ -57,13 +61,55 @@ class Song:
         """Writes a 16-bit WAV file."""
         return write_wav(path, self.audio, self.sample_rate)
 
+    def _repr_html_(self) -> str:
+        import base64
+        import io
+        import wave
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(self.sample_rate)
+            w.writeframes((np.clip(self.audio, -1, 1) * 32767).astype("<i2").tobytes())
+        data = base64.b64encode(buf.getvalue()).decode()
+        return f'<audio controls src="data:audio/wav;base64,{data}"></audio> {self.seconds:.1f} s, seed {self.seed}'
+
 
 def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
-    have = {"dyn", "br", "voi", "vib", "cents", "scoop", "fall", "high", "center", "vs", "flat"}
+    """The note expressions and curve lanes this voice takes."""
+    have = {
+        "dyn",
+        "br",
+        "voi",
+        "vib",
+        "cents",
+        "scoop",
+        "fall",
+        "high",
+        "center",
+        "vs",
+        "flat",
+        "port",
+        "vib_rate",
+        "vib_delay",
+        "vib_in",
+        "vib_out",
+        "phonemes",
+        "ph_len",
+        "pitch",
+        "dynamics",
+        "breathiness",
+        "voicing",
+    }
     if flags.get("use_key_shift_embed"):
-        have.add("gen")
+        have |= {"gen", "gender"}
     if flags.get("use_tension_embed"):
         have.add("ten")
+    if flags.get("use_speed_embed"):
+        have |= {"vel", "velocity"}
+    if flags.get("use_expr"):
+        have.add("expr")
     return frozenset(have)
 
 
@@ -122,8 +168,28 @@ class Voice:
                     settings[name] = False if name == "sokuon" else None
         return settings
 
+    def _check_controls(self, score: Score) -> None:
+        """Every expression and curve the score uses is one this voice takes; phonemes it knows."""
+        have = self.info.controls
+        for i, n in enumerate(score):
+            missing = (set(n.expr) - {"high", "center", "vs"}) - have
+            if missing:
+                raise UnsupportedControl(f"note {i}: {self.info.name} has no control for {sorted(missing)}")
+            unknown = [x for x in n.phonemes or () if x not in self._engine.ids]
+            if unknown:
+                raise LyricError(f'note {i} ("{n.lyric}"): unknown phonemes {unknown}')
+            if n.ph_len and len(n.ph_len) > len(n.phonemes or self._engine.kana_phonemes(n.lyric) if n.lyric else []):
+                raise ScoreError(f'note {i} ("{n.lyric}"): more ph_len values than phonemes')
+        for lane in score.curves:
+            if lane not in LANES:
+                raise ScoreError(f"unknown curve {lane!r} (one of {', '.join(LANES)})")
+            if lane not in have:
+                raise UnsupportedControl(f"{self.info.name} has no control for the {lane} curve")
+
     def _check_lyrics(self, notes: Sequence[Note]) -> None:
         for i, n in enumerate(notes):
+            if n.phonemes:
+                continue
             if n.midi is not None and n.lyric not in ("", "AP"):
                 try:
                     self._engine.kana_phonemes(n.lyric)
@@ -144,6 +210,73 @@ class Voice:
             raise ScoreError("no tempo: give Score(tempo=...) or sing(tempo=...)")
         return float(t)
 
+    def plan(
+        self,
+        score: Score,
+        *,
+        tempo: float | None = None,
+        lyrics: str | None = None,
+        rules: RuleSwitch = True,
+        options: SingOptions | None = None,
+        seed: int | None = None,
+        _experimental: Mapping[str, Any] | None = None,
+    ) -> Plan:
+        """The cheap part of singing: phoneme lengths, pitch and voice curves per phrase, to look at and edit
+        before :meth:`render` sings them (same arguments as :meth:`sing`)."""
+        beat_tempo = self._tempo(score, tempo)
+        if not any(n.midi is not None and n.lyric not in ("", "AP") for n in score):
+            raise ScoreError("the score has no notes to sing")
+        self._check_lyrics(score)
+        self._check_controls(score)
+        notes = score._engine_notes()
+        _rules.apply(notes, 60 / beat_tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
+        opts = (options or SingOptions()).resolve(self.info.defaults, _experimental)
+        use = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
+        lanes = {k: c._lane() for k, c in score.curves.items()}
+        with self._lock:
+            return _plan.make(self._engine, notes, beat_tempo, opts, use, dict(score.phrase_seeds), lanes)
+
+    def replan(
+        self, plan: Plan, *, keep: str | None = "pitch", seed: int | None = None, phrases: Sequence[int] | None = None
+    ) -> Plan:
+        """The plan predicted again around what you kept: keep="pitch" (lengths and pitch stay, the voice curves are
+        predicted again), "durations" (lengths stay, pitch and curves again), None (everything again). Edited phoneme
+        lengths stretch the pitch and curves with them. phrases: only these (0, 1, ...)."""
+        with self._lock:
+            return _plan.replan(self._engine, plan, keep, seed, set(phrases) if phrases is not None else None)
+
+    def render(self, plan: Plan, *, progress: Progress | None = None) -> Song:
+        """Sings a plan (acoustic model and vocoder), every phrase at its place in the song."""
+        with self._lock:
+            audio, phrases, gain = _plan.sing(self._engine, plan, progress)
+        seed = plan.phrases[0].seed if plan.phrases else DEFAULT_SEED
+        return Song(np.asarray(audio, np.float32), SR, phrases, seed, plan, gain)
+
+    def acoustic(self, phrase: PhrasePlan, plan: Plan) -> tuple[Array, Array]:
+        """One phrase's mel spectrogram and f0 (Hz per frame), before the vocoder."""
+        with self._lock:
+            v = _plan._voice_for(self._engine, phrase, plan)
+            mel, f0, _ = v.acoustic(phrase._plan, plan.options)
+        return mel, f0
+
+    def vocode(self, mel: Array, f0: Array) -> Array:
+        """The waveform of a mel spectrogram and its f0 (Hz per frame)."""
+        with self._lock:
+            return self._engine.vocode(mel, np.asarray(f0, np.float32).reshape(1, -1))
+
+    def retake(
+        self, song: Song, *, phrase: int | None = None, at: tuple[float, float] | None = None, seed: int | None = None
+    ) -> Song:
+        """The song with one phrase sung again with another seed (phrase=3), or the pitch and voice curves of a
+        stretch predicted again around what is kept (at=(32.0, 34.5), seconds). Every other sample and the song's
+        level stay. seed: default the phrase's seed + 1000."""
+        target = phrase
+        if seed is None and song.plan is not None:
+            base = song.plan.phrases[phrase].seed if phrase is not None and 0 <= phrase < len(song.plan) else song.seed
+            seed = base + 1000
+        with self._lock:
+            return _plan.retake(self._engine, song, target, at, seed if seed is not None else DEFAULT_SEED + 1000)
+
     def sing(
         self,
         score: Score,
@@ -156,28 +289,18 @@ class Voice:
         progress: Progress | None = None,
         _experimental: Mapping[str, Any] | None = None,
     ) -> Song:
-        """Sings a score with this voice's recommended settings and score rules.
+        """Sings a score with this voice's recommended settings and score rules: :meth:`plan` then :meth:`render`.
 
         lyrics: the song's lyrics in kana (the っ rule reads them). rules: False sings the score as written; a mapping
         turns single rules off (``{"devoice": False}``). options: settings over the recommended ones. seed: the
-        take (default: the voice's seed, else 1).
+        take (default: the voice's seed, else 1); ``score.phrase_seeds`` gives single phrases their own.
         """
-        beat_tempo = self._tempo(score, tempo)
-        if not any(n.midi is not None and n.lyric not in ("", "AP") for n in score):
-            raise ScoreError("the score has no notes to sing")
-        self._check_lyrics(score)
-        notes = score._engine_notes()
-        _rules.apply(notes, 60 / beat_tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
-        opts = (options or SingOptions()).resolve(self.info.defaults, _experimental)
-        use = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
-
-        def report(done: int, total: int, *_: object) -> None:
-            if progress is not None:
-                progress(done, total)
-
-        with self._lock:
-            out = _render.render(self._engine.with_seed(use), notes, beat_tempo, opts, report)
-        return Song(np.asarray(out.audio, np.float32), SR, out.phrases, use)
+        plan = self.plan(
+            score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, _experimental=_experimental
+        )
+        song = self.render(plan, progress=progress)
+        song.seed = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
+        return song
 
     def __repr__(self) -> str:
         return f"Voice({self.info.name!r})"

@@ -89,7 +89,7 @@ def tidy(
             out[-1] = en.Note(out[-1].lyric, out[-1].midi, out[-1].beats + n.beats, dict(out[-1].expr))
             joined += 1
         else:
-            out.append(en.Note(n.lyric, n.midi, n.beats, dict(n.expr)))
+            out.append(n.copy())
 
     def need(i: int) -> float:
         nxt = out[i + 1] if i + 1 < len(out) else None

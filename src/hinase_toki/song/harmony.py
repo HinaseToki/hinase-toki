@@ -51,7 +51,7 @@ def harmony(
         m += 12 if m < low else -12 if m > high else 0
         e = dict(n.expr)
         e["br"], e["dyn"] = e.get("br", 0) + 1.5, e.get("dyn", 0) - 2
-        out.append(en.Note(n.lyric, m, n.beats, e))
+        out.append(n.copy(midi=m, expr=e))
     return out
 
 

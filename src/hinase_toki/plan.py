@@ -1,0 +1,268 @@
+"""Singing in steps you can edit: :class:`Plan` (what the model predicted, phrase by phrase) and the functions
+behind ``Voice.plan`` / ``replan`` / ``render`` / ``retake``.
+
+Steps: phoneme lengths -> pitch -> voice curves (breathiness, voicing) -> mel -> waveform. A plan holds the
+first three as numpy arrays you may change in place; ``Voice.replan`` predicts some of them again around what you
+kept; ``Voice.render`` sings the plan.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from . import _render, _score, _voice
+from ._audio import FT, SR, Array
+from .errors import ScoreError
+
+if TYPE_CHECKING:
+    from .voice import Song
+
+__all__ = ["Plan", "PhrasePlan"]
+
+
+@dataclass
+class PhrasePlan:
+    """One phrase's prediction. ``durations`` (frames per phoneme), ``pitch`` (MIDI per frame) and ``curves`` (dB per
+    frame, by name) may be edited in place; frames are FT = 512 / 44100 s and include 0.3 s of margin each side."""
+
+    index: int
+    start: float  # seconds from the start of the song
+    next_start: float | None
+    seed: int
+    _plan: _voice.Plan = field(repr=False)
+    _durs: list[int] = field(default_factory=list, repr=False)  # the phoneme lengths the arrays were made with
+
+    def __post_init__(self) -> None:
+        if self._plan is not None and not self._durs:
+            self._durs = list(self._plan.durs)
+
+    @property
+    def phonemes(self) -> list[str]:
+        return self._plan.ph
+
+    @property
+    def durations(self) -> list[int]:
+        return self._plan.durs
+
+    @property
+    def pitch(self) -> Array:
+        """MIDI per frame (a view: edit in place)."""
+        row: Array = self._plan.pitch[0]
+        return row
+
+    @property
+    def raw_pitch(self) -> Array:
+        """The pitch model's own line, before the engine kept notes on pitch and added vibrato."""
+        raw = self._plan.raw_pitch
+        row: Array = (raw if raw is not None else self._plan.pitch)[0]
+        return row
+
+    @property
+    def curves(self) -> dict[str, Array]:
+        """breathiness, voicing (and energy, tension where predicted), dB per frame (views: edit in place)."""
+        return {k: v[0] for k, v in self._plan.curves.items()}
+
+    @property
+    def f0(self) -> Array:
+        """Hz per frame."""
+        return (440 * 2 ** ((self.pitch - 69) / 12)).astype(np.float32)
+
+    @property
+    def seconds(self) -> float:
+        return len(self.pitch) * FT
+
+
+@dataclass
+class Plan:
+    """A score planned by ``Voice.plan``: one :class:`PhrasePlan` per phrase (0, 1, ...)."""
+
+    phrases: list[PhrasePlan]
+    tempo: float
+    options: _voice.Options
+    lanes: dict[str, Any]
+    length: float  # seconds of the song
+
+    def __iter__(self) -> Iterator[PhrasePlan]:
+        return iter(self.phrases)
+
+    def __len__(self) -> int:
+        return len(self.phrases)
+
+    def _repr_html_(self) -> str:
+        rows = "".join(
+            f"<tr><td>{p.index}</td><td>{p.start:.2f}</td><td>{p.seconds:.2f}</td><td>{p.seed}</td>"
+            f"<td>{' '.join(p.phonemes[1:-1])}</td></tr>"
+            for p in self.phrases
+        )
+        return f"<table><tr><th>phrase</th><th>start s</th><th>s</th><th>seed</th><th>phonemes</th></tr>{rows}</table>"
+
+
+def _restretch(arr: Array, old: list[int], new: list[int]) -> Array:
+    """A per-frame row [1, n] following phoneme lengths that changed: each phoneme's frames stretched to its new
+    length."""
+    out, pos = [], 0
+    for a, b in zip(old, new):
+        seg = arr[0, pos : pos + a]
+        pos += a
+        if b <= 0:
+            continue
+        x = np.linspace(0, max(len(seg) - 1, 0), b)
+        out.append(np.interp(x, np.arange(len(seg)), seg) if len(seg) else np.zeros(b))
+    return np.concatenate(out).astype(arr.dtype)[None]
+
+
+def _voice_for(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> _voice.Voice:
+    v = engine.with_seed(p.seed)
+    v.phrase = p.index + 1
+    v.lanes = dict(plan.lanes)
+    v.t0 = p.start - _voice.PAD
+    return v
+
+
+def make(
+    engine: _voice.Voice,
+    notes: list[_score.Note],
+    tempo: float,
+    o: _voice.Options,
+    seed: int,
+    seeds: dict[int, int],
+    lanes: dict[str, Any],
+) -> Plan:
+    beat = 60 / tempo
+    segs, beats = _score.phrases(notes, beat, o.split, o.max_seconds)
+    if not segs:
+        raise ScoreError("the score has no notes to sing")
+    plan = Plan([], tempo, o, lanes, beats * beat)
+    for i, (start, ns) in enumerate(segs):
+        nxt = segs[i + 1][0] * beat if i + 1 < len(segs) else None
+        pp = PhrasePlan(i, start * beat, nxt, seeds.get(i, seed), None)  # type: ignore[arg-type]
+        v = _voice_for(engine, pp, plan)
+        pp._plan = v.plan_phrase(ns, beat, o)
+        pp._durs = list(pp._plan.durs)
+        plan.phrases.append(pp)
+    return plan
+
+
+def replan(engine: _voice.Voice, plan: Plan, keep: str | None, seed: int | None, only: set[int] | None) -> Plan:
+    """keep: "pitch" (durations and pitch as they are; the curves again), "durations" (the pitch and curves again
+    around the phonemes' lengths), None (everything again, new phoneme lengths too)."""
+    if keep not in ("pitch", "durations", None):
+        raise ScoreError(f"keep: 'pitch', 'durations' or None, not {keep!r}")
+    beat = 60 / plan.tempo
+    out = Plan([], plan.tempo, plan.options, plan.lanes, plan.length)
+    for p in plan.phrases:
+        if only is not None and p.index not in only:
+            out.phrases.append(p)
+            continue
+        q = PhrasePlan(p.index, p.start, p.next_start, seed if seed is not None else p.seed, p._plan)
+        v = _voice_for(engine, q, out)
+        pl = p._plan
+        n = len(pl.pitch[0])
+        if list(pl.durs) != p._durs or sum(pl.durs) != n:  # phoneme lengths edited: the arrays follow them
+            old = p._durs
+            pl = _voice.Plan(
+                pl.notes,
+                _word_frames(pl.words, pl.durs),
+                pl.ph,
+                list(pl.durs),
+                pl.ph_note,
+                pl.words,
+                _restretch(pl.pitch, old, pl.durs),
+                {k: _restretch(c, old, pl.durs) for k, c in pl.curves.items()},
+                None,
+            )
+        frames = int(sum(pl.durs))
+        everywhere = np.ones(frames, bool)
+        if keep is None:
+            notes = [x for x in pl.notes[1:-1]]
+            q._plan = v.plan_phrase(notes, beat, plan.options)
+        elif keep == "durations":
+            q._plan = v.repredict(pl, plan.options, everywhere, everywhere)
+        else:
+            q._plan = v.repredict(pl, plan.options, None, everywhere)
+        q._durs = list(q._plan.durs)
+        out.phrases.append(q)
+    return out
+
+
+def _word_frames(words: list[list[str]], durs: list[int]) -> list[int]:
+    """Frames per word (the linguistic graph's word_dur) from the phoneme lengths."""
+    out, k = [], 0
+    for w in words:
+        out.append(int(sum(durs[k : k + len(w)])))
+        k += len(w)
+    return out
+
+
+def sing(engine: _voice.Voice, plan: Plan, progress: Any = None) -> tuple[Array, list[_voice.Phrase], float]:
+    """The plan sung and placed: (audio, phrases, gain)."""
+    mix = np.zeros(int((plan.length + 2) * SR), np.float32)
+    done = []
+    for i, p in enumerate(plan.phrases):
+        v = _voice_for(engine, p, plan)
+        ph = v.voice_phrase(p._plan, plan.options)
+        ph.start = p.start
+        _render.place(mix, ph.wav, p.start, p.next_start)
+        done.append(ph)
+        if progress is not None:
+            progress(i + 1, len(plan.phrases))
+    peak = float(np.abs(mix).max()) if len(mix) else 0.0
+    gain = _score.CEILING / peak if peak > _score.CEILING else 1.0
+    return mix * gain, done, gain
+
+
+def retake(engine: _voice.Voice, song: Song, phrase: int | None, at: tuple[float, float] | None, seed: int) -> Song:
+    """The song with one phrase sung again (phrase), or with the pitch and curves of a stretch predicted again around
+    the rest (at, seconds); every other sample stays, and so does the song's level."""
+    from .voice import Song
+
+    if song.plan is None:
+        raise ScoreError("this song has no plan to retake (sing it with this version of hinase_toki)")
+    plan = song.plan
+    if (phrase is None) == (at is None):
+        raise ScoreError("retake: give phrase= or at=, one of them")
+    if phrase is None:
+        a, b = at  # type: ignore[misc]
+        hit = [p for p in plan.phrases if p.start - _voice.PAD <= a and b <= p.start - _voice.PAD + p.seconds]
+        if not hit:
+            raise ScoreError(f"retake at {a:g}-{b:g} s: not inside one phrase")
+        target = hit[0]
+    else:
+        if not 0 <= phrase < len(plan.phrases):
+            raise ScoreError(f"retake: phrase {phrase} (0..{len(plan.phrases) - 1})")
+        target = plan.phrases[phrase]
+    q = PhrasePlan(target.index, target.start, target.next_start, seed, target._plan)
+    v = _voice_for(engine, q, plan)
+    if at is None:
+        beat = 60 / plan.tempo
+        q._plan = v.plan_phrase(target._plan.notes[1:-1], beat, plan.options)
+    else:
+        n = len(target.pitch)
+        t = target.start - _voice.PAD + np.arange(n) * FT
+        mask = (t >= at[0]) & (t <= at[1])
+        q._plan = v.repredict(target._plan, plan.options, mask, mask)
+    q._durs = list(q._plan.durs)
+    new = v.voice_phrase(q._plan, plan.options)
+    new.start = target.start
+    old = song.phrases[target.index]
+    audio = np.array(song.audio, copy=True)
+    tmp = np.zeros_like(audio)
+    _render.place(tmp, old.wav, target.start, target.next_start)
+    _render.place(tmp, new.wav, target.start, target.next_start, sign=-1.0)
+    audio -= tmp * song.gain
+    phrases = list(song.phrases)
+    phrases[target.index] = new
+    plans = list(plan.phrases)
+    plans[target.index] = q
+    return Song(
+        audio,
+        song.sample_rate,
+        phrases,
+        song.seed,
+        Plan(plans, plan.tempo, plan.options, plan.lanes, plan.length),
+        song.gain,
+    )

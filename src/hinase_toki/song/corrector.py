@@ -277,7 +277,7 @@ def apply(notes: list[en.Note], pred: np.ndarray) -> tuple[list[en.Note], dict]:
     """New notes with the spec's rules on each sung note's prediction (rows in judge.sung_notes order): an
     offset over .15 is taken back three quarters (cents, within +-110), a likely rough note gets br -6 (vowels
     only, down to -30), a likely quiet one dyn +2 (up to +6)."""
-    out = [en.Note(n.lyric, n.midi, n.beats, dict(n.expr)) for n in notes]
+    out = [n.copy() for n in notes]
     sung = [n for n in out if n.sung]
     pred = np.asarray(pred, float).reshape(-1, len(TARGETS))
     if len(pred) != len(sung):
