@@ -65,7 +65,7 @@ def read_score(path: Path) -> list[Note]:
     out = []
     for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         p = line.split()
-        if not p or line.lstrip().startswith("#") or p[0].rstrip(":").lower() in ("tempo", "mode"):
+        if not p or line.lstrip().startswith("#") or p[0].rstrip(":").lower() in ("tempo", "mode", "signature"):
             continue
         if len(p) < 3:
             raise ValueError(f"line {i}: expected 'lyric NOTE beats', got {line!r}")

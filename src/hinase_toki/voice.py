@@ -198,17 +198,9 @@ class Voice:
 
     def apply_rules(self, score: Score, *, lyrics: str | None = None, rules: RuleSwitch = True) -> Score:
         """The score with this voice's score rules applied (what :meth:`sing` sings)."""
-        notes = score._engine_notes()
-        tempo = self._tempo(score, None)
+        tempo, notes = score._for_engine()
         _rules.apply(notes, 60 / tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
-        return Score([Note._from_engine(n) for n in notes], score.tempo)
-
-    @staticmethod
-    def _tempo(score: Score, tempo: float | None) -> float:
-        t = tempo or score.tempo
-        if not t or t <= 0:
-            raise ScoreError("no tempo: give Score(tempo=...) or sing(tempo=...)")
-        return float(t)
+        return score._with([Note._from_engine(n).replace(beats=o.beats) for n, o in zip(notes, score)])
 
     def plan(
         self,
@@ -223,12 +215,13 @@ class Voice:
     ) -> Plan:
         """The cheap part of singing: phoneme lengths, pitch and voice curves per phrase, to look at and edit
         before :meth:`render` sings them (same arguments as :meth:`sing`)."""
-        beat_tempo = self._tempo(score, tempo)
+        if score.tempo is None and not tempo:
+            raise ScoreError("no tempo: give Score(tempo=...) or sing(tempo=...)")
+        beat_tempo, notes = score._for_engine(tempo)
         if not any(n.midi is not None and n.lyric not in ("", "AP") for n in score):
             raise ScoreError("the score has no notes to sing")
         self._check_lyrics(score)
         self._check_controls(score)
-        notes = score._engine_notes()
         _rules.apply(notes, 60 / beat_tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
         opts = (options or SingOptions()).resolve(self.info.defaults, _experimental)
         use = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED

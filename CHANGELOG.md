@@ -10,6 +10,9 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   process. The same seed sings differently from before. `tools/noise_inputs.py` rewrites an export.
 
 ### Added
+- Files: tempo maps (`Score(tempo=[(beat, bpm), ...])`, `tempo: 140 at 32` in .txt), `.toki.yaml` projects
+  (lossless), OpenUtau `.ustx` read/write (PITD/DYN/BREC/VOIC/GENC/VELC curves), `Score.from_midi(..., lyrics=)`,
+  `toki render project.ustx|.toki.yaml`.
 - Editing: note `phonemes` and `ph_len`, `vel`, `expr`, `vib_rate`, `vib_delay`, `vib_in`, `vib_out`, `port`; `Curve`
   lanes over the song (`Score.curves`: pitch, dynamics, breathiness, voicing, gender, velocity, expr), applied after
   the engine's shaping; `Score.phrase_seeds`; `Voice.info.controls` lists what a voice takes.

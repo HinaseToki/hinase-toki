@@ -1,0 +1,212 @@
+"""OpenUtau projects (`.ustx`): read into a Score, written from one.
+
+Read: every voice part of the first track, notes (rests in the gaps), lyrics (``+``, ``+~`` and ``-`` hold the
+vowel), phoneme overrides, vibrato, the tempo map, time signatures, and these curves:
+
+    OpenUtau  Toki lane     conversion (approximate)
+    PITD      pitch         cents, added to the model's pitch
+    DYN       dynamics      value / 10 dB
+    BREC      breathiness   value / 10 dB
+    VOIC      voicing       (value - 100) / 10 dB
+    GENC      gender        value / 100 (-1..1)
+    VELC      velocity      value / 100, scaling
+
+Written: one track, one part, the same mapping back. A round trip keeps notes, lyrics, phonemes, the tempo map and
+`add`/linear curves; `scale`/`replace` curves and phrase seeds have no place in a .ustx (.toki.yaml keeps them).
+PITD bends OpenUtau's own base pitch, not Toki's, so the same values do not sound the same in both.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .errors import ScoreError
+from .score import Curve, Note, Score
+
+RESOLUTION = 480
+Conv = Callable[[float], float]
+LANES: dict[str, tuple[str, str, str, Conv, Conv]] = {  # abbr: (lane, unit, mode, to_toki, from_toki)
+    "pitd": ("pitch", "cents", "add", lambda y: y, lambda v: v),
+    "dyn": ("dynamics", "dB", "add", lambda y: y / 10, lambda v: v * 10),
+    "brec": ("breathiness", "dB", "add", lambda y: y / 10, lambda v: v * 10),
+    "voic": ("voicing", "dB", "add", lambda y: (y - 100) / 10, lambda v: v * 10 + 100),
+    "genc": ("gender", "", "add", lambda y: y / 100, lambda v: v * 100),
+    "velc": ("velocity", "", "scale", lambda y: y / 100, lambda v: v * 100),
+}
+HOLD = ("+", "+~", "-", "+*")
+
+
+def load(path: Path) -> Score:
+    try:
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as e:
+        raise ScoreError(f"{path}: {e}") from None
+    res = int(raw.get("resolution", RESOLUTION))
+    tempos = raw.get("tempos") or [{"position": 0, "bpm": raw.get("bpm", 120)}]
+    tmap = sorted((int(t["position"]) / res, float(t["bpm"])) for t in tempos)
+    if tmap[0][0] != 0:
+        tmap.insert(0, (0.0, tmap[0][1]))
+    parts = sorted(
+        (p for p in raw.get("voice_parts") or [] if int(p.get("track_no", 0)) == 0),
+        key=lambda p: int(p.get("position", 0)),
+    )
+    events: list[tuple[int, dict[str, Any]]] = []
+    for part in parts:
+        base = int(part.get("position", 0))
+        events += [(base + int(n["position"]), n) for n in part.get("notes") or []]
+    events.sort(key=lambda e: e[0])
+    score = Score([], tmap if len(tmap) > 1 else tmap[0][1])
+    notes: list[Note] = []
+    pos = 0
+    for at, n in events:
+        if at > pos:
+            notes.append(Note.rest((at - pos) / res))
+        dur = int(n["duration"])
+        lyric = str(n.get("lyric", "a"))
+        lyric = "ー" if lyric in HOLD else lyric
+        expr: dict[str, float] = {}
+        vib = n.get("vibrato") or {}
+        if float(vib.get("length", 0)) > 0 and float(vib.get("depth", 0)) > 0:
+            secs = score.time_at((at + dur) / res) - score.time_at(at / res)
+            length = secs * float(vib["length"]) / 100
+            expr.update(
+                vib=float(vib["depth"]) / 100,
+                vib_rate=1000 / max(float(vib.get("period", 175)), 1.0),
+                vib_delay=secs - length,
+                vib_in=max(length * float(vib.get("in", 10)) / 100, 0.01),
+                vib_out=max(length * float(vib.get("out", 10)) / 100, 0.01),
+            )
+        overrides = sorted((o for o in n.get("phoneme_overrides") or [] if o.get("phoneme")), key=lambda o: o["index"])
+        phonemes = [str(o["phoneme"]) for o in overrides] or None
+        notes.append(Note(lyric, int(n["tone"]), dur / res, phonemes=phonemes, **expr))  # type: ignore[arg-type]
+        pos = at + dur
+    score = score._with(notes)
+    for part in parts:
+        base = int(part.get("position", 0))
+        for c in part.get("curves") or []:
+            spec = LANES.get(str(c.get("abbr", "")).lower())
+            if spec is None or not c.get("xs"):
+                continue
+            lane, unit, mode, to_toki, _ = spec
+            pts = [(score.time_at((base + int(x)) / res), float(to_toki(float(y)))) for x, y in zip(c["xs"], c["ys"])]
+            if lane in score.curves:
+                pts = list(score.curves[lane].points) + pts
+            score.curves[lane] = Curve(pts, unit=unit, mode=mode)
+    if raw.get("time_signatures"):
+        score.meta["time_signatures"] = [
+            [int(t.get("bar_position", 0)), int(t.get("beat_per_bar", 4)), int(t.get("beat_unit", 4))]
+            for t in raw["time_signatures"]
+        ]
+    return score
+
+
+def _ticks_at(score: Score, seconds: float) -> int:
+    """The tick at this time (the tempo map run backwards)."""
+    tmap = score.tempo_map
+    t, (b0, bpm) = 0.0, tmap[0]
+    for b1, nxt in tmap[1:]:
+        seg = (b1 - b0) * 60 / bpm
+        if seconds <= t + seg:
+            break
+        t += seg
+        b0, bpm = b1, nxt
+    return round((b0 + (seconds - t) * bpm / 60) * RESOLUTION)
+
+
+def save(score: Score, path: Path) -> None:
+    notes, pos = [], 0
+    for n in score:
+        dur = round(n.beats * RESOLUTION)
+        if n.midi is not None and n.lyric not in ("", "AP"):
+            note: dict[str, Any] = {
+                "position": pos,
+                "duration": dur,
+                "tone": int(n.midi),
+                "lyric": "+" if n.lyric == "ー" else n.lyric,
+                "pitch": {
+                    "data": [{"x": -25, "y": 0, "shape": "io"}, {"x": 25, "y": 0, "shape": "io"}],
+                    "snap_first": True,
+                },
+                "vibrato": {
+                    "length": 0,
+                    "period": 175,
+                    "depth": 25,
+                    "in": 10,
+                    "out": 10,
+                    "shift": 0,
+                    "drift": 0,
+                    "vol_link": 0,
+                },
+                "phoneme_expressions": [],
+                "phoneme_overrides": [],
+            }
+            e = n.expr
+            if e.get("vib"):
+                start = score.time_at(pos / RESOLUTION)
+                secs = score.time_at((pos + dur) / RESOLUTION) - start
+                length = max(secs - e.get("vib_delay", min(0.28, secs * 0.3)), 0.0)
+                note["vibrato"].update(
+                    length=round(100 * length / max(secs, 1e-6), 1),
+                    depth=round(e["vib"] * 100, 1),
+                    period=round(1000 / e.get("vib_rate", 5.3), 1),
+                )
+            if n.phonemes:
+                note["phoneme_overrides"] = [{"index": i, "phoneme": p} for i, p in enumerate(n.phonemes)]
+            notes.append(note)
+        pos += dur
+    curves = []
+    back = {lane: (abbr, spec) for abbr, spec in LANES.items() for lane in [spec[0]]}
+    for lane, c in score.curves.items():
+        if lane not in back:
+            continue
+        abbr, (_, _, _, _, from_toki) = back[lane]
+        curves.append(
+            {
+                "xs": [_ticks_at(score, t) for t, _ in c.points],
+                "ys": [round(float(from_toki(v)), 3) for _, v in c.points],
+                "abbr": abbr,
+            }
+        )
+    tmap = score.tempo_map
+    sigs = score.meta.get("time_signatures") or [[0, 4, 4]]
+    out = {
+        "name": Path(path).stem,
+        "comment": "",
+        "output_dir": "Vocal",
+        "cache_dir": "UCache",
+        "ustx_version": "0.6",
+        "resolution": RESOLUTION,
+        "bpm": tmap[0][1],
+        "beat_per_bar": sigs[0][1],
+        "beat_unit": sigs[0][2],
+        "time_signatures": [{"bar_position": b, "beat_per_bar": n, "beat_unit": u} for b, n, u in sigs],
+        "tempos": [{"position": round(b * RESOLUTION), "bpm": bpm} for b, bpm in tmap],
+        "tracks": [
+            {
+                "phonemizer": "OpenUtau.Core.DefaultPhonemizer",
+                "renderer_settings": {},
+                "track_name": "Toki",
+                "mute": False,
+                "solo": False,
+                "volume": 0,
+                "pan": 0,
+            }
+        ],
+        "voice_parts": [
+            {
+                "duration": pos,
+                "name": "Toki",
+                "comment": "",
+                "track_no": 0,
+                "position": 0,
+                "notes": notes,
+                "curves": curves,
+            }
+        ],
+        "wave_parts": [],
+    }
+    Path(path).write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False), encoding="utf-8")
