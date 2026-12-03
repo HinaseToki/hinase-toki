@@ -261,6 +261,7 @@ def render(
     return {**info, "seconds": round(len(st) / SR, 1)}
 
 
+from ._band_reading import CHORD_SHAPES  # noqa: E402,F401  (moved; the name stays)
 from ._band_reading import chords, clear_of, energy, follow_bass, midi_notes, midi_parts, section_starts, segments  # noqa: E402,F401  (moved; the names stay)
 from ._band_layers import band_layers, follow_stops, noise_hit, place, saw, under_band  # noqa: E402,F401  (moved; the names stay)
 from ._band_flourish import flourish_band, instrumental, intro_hook, ping_pong, riser  # noqa: E402,F401  (moved; the names stay)
