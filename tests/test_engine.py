@@ -669,6 +669,8 @@ def test_a_small_vowel_without_a_pair_is_sung_as_that_vowel():
     d = {"い": ["i"], "う": ["u"], "し": ["sh", "i"], "じ": ["j", "i"]}
     assert kana_phonemes(d, "いぇ") == ["i", "e"] and kana_phonemes(d, "うォ") == ["u", "o"]
     assert kana_phonemes(d, "しぇ") == ["sh", "e"] and kana_phonemes(d, "じぇ") == ["j", "e"]
+    d.update({"ぇ": ["e"], "ェ": ["e"]})  # the voice's dictionary has the small vowels on their own
+    assert kana_phonemes(d, "しぇ") == ["sh", "e"] and kana_phonemes(d, "いぇ") == ["i", "e"]
 
 
 def test_the_bundled_dictionary_is_the_default_voice_s():

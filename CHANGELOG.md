@@ -4,6 +4,12 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [14.3.1] - 2026-12-03
+
+### Fixed
+- しぇ and じぇ are sung (and written to a .ustx) as `sh e` / `j e`; the dictionary's own small vowels had made them
+  `sh i e`.
+
 ## [14.3] - 2026-12-03
 
 OpenUtau projects. The package follows the workshop's numbers again (workshop v14.3).

@@ -157,6 +157,10 @@ def kana_phonemes(dictionary: dict[str, list[str]], text: str, prev_vowel: str =
     out: list[str] = []
     text, i = hangul_to_kana(text), 0
     while i < len(text):
+        if text[i] in SMALL_VOWELS and len(out) >= 2 and out[-1] in "aiueo" and out[-2] not in VOWELS:
+            out[-1] = SMALL_VOWELS[text[i]]  # しぇ: the consonant's vowel turns into the small one
+            i += 1
+            continue
         for n in (2, 1):
             k = text[i : i + n]
             k = k if k in dictionary else kata_to_hira(k)
@@ -168,11 +172,7 @@ def kana_phonemes(dictionary: dict[str, list[str]], text: str, prev_vowel: str =
             if text[i] in "っッ":
                 out.append("cl")
             elif text[i] in SMALL_VOWELS:
-                v = SMALL_VOWELS[text[i]]
-                if len(out) >= 2 and out[-1] in "aiueo" and out[-2] not in VOWELS:
-                    out[-1] = v  # しぇ: the consonant's vowel turns into the small one
-                else:
-                    out.append(v)  # いぇ, うぉ: a second vowel
+                out.append(SMALL_VOWELS[text[i]])  # いぇ, うぉ: a second vowel
             elif text[i] in "ー-":
                 out.append(last_vowel(out) or prev_vowel)
             else:
