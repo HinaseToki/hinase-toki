@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+from . import _ko, hooks
+
 import argparse
 import json
 import time
@@ -553,44 +555,50 @@ def write_report(s: sp.Spec, r: dict) -> None:
     lines = [
         f"# {s.name} {r['version']} (cover-run)",
         "",
-        f"- 믹스: `{r['mix']}`",
-        f"- 보컬: `{r['vocal']}`",
+        f"- Mix: `{r['mix']}`",
+        f"- Vocal: `{r['vocal']}`",
         "",
-        "## 점수",
-        f"- 망친 음 합계: {r['spoiled_notes']}, 통과한 구절 비율: {r['passed']}",
-        f"- 항목별 평균(0 문제없음 ~ 1 망침): {sc_}",
-        f"- 기존 판정: 문제 점수 {r['judge'].get('faults')}, 반음 절반 안 {r['judge'].get('within_half')}",
-        f"- 통과 못 한 구절: {', '.join(r['unfinished']) or '없음'}",
+        "## Scores",
+        f"- spoiled notes in all: {r['spoiled_notes']}, share of phrases passed: {r['passed']}",
+        f"- mean per item (0 fine .. 1 spoiled): {sc_}",
+        f"- earlier judge: fault score {r['judge'].get('faults')}, within half a semitone {r['judge'].get('within_half')}",
+        f"- phrases not passed: {', '.join(r['unfinished']) or 'none'}",
         "",
-        "## 악보",
-        f"- 원곡 오프셋: {r['reference_offset']} s, 구절 이동: {r['shifts'] or '없음'}, 음 시작 맞춤: {r['onsets_moved']}음",
+        "## Score",
+        f"- offset of the original: {r['reference_offset']} s, phrases moved: {r['shifts'] or 'none'}, note starts matched: {r['onsets_moved']}",
     ]
     if r["tidy"]:
-        lines.append(f"- 악보 정리: 쉼표 {r['tidy']['legato']}개 이어 붙임, 길이 빌린 음 {r['tidy']['borrowed']}개")
+        lines.append(f"- score tidied: rests joined {r['tidy']['legato']}, notes lent length {r['tidy']['borrowed']}")
     for i in r["score_issues"][:20]:
-        lines.append(f"- 원곡과 다름 {mmss(i['at'])}: " + ("음정" if i["kind"] == "pitch" else "악보에 없는 노래"))
+        lines.append(
+            f"- differs from the original at {mmss(i['at'])}: "
+            + ("pitch" if i["kind"] == "pitch" else "singing not in the score")
+        )
     c, won = r.get("corrector") or {}, [x for x in r.get("corrected_won") or [] if x is not None]
     lines += [
         "",
-        "## 보정과 탐색",
+        "## Correction and search",
         (
-            "- 예측 보정: 꺼짐 (데이터 음 " + str(c.get("notes_of_data", 0)) + f"개, {co.MIN_NOTES}개부터)"
+            "- prediction correction: off (data notes " + str(c.get("notes_of_data", 0)) + f", from {co.MIN_NOTES})"
             if c.get("off")
-            else f"- 예측 보정: 음 {c.get('notes')}개 중 음정 {c.get('cents')}, 숨소리 {c.get('br')}, 크기 {c.get('dyn')}"
+            else f"- prediction correction: of notes {c.get('notes')} cents {c.get('cents')}, breath {c.get('br')}, level {c.get('dyn')}"
         )
-        + (f", 이번 실행 뒤 데이터 음 {c['data_after']}개" if c.get("data_after") is not None else ""),
-        *([f"- 보정 있음/없음 비교: 보정 있음이 {sum(won)}/{len(won)}구절에서 이김"] if won else []),
-        f"- 라운드(구절별): {r.get('rounds')}, 받아들인 수정 {sum(r.get('moves_kept') or [])}개",
+        + (f", data notes after this run {c['data_after']}" if c.get("data_after") is not None else ""),
+        *([f"- with/without correction: with won in {sum(won)}/{len(won)} phrases"] if won else []),
+        f"- rounds (per phrase): {r.get('rounds')}, fixes accepted {sum(r.get('moves_kept') or [])}",
     ]
     lines += [
         "",
-        "## 믹스",
-        f"- 명료도(STOI) {r['clarity']}, 반주 낮춘 구절 {r['quiet_phrases']}개",
+        "## Mix",
+        f"- clarity (STOI) {r['clarity']}, band lowered in phrases {r['quiet_phrases']}",
         "",
-        "## 시간",
-        f"- {r['timing']} (예산의 {int(100 * r['budget_used'])}%)",
+        "## Time",
+        f"- {r['timing']} ({int(100 * r['budget_used'])}% of the budget)",
     ]
-    (s.work / f"report_{r['version']}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    text = "\n".join(lines) + "\n"
+    (s.work / f"report_{r['version']}.md").write_text(
+        _ko.to_ko(text) if hooks.report_lang == "ko" else text, encoding="utf-8"
+    )
 
 
 def main():

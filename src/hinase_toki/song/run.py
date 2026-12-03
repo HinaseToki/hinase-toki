@@ -37,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import hooks
+from . import _ko, hooks
 from .._audio import SR, mmss, read_wav, to_mp3, write_wav
 from . import _en as en
 from . import arrange as ar
@@ -599,112 +599,121 @@ def write_report(s: sp.Spec, r: dict) -> Path:
     old = json.loads(prev[-1].read_text(encoding="utf-8")) if prev else None
     (s.work / f"report_{r['version']}.json").write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
     n, o = r["notes"], (old or {}).get("notes", {})
-    vs = lambda k, x: f"{x}" + (f" (이전 {o[k]})" if k in o and o[k] != x else "")  # noqa: E731
+    vs = lambda k, x: f"{x}" + (f" (before {o[k]})" if k in o and o[k] != x else "")  # noqa: E731
     lines = [
         f"# {s.name} {r['version']}",
         "",
-        f"- 믹스: `{r['mix']}`",
-        f"- 보컬: `{r['vocal']}`",
+        f"- Mix: `{r['mix']}`",
+        f"- Vocal: `{r['vocal']}`",
         "",
-        "## 음",
-        f"- 반음 절반 안: {vs('within_half', n['within_half'])}, 0.3반음 안: {vs('within_third', n['within_third'])}",
-        f"- 약한 음 {vs('unvoiced', n['unvoiced'])}, 작은 음 {vs('quiet', n['quiet'])}, 거친 음 {vs('rough', n['rough'])}, 문제 점수 {vs('faults', n['faults'])}",
-        f"- 긴 음의 움직임(10/50/90%, 센트) {r['manner']['movement']}, 떨림 {r['manner']['vibrato']}",
-        f"- 숨 쉬는 소리(목소리 대비 dB) 보통 {r['breaths']['median_db']}, 가장 큰 곳 {r['breaths']['loudest_db']}",
-        f"- 딱 소리 {r['clicks']}, 급한 끝음 정리 {r['ends_eased']}곳, 숨 낮춤 {r['breaths_lowered']}곳",
-        f"- 쉬는 곳 정리 {r.get('rests_cleaned', 0)}곳, 딱 소리 고침 {r.get('clicks_mended', 0)}곳",
+        "## Notes",
+        f"- within half a semitone: {vs('within_half', n['within_half'])}, within 0.3 semitone: {vs('within_third', n['within_third'])}",
+        f"- weak notes {vs('unvoiced', n['unvoiced'])}, quiet notes {vs('quiet', n['quiet'])}, rough notes {vs('rough', n['rough'])}, fault score {vs('faults', n['faults'])}",
+        f"- movement of long notes (10/50/90%, cents) {r['manner']['movement']}, vibrato {r['manner']['vibrato']}",
+        f"- breath sounds (dB against the voice) typical {r['breaths']['median_db']}, loudest {r['breaths']['loudest_db']}",
+        f"- clicks {r['clicks']}, hasty ends eased {r['ends_eased']} places, breaths lowered {r['breaths_lowered']} places",
+        f"- rests cleaned {r.get('rests_cleaned', 0)} places, clicks mended {r.get('clicks_mended', 0)} places",
         *(
             [
-                f"- 악보 정리: 쉼표 {r['tidy']['legato']}개 이어 붙임, 길이 빌린 음 {r['tidy']['borrowed']}개, 못 고친 짧은 음 "
-                + (", ".join(mmss(x) for x in r["tidy"]["short"]) or "없음")
+                f"- score tidied: rests joined {r['tidy']['legato']}, notes lent length {r['tidy']['borrowed']}, short notes left "
+                + (", ".join(mmss(x) for x in r["tidy"]["short"]) or "none")
             ]
             if r.get("tidy")
             else []
         ),
         "",
-        "## 고르기",
-        f"- 기본 테이크 {r['base']}, 다른 테이크에서 가져온 소절 {r['phrases_from_other_takes']}/{r['phrases']}"
-        + (f", 조각 {r['pieces_from_other_takes']}/{r['pieces']}" if r.get("pieces") else ""),
-        f"- 테이크별 문제 점수: {r['takes']}",
-        f"- 음정 습관 보정: {r['habit_notes']}음"
-        + (f", 거친 음 숨소리 줄임: {r['rough_notes_smoothed']}음" if r.get("rough_notes_smoothed") else ""),
+        "## Choosing",
+        f"- base take {r['base']}, phrases from other takes {r['phrases_from_other_takes']}/{r['phrases']}"
+        + (f", pieces {r['pieces_from_other_takes']}/{r['pieces']}" if r.get("pieces") else ""),
+        f"- fault score per take: {r['takes']}",
+        f"- pitch habit corrected: notes {r['habit_notes']}"
+        + (
+            f", rough notes made less breathy: notes {r['rough_notes_smoothed']}"
+            if r.get("rough_notes_smoothed")
+            else ""
+        ),
     ]
     if r.get("probe"):
-        lines.append(f"- 시험 테이크(습관 찾기용, 고르지 않음) 문제 점수: {r['probe']}")
+        lines.append(f"- probe takes (to find the habit, never chosen) fault score: {r['probe']}")
     for d in r.get("retakes") or []:
-        name = {"again": "습관 보정 후 다시", "fix": "악보 보정 후 다시"}.get(d["round"], f"다시 부르기 {d['round']}")
-        lines.append(f"- {name}: 소절 {d['phrases'] or '없음'}" + (f", 시드 {d['seeds']}" if d["seeds"] else ""))
+        name = {"again": "again after the habit", "fix": "again after the score fix"}.get(
+            d["round"], f"retake {d['round']}"
+        )
+        lines.append(f"- {name}: phrases {d['phrases'] or 'none'}" + (f", seeds {d['seeds']}" if d["seeds"] else ""))
     if r.get("sung_phrases") is not None:
         lines.append(
-            f"- 부른 소절 {r['sung_phrases']}개 (곡 전체 {r['whole_takes_equal']}번 분량)"
+            f"- phrases sung {r['sung_phrases']} ({r['whole_takes_equal']} times the whole song)"
             + (
-                f", 이전 {old['whole_takes_equal']}번"
+                f", before {old['whole_takes_equal']}"
                 if old and old.get("whole_takes_equal") not in (None, r["whole_takes_equal"])
                 else ""
             )
-            + (f", 시험 테이크 {r['probe_phrases']}개 따로(steps {r['probe_steps']})" if r.get("probe_phrases") else "")
+            + (
+                f", probe phrases apart {r['probe_phrases']} (steps {r['probe_steps']})"
+                if r.get("probe_phrases")
+                else ""
+            )
         )
     if r.get("kept"):
-        lines.append(f"- 모든 테이크에서 같은 결함(다시 부르지 않음): 소절 {r['kept']}")
+        lines.append(f"- the same fault in every take (not sung again): phrases {r['kept']}")
     if r.get("timing"):
-        names = {"probe": "시험", "takes": "전체", "again": "다시", "fix": "보정"}
+        names = {"probe": "probe", "takes": "takes", "again": "again", "fix": "fix"}
         lines.append(
-            "- 걸린 시간: "
-            + ", ".join(
-                f"{names.get(k, k.replace('retake', '다시 부르기 '))} {v:.0f}초" for k, v in r["timing"].items()
-            )
+            "- time taken: "
+            + ", ".join(f"{names.get(k, k.replace('retake', 'retake '))} {v:.0f} s" for k, v in r["timing"].items())
         )
     b = r.get("band") or {}
     lines += [
         "",
-        "## 믹스",
-        f"- 명료도(STOI) {r['clarity']}"
-        + (f" (이전 {old['clarity']})" if old and old.get("clarity") != r["clarity"] else ""),
+        "## Mix",
+        f"- clarity (STOI) {r['clarity']}"
+        + (f" (before {old['clarity']})" if old and old.get("clarity") != r["clarity"] else ""),
     ]
     if b:
         lines.append(
-            f"- 반주: {b.get('source')}"
+            f"- band: {b.get('source')}"
             + (f" ({b['note']})" if b.get("note") else "")
-            + (f", 위치 {b['offset']:+.3f}초" if b.get("offset") is not None else "")
-            + (f", 어긋남 최대 {b['drift_ms']}ms" if b.get("drift_ms") is not None else "")
-            + (f", 목소리가 들리게 {b['lowered_db']}dB 낮춤" if b.get("lowered_db") else "")
+            + (f", placed at {b['offset']:+.3f} s" if b.get("offset") is not None else "")
+            + (f", drift at most {b['drift_ms']} ms" if b.get("drift_ms") is not None else "")
+            + (f", lowered for the voice by {b['lowered_db']} dB" if b.get("lowered_db") else "")
         )
     if r.get("naturalness") is not None or r.get("naturalness_note"):
-        lines += ["", "## 자연스러움 (SingMOS)"]
+        lines += ["", "## Naturalness (SingMOS)"]
         if r.get("naturalness") is not None:
             prev = old.get("naturalness") if old else None
             lines.append(
-                f"- 최종 보컬 평균 {r['naturalness']}"
-                + (f" (이전 {prev})" if prev not in (None, r["naturalness"]) else "")
+                f"- final vocal mean {r['naturalness']}"
+                + (f" (before {prev})" if prev not in (None, r["naturalness"]) else "")
             )
         if r.get("naturalness_takes"):
-            lines.append(f"- 테이크별: {r['naturalness_takes']}")
+            lines.append(f"- per take: {r['naturalness_takes']}")
         if r.get("naturalness_note"):
-            lines.append(f"- 꺼짐: {r['naturalness_note']}")
+            lines.append(f"- off: {r['naturalness_note']}")
     if r.get("listen_note"):
-        lines += ["", "## 받아쓰기 (Whisper)", f"- 꺼짐: {r['listen_note']}"]
+        lines += ["", "## Transcription (Whisper)", f"- off: {r['listen_note']}"]
     if r["misheard"]:
         lines += [
             "",
-            "## 받아쓰기 (Whisper)",
-            f"- 테이크별 잘못 들린 글자: { {k: f'{v:.1%}' for k, v in r['misheard'].items()} }",
+            "## Transcription (Whisper)",
+            f"- letters misheard per take: { {k: f'{v:.1%}' for k, v in r['misheard'].items()} }",
         ]
         if r.get("final_misheard") is not None:
             prev = old.get("final_misheard") if old else None
             lines.append(
-                f"- 최종 보컬: {r['final_misheard']:.1%}"
-                + (f" (이전 {prev:.1%})" if prev not in (None, r["final_misheard"]) else "")
+                f"- final vocal: {r['final_misheard']:.1%}"
+                + (f" (before {prev:.1%})" if prev not in (None, r["final_misheard"]) else "")
             )
-    lines += ["", "## 귀로 확인할 곳"] + [
+    lines += ["", "## Places to listen to"] + [
         f"- {i['at']}: "
-        + ("모든 테이크에서 같은 결함, " if i.get("every_take") else "")
-        + f"문제 점수 {i['faults']}"
-        + (f", 잘못 들린 글자 {i['misheard']:.0%}" if i.get("misheard") is not None else "")
+        + ("the same fault in every take, " if i.get("every_take") else "")
+        + f"fault score {i['faults']}"
+        + (f", letters misheard {i['misheard']:.0%}" if i.get("misheard") is not None else "")
         + (f", MOS {i['mos']}" if i.get("mos") is not None else "")
         for i in r["listen_here"]
     ]
     p = s.work / f"report_{r['version']}.md"
-    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    text = "\n".join(lines) + "\n"
+    p.write_text(_ko.to_ko(text) if hooks.report_lang == "ko" else text, encoding="utf-8")
     print(p.read_text(encoding="utf-8"), flush=True)
     return p
 

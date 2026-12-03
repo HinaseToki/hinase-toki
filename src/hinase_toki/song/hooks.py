@@ -11,3 +11,4 @@ from typing import Any
 
 hear_remote: Callable[..., dict[str, Any]] | None = None
 spec_raw: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+report_lang: str = "en"  # "ko": reports in Korean (the workshop sets it)

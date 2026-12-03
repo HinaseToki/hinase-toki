@@ -18,16 +18,16 @@ from . import spec as sp
 
 # (label, where in the report, better when: "up" | "down")
 ROWS = [
-    ("반음 절반 안", ("notes", "within_half"), "up"),
-    ("0.3반음 안", ("notes", "within_third"), "up"),
-    ("거친 음", ("notes", "rough"), "down"),
-    ("약한 음", ("notes", "unvoiced"), "down"),
-    ("문제 점수", ("notes", "faults"), "down"),
-    ("자연스러움(SingMOS)", ("naturalness",), "up"),
-    ("잘못 들린 글자", ("final_misheard",), "down"),
-    ("명료도(STOI)", ("clarity",), "up"),
-    ("딱 소리", ("clicks",), "down"),
-    ("부른 분량(곡 전체 몇 번)", ("whole_takes_equal",), "down"),
+    ("within half a semitone", ("notes", "within_half"), "up"),
+    ("within 0.3 semitone", ("notes", "within_third"), "up"),
+    ("rough notes", ("notes", "rough"), "down"),
+    ("weak notes", ("notes", "unvoiced"), "down"),
+    ("fault score", ("notes", "faults"), "down"),
+    ("naturalness (SingMOS)", ("naturalness",), "up"),
+    ("letters misheard", ("final_misheard",), "down"),
+    ("clarity (STOI)", ("clarity",), "up"),
+    ("clicks", ("clicks",), "down"),
+    ("sung (times the whole song)", ("whole_takes_equal",), "down"),
 ]
 
 
@@ -151,7 +151,7 @@ def main(argv=None):
     print("\n".join(table(ra, rb)))
     if x.ab:
         wav, key = ab(s, ra, rb, x.ab)
-        print(f"\nA/B: {wav} ({x.ab}쌍, 쌍마다 순서는 무작위) - 듣고 고른 뒤 {key} 에서 확인")
+        print(f"\nA/B: {wav} ({x.ab} pairs, each in random order) - listen, choose, then check {key}")
 
 
 if __name__ == "__main__":
