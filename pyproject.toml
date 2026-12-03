@@ -56,6 +56,9 @@ extend-exclude = ["src/hinase_toki/_version.py"]
 select = ["E", "F", "W", "I", "B", "UP", "C90"]
 ignore = ["E731", "B905"]  # zip over sequences of different lengths is intended
 
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E741", "B007"]  # short names in score rows
+
 [tool.ruff.lint.mccabe]
 max-complexity = 15
 
