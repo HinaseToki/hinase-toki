@@ -4,6 +4,10 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [14.3] - 2026-12-03
+
+OpenUtau projects. The package follows the workshop's numbers again (workshop v14.3).
+
 ### Fixed
 - A written `.ustx` names its singer (the default voice's OpenUtau voicebank, `HinaseToki_1.4`), the DiffSinger
   renderer and the Japanese phonemizer, so OpenUtau sings it as it opens; a .ustx read and saved again keeps its own
