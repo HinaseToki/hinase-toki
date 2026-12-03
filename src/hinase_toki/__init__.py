@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 __all__ = [
     "OFF",
+    "PhrasePlan",
+    "Plan",
     "DownloadError",
     "LyricError",
     "MissingExtra",
@@ -34,6 +36,8 @@ __all__ = [
 
 _WHERE = {
     "OFF": "options",
+    "Plan": "plan",
+    "PhrasePlan": "plan",
     "SingOptions": "options",
     "Curve": "score",
     "Note": "score",
@@ -62,6 +66,7 @@ if TYPE_CHECKING:
         VoiceNotFound,
     )
     from .options import OFF, SingOptions
+    from .plan import PhrasePlan, Plan
     from .score import Curve, Note, Score
     from .voice import Song, Voice, VoiceInfo, load
 

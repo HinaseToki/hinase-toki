@@ -18,6 +18,7 @@ class Song:
     audio: np.ndarray
     phrases: list[Phrase]
     breaths: int
+    gain: float = 1.0  # what the ceiling turned the song down by (a retake keeps it)
 
 
 def end_cut(y: np.ndarray, at: int, fade: int = int(0.03 * SR)) -> None:
@@ -94,8 +95,6 @@ def render(
     todo = [(k, sg) for k, sg in enumerate(segs, 1) if not only or k in only]
     mix = np.zeros(int((beats * beat + 2) * SR), np.float32)
     done: list[Phrase] = []
-    head, tail = int((PAD - 0.04) * SR), int((PAD - 0.28) * SR)  # 0.04 s before, 0.28 s of release
-    f1, f2 = int(0.02 * SR), int(0.05 * SR)
     for i, (k, (start, ns)) in enumerate(todo):
         ok, seed = phrase_options(o, (per_phrase or {}).get(k))
         v = voice.with_seed(seed)
@@ -105,22 +104,32 @@ def render(
         p = cache.sing(v, ns, beat, ok, k) if cache is not None else v.sing_phrase(ns, beat, ok)
         p.settings = {**(per_phrase or {}).get(k, {})}
         p.start = start * beat
-        y = p.wav.copy()
-        y[:head] = 0
-        y[len(y) - tail :] = 0
-        y[head : head + f1] *= np.linspace(0, 1, f1)
-        y[len(y) - tail - f2 : len(y) - tail] *= np.linspace(1, 0, f2)
         nxt = after[k]
-        if nxt is not None:  # the release ends where the next phrase begins
-            end_cut(y, int((nxt * beat - (p.start - PAD)) * SR))
-        at = int((p.start - PAD) * SR)
-        a = max(at, 0)
-        y = y[a - at :][: len(mix) - a]
-        mix[a : a + len(y)] += y
+        place(mix, p.wav, p.start, nxt * beat if nxt is not None else None)
         done.append(p)
         if progress:
             progress(i + 1, len(todo), p, ns)
     peak = float(np.abs(mix).max())
+    gain = 1.0
     if ceiling and peak > CEILING:  # the model's own level, kept; only clipping is
-        mix *= CEILING / peak  # turned down (whole songs and retakes alike)
-    return Song(mix, done, sum(1 for _, (_, ns) in todo for n in ns if n.lyric == "AP"))
+        gain = CEILING / peak
+        mix *= gain  # turned down (whole songs and retakes alike)
+    return Song(mix, done, sum(1 for _, (_, ns) in todo for n in ns if n.lyric == "AP"), gain)
+
+
+def place(mix: np.ndarray, wav: np.ndarray, start: float, next_start: float | None, sign: float = 1.0) -> None:
+    """A phrase's audio (sung with PAD s of margin) added into the song at `start` s, faded in 0.04 s before and
+    out over 0.28 s of release, cut where the next phrase begins (in place; sign -1 takes it out again)."""
+    head, tail = int((PAD - 0.04) * SR), int((PAD - 0.28) * SR)  # 0.04 s before, 0.28 s of release
+    f1, f2 = int(0.02 * SR), int(0.05 * SR)
+    y = wav.copy()
+    y[:head] = 0
+    y[len(y) - tail :] = 0
+    y[head : head + f1] *= np.linspace(0, 1, f1)
+    y[len(y) - tail - f2 : len(y) - tail] *= np.linspace(1, 0, f2)
+    if next_start is not None:  # the release ends where the next phrase begins
+        end_cut(y, int((next_start - (start - PAD)) * SR))
+    at = int((start - PAD) * SR)
+    a = max(at, 0)
+    y = y[a - at :][: len(mix) - a]
+    mix[a : a + len(y)] += sign * y
