@@ -77,7 +77,7 @@ def stubs(monkeypatch, tmp_path):
             (np.random.default_rng(0).standard_normal(max(n, 20 * SR)) * 0.02,) * 2 + ({"source": "stub"},)
         ),
     )
-    monkeypatch.setattr(rn, "to_mp3", lambda *a, **k: None)
+    monkeypatch.setattr(rn, "to_mp3", lambda w, *a, **k: w)
     return dict(make_worker=lambda s, seed: StandIn(), ears=None, mos=None)
 
 

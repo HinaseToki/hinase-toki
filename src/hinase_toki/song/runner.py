@@ -265,7 +265,7 @@ def build(s: sp.Spec, version: str | None = None, make_worker=None, ears="auto",
     from .master import write as write_stereo
 
     write_stereo(out, stereo)
-    to_mp3(out)
+    mix_file = to_mp3(out)
     timing["mix"] = round(time.perf_counter() - t3, 1)
     # 5. report
     best = [results[k]["cands"][results[k]["best"]] for k in range(len(prep.segs))]
@@ -279,7 +279,7 @@ def build(s: sp.Spec, version: str | None = None, make_worker=None, ears="auto",
     r = {
         "version": version,
         "vocal": str(vocal),
-        "mix": str(out.with_suffix(".mp3")),
+        "mix": str(mix_file),
         "scores": {c: round(float(b[:, i].mean()), 3) for i, c in enumerate(sc.COLS)} if len(b) else {},
         "spoiled_notes": round(float(sum(c["bad"] for c in best)), 2),
         "passed": round(sum(results[k]["passed"] for k in range(len(prep.segs))) / max(1, len(prep.segs)), 3),

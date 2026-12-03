@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
+import warnings
 import wave
 from math import gcd
 from pathlib import Path
@@ -121,8 +123,14 @@ def envelope(x: Any, ms: float = 10.0, sr: int = SR) -> Array:
 
 
 def to_mp3(wav: Path, mp3: Path | None = None, quality: int = 2) -> Path:
-    """An MP3 (LAME VBR `quality`, 0 best) next to the WAV (or at `mp3`); returns its path."""
+    """An MP3 (LAME VBR `quality`, 0 best) next to the WAV (or at `mp3`); returns its path.
+
+    Without ffmpeg on PATH it warns and returns the WAV: the MP3 is a convenience, not a step.
+    """
     mp3 = Path(mp3) if mp3 else Path(wav).with_suffix(".mp3")
+    if shutil.which("ffmpeg") is None:
+        warnings.warn(f"ffmpeg not found: kept {wav} without an MP3 (install ffmpeg for MP3s)", stacklevel=2)
+        return Path(wav)
     subprocess.run(
         [
             "ffmpeg",

@@ -288,7 +288,7 @@ def test_whole_cover_with_stand_in_takes(tmp_path, monkeypatch):
         mx, "band", lambda midi, track, cache=None: (np.random.default_rng(0).standard_normal(24 * SR) * 0.02,) * 2
     )
     monkeypatch.setattr(bd, "fluidsynth", lambda: None)
-    monkeypatch.setattr(rn, "to_mp3", lambda *a, **k: None)  # no mp3 in the test
+    monkeypatch.setattr(rn, "to_mp3", lambda w, *a, **k: w)  # no mp3 in the test
     r = rn.build(s, listen=False)
     assert (
         r["version"] == "v1"
@@ -500,7 +500,7 @@ def _cover_with(tmp_path, monkeypatch, takes: str, off):
     monkeypatch.setattr(tk, "sing", fake_sing)
     monkeypatch.setattr(mx, "band", lambda midi, track, cache=None: (np.zeros(24 * SR),) * 2)
     monkeypatch.setattr(bd, "fluidsynth", lambda: None)
-    monkeypatch.setattr(rn, "to_mp3", lambda *a, **k: None)
+    monkeypatch.setattr(rn, "to_mp3", lambda w, *a, **k: w)
     monkeypatch.setattr(nt, "wanted", lambda setting: False)
     return rn.build(s, listen=False), calls, s
 
@@ -774,7 +774,7 @@ def test_misheard_phrases_alone_are_not_sung_again_and_a_phrase_seeds_cannot_fix
     )
     monkeypatch.setattr(mx, "band", lambda midi, track, cache=None: (np.zeros(24 * SR),) * 2)
     monkeypatch.setattr(bd, "fluidsynth", lambda: None)
-    monkeypatch.setattr(rn, "to_mp3", lambda *a, **k: None)
+    monkeypatch.setattr(rn, "to_mp3", lambda w, *a, **k: w)
     monkeypatch.setattr(nt, "wanted", lambda setting: False)
     rn.build(s, listen=True)
     calls = [c for c in calls if c[0] != "h"]  # the harmony part is sung apart (harmony_part)

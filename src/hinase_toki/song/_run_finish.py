@@ -78,14 +78,14 @@ def _mix_and_report(
     from .master import write as write_stereo
 
     write_stereo(out, st)
-    _run().to_mp3(out)
+    mix_file = _run().to_mp3(out)
     # 8. report
     tr2 = jd.track(voice, SR)
     phrase_pick = [sorted({pick[j] for j in range(len(pick)) if P.owner[j] == p}) for p in range(len(spans))]
     result = {
         "version": version,
         "vocal": str(vocal),
-        "mix": str(out.with_suffix(".mp3")),
+        "mix": str(mix_file),
         "base": base,
         "phrases_from_other_takes": sum(any(k != base for k in ks) for ks in phrase_pick),
         "phrases": len(spans),

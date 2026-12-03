@@ -90,3 +90,15 @@ def test_cli_download_and_render(monkeypatch, tmp_path, voice_dir, capsys):
     assert cli.main(["render", str(proj), "-o", str(tmp_path / "r.wav")]) == 0 and (tmp_path / "r.wav").exists()
     assert cli.main(["song", "explain"]) == 0
     assert sys.modules.get("hinase_toki.song") is not None
+
+
+def test_to_mp3_without_ffmpeg_keeps_the_wav(tmp_path, monkeypatch):
+    import shutil
+
+    from hinase_toki import _audio
+
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(b"")
+    with pytest.warns(UserWarning, match="ffmpeg"):
+        assert _audio.to_mp3(wav) == wav
