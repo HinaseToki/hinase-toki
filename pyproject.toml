@@ -34,7 +34,7 @@ judge = ["scipy>=1.10", "torch>=2.1", "s3prl>=0.4"]
 separate = ["scipy>=1.10", "demucs>=4.0"]
 export = ["onnx>=1.15"]
 all = ["hinase-toki[ja,song,listen,judge,separate]"]
-dev = ["scipy>=1.10", "pykakasi>=2.2", "pytest>=8", "pytest-cov>=5", "hypothesis>=6.100", "ruff>=0.6", "mypy>=1.11", "types-PyYAML"]
+dev = ["scipy>=1.10", "pykakasi>=2.2", "pytest>=8", "pytest-cov>=5", "hypothesis>=6.100", "ruff>=0.6", "mypy>=1.11", "types-PyYAML", "scipy-stubs"]
 
 [project.scripts]
 toki = "hinase_toki.cli:main"
@@ -77,7 +77,7 @@ files = ["src/hinase_toki"]
 exclude = ["_version\\.py$"]
 
 [[tool.mypy.overrides]]
-# song making was moved as it was (2026-12-03); it is typed strictly before 0.1.0 (plan stage 13)
+# song making was moved as it was (2026-12-03); typing it (137 errors with checks on) is open work
 module = ["hinase_toki.song.*"]
 ignore_errors = true
 

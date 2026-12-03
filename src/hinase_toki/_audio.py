@@ -79,7 +79,7 @@ def midi_to_hz(midi: Any) -> Array:
 def resample(y: Array, sr: int, target: int = SR) -> Array:
     if sr == target:
         return y
-    from scipy.signal import resample_poly  # type: ignore[import-untyped]
+    from scipy.signal import resample_poly
 
     g = gcd(target, sr)
     out: Array = resample_poly(y, target // g, sr // g)
