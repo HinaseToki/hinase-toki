@@ -1,9 +1,11 @@
+import os
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+os.environ.setdefault("HF_HUB_OFFLINE", "1")  # tests never download; test_golden uses a local export
 sys.path.insert(0, str(Path(__file__).parent / "song"))
 
 from fakes import StandIn, make_voice_dir  # noqa: E402

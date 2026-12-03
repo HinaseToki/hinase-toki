@@ -172,10 +172,8 @@ def reader(s: sp.Spec):
     """Lyric -> phonemes with the singing voice's dictionary."""
     d = sp.model_dir(s.voice["timbre"])
     f = d / "acoustic" / "dictionary-ja.txt" if d else None
-    if f is None or not f.exists():
-        raise FileNotFoundError(
-            f"no voice at {d} (voice.timbre {s.voice['timbre']!r}): its dictionary reads the lyrics"
-        )
+    if f is None or not f.exists():  # the voice is not here: the package's Japanese dictionary
+        f = Path(__file__).resolve().parents[1] / "data" / "dictionary-ja.txt"
     dic = en.read_dictionary(f)
     return lambda text, prev="a": en.kana_phonemes(dic, text, prev)
 
