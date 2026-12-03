@@ -661,3 +661,10 @@ def test_flat_takes_a_long_notes_sag_out_and_keeps_its_vibrato():
 def slow_pad(x, sl):
     k = 35
     return np.convolve(np.pad(x, k // 2, mode="edge"), np.ones(k) / k, "valid")[: len(x)][sl]
+
+
+def test_a_small_vowel_without_a_pair_is_sung_as_that_vowel():
+    from hinase_toki._text import kana_phonemes
+
+    d = {"い": ["i"], "う": ["u"]}
+    assert kana_phonemes(d, "いぇ") == ["i", "e"] and kana_phonemes(d, "うォ") == ["u", "o"]

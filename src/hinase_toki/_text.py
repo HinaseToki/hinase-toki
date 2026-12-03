@@ -146,6 +146,12 @@ def kata_to_hira(s: str) -> str:
     return "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in s)
 
 
+# a small vowel the dictionary has no pair for (いぇ, うぉ): sung as that vowel
+SMALL_VOWELS = {
+    k: v for ks, v in (("ぁァ", "a"), ("ぃィ", "i"), ("ぅゥ", "u"), ("ぇェ", "e"), ("ぉォ", "o")) for k in ks
+}
+
+
 def kana_phonemes(dictionary: dict[str, list[str]], text: str, prev_vowel: str = "a") -> list[str]:
     """Greedy longest match over a voice's dictionary; っ is a closure, ー repeats the vowel."""
     out: list[str] = []
@@ -161,6 +167,8 @@ def kana_phonemes(dictionary: dict[str, list[str]], text: str, prev_vowel: str =
         else:
             if text[i] in "っッ":
                 out.append("cl")
+            elif text[i] in SMALL_VOWELS:
+                out.append(SMALL_VOWELS[text[i]])
             elif text[i] in "ー-":
                 out.append(last_vowel(out) or prev_vowel)
             else:

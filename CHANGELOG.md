@@ -8,6 +8,9 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 - A written `.ustx` names its singer (the default voice's OpenUtau voicebank, `HinaseToki_1.4`), the DiffSinger
   renderer and the Japanese phonemizer, so OpenUtau sings it as it opens; a .ustx read and saved again keeps its own
   singer and phonemizer.
+- A written `.ustx` sings every note in OpenUtau: lyrics the voicebank's dictionary has no entry for (っ, ー, two
+  morae on one note) are written as Toki's phonemes (`k a cl`) and read back as phonemes.
+- A lone small vowel (いぇ, うォ) is sung as that vowel instead of stopping the song.
 
 ## [14.2.2] - 2026-12-03
 
