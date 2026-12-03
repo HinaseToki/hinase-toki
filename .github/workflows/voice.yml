@@ -39,4 +39,4 @@ jobs:
         run: |
           cp -r examples/song /tmp/song
           toki song /tmp/song/song.yaml --no-listen
-          ls /tmp/song/*_mix_*.mp3
+          ls /tmp/song/*_mix_*.wav
