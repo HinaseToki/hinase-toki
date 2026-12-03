@@ -91,6 +91,21 @@ class Plan:
 
 # ---------------------------------------------------------------- the exported voice
 Session = Any
+NOISE_GRAPHS = {"pitch": 1, "variance": 2, "acoustic": 3}  # graphs that draw noise, and their part of its key
+
+
+def _noise_shape(session: Session, feeds: dict[str, Array], kind: str) -> tuple[int, ...] | None:
+    """[1, C, B, frames] when the graph takes its noise as an input (None: it draws its own)."""
+    inputs = getattr(session, "get_inputs", None)
+    if inputs is None:
+        return None
+    spec = next((i for i in inputs() if i.name == "noise"), None)
+    if spec is None:
+        return None
+    frames = int((feeds["f0"] if kind == "acoustic" else feeds["pitch"]).shape[1])
+    return (*(int(d) for d in spec.shape[:-1]), frames)
+
+
 SessionFactory = Callable[[Path], Session]
 
 
@@ -155,8 +170,13 @@ def _flags(folder: Path) -> dict[str, bool]:
 
 
 class Voice:
-    """An export folder (acoustic/, variance/, vocoder/) ready to sing. seed: the graphs draw their noise
-    from it, so the same seed gives the same take (it must be set before the graphs load)."""
+    """An export folder (acoustic/, variance/, vocoder/) ready to sing.
+
+    seed: the take. An export whose graphs take their noise as an input (toki.json ``"noise_inputs": true``, see
+    tools/noise_inputs.py) gets noise drawn from (seed, phrase, graph): the same phrase sings the same whatever ran
+    before it, in any order or process. Older exports draw from onnxruntime's process-wide seed, set before each
+    graph loads.
+    """
 
     def __init__(self, onnx_dir: Path, session: SessionFactory | None = None, seed: int | None = None) -> None:
         self._make: SessionFactory = session or ort_sessions()
@@ -173,6 +193,9 @@ class Voice:
         self.flags = {**_flags(ac), **_flags(self.var_dir)}
         self._told: set[str] = set()
         self.dict = read_dictionary(ac / "dictionary-ja.txt")
+        meta = self.dir / "toki.json"
+        self.noise_inputs = bool(meta.exists() and json.loads(meta.read_text(encoding="utf-8")).get("noise_inputs"))
+        self.phrase = 0  # the phrase being sung (render sets it): part of the noise's key
 
     def run(self, kind: str, feeds: dict[str, Array]) -> list[Array]:
         """Runs one graph (linguistic, dur, pitch, variance, acoustic, vocoder), loading it the first time."""
@@ -182,18 +205,32 @@ class Voice:
             if self.seed is not None:  # the seed is process-wide: a voice made after this
                 _set_seed(self.seed)  # one must not hand its seed to these graphs
             self._sessions[kind] = self._make(_one(self.dir / folder if folder else self.var_dir, pattern))
+        session = self._sessions[kind]
+        if kind in NOISE_GRAPHS and "noise" not in feeds:
+            shape = _noise_shape(session, feeds, kind)
+            if shape is not None:
+                feeds = {**feeds, "noise": self.noise(kind, shape)}
         t = time.perf_counter()
-        out: list[Array] = self._sessions[kind].run(None, feeds)
+        out: list[Array] = session.run(None, feeds)
         self.timing[kind] = self.timing.get(kind, 0.0) + time.perf_counter() - t
         return out
 
+    def noise(self, kind: str, shape: tuple[int, ...]) -> Array:
+        """The standard normal noise of one graph run, from (seed, phrase, graph)."""
+        rng = np.random.default_rng([self.seed if self.seed is not None else 0, self.phrase, NOISE_GRAPHS[kind]])
+        return rng.standard_normal(shape).astype(np.float32)
+
     def with_seed(self, seed: int | None) -> Voice:
-        """This voice with another seed (made once, then kept): a phrase can be sung with its own seed."""
+        """This voice with another seed (made once, then kept): a phrase can be sung with its own seed. With noise
+        inputs the graphs are shared (their noise is fed in); else each seed loads its own."""
         if seed is None or seed == self.seed:
             return self
         if seed not in self._seeded:
-            self._seeded[seed] = Voice(self.dir, self._make, seed=seed)
-            self._seeded[seed].timing = self.timing
+            v = Voice(self.dir, self._make, seed=seed)
+            v.timing = self.timing
+            if self.noise_inputs:
+                v._sessions = self._sessions
+            self._seeded[seed] = v
         return self._seeded[seed]
 
     def kana_phonemes(self, text: str, prev_vowel: str = "a") -> list[str]:
