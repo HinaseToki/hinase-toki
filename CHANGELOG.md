@@ -4,11 +4,12 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
-## [14.2.1] - 2026-12-03
+## [14.2.2] - 2026-12-03
 
-First release on PyPI.
+First release on PyPI (the v14.2.1 tag stopped at the API check and was never published).
 
 ### Fixed
+- `hinase_toki.song.band_mix.CHORD_SHAPES` is importable again (moved when the file was split).
 - Song making without ffmpeg: the mix stays a WAV (with a warning) instead of failing at the MP3; WAV bands read
   without ffmpeg.
 - Windows: text files read and written as UTF-8; cached arrays closed before they are replaced.
