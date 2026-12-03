@@ -10,6 +10,9 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   process. The same seed sings differently from before. `tools/noise_inputs.py` rewrites an export.
 
 ### Added
+- Editing: note `phonemes` and `ph_len`, `vel`, `expr`, `vib_rate`, `vib_delay`, `vib_in`, `vib_out`, `port`; `Curve`
+  lanes over the song (`Score.curves`: pitch, dynamics, breathiness, voicing, gender, velocity, expr), applied after
+  the engine's shaping; `Score.phrase_seeds`; `Voice.info.controls` lists what a voice takes.
 - `hinase_toki.load`, `Voice.sing`, `Score`, `Note`, `SingOptions`, `Song`: sing a score with a local export folder or a voice from Hugging Face.
 - `toki sing`, `toki voices`, `toki download`.
 - `hinase_toki.song`: song making (harmony, band, mix, master, the whole cover pipeline, `song.yaml`), `toki song`, `toki score`; the note-scoring aligner runs in numpy (weights: HinaseToki/toki-aligner).

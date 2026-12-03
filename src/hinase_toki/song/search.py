@@ -111,7 +111,7 @@ def apply(notes: list[en.Note], ms: list[Move]) -> tuple[list[en.Note], float]:
     """New notes with the moves (cents within +-110, br down to -30, dyn up to +6) and how much to add to the
     phrase's vowel_share (resample and snap change no note: new plans are drawn anyway, and the reference snap
     is the score step's)."""
-    out = [en.Note(n.lyric, n.midi, n.beats, dict(n.expr)) for n in notes]
+    out = [n.copy() for n in notes]
     sung = [n for n in out if n.sung]
     share = 0.0
     for m in ms:

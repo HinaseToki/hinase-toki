@@ -131,9 +131,11 @@ def add_vibrato(
             slow = np.convolve(np.pad(core, k // 2, mode="edge"), np.ones(k) / k, "valid")[: len(core)]
             if (core - slow).std() >= 0.09:
                 continue
-        late = min(0.28, n * FT * 0.3)
-        env = np.clip((t - late) / 0.35, 0, 1) * np.clip((n * FT - t) / 0.12, 0, 1)
-        rate = 5.3 + 0.25 * np.sin(a)
+        e = note.expr
+        late = e["vib_delay"] if "vib_delay" in e else min(0.28, n * FT * 0.3)
+        grow, fade = max(e.get("vib_in", 0.35), 1e-3), max(e.get("vib_out", 0.12), 1e-3)
+        env = np.clip((t - late) / grow, 0, 1) * np.clip((n * FT - t) / fade, 0, 1)
+        rate = e["vib_rate"] if "vib_rate" in e else 5.3 + 0.25 * np.sin(a)
         phase, scale = _wobble(t - late, a, rate, jitter)
         p[0, a : a + n] += ((depth if want is None else want) * env * scale * np.sin(phase)).astype("float32")
     return p
@@ -202,13 +204,20 @@ def _ease(x: Array) -> Array:
 
 
 def shape_pitch(pitch: Array, frames: list[int], notes: list[Note]) -> Array:
-    """The notes' own detune (cents), scoop and fall (semitones)."""
+    """The notes' own detune (cents), scoop and fall (semitones), and portamento: `port` seconds gliding in from
+    the sung note before (eased)."""
     p = np.array(pitch, dtype="float32", copy=True)
-    pos = 0
+    pos, prev = 0, None
     for n, note in zip(frames, notes):
         a = pos
         pos += n
         e = note.expr
+        if note.midi is not None and e.get("port") and prev is not None and n > 1:
+            k = min(n, max(1, round(e["port"] / FT)))
+            x = np.linspace(0, 1, k)
+            p[0, a : a + k] += ((prev - note.midi) * (1 - (3 * x**2 - 2 * x**3))).astype("float32")
+        if note.midi is not None:
+            prev = note.midi
         if note.midi is None or not e.keys() & {"cents", "scoop", "fall"}:
             continue
         t = np.arange(n) * FT

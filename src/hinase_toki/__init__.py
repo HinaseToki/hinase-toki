@@ -17,6 +17,7 @@ __all__ = [
     "DownloadError",
     "LyricError",
     "MissingExtra",
+    "Curve",
     "Note",
     "Score",
     "ScoreError",
@@ -34,6 +35,7 @@ __all__ = [
 _WHERE = {
     "OFF": "options",
     "SingOptions": "options",
+    "Curve": "score",
     "Note": "score",
     "Score": "score",
     "Song": "voice",
@@ -60,7 +62,7 @@ if TYPE_CHECKING:
         VoiceNotFound,
     )
     from .options import OFF, SingOptions
-    from .score import Note, Score
+    from .score import Curve, Note, Score
     from .voice import Song, Voice, VoiceInfo, load
 
 

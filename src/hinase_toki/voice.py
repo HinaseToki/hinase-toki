@@ -15,9 +15,9 @@ import numpy as np
 from . import _render, _voice
 from . import rules as _rules
 from ._audio import SR, Array, write_wav
-from .errors import LyricError, ScoreError, VoiceNotFound
+from .errors import LyricError, ScoreError, UnsupportedControl, VoiceNotFound
 from .options import SingOptions
-from .score import Note, Score
+from .score import LANES, Note, Score
 
 __all__ = ["DEFAULT_SEED", "Song", "Voice", "VoiceInfo", "load"]
 
@@ -59,11 +59,39 @@ class Song:
 
 
 def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
-    have = {"dyn", "br", "voi", "vib", "cents", "scoop", "fall", "high", "center", "vs", "flat"}
+    """The note expressions and curve lanes this voice takes."""
+    have = {
+        "dyn",
+        "br",
+        "voi",
+        "vib",
+        "cents",
+        "scoop",
+        "fall",
+        "high",
+        "center",
+        "vs",
+        "flat",
+        "port",
+        "vib_rate",
+        "vib_delay",
+        "vib_in",
+        "vib_out",
+        "phonemes",
+        "ph_len",
+        "pitch",
+        "dynamics",
+        "breathiness",
+        "voicing",
+    }
     if flags.get("use_key_shift_embed"):
-        have.add("gen")
+        have |= {"gen", "gender"}
     if flags.get("use_tension_embed"):
         have.add("ten")
+    if flags.get("use_speed_embed"):
+        have |= {"vel", "velocity"}
+    if flags.get("use_expr"):
+        have.add("expr")
     return frozenset(have)
 
 
@@ -122,8 +150,28 @@ class Voice:
                     settings[name] = False if name == "sokuon" else None
         return settings
 
+    def _check_controls(self, score: Score) -> None:
+        """Every expression and curve the score uses is one this voice takes; phonemes it knows."""
+        have = self.info.controls
+        for i, n in enumerate(score):
+            missing = (set(n.expr) - {"high", "center", "vs"}) - have
+            if missing:
+                raise UnsupportedControl(f"note {i}: {self.info.name} has no control for {sorted(missing)}")
+            unknown = [x for x in n.phonemes or () if x not in self._engine.ids]
+            if unknown:
+                raise LyricError(f'note {i} ("{n.lyric}"): unknown phonemes {unknown}')
+            if n.ph_len and len(n.ph_len) > len(n.phonemes or self._engine.kana_phonemes(n.lyric) if n.lyric else []):
+                raise ScoreError(f'note {i} ("{n.lyric}"): more ph_len values than phonemes')
+        for lane in score.curves:
+            if lane not in LANES:
+                raise ScoreError(f"unknown curve {lane!r} (one of {', '.join(LANES)})")
+            if lane not in have:
+                raise UnsupportedControl(f"{self.info.name} has no control for the {lane} curve")
+
     def _check_lyrics(self, notes: Sequence[Note]) -> None:
         for i, n in enumerate(notes):
+            if n.phonemes:
+                continue
             if n.midi is not None and n.lyric not in ("", "AP"):
                 try:
                     self._engine.kana_phonemes(n.lyric)
@@ -166,6 +214,7 @@ class Voice:
         if not any(n.midi is not None and n.lyric not in ("", "AP") for n in score):
             raise ScoreError("the score has no notes to sing")
         self._check_lyrics(score)
+        self._check_controls(score)
         notes = score._engine_notes()
         _rules.apply(notes, 60 / beat_tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
         opts = (options or SingOptions()).resolve(self.info.defaults, _experimental)
@@ -176,7 +225,15 @@ class Voice:
                 progress(done, total)
 
         with self._lock:
-            out = _render.render(self._engine.with_seed(use), notes, beat_tempo, opts, report)
+            out = _render.render(
+                self._engine.with_seed(use),
+                notes,
+                beat_tempo,
+                opts,
+                report,
+                per_phrase={k + 1: {"seed": s} for k, s in score.phrase_seeds.items()} or None,
+                lanes={k: c._lane() for k, c in score.curves.items()},
+            )
         return Song(np.asarray(out.audio, np.float32), SR, out.phrases, use)
 
     def __repr__(self) -> str:

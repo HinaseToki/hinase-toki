@@ -72,6 +72,7 @@ def render(
     per_phrase: dict[int, dict[str, Any]] | None = None,
     cache: Any = None,
     ceiling: bool = True,
+    lanes: dict[str, Any] | None = None,
 ) -> Song:
     """The whole song: every phrase sung on its own and placed at its time in the score. only: just these
     phrases (1, 2, ...), each exactly as the whole song has it (its breath and the rests around it); the rest
@@ -99,6 +100,8 @@ def render(
         ok, seed = phrase_options(o, (per_phrase or {}).get(k))
         v = voice.with_seed(seed)
         v.phrase = k
+        v.lanes = dict(lanes or {})
+        v.t0 = start * beat - PAD
         p = cache.sing(v, ns, beat, ok, k) if cache is not None else v.sing_phrase(ns, beat, ok)
         p.settings = {**(per_phrase or {}).get(k, {})}
         p.start = start * beat

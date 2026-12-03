@@ -108,6 +108,34 @@ def clamp_durations(
 
 
 # ---------------------------------------------------------------- voice curves
+def set_lengths(
+    ph: list[str], durs: list[int], words: list[list[str]], ph_note: list[int], notes: list[Note]
+) -> list[int]:
+    """Each note's ph_len (seconds, None: keep) on its phonemes; the word's vowel gives or takes the difference so
+    the word keeps its frames (never below one frame)."""
+    durs = list(durs)
+    word_of: list[int] = []
+    for wi, w in enumerate(words):
+        word_of += [wi] * len(w)
+    starts = np.cumsum([0] + [len(w) for w in words])
+    for i, n in enumerate(notes):
+        if not n.ph_len:
+            continue
+        mine = [j for j, x in enumerate(ph_note) if x == i]
+        for j, sec in zip(mine, n.ph_len):
+            if sec is None:
+                continue
+            want = max(1, round(sec / FT))
+            wi = word_of[j]
+            head = next((q for q in range(starts[wi], starts[wi + 1]) if ph[q] in VOWELS and q != j), None)
+            delta = want - durs[j]
+            if head is not None:
+                delta = min(delta, durs[head] - 1)
+                durs[head] -= delta
+            durs[j] += delta
+    return durs
+
+
 def vowel_breath(ph: list[str], durs: list[int], breath: Array, db: float) -> Array:
     """Breathiness [1, n] (dB) with every sung vowel (and ん) `db` dB changed; consonants keep theirs (a global
     cut weakens s/h/f). The exports sing vowels breathier than the recordings they learned from (H1-H2 on A3
@@ -233,7 +261,7 @@ def mark_high(
     out, t = [], 0.0
     for n in notes:
         k = next((i for i, (a, b) in enumerate(spans, 1) if a - 1e-6 <= t < b - 1e-6), None)
-        m = Note(n.lyric, n.midi, n.beats, dict(n.expr))
+        m = n.copy()
         if k in which and m.midi is not None:
             m.expr["high"] = 1.0
         out.append(m)
