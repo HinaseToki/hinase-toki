@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import hinase_toki as toki
-from conftest import StandIn, make_voice_dir
+from fakes import StandIn, make_voice_dir
 from hinase_toki.voice import Voice
 
 

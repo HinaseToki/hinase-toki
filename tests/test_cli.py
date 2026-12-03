@@ -1,6 +1,6 @@
 """The toki command."""
 
-from conftest import StandIn
+from fakes import StandIn
 from hinase_toki import cli
 from hinase_toki.voice import Voice
 
@@ -41,3 +41,14 @@ def test_an_unknown_voice_exits_4(tmp_path):
 def test_voices_lists_the_default(capsys, tmp_path, monkeypatch):
     monkeypatch.setenv("TOKI_HOME", str(tmp_path))
     assert cli.main(["voices"]) == 0 and "latest: toki-1.4" in capsys.readouterr().out
+
+
+def test_song_explain_lists_the_settings(capsys):
+    assert cli.main(["song", "explain"]) == 0
+    out = capsys.readouterr().out
+    assert "voice:" in out and "harmony:" in out and "listen:" in out
+
+
+def test_song_tools_have_help(capsys):
+    for args in (["song", "--help"], ["score", "ust", "--help"], ["master", "--help"], ["song", "compare", "--help"]):
+        assert cli.main(args) == 0, args

@@ -4,6 +4,13 @@
     toki voices
     toki download toki-1.4
 
+Song making ([song] extra), each with its own --help:
+
+    toki song song.yaml [--listen] [--version v2]     the whole cover pipeline (harmony, band, mix)
+    toki song run|compare|post|check|band-mix|piano-band|explain ...
+    toki score midi|ust|melody ...                    scores from MIDI + lyrics, a UST, or a new melody
+    toki harmony | mix | master | sing-exact ...
+
 Exit codes: 0 done, 2 usage, 3 score or settings, 4 voice or download, 5 a missing optional dependency.
 """
 
@@ -22,7 +29,11 @@ EXIT_SCORE, EXIT_VOICE, EXIT_EXTRA = 3, 4, 5
 
 
 def _parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="toki", description="Hinase Toki, a Japanese singing voice.")
+    ap = argparse.ArgumentParser(
+        prog="toki",
+        description="Hinase Toki, a Japanese singing voice.",
+        epilog="song making: toki song song.yaml | toki song explain | toki score midi|ust|melody | toki master ...",
+    )
     ap.add_argument("--quiet", action="store_true", help="no progress on stderr")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser(
@@ -91,8 +102,71 @@ def _download(name: str) -> int:
     return 0
 
 
+SONG = {  # toki song <name> -> module (each module's main reads sys.argv)
+    "run": "runner",
+    "compare": "compare",
+    "post": "post",
+    "check": "measure",
+    "band-mix": "band_mix",
+    "piano-band": "piano_band",
+    "corrector": "corrector",
+}
+SCORE = {"midi": "midi_cover", "ust": "ust_score", "melody": "auto_melody"}
+TOOLS = {"harmony": "harmony", "mix": "backing_mix", "master": "master", "sing-exact": "sing_exact"}
+
+
+def _explain() -> int:
+    from .song import spec
+
+    print(spec.__doc__)
+    for name in ("VOICE", "TAKES", "ARRANGE", "ASSEMBLE", "MIX", "HARMONY", "STYLE", "LISTEN", "BAND", "JUDGE", "TIDY"):
+        print(f"{name.lower()}: {json.dumps(getattr(spec, name), ensure_ascii=False)}")
+    return 0
+
+
+def _song_tool(module: str, prog: str, args: list[str]) -> int:
+    import importlib
+
+    try:
+        mod = importlib.import_module(f".song.{module}", __package__)
+    except MissingExtra as e:
+        print(f"toki: {e}", file=sys.stderr)
+        return EXIT_EXTRA
+    old = sys.argv
+    sys.argv = [prog, *args]
+    try:
+        out = mod.main()
+    except SystemExit as e:
+        return e.code if isinstance(e.code, int) else (0 if e.code is None else 2)
+    finally:
+        sys.argv = old
+    return int(out or 0)
+
+
+def _dispatch(argv: list[str]) -> int | None:
+    """Song-making commands, handed to their modules (None: one of the commands above)."""
+    if not argv:
+        return None
+    head, rest = argv[0], argv[1:]
+    if head == "song":
+        if rest and rest[0] == "explain":
+            return _explain()
+        if rest and rest[0] in SONG:
+            return _song_tool(SONG[rest[0]], f"toki song {rest[0]}", rest[1:])
+        return _song_tool("run", "toki song", rest)
+    if head == "score" and rest and rest[0] in SCORE:
+        return _song_tool(SCORE[rest[0]], f"toki score {rest[0]}", rest[1:])
+    if head in TOOLS:
+        return _song_tool(TOOLS[head], f"toki {head}", rest)
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    a = _parser().parse_args(argv)
+    args = list(sys.argv[1:] if argv is None else argv)
+    done = _dispatch(args)
+    if done is not None:
+        return done
+    a = _parser().parse_args(args)
     logging.basicConfig(level=logging.WARNING if a.quiet else logging.INFO, format="%(message)s")
     try:
         if a.cmd == "sing":

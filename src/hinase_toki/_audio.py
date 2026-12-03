@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import wave
+from math import gcd
 from pathlib import Path
 from typing import Any
 
@@ -67,3 +69,79 @@ def write_wav(path: str | Path, y: Array, sr: int = SR) -> Path:
         w.setframerate(sr)
         w.writeframes((np.clip(y, -1, 1) * 32767).astype("<i2").tobytes())
     return out
+
+
+def midi_to_hz(midi: Any) -> Array:
+    """MIDI number(s) -> Hz."""
+    return 440.0 * 2.0 ** ((np.asarray(midi, dtype=float) - 69) / 12.0)
+
+
+def resample(y: Array, sr: int, target: int = SR) -> Array:
+    if sr == target:
+        return y
+    from scipy.signal import resample_poly  # type: ignore[import-untyped]
+
+    g = gcd(target, sr)
+    out: Array = resample_poly(y, target // g, sr // g)
+    return out
+
+
+def load(path: Path, target: int = SR) -> Array:
+    """read_wav + resample to `target`."""
+    y, sr = read_wav(path)
+    return resample(y, sr, target)
+
+
+def loud_threshold(levels_db: Any, gap: float = 1.0) -> float | None:
+    """The level (dB) above which a part of a song counts as its loud part (the choruses): the levels in three groups
+    (quiet, verse, chorus; 1-D k-means from the 10/50/90th percentiles), halfway between the top two; None when there
+    are under three levels or the top group is not `gap` dB above the middle one (no louder part to speak of)."""
+    lv = np.asarray(levels_db, float)
+    if len(lv) < 3:
+        return None
+    c = np.percentile(lv, [10, 50, 90])
+    for _ in range(30):
+        lab = np.abs(lv[:, None] - c[None]).argmin(1)
+        c = np.array([lv[lab == k].mean() if (lab == k).any() else c[k] for k in range(3)])
+    c.sort()
+    return float((c[1] + c[2]) / 2) if c[2] - c[1] >= gap else None
+
+
+def db(x: Any) -> float:
+    """The RMS level of x in dB (-inf-safe: an empty or silent x is about -180 dB)."""
+    x = np.asarray(x, float)
+    return float(20 * np.log10(np.sqrt(np.mean(x**2)) + 1e-9)) if x.size else -180.0
+
+
+def envelope(x: Any, ms: float = 10.0, sr: int = SR) -> Array:
+    """The RMS envelope of x over a moving window of `ms` milliseconds, one value per sample."""
+    w = max(1, int(ms / 1000 * sr))
+    env: Array = np.sqrt(np.convolve(np.asarray(x, float) ** 2, np.ones(w) / w, "same") + 1e-12)
+    return env
+
+
+def to_mp3(wav: Path, mp3: Path | None = None, quality: int = 2) -> Path:
+    """An MP3 (LAME VBR `quality`, 0 best) next to the WAV (or at `mp3`); returns its path."""
+    mp3 = Path(mp3) if mp3 else Path(wav).with_suffix(".mp3")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            str(wav),
+            "-codec:a",
+            "libmp3lame",
+            "-q:a",
+            str(quality),
+            str(mp3),
+        ],
+        check=True,
+    )
+    return mp3
+
+
+def mmss(seconds: float) -> str:
+    """m:ss.s, the way reports and pictures name a place in a song."""
+    return f"{int(seconds // 60)}:{seconds % 60:04.1f}"

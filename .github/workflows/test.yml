@@ -46,3 +46,8 @@ jobs:
           python -m venv /tmp/v && /tmp/v/bin/pip install .
           /tmp/v/bin/toki --help
           ! /tmp/v/bin/pip list | grep -iE "^(scipy|torch) "
+      - name: The [song] extra pulls no torch or whisper
+        run: |
+          python -m venv /tmp/s && /tmp/s/bin/pip install ".[song]"
+          /tmp/s/bin/toki song explain > /dev/null
+          ! /tmp/s/bin/pip list | grep -iE "^(torch|faster-whisper|openai-whisper) "

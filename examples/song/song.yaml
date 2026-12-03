@@ -1,0 +1,9 @@
+# an original song: `toki song examples/song/song.yaml` sings it with harmony, a MIDI band and a mix
+name: example
+score: score.txt
+tempo: 112
+midi: song.mid
+melody_track: 1
+lyrics: lyrics.txt
+band: {source: synth}
+takes: {seeds: [1, 2], again: [], retake: {rounds: 0}}
