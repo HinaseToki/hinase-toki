@@ -10,7 +10,9 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   singer and phonemizer.
 - A written `.ustx` sings every note in OpenUtau: lyrics the voicebank's dictionary has no entry for (っ, ー, two
   morae on one note) are written as Toki's phonemes (`k a cl`) and read back as phonemes.
-- A lone small vowel (いぇ, うォ) is sung as that vowel instead of stopping the song.
+- A lone small vowel (しぇ, いぇ, うォ) is sung as that vowel instead of stopping the song.
+- The bundled Japanese dictionary is toki-1.4's: it no longer reads いぇ, うぃ, うぇ, うぉ, しぇ, じぇ as phonemes
+  (`ye`, `wi`, `we`, `wo`) the voice does not have.
 
 ## [14.2.2] - 2026-12-03
 

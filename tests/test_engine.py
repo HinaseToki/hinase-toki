@@ -666,5 +666,17 @@ def slow_pad(x, sl):
 def test_a_small_vowel_without_a_pair_is_sung_as_that_vowel():
     from hinase_toki._text import kana_phonemes
 
-    d = {"い": ["i"], "う": ["u"]}
+    d = {"い": ["i"], "う": ["u"], "し": ["sh", "i"], "じ": ["j", "i"]}
     assert kana_phonemes(d, "いぇ") == ["i", "e"] and kana_phonemes(d, "うォ") == ["u", "o"]
+    assert kana_phonemes(d, "しぇ") == ["sh", "e"] and kana_phonemes(d, "じぇ") == ["j", "e"]
+
+
+def test_the_bundled_dictionary_is_the_default_voice_s():
+    from importlib.resources import files
+
+    from hinase_toki._text import read_dictionary
+
+    d = read_dictionary(files("hinase_toki") / "data" / "dictionary-ja.txt")
+    known = {"AP", "N", "SP", "a", "b", "ch", "cl", "d", "e", "f", "g", "h", "i", "j", "k", "m", "n", "o", "p", "r"}
+    known |= {"s", "sh", "t", "ts", "u", "wa", "ya", "yo", "yu", "z"}  # toki-1.4's phoneme set
+    assert {p for ph in d.values() for p in ph} <= known

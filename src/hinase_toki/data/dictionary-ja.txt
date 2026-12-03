@@ -218,12 +218,6 @@
 フェ	f e
 ふぉ	f o
 フォ	f o
-うぃ	wi
-ウィ	wi
-うぇ	we
-ウェ	we
-うぉ	wo
-ウォ	wo
 てゅ	t yu
 テュ	t yu
 でゅ	d yu
@@ -242,16 +236,10 @@
 ヴェ	b e
 ゔぉ	b o
 ヴォ	b o
-しぇ	sh ye
-シェ	sh ye
-じぇ	j ye
-ジェ	j ye
 ちぇ	ch e
 チェ	ch e
 つぁ	ts a
 ツァ	ts a
-いぇ	ye
-イェ	ye
 ゐ	i
 ヰ	i
 ゑ	e
