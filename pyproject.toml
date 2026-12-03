@@ -13,7 +13,15 @@ license-files = ["LICENSE"]
 authors = [{ name = "Hinase Toki Project" }]
 keywords = ["singing-voice-synthesis", "diffsinger", "onnx", "vocal"]
 classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: End Users/Desktop",
+  "Natural Language :: Japanese",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Operating System :: OS Independent",
   "Topic :: Multimedia :: Sound/Audio :: Sound Synthesis",
   "Typing :: Typed",
@@ -41,6 +49,9 @@ toki = "hinase_toki.cli:main"
 
 [project.urls]
 Source = "https://github.com/HinaseToki/hinase-toki"
+Issues = "https://github.com/HinaseToki/hinase-toki/issues"
+Changelog = "https://github.com/HinaseToki/hinase-toki/blob/main/CHANGELOG.md"
+Voice = "https://huggingface.co/HinaseToki/toki-1.4"
 
 [tool.hatch.version]
 source = "vcs"

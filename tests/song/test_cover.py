@@ -52,7 +52,7 @@ def line(n=8, dur=0.5, gap=0.0, rest_every=4, rest=1.0, start=0.5, midi=69):
 # ---------------------------------------------------------------- spec
 def test_spec_paths_are_relative_to_its_folder_and_defaults_fill_in(tmp_path):
     (tmp_path / "song.yaml").write_text(
-        "score: s.txt\ntempo: 120\nmidi: m.mid\nmelody_track: 3\nvoice: {timbre: jafast3}\n"
+        "score: s.txt\ntempo: 120\nmidi: m.mid\nmelody_track: 3\nvoice: {timbre: jafast3}\n", encoding="utf-8"
     )
     s = sp.load(tmp_path / "song.yaml")
     assert s.score == tmp_path / "s.txt" and s.midi == tmp_path / "m.mid" and s.beat == 0.5
@@ -74,7 +74,7 @@ def test_spec_paths_are_relative_to_its_folder_and_defaults_fill_in(tmp_path):
     ],
 )
 def test_spec_says_what_is_wrong(tmp_path, text, msg):
-    (tmp_path / "song.yaml").write_text(text)
+    (tmp_path / "song.yaml").write_text(text, encoding="utf-8")
     with pytest.raises(ValueError, match=msg):
         sp.load(tmp_path / "song.yaml")
 
@@ -99,7 +99,9 @@ def test_habitual_slips_are_taken_back_with_cents_on_top_of_any_detune():
 
 
 def test_a_song_naming_a_removed_two_export_recipe_says_where_it_still_sings(tmp_path):
-    (tmp_path / "song.yaml").write_text("score: s.txt\ntempo: 120\nvoice: {timbre: jamerge2d, singing: jafast3}\n")
+    (tmp_path / "song.yaml").write_text(
+        "score: s.txt\ntempo: 120\nvoice: {timbre: jamerge2d, singing: jafast3}\n", encoding="utf-8"
+    )
     with pytest.raises(ValueError, match="singing.*v14.2"):
         sp.load(tmp_path / "song.yaml")
 
@@ -262,7 +264,8 @@ def test_whole_cover_with_stand_in_takes(tmp_path, monkeypatch):
     (tmp_path / "m.mid").write_bytes(b"")
     (tmp_path / "song.yaml").write_text(
         "name: t\nscore: s.txt\ntempo: 120\nmidi: m.mid\nmelody_track: 1\n"
-        "takes: {seeds: [1, 2], again: [3]}\nmix: {loudness: -16}\n"
+        "takes: {seeds: [1, 2], again: [3]}\nmix: {loudness: -16}\n",
+        encoding="utf-8",
     )
     s = sp.load(tmp_path / "song.yaml")
 
@@ -292,17 +295,17 @@ def test_whole_cover_with_stand_in_takes(tmp_path, monkeypatch):
         and (tmp_path / "t_toki_mix_v1.wav").exists()
         and (tmp_path / "t_toki_vocal_v1.wav").exists()
     )
-    assert r["habit_notes"] == 1 and "cents" in (s.work / "score_2.txt").read_text()
+    assert r["habit_notes"] == 1 and "cents" in (s.work / "score_2.txt").read_text(encoding="utf-8")
     assert r["notes"]["within_half"] == 1.0 and r["clicks"] == 0
     assert r["rests_cleaned"] >= 3 and r["clicks_mended"] == 0  # 3 phrases: before, between, after
     rep = (s.work / "report_v1.md").read_text(encoding="utf-8")
-    assert "반음 절반 안" in rep and "기본 테이크" in rep and "쉬는 곳 정리" in rep and "악보 정리" in rep
+    assert "within half a semitone" in rep and "base take" in rep and "rests cleaned" in rep and "score tidied" in rep
     assert (s.work / "score_0.txt").exists() and r["tidy"] == {"legato": 0, "borrowed": 0, "short": []}
     with wave.open(str(tmp_path / "t_toki_mix_v1.wav")) as w:
         assert w.getnchannels() == 2
     assert rn.next_version(tmp_path, "t") == "v2"
     r2 = rn.build(s, listen=False)
-    assert "이전" in (s.work / "report_v2.md").read_text(encoding="utf-8") or r2["notes"] == r["notes"]
+    assert "before" in (s.work / "report_v2.md").read_text(encoding="utf-8") or r2["notes"] == r["notes"]
     assert json.loads((s.work / "report_v2.json").read_text(encoding="utf-8"))["version"] == "v2"
 
 
@@ -470,7 +473,7 @@ def _cover_with(tmp_path, monkeypatch, takes: str, off):
     score.write_text("".join(f"{a} {b} {c}\n" for a, b, c in rows), encoding="utf-8")
     (tmp_path / "m.mid").write_bytes(b"")
     (tmp_path / "song.yaml").write_text(
-        f"name: t\nscore: s.txt\ntempo: 120\nmidi: m.mid\nmelody_track: 1\ntakes: {takes}\n"
+        f"name: t\nscore: s.txt\ntempo: 120\nmidi: m.mid\nmelody_track: 1\ntakes: {takes}\n", encoding="utf-8"
     )
     s = sp.load(tmp_path / "song.yaml")
     calls = []
@@ -518,7 +521,10 @@ def test_retakes_go_after_what_is_still_wrong_and_sing_less_than_whole_takes(tmp
     assert set(r["timing"]) == {"takes", "again", "retake1"}
     rep = (s.work / "report_v1.md").read_text(encoding="utf-8")
     assert (
-        "다시 부르기 1: 소절 [2]" in rep and "곡 전체 4.0번 분량" in rep and "반주: synth" in rep and "걸린 시간" in rep
+        "retake 1: phrases [2]" in rep
+        and "4.0 times the whole song" in rep
+        and "band: synth" in rep
+        and "time taken" in rep
     )
 
 
@@ -569,10 +575,12 @@ def test_systematic_offsets_get_a_score_fix_and_one_more_take_not_new_seeds(tmp_
         ("b", [2], [11, 12]),
         ("f", [2], [11]),
     ]  # no new seeds for it
-    assert r["fixed"] == [2] and "cents" in (s.work / "score_3.txt").read_text() and r["pick"][1] == "f11"
-    assert r["notes"]["within_third"] == 1.0 and "악보 보정 후 다시: 소절 [2]" in (s.work / "report_v1.md").read_text(
-        encoding="utf-8"
+    assert (
+        r["fixed"] == [2] and "cents" in (s.work / "score_3.txt").read_text(encoding="utf-8") and r["pick"][1] == "f11"
     )
+    assert r["notes"]["within_third"] == 1.0 and "again after the score fix: phrases [2]" in (
+        s.work / "report_v1.md"
+    ).read_text(encoding="utf-8")
 
 
 def test_a_phrase_whose_only_faults_are_unsung_in_every_take_is_not_sung_again(tmp_path, monkeypatch):
@@ -580,7 +588,7 @@ def test_a_phrase_whose_only_faults_are_unsung_in_every_take_is_not_sung_again(t
     r, calls, s = _cover_with(tmp_path, monkeypatch, "{seeds: [1, 2], again: [11], retake: {rounds: 2, seeds: 2}}", off)
     assert not any(c[0] in ("f", "r1-", "r2-") for c in calls)
     assert r["kept"] == [3] and r["listen_here"][0]["phrase"] == 3 and r["listen_here"][0]["every_take"]
-    assert "모든 테이크에서 같은 결함" in (s.work / "report_v1.md").read_text(encoding="utf-8")
+    assert "the same fault in every take" in (s.work / "report_v1.md").read_text(encoding="utf-8")
 
 
 def test_a_phrase_the_again_round_mends_is_not_left_for_a_listen(tmp_path, monkeypatch):
@@ -611,10 +619,10 @@ def test_probe_takes_find_the_habit_and_are_never_chosen(tmp_path, monkeypatch):
         and r["probe_phrases"] == 3 * 2
         and "probe" in r["timing"]
     )
-    assert r["whole_takes_equal"] == 3.0 and "시험 테이크 6개 따로(steps 10)" in (s.work / "report_v1.md").read_text(
+    assert r["whole_takes_equal"] == 3.0 and "probe phrases apart 6 (steps 10)" in (s.work / "report_v1.md").read_text(
         encoding="utf-8"
     )
-    assert "시험 테이크" in (s.work / "report_v1.md").read_text(encoding="utf-8")
+    assert "probe takes" in (s.work / "report_v1.md").read_text(encoding="utf-8")
 
 
 def test_without_probe_the_cover_runs_as_before(tmp_path, monkeypatch):
@@ -624,9 +632,9 @@ def test_without_probe_the_cover_runs_as_before(tmp_path, monkeypatch):
 
 
 def test_spec_reads_the_probe(tmp_path):
-    (tmp_path / "song.yaml").write_text("score: s.txt\ntempo: 120\ntakes: {probe: {steps: 8}}\n")
+    (tmp_path / "song.yaml").write_text("score: s.txt\ntempo: 120\ntakes: {probe: {steps: 8}}\n", encoding="utf-8")
     assert sp.load(tmp_path / "song.yaml").takes["probe"] == {"seeds": [1, 2], "steps": 8}
-    (tmp_path / "song.yaml").write_text("score: s.txt\ntempo: 120\n")
+    (tmp_path / "song.yaml").write_text("score: s.txt\ntempo: 120\n", encoding="utf-8")
     assert sp.load(tmp_path / "song.yaml").takes["probe"] is None
     for text, msg in [
         ("takes: {probe: {step: 8}}", "takes.probe"),
@@ -634,7 +642,7 @@ def test_spec_reads_the_probe(tmp_path):
         ("takes: {probe: {}, again: []}", "takes.again"),
         ("takes: {share: 0}", "takes.share"),
     ]:
-        (tmp_path / "song.yaml").write_text(f"score: s.txt\ntempo: 120\n{text}\n")
+        (tmp_path / "song.yaml").write_text(f"score: s.txt\ntempo: 120\n{text}\n", encoding="utf-8")
         with pytest.raises(ValueError, match=msg):
             sp.load(tmp_path / "song.yaml")
 
@@ -642,7 +650,8 @@ def test_spec_reads_the_probe(tmp_path):
 def test_spec_reads_retake_band_and_judge_settings(tmp_path):
     (tmp_path / "song.yaml").write_text(
         "score: s.txt\ntempo: 120\ntakes: {retake: {rounds: 1}}\n"
-        "band: {source: audio, audio: inst.wav, offset: 1.5}\njudge: {naturalness: false}\n"
+        "band: {source: audio, audio: inst.wav, offset: 1.5}\njudge: {naturalness: false}\n",
+        encoding="utf-8",
     )
     s = sp.load(tmp_path / "song.yaml")
     assert s.takes["retake"] == {"rounds": 1, "seeds": 4, "over": 0.6} and s.takes["seeds"] == [1, 2, 3]
@@ -652,7 +661,7 @@ def test_spec_reads_retake_band_and_judge_settings(tmp_path):
         ("band: {source: tape}", "band.source"),
         ("band: {source: audio}", "band.audio"),
     ]:
-        (tmp_path / "song.yaml").write_text(f"score: s.txt\ntempo: 120\n{text}\n")
+        (tmp_path / "song.yaml").write_text(f"score: s.txt\ntempo: 120\n{text}\n", encoding="utf-8")
         with pytest.raises(ValueError, match=msg):
             sp.load(tmp_path / "song.yaml")
 
@@ -660,7 +669,7 @@ def test_spec_reads_retake_band_and_judge_settings(tmp_path):
 def test_two_versions_side_by_side_and_a_blind_ab_of_their_phrases(tmp_path):
     from hinase_toki.song import compare as cp
 
-    (tmp_path / "song.yaml").write_text("name: t\nscore: s.txt\ntempo: 120\n")
+    (tmp_path / "song.yaml").write_text("name: t\nscore: s.txt\ntempo: 120\n", encoding="utf-8")
     s = sp.load(tmp_path / "song.yaml")
     s.work.mkdir()
     spans = [[0.5, 2.0], [3.0, 4.5], [5.5, 7.0]]
@@ -675,9 +684,9 @@ def test_two_versions_side_by_side_and_a_blind_ab_of_their_phrases(tmp_path):
     }
     b = {**a, "version": "v2", "notes": {"within_half": 0.99, "rough": 4, "faults": 3.0}, "naturalness": 3.4}
     for r in (a, b):
-        (s.work / f"report_{r['version']}.json").write_text(json.dumps(r))
+        (s.work / f"report_{r['version']}.json").write_text(json.dumps(r), encoding="utf-8")
     t = cp.table(cp.report(s, "v1"), cp.report(s, "v2"))
-    assert "| 거친 음 | 9 | 4 | B |" in t and "| 명료도(STOI) | 0.9 | 0.9 |  |" in t
+    assert "| rough notes | 9 | 4 | B |" in t and "| clarity (STOI) | 0.9 | 0.9 |  |" in t
     assert cp.phrases_to_hear(a, b, 2) == [0, 1]
     tone_a, tone_b = np.full((8 * SR, 2), 0.1), np.full((8 * SR, 2), 0.3)
     wav, key = cp.ab(s, a, b, 3, audio=lambda r: tone_a if r["version"] == "v1" else tone_b)
@@ -730,7 +739,8 @@ def test_misheard_phrases_alone_are_not_sung_again_and_a_phrase_seeds_cannot_fix
     (tmp_path / "m.mid").write_bytes(b"")
     (tmp_path / "song.yaml").write_text(
         "name: t\nscore: s.txt\ntempo: 120\nmidi: m.mid\nmelody_track: 1\n"
-        "takes: {seeds: [1, 2], again: [], retake: {rounds: 3, seeds: 2}}\n"
+        "takes: {seeds: [1, 2], again: [], retake: {rounds: 3, seeds: 2}}\n",
+        encoding="utf-8",
     )
     s = sp.load(tmp_path / "song.yaml")
     calls = []
@@ -777,8 +787,8 @@ def test_parts_torchaudio_dropped_stand_in_and_what_is_there_stays(tmp_path, mon
 
     pkg = tmp_path / "oldaudio"
     pkg.mkdir()
-    (pkg / "__init__.py").write_text("x = 1\n")
-    (pkg / "real.py").write_text("y = 2\n")
+    (pkg / "__init__.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "real.py").write_text("y = 2\n", encoding="utf-8")
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(sys, "meta_path", list(sys.meta_path))
     nt.old_torchaudio("oldaudio")
@@ -892,7 +902,11 @@ def test_tidy_leaves_a_slow_score_alone(tmp_path):
     a, b = tmp_path / "a.txt", tmp_path / "b.txt"
     en.write_score(a, ns)
     en.write_score(b, out)
-    assert a.read_text() == b.read_text() and info == {"legato": 0, "borrowed": 0, "short": []}
+    assert a.read_text(encoding="utf-8") == b.read_text(encoding="utf-8") and info == {
+        "legato": 0,
+        "borrowed": 0,
+        "short": [],
+    }
 
 
 def test_tidy_does_not_cross_a_phrase_boundary_or_lend_from_a_hold():
@@ -923,11 +937,11 @@ def test_check_names_the_score_line(tmp_path):
 
 
 def test_spec_reads_tidy_and_false_turns_it_off(tmp_path):
-    (tmp_path / "s.txt").write_text("か A4 1\n")
-    (tmp_path / "a.yaml").write_text("score: s.txt\ntempo: 120\n")
-    (tmp_path / "b.yaml").write_text("score: s.txt\ntempo: 120\ntidy: false\n")
-    (tmp_path / "c.yaml").write_text("score: s.txt\ntempo: 120\ntidy: {foo: 1}\n")
-    (tmp_path / "d.yaml").write_text("score: s.txt\ntempo: 120\ntidy: {legato: 0.08}\n")
+    (tmp_path / "s.txt").write_text("か A4 1\n", encoding="utf-8")
+    (tmp_path / "a.yaml").write_text("score: s.txt\ntempo: 120\n", encoding="utf-8")
+    (tmp_path / "b.yaml").write_text("score: s.txt\ntempo: 120\ntidy: false\n", encoding="utf-8")
+    (tmp_path / "c.yaml").write_text("score: s.txt\ntempo: 120\ntidy: {foo: 1}\n", encoding="utf-8")
+    (tmp_path / "d.yaml").write_text("score: s.txt\ntempo: 120\ntidy: {legato: 0.08}\n", encoding="utf-8")
     assert sp.load(tmp_path / "a.yaml").tidy == {"legato": 0.06, "borrow": 0.04}
     assert sp.load(tmp_path / "b.yaml").tidy is None
     assert sp.load(tmp_path / "d.yaml").tidy == {"legato": 0.08, "borrow": 0.04}
@@ -1048,3 +1062,10 @@ def test_a_note_whispered_on_purpose_is_not_a_fault():
     y = np.zeros(44100 * 2, np.float32)  # silence: the second note is unsung, the first is not judged
     rows = jd.analyse(y, 44100, ns)
     assert jd.faults(rows[:1]) == 0 and jd.faults(rows[1:]) > 0
+
+
+def test_reports_can_be_korean():
+    from hinase_toki.song import _ko
+
+    ko = _ko.to_ko("## Mix\n- Mix: `a/takes/b.wav`\n- clarity (STOI) 0.8 (before 0.7)")
+    assert ko == "## 믹스\n- 믹스: `a/takes/b.wav`\n- 명료도(STOI) 0.8 (이전 0.7)"

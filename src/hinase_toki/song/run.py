@@ -68,9 +68,9 @@ def measured(wav: Path, notes: list[jd.Sung]) -> np.ndarray:
     ).hexdigest()
     cache = wav.with_suffix(".judge.npz")
     if cache.exists():
-        z = np.load(cache)
-        if str(z["key"]) == key:
-            return z["rows"]
+        with np.load(cache) as z:
+            if str(z["key"]) == key:
+                return z["rows"]
     y, sr = read_wav(wav)
     rows = jd.analyse(y, sr, notes)
     np.savez(cache, rows=rows, key=key)

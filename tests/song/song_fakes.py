@@ -50,7 +50,7 @@ def _fake_voice_dir(root, acoustic_bin0=0.0):
         for n in names:
             (root / d / n).write_bytes(b"")
     ids = {p: i for i, p in enumerate(["AP", "SP", "cl", "N", "a", "k", "z", "e", "r", "t", "o"])}
-    (root / "acoustic" / "x.phonemes.json").write_text(json.dumps(ids))
+    (root / "acoustic" / "x.phonemes.json").write_text(json.dumps(ids), encoding="utf-8")
     (root / "acoustic" / "dictionary-ja.txt").write_text(
         "か\tk a\nぜ\tz e\nら\tr a\nと\tt o\nあ\ta\n", encoding="utf-8"
     )

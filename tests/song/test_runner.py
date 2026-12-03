@@ -57,7 +57,8 @@ def make_song(tmp_path, cents=None):
     (tmp_path / "s.txt").write_text("".join(f"{' '.join(map(str, r))}\n" for r in rows), encoding="utf-8")
     (tmp_path / "m.mid").write_bytes(b"")
     (tmp_path / "song.yaml").write_text(
-        "name: t\nscore: s.txt\ntempo: 120\nmidi: m.mid\nmelody_track: 1\nworkers: 1\nmix: {loudness: -16}\n"
+        "name: t\nscore: s.txt\ntempo: 120\nmidi: m.mid\nmelody_track: 1\nworkers: 1\nmix: {loudness: -16}\n",
+        encoding="utf-8",
     )
     return sp.load(tmp_path / "song.yaml")
 
@@ -107,9 +108,9 @@ def test_a_changed_note_sings_only_its_phrase_again(tmp_path, stubs):
 
 
 def test_spec_reads_the_run_settings(tmp_path):
-    (tmp_path / "s.txt").write_text("か A4 1\n")
-    (tmp_path / "a.yaml").write_text("score: s.txt\ntempo: 120\n")
-    (tmp_path / "b.yaml").write_text("score: s.txt\ntempo: 120\nsearch: {k: 4, foo: 1}\n")
+    (tmp_path / "s.txt").write_text("か A4 1\n", encoding="utf-8")
+    (tmp_path / "a.yaml").write_text("score: s.txt\ntempo: 120\n", encoding="utf-8")
+    (tmp_path / "b.yaml").write_text("score: s.txt\ntempo: 120\nsearch: {k: 4, foo: 1}\n", encoding="utf-8")
     s = sp.load(tmp_path / "a.yaml")
     assert (
         s.budget_minutes == 30
@@ -181,7 +182,9 @@ def test_without_a_model_the_report_says_how_much_data_there_is(tmp_path, stubs,
     s = make_song(tmp_path)
     r = rn.build(s, "v1", **stubs)
     assert r["corrector"] == {"off": True, "notes_of_data": 120, "data_after": 0, "model_after": False}
-    assert "예측 보정: 꺼짐 (데이터 음 120개, 300개부터)" in (s.work / "report_v1.md").read_text(encoding="utf-8")
+    assert "prediction correction: off (data notes 120, from 300)" in (s.work / "report_v1.md").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_a_note_the_corrector_detuned_is_learnt_as_the_voice_singing_it_in_tune(tmp_path, stubs, monkeypatch):
@@ -199,7 +202,7 @@ def test_a_note_the_corrector_detuned_is_learnt_as_the_voice_singing_it_in_tune(
     z = np.load(co.data_file(rn.voice_fp(s)))
     assert r["corrector"]["data_after"] == len(z["X"]) > 0 and np.nanmax(np.abs(z["Y"][:, 0])) < 0.05
     rep = (s.work / "report_v1.md").read_text(encoding="utf-8")
-    assert "예측 보정: 음 12개 중 음정 12" in rep and "라운드(구절별)" in rep
+    assert "prediction correction: of notes 12 cents 12" in rep and "rounds (per phrase)" in rep
 
 
 def test_learning_data_takes_back_the_corrections_and_the_model_is_retrained_once(tmp_path, stubs, monkeypatch):

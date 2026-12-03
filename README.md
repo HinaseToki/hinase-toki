@@ -3,7 +3,7 @@
 Hinase Toki, a Japanese singing voice (DiffSinger, ONNX), as a Python library and a `toki` command.
 
 ```bash
-pip install hinase-toki
+pip install hinase-toki            # or the wheel of a GitHub release
 ```
 
 ```python
@@ -54,6 +54,10 @@ toki song explain                        # every song.yaml setting and its defau
 
 Extras: `[listen]` (Whisper hears the takes), `[judge]` (SingMOS naturalness), `[separate]` (Demucs), `[all]`.
 A soundfont band needs FluidSynth and a `.sf2`; reading other audio and MP3 output need ffmpeg.
+
+## Examples
+
+`examples/`: `sing.py`, `notes.py`, `curves.py`, `plan.py`, `retake.py`, `ustx.py`, and `song/` (song making).
 
 ## License
 

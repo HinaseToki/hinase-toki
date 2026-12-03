@@ -39,7 +39,7 @@ def report(s: sp.Spec, v: str) -> dict:
     r = json.loads(f.read_text(encoding="utf-8"))
     n = s.work / f"naturalness_{v}.json"
     if n.exists():
-        r["naturalness"] = json.loads(n.read_text())["mean"]
+        r["naturalness"] = json.loads(n.read_text(encoding="utf-8"))["mean"]
     return r
 
 

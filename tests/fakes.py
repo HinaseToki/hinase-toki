@@ -67,11 +67,11 @@ def make_voice_dir(root: Path, toki_json: dict | None = TOKI_JSON) -> Path:
     ids = {
         p: i for i, p in enumerate(["AP", "SP", "cl", "N", "a", "k", "z", "e", "r", "t", "o", "u", "s", "w", "n", "b"])
     }
-    (root / "acoustic" / "x.phonemes.json").write_text(json.dumps(ids))
+    (root / "acoustic" / "x.phonemes.json").write_text(json.dumps(ids), encoding="utf-8")
     (root / "acoustic" / "dictionary-ja.txt").write_text(
         "か\tk a\nぜ\tz e\nら\tr a\nと\tt o\nあ\ta\nく\tk u\nわ\tw a\nて\tt e\nな\tn a\nす\ts u\nぼ\tb o\n",
         encoding="utf-8",
     )
     if toki_json is not None:
-        (root / "toki.json").write_text(json.dumps(toki_json))
+        (root / "toki.json").write_text(json.dumps(toki_json), encoding="utf-8")
     return root

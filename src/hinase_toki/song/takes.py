@@ -152,7 +152,7 @@ def _run(args: list[str], log: Path, threads: int) -> None:
     coreml = coreml_default()
     for use in [coreml, ""] if coreml else [""]:  # a CoreML failure (it has crashed in libBNNS): once more on the CPU
         extra = {"OMP_NUM_THREADS": str(threads), "TOKI_COREML": use or "off"}
-        with open(log, "w") as f:
+        with open(log, "w", encoding="utf-8") as f:
             done = subprocess.run(
                 [str(envs.python("main")), *args], env=envs.env_vars(extra), stdout=f, stderr=subprocess.STDOUT
             )

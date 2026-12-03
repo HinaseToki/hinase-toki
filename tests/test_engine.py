@@ -235,7 +235,7 @@ def voice(tmp_path):
         for n in names:
             (tmp_path / d / n).write_bytes(b"")
     ids = {p: i for i, p in enumerate(["AP", "SP", "cl", "N", "a", "k", "z", "e", "r", "t", "o"])}
-    (tmp_path / "acoustic" / "x.phonemes.json").write_text(json.dumps(ids))
+    (tmp_path / "acoustic" / "x.phonemes.json").write_text(json.dumps(ids), encoding="utf-8")
     (tmp_path / "acoustic" / "dictionary-ja.txt").write_text(
         "か\tk a\nぜ\tz e\nら\tr a\nと\tt o\nあ\ta\n", encoding="utf-8"
     )
@@ -321,7 +321,7 @@ def _fake_voice_dir(root, acoustic_bin0=0.0):
         for n in names:
             (root / d / n).write_bytes(b"")
     ids = {p: i for i, p in enumerate(["AP", "SP", "cl", "N", "a", "k", "z", "e", "r", "t", "o"])}
-    (root / "acoustic" / "x.phonemes.json").write_text(json.dumps(ids))
+    (root / "acoustic" / "x.phonemes.json").write_text(json.dumps(ids), encoding="utf-8")
     (root / "acoustic" / "dictionary-ja.txt").write_text(
         "か\tk a\nぜ\tz e\nら\tr a\nと\tt o\nあ\ta\n", encoding="utf-8"
     )
@@ -359,10 +359,12 @@ def test_a_song_without_notes_says_so(voice):
 # ---------------------------------------------------------------- controls an export may offer
 def _with_controls(voice):
     (voice.dir / "acoustic" / "dsconfig.yaml").write_text(
-        "use_key_shift_embed: true\nuse_speed_embed: true\nuse_tension_embed: true\nuse_energy_embed: false\n"
+        "use_key_shift_embed: true\nuse_speed_embed: true\nuse_tension_embed: true\nuse_energy_embed: false\n",
+        encoding="utf-8",
     )
     (voice.dir / "variance" / "dsconfig.yaml").write_text(
-        "predict_energy: true\npredict_breathiness: true\npredict_voicing: true\npredict_tension: true\n"
+        "predict_energy: true\npredict_breathiness: true\npredict_voicing: true\npredict_tension: true\n",
+        encoding="utf-8",
     )
 
     class Four(FakeSession):

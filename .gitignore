@@ -11,3 +11,5 @@ src/hinase_toki/_version.py
 *.wav
 !tests/data/*.wav
 tests/golden/*.npy
+.DS_Store
+.hypothesis/

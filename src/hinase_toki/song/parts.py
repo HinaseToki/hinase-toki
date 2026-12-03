@@ -170,9 +170,9 @@ class PhraseCache:
     def sing(self, v: en.Voice, notes: list[en.Note], beat: float, o: en.Options, k: int) -> en.Phrase:
         f = self.folder / f"{self.key(v, notes, beat, o)}.npz"
         if f.exists():
-            z = np.load(f, allow_pickle=False)
-            self.hits += 1
-            return en.Phrase(0.0, z["wav"], [str(x) for x in z["ph"]], [int(x) for x in z["durs"]], z["pitch"])
+            with np.load(f, allow_pickle=False) as z:
+                self.hits += 1
+                return en.Phrase(0.0, z["wav"], [str(x) for x in z["ph"]], [int(x) for x in z["durs"]], z["pitch"])
         p = v.sing_phrase(notes, beat, o)
         np.savez(f, wav=p.wav, ph=np.array(p.ph), durs=np.array(p.durs), pitch=p.pitch)
         self.sung += 1
