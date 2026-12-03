@@ -4,6 +4,11 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+### Fixed
+- A written `.ustx` names its singer (the default voice's OpenUtau voicebank, `HinaseToki_1.4`), the DiffSinger
+  renderer and the Japanese phonemizer, so OpenUtau sings it as it opens; a .ustx read and saved again keeps its own
+  singer and phonemizer.
+
 ## [14.2.2] - 2026-12-03
 
 First release on PyPI (the v14.2.1 tag stopped at the API check and was never published).

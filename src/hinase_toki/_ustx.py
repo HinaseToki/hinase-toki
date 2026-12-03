@@ -11,7 +11,9 @@ vowel), phoneme overrides, vibrato, the tempo map, time signatures, and these cu
     GENC      gender        value / 100 (-1..1)
     VELC      velocity      value / 100, scaling
 
-Written: one track, one part, the same mapping back. A round trip keeps notes, lyrics, phonemes, the tempo map and
+Written: one track, one part, the same mapping back. The track sings with the default voice's OpenUtau voicebank
+(DiffSinger renderer, Japanese phonemizer), or with the singer and phonemizer of the .ustx the score was read from.
+A round trip keeps notes, lyrics, phonemes, the tempo map and
 `add`/linear curves; `scale`/`replace` curves and phrase seeds have no place in a .ustx (.toki.yaml keeps them).
 PITD bends OpenUtau's own base pitch, not Toki's, so the same values do not sound the same in both.
 """
@@ -25,9 +27,13 @@ from typing import Any
 import yaml
 
 from .errors import ScoreError
+from .hub import LATEST
 from .score import Curve, Note, Score
 
 RESOLUTION = 480
+# The OpenUtau voicebank of the default voice (HF toki-X.Y: openutau/HinaseToki_X.Y.zip unpacks to this folder)
+SINGER = "HinaseToki_" + LATEST.split("-", 1)[1]
+PHONEMIZER = "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer"
 Conv = Callable[[float], float]
 LANES: dict[str, tuple[str, str, str, Conv, Conv]] = {  # abbr: (lane, unit, mode, to_toki, from_toki)
     "pitd": ("pitch", "cents", "add", lambda y: y, lambda v: v),
@@ -50,6 +56,8 @@ def load(path: Path) -> Score:
     tmap = sorted((int(t["position"]) / res, float(t["bpm"])) for t in tempos)
     if tmap[0][0] != 0:
         tmap.insert(0, (0.0, tmap[0][1]))
+    track = (raw.get("tracks") or [{}])[0] or {}
+    singer = {k: track[k] for k in ("singer", "phonemizer") if track.get(k)}
     parts = sorted(
         (p for p in raw.get("voice_parts") or [] if int(p.get("track_no", 0)) == 0),
         key=lambda p: int(p.get("position", 0)),
@@ -101,6 +109,8 @@ def load(path: Path) -> Score:
             [int(t.get("bar_position", 0)), int(t.get("beat_per_bar", 4)), int(t.get("beat_unit", 4))]
             for t in raw["time_signatures"]
         ]
+    if singer:
+        score.meta["openutau_track"] = singer
     return score
 
 
@@ -173,6 +183,7 @@ def save(score: Score, path: Path) -> None:
         )
     tmap = score.tempo_map
     sigs = score.meta.get("time_signatures") or [[0, 4, 4]]
+    track = score.meta.get("openutau_track") or {}
     out = {
         "name": Path(path).stem,
         "comment": "",
@@ -187,8 +198,9 @@ def save(score: Score, path: Path) -> None:
         "tempos": [{"position": round(b * RESOLUTION), "bpm": bpm} for b, bpm in tmap],
         "tracks": [
             {
-                "phonemizer": "OpenUtau.Core.DefaultPhonemizer",
-                "renderer_settings": {},
+                "singer": track.get("singer", SINGER),
+                "phonemizer": track.get("phonemizer", PHONEMIZER),
+                "renderer_settings": {"renderer": "DIFFSINGER"},
                 "track_name": "Toki",
                 "mute": False,
                 "solo": False,

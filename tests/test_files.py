@@ -60,3 +60,25 @@ def test_midi_with_lyrics(tmp_path):
     s = toki.Score.load(tmp_path / "m.mid", lyrics="きゃっと")
     sung = [n for n in s if n.midi is not None]
     assert [n.lyric for n in sung] == ["きゃっ", "と", "ー"] and s.tempo == 100
+
+
+def test_a_written_ustx_sings_in_openutau_with_toki(tmp_path):
+    import yaml
+
+    toki.Score([toki.Note("か", "A4", 1)], tempo=120).save(tmp_path / "p.ustx")
+    track = yaml.safe_load((tmp_path / "p.ustx").read_text(encoding="utf-8"))["tracks"][0]
+    assert track["singer"] == "HinaseToki_1.4"
+    assert track["phonemizer"] == "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer"
+    assert track["renderer_settings"] == {"renderer": "DIFFSINGER"}
+
+
+def test_a_ustx_keeps_its_own_singer(tmp_path):
+    import yaml
+
+    toki.Score([toki.Note("か", "A4", 1)], tempo=120).save(tmp_path / "a.ustx")
+    raw = yaml.safe_load((tmp_path / "a.ustx").read_text(encoding="utf-8"))
+    raw["tracks"][0].update(singer="Other", phonemizer="OpenUtau.Core.DefaultPhonemizer")
+    (tmp_path / "a.ustx").write_text(yaml.safe_dump(raw, allow_unicode=True), encoding="utf-8")
+    toki.Score.load(tmp_path / "a.ustx").save(tmp_path / "b.ustx")
+    track = yaml.safe_load((tmp_path / "b.ustx").read_text(encoding="utf-8"))["tracks"][0]
+    assert (track["singer"], track["phonemizer"]) == ("Other", "OpenUtau.Core.DefaultPhonemizer")
