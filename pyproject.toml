@@ -32,6 +32,7 @@ song = ["scipy>=1.10"]
 listen = ["scipy>=1.10", "faster-whisper>=1.0"]
 judge = ["scipy>=1.10", "torch>=2.1", "s3prl>=0.4"]
 separate = ["scipy>=1.10", "demucs>=4.0"]
+export = ["onnx>=1.15"]
 all = ["hinase-toki[ja,song,listen,judge,separate]"]
 dev = ["scipy>=1.10", "pykakasi>=2.2", "pytest>=8", "pytest-cov>=5", "hypothesis>=6.100", "ruff>=0.6", "mypy>=1.11", "types-PyYAML"]
 

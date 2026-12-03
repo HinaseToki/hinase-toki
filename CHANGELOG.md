@@ -7,7 +7,7 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 ### Changed
 - Sound: with exports whose graphs take their noise as an input (toki.json `noise_inputs`, HF tag `v14.0-n1`), a
   phrase's noise comes from (seed, phrase, graph), so a take no longer depends on what was sung before it in the
-  process. The same seed sings differently from before. `tools/noise_inputs.py` rewrites an export.
+  process. The same seed sings differently from before. `hinase_toki.export` rewrites an export.
 
 ### Added
 - Files: tempo maps (`Score(tempo=[(beat, bpm), ...])`, `tempo: 140 at 32` in .txt), `.toki.yaml` projects
