@@ -4,6 +4,10 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [14.2] - 2026-12-03
+
+First release; the voice is Toki 1.4 (HinaseToki/toki-1.4).
+
 ### Changed
 - Sound: with exports whose graphs take their noise as an input (toki.json `noise_inputs`, HF tag `v14.0-n1`), a
   phrase's noise comes from (seed, phrase, graph), so a take no longer depends on what was sung before it in the
