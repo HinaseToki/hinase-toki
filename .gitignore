@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.egg-info/
+dist/
+build/
+.coverage
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+src/hinase_toki/_version.py
+*.wav
+!tests/data/*.wav

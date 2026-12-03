@@ -1,0 +1,122 @@
+"""A whole song: every phrase sung on its own and placed at its time in the score."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+import numpy as np
+
+from ._audio import SR
+from ._score import CEILING, Note, phrases
+from ._voice import PAD, Options, Phrase, Voice
+
+
+@dataclass
+class Song:
+    audio: np.ndarray
+    phrases: list[Phrase]
+    breaths: int
+
+
+def end_cut(y: np.ndarray, at: int, fade: int = int(0.03 * SR)) -> None:
+    """y silent from sample `at` on, faded out over the `fade` samples before it (in place)."""
+    if at >= len(y):
+        return
+    at = max(0, at)
+    f = min(fade, at)
+    if f:
+        y[at - f : at] *= np.linspace(1, 0, f)
+    y[at:] = 0
+
+
+PHRASE_KEYS = (
+    "steps",
+    "vsteps",
+    "clamp",
+    "center",
+    "vibrato",
+    "floor",
+    "depth",
+    "vowel_share",
+    "attack",
+    "hold",
+    "natural",
+    "speed",
+    "high",
+    "high_br",
+    "high_floor",
+    "vowel_br",
+    "seed",
+)  # what a part can set; split / max_seconds make the phrases
+
+
+def phrase_options(o: Options, over: dict | None) -> tuple[Options, int | None]:
+    """The song's options with a part's settings (seed apart); unknown keys are an error."""
+    over = dict(over or {})
+    bad = set(over) - set(PHRASE_KEYS)
+    if bad:
+        raise ValueError(f"unknown phrase settings {sorted(bad)} (one of {', '.join(PHRASE_KEYS)})")
+    seed = over.pop("seed", None)
+    return (replace(o, **over) if over else o), (int(seed) if seed is not None else None)
+
+
+def render(
+    voice: Voice,
+    notes: list[Note],
+    tempo: float,
+    options: Options | None = None,
+    progress=None,
+    only: set[int] | None = None,
+    per_phrase: dict[int, dict] | None = None,
+    cache=None,
+    ceiling: bool = True,
+) -> Song:
+    """The whole song: every phrase sung on its own and placed at its time in the score. only: just these
+    phrases (1, 2, ...), each exactly as the whole song has it (its breath and the rests around it); the rest
+    of the song is silence."""
+    o = options or Options()
+    beat = 60 / tempo
+    segs, beats = phrases(notes, beat, o.split, o.max_seconds)
+    if not segs:
+        raise ValueError("no notes to sing")
+    for i, n in enumerate(notes, 1):  # every lyric read before the first graph runs
+        if n.sung:
+            try:
+                voice.kana_phonemes(n.lyric)
+            except ValueError as e:
+                raise ValueError(f"note {i} ({n.lyric!r}): {e}") from None
+    after = {
+        k: (segs[k][0] if k < len(segs) else None) for k in range(1, len(segs) + 1)
+    }  # where the next phrase begins
+    if only:
+        segs = [(k, sg) for k, sg in enumerate(segs, 1) if k in only]
+    else:
+        segs = list(enumerate(segs, 1))
+    mix = np.zeros(int((beats * beat + 2) * SR), np.float32)
+    done = []
+    head, tail = int((PAD - 0.04) * SR), int((PAD - 0.28) * SR)  # 0.04 s before, 0.28 s of release
+    f1, f2 = int(0.02 * SR), int(0.05 * SR)
+    for i, (k, (start, ns)) in enumerate(segs):
+        ok, seed = phrase_options(o, (per_phrase or {}).get(k))
+        v = voice.with_seed(seed)
+        p = cache.sing(v, ns, beat, ok, k) if cache is not None else v.sing_phrase(ns, beat, ok)
+        p.settings = {**(per_phrase or {}).get(k, {})}
+        p.start = start * beat
+        y = p.wav.copy()
+        y[:head] = 0
+        y[len(y) - tail :] = 0
+        y[head : head + f1] *= np.linspace(0, 1, f1)
+        y[len(y) - tail - f2 : len(y) - tail] *= np.linspace(1, 0, f2)
+        if after[k] is not None:  # the release ends where the next phrase begins
+            end_cut(y, int((after[k] * beat - (p.start - PAD)) * SR))
+        at = int((p.start - PAD) * SR)
+        a = max(at, 0)
+        y = y[a - at :][: len(mix) - a]
+        mix[a : a + len(y)] += y
+        done.append(p)
+        if progress:
+            progress(i + 1, len(segs), p, ns)
+    peak = float(np.abs(mix).max())
+    if ceiling and peak > CEILING:  # the model's own level, kept; only clipping is
+        mix *= CEILING / peak  # turned down (whole songs and retakes alike)
+    return Song(mix, done, sum(1 for _, (_, ns) in segs for n in ns if n.lyric == "AP"))
