@@ -177,7 +177,7 @@ class Voice:
     """An export folder (acoustic/, variance/, vocoder/) ready to sing.
 
     seed: the take. An export whose graphs take their noise as an input (toki.json ``"noise_inputs": true``, see
-    tools/noise_inputs.py) gets noise drawn from (seed, phrase, graph): the same phrase sings the same whatever ran
+    hinase_toki.export) gets noise drawn from (seed, phrase, graph): the same phrase sings the same whatever ran
     before it, in any order or process. Older exports draw from onnxruntime's process-wide seed, set before each
     graph loads.
     """

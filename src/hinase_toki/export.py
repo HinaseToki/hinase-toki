@@ -1,6 +1,6 @@
 """Turns the random draws of a DiffSinger export into graph inputs, so the caller decides the noise.
 
-    python tools/noise_inputs.py EXPORT_DIR OUT_DIR
+    python -m hinase_toki.export EXPORT_DIR OUT_DIR        # needs the [export] extra (onnx)
 
 Each RandomNormalLike node (acoustic, pitch, variance) becomes an input `noise` of the same shape
 ([1, C, B, frames]); the weights are untouched. hinase_toki then draws the noise from (seed, phrase, graph), so a
@@ -12,12 +12,12 @@ from __future__ import annotations
 import shutil
 import sys
 from pathlib import Path
-
-import onnx
-from onnx import TensorProto, helper, numpy_helper
+from typing import Any
 
 
-def _static_dims(g: onnx.GraphProto, concat_name: str) -> list[int]:
+def _static_dims(g: Any, concat_name: str) -> list[int]:
+    from onnx import numpy_helper
+
     inits = {i.name: numpy_helper.to_array(i) for i in g.initializer}
     consts = {n.output[0]: numpy_helper.to_array(n.attribute[0].t) for n in g.node if n.op_type == "Constant"}
     concat = next(n for n in g.node if n.output[0] == concat_name)
@@ -31,6 +31,14 @@ def _static_dims(g: onnx.GraphProto, concat_name: str) -> list[int]:
 
 
 def rewrite(src: Path, dst: Path) -> bool:
+    """One graph rewritten (True) or copied as it is (False: it draws no noise)."""
+    try:
+        import onnx
+        from onnx import TensorProto, helper
+    except ImportError:
+        from .errors import MissingExtra
+
+        raise MissingExtra("rewriting an export", "export") from None
     m = onnx.load(str(src))
     g = m.graph
     rnd = [n for n in g.node if n.op_type == "RandomNormalLike"]
@@ -54,6 +62,7 @@ def rewrite(src: Path, dst: Path) -> bool:
 
 
 def main(argv: list[str]) -> int:
+    """EXPORT_DIR OUT_DIR: the export copied with its noise as inputs (and toki.json saying so)."""
     src, out = Path(argv[0]), Path(argv[1])
     if out.exists():
         shutil.rmtree(out)
@@ -61,6 +70,14 @@ def main(argv: list[str]) -> int:
     for f in sorted(out.rglob("*.onnx")):
         if rewrite(f, f):
             print("noise input:", f.relative_to(out))
+    meta = out / "toki.json"
+    if meta.exists():
+        import json
+
+        raw = json.loads(meta.read_text(encoding="utf-8"))
+        meta.write_text(
+            json.dumps({**raw, "noise_inputs": True}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
     return 0
 
 
