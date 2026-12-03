@@ -28,7 +28,12 @@ dependencies = [
 
 [project.optional-dependencies]
 ja = ["pykakasi>=2.2"]
-dev = ["pytest>=8", "pytest-cov>=5", "hypothesis>=6.100", "ruff>=0.6", "mypy>=1.11", "types-PyYAML"]
+song = ["scipy>=1.10"]
+listen = ["scipy>=1.10", "faster-whisper>=1.0"]
+judge = ["scipy>=1.10", "torch>=2.1", "s3prl>=0.4"]
+separate = ["scipy>=1.10", "demucs>=4.0"]
+all = ["hinase-toki[ja,song,listen,judge,separate]"]
+dev = ["scipy>=1.10", "pykakasi>=2.2", "pytest>=8", "pytest-cov>=5", "hypothesis>=6.100", "ruff>=0.6", "mypy>=1.11", "types-PyYAML"]
 
 [project.scripts]
 toki = "hinase_toki.cli:main"
@@ -58,6 +63,8 @@ ignore = ["E731", "B905"]  # zip over sequences of different lengths is intended
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E741", "B007"]  # short names in score rows
+"tests/song/*" = ["E501", "E731", "E741", "B007", "B008", "B023", "B028", "C901", "UP", "I001", "E402", "F841", "B006", "B904", "B017", "B018", "E701", "E702", "F811", "F401"]
+"src/hinase_toki/song/*" = ["E501", "E731", "E741", "B007", "B008", "B023", "B028", "C901", "UP", "I001", "E402", "F841", "B006", "B904"]  # moved as it was; cleaned before 0.1.0
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15
@@ -67,6 +74,11 @@ python_version = "3.10"
 strict = true
 files = ["src/hinase_toki"]
 exclude = ["_version\\.py$"]
+
+[[tool.mypy.overrides]]
+# song making was moved as it was (2026-12-03); it is typed strictly before 0.1.0 (plan stage 13)
+module = ["hinase_toki.song.*"]
+ignore_errors = true
 
 [[tool.mypy.overrides]]
 module = ["onnxruntime.*", "mido.*", "pykakasi.*"]

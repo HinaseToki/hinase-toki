@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .errors import DownloadError, VoiceNotFound
 
-__all__ = ["LATEST", "cache_dir", "fetch", "repo_id"]
+__all__ = ["LATEST", "cache_dir", "fetch", "fetch_files", "repo_id"]
 
 ORG = "HinaseToki"
 LATEST = "toki-1.4"  # the voice this package version sings with by default
@@ -48,6 +48,29 @@ def fetch(name: str, *, revision: str | None = None, offline: bool = False) -> P
         )
     except RepositoryNotFoundError:
         raise VoiceNotFound(f"no voice {repo!r} on Hugging Face (or no access to it)") from None
+    except LocalEntryNotFoundError:
+        raise VoiceNotFound(f"{repo!r} is not in the cache and downloads are off (offline)") from None
+    except (HfHubHTTPError, OSError) as e:
+        raise DownloadError(f"could not download {repo!r}: {e}") from None
+    return Path(folder)
+
+
+def fetch_files(repo: str, files: list[str], *, revision: str | None = None, offline: bool = False) -> Path:
+    """A folder holding these files of a Hugging Face model repository (downloaded once)."""
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import HfHubHTTPError, LocalEntryNotFoundError, RepositoryNotFoundError
+
+    try:
+        folder = snapshot_download(
+            repo,
+            revision=revision,
+            allow_patterns=files,
+            cache_dir=cache_dir() / "hub",
+            local_files_only=offline or os.environ.get("HF_HUB_OFFLINE") == "1",
+            etag_timeout=30,
+        )
+    except RepositoryNotFoundError:
+        raise VoiceNotFound(f"no model {repo!r} on Hugging Face (or no access to it)") from None
     except LocalEntryNotFoundError:
         raise VoiceNotFound(f"{repo!r} is not in the cache and downloads are off (offline)") from None
     except (HfHubHTTPError, OSError) as e:

@@ -1,0 +1,325 @@
+"""The settings of one cover (song.yaml next to its files). Paths are relative to the yaml's folder;
+the voice (`voice.timbre`) is an export folder, a name a host registered (hinase_toki.song._paths.MODELS) or a
+Hugging Face voice ("latest", "toki-1.4").
+
+    score: score.txt                # lyric NOTE beats (toki score midi lines ... --exact)
+    tempo: 171
+    midi: song.mid                  # the band; melody_track is left out of it
+    melody_track: 12
+    voice: {timbre: latest, vowel_share: 0.46, floor: 3, steps: 40}
+    takes: {seeds: [1, 2, 3], again: [11, 12, 13], retake: {rounds: 2, seeds: 4, over: 0.6}}
+    band: {source: auto}            # auto | synth | soundfont | audio; audio: inst.wav (separate: true for a full song)
+    tidy: {legato: 0.06, borrow: 0.04}   # step 0 (hinase_toki/song/tidy.py); tidy: false sings the score as written
+    mix: {level: 0.9, reverb: 0.10, dip: 3, wide: 2.5, band_eq: band_eq.npy, band_tone: true, quiet: [[20, 0], [23, -1.6], [52, -1.6], [57, 0]]}
+    listen: {on: false}             # on: Whisper hears every take (here: in this process, [listen])
+    judge: {naturalness: auto}      # SingMOS where torch and s3prl are installed ([judge]); off elsewhere
+
+takes.seeds sing the whole song; takes.again only the phrases the habit changed or that sound wrong; each
+takes.retake round sings the phrases still over `over` faults with `seeds` new seeds. A note wrong in at least
+takes.share of the takes is the same in every seed: its score is mended (detune, breathiness) and the phrase
+sung once more instead. takes.probe: {seeds: [1, 2], steps: 10} sings the whole takes cheaply, only to find the
+habit (never chosen); takes.again then sings every phrase.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from . import _paths as paths
+from . import hooks
+
+# the voice: one export ("latest": Toki 1.4). Two-export recipes (singing, pitch_from, blend, fast) were removed (2026-12-03)
+# hold 0: a note before a rest does not fall into it, floor 2: vowels stay within 2 dB of the phrase (2026-12-01;
+# were 0.5 and 3). vowel_br -3: vowels
+# less breathy (local eval 2026-11-30, 1 seed: CER .359 -> .334, faults/100 3.73 -> 2.87; -8 dB: CER .455)
+VOICE = {
+    "timbre": "latest",
+    "vowel_share": 0.46,
+    "floor": 2.0,
+    "steps": 40,
+    "vsteps": 20,
+    "center": None,
+    "vibrato": True,
+    "attack": 0.08,
+    "hold": 0.0,
+    "high": None,
+    "high_phrases": [],
+    "vowel_br": -3.0,
+}
+REMOVED = {"singing", "pitch_from", "blend", "blend_mix", "fast", "fast_note", "fast_sound"}
+# attack .08: long high notes reached 130-150 ms late without it (2026-12-02); with it, none
+TAKES = {
+    "seeds": [1, 2, 3],
+    "again": [11, 12, 13],
+    "jobs": 3,
+    "threads": 5,
+    "retake": {"rounds": 2, "seeds": 4, "over": 0.6},
+    "probe": None,
+    "share": 0.5,
+}
+PROBE = {"seeds": [1, 2], "steps": 10}
+# sokuon / devoice / center_long / flat_long: the score rules of hinase_toki/rules.py (2026-12-02); sokuon
+# needs the song's lyrics (spec `lyrics:`, kana). devoice: the voi of a devoiced mora (None: off)
+ARRANGE = {
+    "vibrato_from": 0.5,
+    "vibrato_depth": [0.16, 0.30],
+    "vibrato_scale": 1.35,
+    "habit_over": 0.28,
+    "habit_gain": 0.75,
+    "rough_br": -15.0,
+    "rough_share": 0.5,
+    "sokuon": True,
+    "devoice": -30.0,
+    "devoice_br": 6.0,
+    "center_long": 0.4,
+    "flat_long": 1.0,
+}
+ASSEMBLE = {
+    "margin": 0.45,
+    "breath_under": 27.0,
+    "listen_weight": 0.35,
+    "rough": 0.5,
+    "clean_rests": True,
+    "release": 0.12,
+    "lead": 0.30,
+    "inner_release": 0.08,
+    "inner_lead": 0.18,
+    "declick": True,
+    "split_rest": 0.35,
+    "naturalness_weight": 1.0,
+    "listen_floor": 0.15,
+    "post": True,
+}
+# post: the assembled vocal through hinase_toki/song/post.py (a clean note from another take where this one is rough,
+# softened attacks, breaths from the takes, a small booth) before the mix
+# sweet and blended (2026-12-02, chosen by ear): the voice warmer (200 Hz body, the boxy 400 Hz down, a little
+# 3 kHz, the top eased) in a longer, wider hall the band shares, the band carved less; tame: harsh s/sh (5-10 kHz)
+# and a shrill edge (2.5-4.5 kHz) turned down only where they stand far above the voice's own balance, phrase levels
+# evened (mix.polish)
+MIX = {
+    "level": 0.95,
+    "reverb": 0.15,
+    "dip": 1.5,
+    "wide": 3.0,
+    "duck": 2.0,
+    "band_eq": None,
+    "band_tone": False,
+    "quiet": [],
+    "loudness": -15.0,
+    "ceiling": -1.0,
+    "presence": 2.0,
+    "clarity": 0.86,
+    "band_floor": -6.0,
+    "tame": True,
+    "voice_eq": [
+        ["peak", 200, 2.0, 0.8],
+        ["peak", 400, -1.5, 1.0],
+        ["peak", 3000, 1.0, 0.9],
+        ["highshelf", 9000, -1.5, 0.7],
+    ],
+}
+# a second voice under the lead where the band plays loud (the choruses): `steps` in the key (-2: a third below,
+# warmer than above and never strained), `db` under the lead, sung kept on pitch (center .35, attack .08)
+HARMONY = {"on": True, "steps": -2, "db": -8.0, "seed": 7}
+# how Toki sings (hinase_toki/song/style.py): push = a supported, forward voice; follow = copy the reference vocal's scoops
+# and levels note by note (reference / reference_vocal)
+# a listening test 2026-12-02 (Toki 1.4, 8 songs x 3 seeds): push doubled the misheard letters (CER .32 -> .63; its breath
+# cuts, br and high, each cost .10-.14) and centering added faults (3.5 -> 1.7 per 100 notes without it): both off
+# follow_fit: the reference is followed only where it lines up with the score at least this well (a reference at
+# .52: its scoops landed on the wrong notes and the words dragged)
+STYLE = {"push": False, "follow": True, "follow_fit": 0.7}
+# on: the takes are written down (Whisper) and that counts in the choice; here: in this process ([listen]),
+# else by the host's hooks.hear_remote
+LISTEN = {"on": False, "here": True, "user": None, "model": "large-v3-turbo"}
+BAND = {"source": "auto", "soundfont": None, "audio": None, "separate": False, "offset": "auto"}
+JUDGE = {"naturalness": "auto", "model": "singmos_pro"}
+TIDY = {"legato": 0.06, "borrow": 0.04}
+SEARCH = {
+    "k": 8,
+    "m": 2,
+    "rounds": 4,
+    "accept": 0.1,
+    "mos": "final",
+}  # mos: final = the kept candidates, in the main process     # cover-run (hinase_toki/song/runner.py)
+
+
+def model_dir(name: str | None) -> Path | None:
+    """An export folder: a registered name, a folder, or a Hugging Face voice (see hinase_toki.song._paths)."""
+    return paths.model_dir(name)
+
+
+@dataclass
+class Spec:
+    path: Path
+    folder: Path
+    name: str
+    score: Path
+    tempo: float
+    midi: Path | None = None
+    melody_track: int | None = None
+    lyrics: Path | None = None
+    voice: dict = field(default_factory=lambda: dict(VOICE))
+    takes: dict = field(default_factory=lambda: dict(TAKES))
+    arrange: dict = field(default_factory=lambda: dict(ARRANGE))
+    assemble: dict = field(default_factory=lambda: dict(ASSEMBLE))
+    mix: dict = field(default_factory=lambda: dict(MIX))
+    listen: dict = field(default_factory=lambda: dict(LISTEN))
+    band: dict = field(default_factory=lambda: dict(BAND))
+    judge: dict = field(default_factory=lambda: dict(JUDGE))
+    style: dict = field(default_factory=lambda: dict(STYLE))
+    harmony: dict = field(default_factory=lambda: dict(HARMONY))
+    tidy: dict | None = field(default_factory=lambda: dict(TIDY))  # None: the score is sung as written
+    reference: Path | None = None  # the original song (with its voice): separated, the timing reference
+    reference_vocal: Path | None = None  # or the original voice alone
+    budget_minutes: float = 30.0  # cover-run: one run's time
+    search: dict = field(default_factory=lambda: dict(SEARCH))
+    workers: int = 3
+    threads: int = 5
+    parts: list = field(default_factory=list)  # settings for parts of the song (hinase_toki/song/parts.py)
+    beats_per_bar: float = 4.0  # what `bars:` in parts counts
+
+    @property
+    def work(self) -> Path:
+        return self.folder / "cover"
+
+    def file(self, name: str | None) -> Path | None:
+        if not name:
+            return None
+        p = Path(name)
+        return p if p.is_absolute() else self.folder / p
+
+    @property
+    def beat(self) -> float:
+        return 60.0 / self.tempo
+
+
+def load(path: Path) -> Spec:
+    path = Path(path).resolve()
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if hooks.spec_raw is not None:
+        raw = hooks.spec_raw(raw)
+    for key in ("score", "tempo"):
+        if key not in raw:
+            raise ValueError(f"{path}: '{key}' is required")
+    unknown = set(raw) - {
+        "name",
+        "score",
+        "tempo",
+        "midi",
+        "melody_track",
+        "lyrics",
+        "voice",
+        "takes",
+        "arrange",
+        "assemble",
+        "mix",
+        "listen",
+        "band",
+        "judge",
+        "tidy",
+        "reference",
+        "reference_vocal",
+        "budget_minutes",
+        "search",
+        "workers",
+        "threads",
+        "parts",
+        "beats_per_bar",
+        "style",
+        "harmony",
+    }
+    if unknown:
+        raise ValueError(f"{path}: unknown settings {sorted(unknown)}")
+    folder = path.parent
+    rel = lambda v: (v if Path(v).is_absolute() else folder / v) if v else None  # noqa: E731
+    merged = {}
+    for key, base in (
+        ("voice", VOICE),
+        ("takes", TAKES),
+        ("arrange", ARRANGE),
+        ("assemble", ASSEMBLE),
+        ("mix", MIX),
+        ("listen", LISTEN),
+        ("band", BAND),
+        ("judge", JUDGE),
+        ("style", STYLE),
+        ("harmony", HARMONY),
+    ):
+        extra = set(raw.get(key) or {}) - set(base)
+        gone = extra & REMOVED if key == "voice" else set()
+        if gone:
+            raise ValueError(
+                f"{path}: voice {sorted(gone)}: two-export recipes were removed (2026-12-03); "
+                "sing this song with the v14.2 tag"
+            )
+        if extra:
+            raise ValueError(f"{path}: unknown {key} settings {sorted(extra)}")
+        merged[key] = {**base, **(raw.get(key) or {})}
+    retake = (raw.get("takes") or {}).get("retake") or {}
+    if set(retake) - set(TAKES["retake"]):
+        raise ValueError(f"{path}: unknown takes.retake settings {sorted(set(retake) - set(TAKES['retake']))}")
+    merged["takes"]["retake"] = {**TAKES["retake"], **retake}
+    if not 0 < float(merged["takes"]["share"]) <= 1:
+        raise ValueError(f"{path}: takes.share is a share of the takes, 0 < share <= 1")
+    probe = merged["takes"]["probe"]
+    if probe is not None:
+        if probe is True:
+            probe = {}
+        if not isinstance(probe, dict) or set(probe) - set(PROBE):
+            raise ValueError(f"{path}: takes.probe is {{seeds: [..], steps: n}}")
+        probe = {**PROBE, **probe}
+        if not probe["seeds"] or not all(isinstance(x, int) for x in probe["seeds"]) or int(probe["steps"]) < 1:
+            raise ValueError(f"{path}: takes.probe needs seeds (integers) and steps >= 1")
+        if not merged["takes"]["again"]:
+            raise ValueError(f"{path}: takes.probe needs takes.again (the probe takes are never chosen)")
+        merged["takes"]["probe"] = {"seeds": list(probe["seeds"]), "steps": int(probe["steps"])}
+    if merged["band"]["source"] not in ("auto", "synth", "soundfont", "audio"):
+        raise ValueError(f"{path}: band.source is one of auto, synth, soundfont, audio")
+    if merged["band"]["source"] == "audio" and not merged["band"]["audio"]:
+        raise ValueError(f"{path}: band.source audio needs band.audio (a file)")
+    if merged["band"]["audio"]:
+        merged["band"]["audio"] = rel(merged["band"]["audio"])
+    if merged["band"]["soundfont"]:
+        merged["band"]["soundfont"] = rel(merged["band"]["soundfont"])
+    tidy = raw.get("tidy", {})
+    if tidy is True:  # tidy: true is the defaults
+        tidy = {}
+    if tidy is False:
+        merged["tidy"] = None
+    else:
+        if set(tidy or {}) - set(TIDY):
+            raise ValueError(f"{path}: unknown tidy settings {sorted(set(tidy) - set(TIDY))}")
+        merged["tidy"] = {**TIDY, **(tidy or {})}
+    if raw.get("midi") and raw.get("melody_track") is None:
+        raise ValueError(f"{path}: 'melody_track' is required with 'midi' (the band leaves it out)")
+    merged["reference"], merged["reference_vocal"] = rel(raw.get("reference")), rel(raw.get("reference_vocal"))
+    if set(raw.get("search") or {}) - set(SEARCH):
+        raise ValueError(f"{path}: unknown search settings {sorted(set(raw['search']) - set(SEARCH))}")
+    merged["search"] = {**SEARCH, **(raw.get("search") or {})}
+    if int(merged["search"]["m"]) < 1 or int(merged["search"]["k"]) < 1:
+        raise ValueError(f"{path}: search.k and search.m are at least 1")
+    for key, kind in (("budget_minutes", float), ("workers", int), ("threads", int), ("beats_per_bar", float)):
+        if key in raw:
+            merged[key] = kind(raw[key])
+    parts = raw.get("parts") or []
+    if not isinstance(parts, list) or not all(isinstance(p, dict) for p in parts):
+        raise ValueError(f"{path}: parts is a list of {{phrases|at|bars|lyric: ..., set: {{...}}}}")
+    from . import _en as en
+
+    for p in parts:
+        en.phrase_options(en.Options(), p.get("set") or {})  # unknown settings: an error here
+    merged["parts"] = parts
+    return Spec(
+        path,
+        folder,
+        raw.get("name") or folder.name,
+        rel(raw["score"]),
+        float(raw["tempo"]),
+        rel(raw.get("midi")),
+        raw.get("melody_track"),
+        rel(raw.get("lyrics")),
+        **merged,
+    )
