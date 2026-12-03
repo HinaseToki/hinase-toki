@@ -98,6 +98,7 @@ def render(
     for i, (k, (start, ns)) in enumerate(todo):
         ok, seed = phrase_options(o, (per_phrase or {}).get(k))
         v = voice.with_seed(seed)
+        v.phrase = k
         p = cache.sing(v, ns, beat, ok, k) if cache is not None else v.sing_phrase(ns, beat, ok)
         p.settings = {**(per_phrase or {}).get(k, {})}
         p.start = start * beat
