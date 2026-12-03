@@ -1,0 +1,26 @@
+{
+  "name": "toki-golden",
+  "sample_rate": 44100,
+  "license": "CC-BY-NC-SA-4.0",
+  "defaults": {
+    "steps": 40,
+    "vsteps": 20,
+    "vowel_share": 0.46,
+    "floor": 2,
+    "center": null,
+    "vibrato": true,
+    "attack": 0.08,
+    "hold": 0,
+    "vowel_br": -3,
+    "high": null,
+    "high_br": -6,
+    "high_floor": 2
+  },
+  "rules": {
+    "sokuon": true,
+    "devoice": -30.0,
+    "devoice_br": 6.0,
+    "center_long": 0.4,
+    "flat_long": 1.0
+  }
+}

@@ -77,7 +77,7 @@ CEILING = 0.98  # a render is turned down only above this peak: no per-file norm
 CUT_PAUSE = 0.3  # a long phrase is cut where the voice pauses at least this long (s)
 
 
-def _cut(start: float, notes: list[Note], beat: float, max_seconds: float):
+def _cut(start: float, notes: list[Note], beat: float, max_seconds: float) -> list[tuple[float, list[Note]]]:
     """A phrase longer than max_seconds in two at an inner rest, again if needed: the one nearest its middle
     among the pauses of CUT_PAUSE s or more (a rest and the breath after it), else the longest pause. A cut in a
     pause shorter than the phrase's release would sing the end of one part over the start of the next."""
@@ -97,13 +97,16 @@ def _cut(start: float, notes: list[Note], beat: float, max_seconds: float):
     )
 
 
-def phrases(notes: list[Note], beat: float, split: float = 1.0, max_seconds: float = 12.0):
+def phrases(
+    notes: list[Note], beat: float, split: float = 1.0, max_seconds: float = 12.0
+) -> tuple[list[tuple[float, list[Note]]], float]:
     """[(start in beats, notes)] and the score's length in beats. Rests of `split` beats or more separate
     phrases; breaths ("AP") are taken from the rests."""
     out: list[tuple[float, list[Note]]] = []
     # before the first note: as if a long rest (the first phrase breathes in; in a file that starts on the first note
     # that breath falls before 0 and is cut, but the phrase is sung as it would be in the song)
-    t, cur, start, rest_before = 0.0, [], 0.0, 10.0
+    cur: list[Note] = []
+    t, start, rest_before = 0.0, 0.0, 10.0
     for n in notes:
         if n.midi is None:
             if n.beats >= split:

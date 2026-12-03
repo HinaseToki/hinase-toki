@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ._audio import FT, HOP, SR
+from ._audio import FT, HOP, SR, Array
 from ._score import Note, phrases
 from ._text import SUNG, VOWELS
 
@@ -43,16 +43,20 @@ def fast_velocity(nf: list[int], speed: float) -> np.ndarray:
     ]
 
 
-def scale_durations(pred, frames: int) -> list[int]:
+def scale_durations(pred: Array, frames: int) -> list[int]:
     """Predicted phoneme durations of one word scaled to its frames; every phoneme keeps at least one
     frame while there are enough."""
     p = np.maximum(np.asarray(pred, float), 1e-3)
     c = np.round(np.cumsum(p) / p.sum() * frames).astype(int)
     d = np.diff(np.concatenate([[0], c]))
     while frames >= len(d) and d.min() < 1:
-        d[int(d.argmin())] += 1
-        d[int(d.argmax())] -= 1
+        d[int(np.argmin(d))] += 1
+        d[int(np.argmax(d))] -= 1
     return [int(x) for x in d]
+
+
+def _frames(sec: float) -> int:
+    return max(1, round(sec / FT))
 
 
 def clamp_durations(
@@ -66,7 +70,6 @@ def clamp_durations(
     vowel_share: the vowel keeps at least this share of its word, taken back from the longest of the next
     consonants (never below their own minimum): on a 0.18 s note a long next consonant left the vowel
     20-40 ms and it was heard as a whisper. None: off."""
-    f = lambda sec: max(1, round(sec / FT))  # noqa: E731
     durs, i = list(durs), 0
     for wi, w in enumerate(words):
         share = shares[wi] if shares is not None and shares[wi] is not None else vowel_share
@@ -74,17 +77,17 @@ def clamp_durations(
         for j in range(i, i + len(w)):
             if j == head or (ph[j] in VOWELS and ph[j] not in MIN_DUR):
                 continue
-            lo = f(max(MIN_CONS, MIN_DUR.get(ph[j], 0)))
-            hi = float("inf") if ph[j] in VOWELS else f(MAX_CONS)
-            want = min(hi, max(lo, durs[j]))
+            lo = _frames(max(MIN_CONS, MIN_DUR.get(ph[j], 0)))
+            hi = float("inf") if ph[j] in VOWELS else _frames(MAX_CONS)
+            want = int(min(hi, max(lo, durs[j])))  # an int: hi is only infinite for a vowel
             if head is None:
                 durs[j] = want
                 continue
-            delta = min(want - durs[j], max(0, durs[head] - f(MIN_VOWEL)))
+            delta = min(want - durs[j], max(0, durs[head] - _frames(MIN_VOWEL)))
             durs[j] += delta
             durs[head] -= delta
         if head is not None and ph[head] == "N":
-            need, j = f(MIN_DUR["N"]) - durs[head], i + len(w) - 1
+            need, j = _frames(MIN_DUR["N"]) - durs[head], i + len(w) - 1
             while need > 0 and j > head:
                 take = min(need, max(0, durs[j] - 1))
                 durs[j] -= take
@@ -92,7 +95,7 @@ def clamp_durations(
                 need -= take
                 j -= 1
         if share and head is not None and len(w) > 1:
-            floor = {j: f(max(MIN_CONS, MIN_DUR.get(ph[j], 0))) for j in range(i, i + len(w)) if j != head}
+            floor = {j: _frames(max(MIN_CONS, MIN_DUR.get(ph[j], 0))) for j in range(i, i + len(w)) if j != head}
             while durs[head] < share * sum(durs[i : i + len(w)]):
                 give = [j for j in floor if durs[j] > floor[j]]
                 if not give:
@@ -105,7 +108,7 @@ def clamp_durations(
 
 
 # ---------------------------------------------------------------- voice curves
-def vowel_breath(ph: list[str], durs: list[int], breath, db: float):
+def vowel_breath(ph: list[str], durs: list[int], breath: Array, db: float) -> Array:
     """Breathiness [1, n] (dB) with every sung vowel (and ん) `db` dB changed; consonants keep theirs (a global
     cut weakens s/h/f). The exports sing vowels breathier than the recordings they learned from (H1-H2 on A3
     14.5 dB against 6.7 dB, measured 2026-11-30): heard as a voice that leaks air."""
@@ -117,7 +120,9 @@ def vowel_breath(ph: list[str], durs: list[int], breath, db: float):
     return breath
 
 
-def floor_vowels(ph: list[str], durs: list[int], voicing, below: float = 4.0, release: float | None = None):
+def floor_vowels(
+    ph: list[str], durs: list[int], voicing: Array, below: float = 4.0, release: float | None = None
+) -> Array:
     """Voicing curve [1, n] (dB): frames of sung vowels (and ん) are raised to at least the phrase's
     median vowel level minus `below` dB, so the model cannot whisper or drop a note. (The energy the
     variance model predicts is not an input of the acoustic model: it has nothing to raise.)
@@ -181,12 +186,12 @@ def high_notes(
     ph_note: list[int],
     notes: list[Note],
     nf: list[int],
-    breath,
-    voicing,
+    breath: Array,
+    voicing: Array,
     high: int | None,
     br: float = -6.0,
     floor: float = 2.0,
-):
+) -> tuple[Array, Array]:
     """Breathiness and voicing [1, n] (dB) with the vowels of high held notes (MIDI >= high, HIGH_HOLD s or more)
     `br` dB less breathy and voiced at least the phrase's median vowel level minus `floor` dB: on high long notes
     every voice tested turned rough or devoiced (eval_high, 2026-11-30). Consonants keep their breath (a global
@@ -201,7 +206,9 @@ def high_notes(
         return high is not None and n.midi >= high and f * FT >= HIGH_HOLD
 
     hit = [chosen(n, f) for n, f in zip(notes, nf)]
-    spans, sung, pos = [], [], 0
+    spans: list[tuple[int, int]] = []
+    sung: list[tuple[int, int]] = []
+    pos = 0
     for p, d, k in zip(ph, durs, ph_note):
         if p in SUNG:
             sung.append((pos, pos + d))
@@ -238,7 +245,8 @@ def dynamics_gain(db: np.ndarray) -> np.ndarray:
     """Sample-wise gain of a frame curve in dB (the notes' `dyn`, see phoneme_curve)."""
     db = np.asarray(db, "float32")
     x = np.arange(len(db) * HOP) / HOP - 0.5
-    return (10 ** (np.interp(x, np.arange(len(db)), db) / 20)).astype("float32")
+    gain: Array = (10 ** (np.interp(x, np.arange(len(db)), db) / 20)).astype("float32")
+    return gain
 
 
 def gate(wav: np.ndarray, ph: list[str], durs: list[int], soft: bool = False) -> np.ndarray:

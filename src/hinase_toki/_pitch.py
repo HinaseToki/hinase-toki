@@ -4,20 +4,20 @@ from __future__ import annotations
 
 import numpy as np
 
-from ._audio import FT
+from ._audio import FT, Array
 from ._score import Note
 
 
 # ---------------------------------------------------------------- pitch
 def center_notes(
-    pitch,
+    pitch: Array,
     frames: list[int],
-    notes: list,
-    limit: float = 0.35,
+    notes: list[int | None],
+    limit: float | None = 0.35,
     edge: int = 4,
-    limits: list | None = None,
+    limits: list[float | None] | None = None,
     shortest: int = 6,
-):
+) -> Array:
     """Pitch curve [1, n] in MIDI units, frames per note, note numbers (None = rest). A note whose
     steady part sits more than `limit` semitones off moves by that offset, eased in and out over
     `edge` frames so the joins stay smooth."""
@@ -42,8 +42,8 @@ def center_notes(
 
 
 def steady_notes(
-    pitch, frames: list[int], notes: list[Note], attack: float | None, hold: float | None, near: float = 0.3
-):
+    pitch: Array, frames: list[int], notes: list[Note], attack: float | None, hold: float | None, near: float = 0.3
+) -> Array:
     """Pitch curve [1, n] (MIDI). attack (s): a note reached from the note before it is within `near` semitones of
     its steady pitch by then (the glide starts where the model starts it and is only made shorter). hold
     (semitones): a phrase's last note falls at most this far into the rest after it, plus a quarter of the rest of
@@ -75,7 +75,7 @@ def steady_notes(
     return p
 
 
-def _wobble(x, a: int, rate: float, jitter: bool):
+def _wobble(x: Array, a: int, rate: float, jitter: bool) -> tuple[Array, Array]:
     """A vibrato's phase (radians) and depth factor over x (s, evenly spaced): a steady `rate`, or with jitter a
     rate drifting +-0.3 Hz and a depth +-15 %, slowly, as a singer's does; `a` (the note's first frame) sets
     where in that drift the note starts, so the same note always sings the same."""
@@ -89,8 +89,8 @@ def _wobble(x, a: int, rate: float, jitter: bool):
 
 
 def flatten_notes(
-    pitch, frames: list[int], notes: list[Note], window: float = 0.4, lead: float = 0.15, tail: float = 0.08
-):
+    pitch: Array, frames: list[int], notes: list[Note], window: float = 0.4, lead: float = 0.15, tail: float = 0.08
+) -> Array:
     """Pitch curve [1, n] (MIDI): on notes marked flat (0..1), the slow drift of the held part (a moving average over
     `window` s, longer than a vibrato's cycle) taken out by that share, around the held part's median: a long high note
     the model lets sag a semitone or two halfway stays level, its vibrato and its way in and out kept."""
@@ -110,8 +110,8 @@ def flatten_notes(
 
 
 def add_vibrato(
-    pitch, frames: list[int], notes: list[Note], depth: float = 0.13, min_len: float = 0.62, jitter: bool = False
-):
+    pitch: Array, frames: list[int], notes: list[Note], depth: float = 0.13, min_len: float = 0.62, jitter: bool = False
+) -> Array:
     """A long note held dead straight gets a late, gentle vibrato; one the model already sings with
     vibrato is left alone. A note's own `vib` sets the depth (0: none) whatever its length."""
     p = np.array(pitch, dtype="float32", copy=True)
@@ -139,7 +139,7 @@ def add_vibrato(
     return p
 
 
-def lift_attacks(pitch, frames: list[int], mids: list, under: float = 0.3, edge: int = 4):
+def lift_attacks(pitch: Array, frames: list[int], mids: list[int | None], under: float = 0.3, edge: int = 4) -> Array:
     """The first 60 % of each note no lower than `under` semitones below it (a note the model starts flat),
     back to the model's own curve over the last `edge` frames of that stretch."""
     p = np.array(pitch, dtype="float32", copy=True)
@@ -158,7 +158,7 @@ def lift_attacks(pitch, frames: list[int], mids: list, under: float = 0.3, edge:
 
 
 def sing_long(
-    pitch,
+    pitch: Array,
     frames: list[int],
     notes: list[Note],
     every: float = 0.7,
@@ -169,7 +169,7 @@ def sing_long(
     fall: float = 0.5,
     tail: float = 0.15,
     jitter: bool = False,
-):
+) -> Array:
     """Long notes as a singer holds them (as tuned by ear, 2026-11-27): from `every` s (the phrase's
     last note from `last` s) a vibrato of `rate` Hz, +-`depth` semitones, growing in over .4 s after `onset` s;
     the phrase's last note also falls up to `fall` semitones over its last `tail`, eased. A note's own vib or
@@ -188,7 +188,7 @@ def sing_long(
             if jitter:
                 phase, scale = _wobble(t - onset, a, rate, True)  # before the onset the envelope is 0
             else:
-                phase, scale = 2 * np.pi * rate * np.maximum(t - onset, 0), 1.0
+                phase, scale = 2 * np.pi * rate * np.maximum(t - onset, 0), np.float64(1.0)
             y += depth * np.clip((t - onset) / 0.4, 0, 1) * scale * np.sin(phase)
         k = int(n * tail) if i == end and "fall" not in note.expr else 0
         if k:
@@ -197,7 +197,11 @@ def sing_long(
     return p
 
 
-def shape_pitch(pitch, frames: list[int], notes: list[Note]):
+def _ease(x: Array) -> Array:
+    return (1 - np.clip(x, 0, 1)) ** 2
+
+
+def shape_pitch(pitch: Array, frames: list[int], notes: list[Note]) -> Array:
     """The notes' own detune (cents), scoop and fall (semitones)."""
     p = np.array(pitch, dtype="float32", copy=True)
     pos = 0
@@ -208,10 +212,9 @@ def shape_pitch(pitch, frames: list[int], notes: list[Note]):
         if note.midi is None or not e.keys() & {"cents", "scoop", "fall"}:
             continue
         t = np.arange(n) * FT
-        ease = lambda x: (1 - np.clip(x, 0, 1)) ** 2  # noqa: E731
         p[0, a : a + n] += (
             e.get("cents", 0) / 100
-            - e.get("scoop", 0) * ease(t / min(0.16, n * FT / 2))
-            - e.get("fall", 0) * ease((n * FT - FT - t) / min(0.2, n * FT / 2))
+            - e.get("scoop", 0) * _ease(t / min(0.16, n * FT / 2))
+            - e.get("fall", 0) * _ease((n * FT - FT - t) / min(0.2, n * FT / 2))
         ).astype("float32")
     return p

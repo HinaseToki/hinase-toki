@@ -35,9 +35,13 @@ def _sung(notes: list[Note]) -> list[int]:
 def restore_sokuon(notes: list[Note], lyrics: str) -> list[str]:
     """っ from the lyrics (kana, any line breaks) appended to the notes before a geminate where the score left it out.
     Returns the notes changed (their new lyrics)."""
-    norm = lambda c: SAME.get(c, c)  # noqa: E731
+
+    def norm(c: str) -> str:
+        return SAME.get(c, c)
+
     text = [c for c in lyrics if not c.isspace() and c not in "ー「」『』、。！？!?…・ "]
-    ref, small = [], []  # the lyrics without っ, and where one followed
+    ref: list[str] = []
+    small: list[bool] = []  # the lyrics without っ, and where one followed
     for c in text:
         if c in "っッ":
             if small:
@@ -61,7 +65,12 @@ def restore_sokuon(notes: list[Note], lyrics: str) -> list[str]:
 
 
 def devoice(
-    notes: list[Note], beat: float, read, longest: float = 0.25, voi: float = -30.0, br: float = 6.0
+    notes: list[Note],
+    beat: float,
+    read: Callable[[str], list[str]],
+    longest: float = 0.25,
+    voi: float = -30.0,
+    br: float = 6.0,
 ) -> list[str]:
     """voi (and br) on the short morae Japanese devoices (see the module doc). read: kana -> phonemes. Returns
     '<this><next>' for each note marked."""

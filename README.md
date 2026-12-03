@@ -9,7 +9,7 @@ pip install hinase-toki
 ```python
 import hinase_toki as toki
 
-voice = toki.load("toki-1.4")                 # downloads the voice once (~490 MB)
+voice = toki.load("toki-1.4")  # downloads the voice once (~490 MB)
 score = toki.Score([toki.Note("か", "A4", 1), toki.Note("ぜ", "C5", 1, vib=0.3), toki.Note.rest(1)], tempo=120)
 voice.sing(score).save("vocal.wav")
 ```

@@ -56,7 +56,7 @@ class Options:
     high_floor: float = 2.0  # (high_notes); consonants and short notes untouched
     vowel_br: float | None = None  # every sung vowel (and ん) this many dB less breathy; consonants keep their breath
     hold_late: bool = False  # attack/hold after vibrato and sing_long (the order before 2026-12-02; to compare)
-    # candidates for the sound (2026-12-02), off by default until a listening test (kaggle-evaluate) picks them:
+    # candidates for the sound (2026-12-02), off by default until a listening test picks them:
     floor_release: float | None = None  # floor_vowels leaves this last share of a vowel before a rest to fade
     vib_jitter: bool = False  # vibratos with a drifting rate and depth (add_vibrato, sing_long)
     dyn_timbre: float | None = None  # a note's dyn also on its vowels' voicing (+) and breathiness (-), per dB
@@ -71,7 +71,7 @@ class Phrase:
     ph: list[str]
     durs: list[int]
     pitch: np.ndarray  # MIDI units per frame
-    settings: dict = field(default_factory=dict)  # the part settings it was sung with (render's per_phrase)
+    settings: dict[str, Any] = field(default_factory=dict)  # the part settings it was sung with (render's per_phrase)
 
 
 @dataclass
@@ -208,7 +208,10 @@ class Voice:
         notes = [Note("", None, PAD / beat), *notes, Note("", None, PAD / beat)]
         nf = frame_counts([n.beats * beat for n in notes])
         mids = fill_rests([n.midi for n in notes])
-        words, ph, ph_note, prev = [[]], [], [], "a"
+        words: list[list[str]] = [[]]
+        ph: list[str] = []
+        ph_note: list[int] = []
+        prev = "a"
         for i, n in enumerate(notes):  # a note's leading consonants belong to the previous word
             p = ["AP"] if n.lyric == "AP" else self.kana_phonemes(n.lyric, prev) if n.lyric else ["SP"]
             prev = last_vowel(p) or prev
@@ -222,7 +225,10 @@ class Voice:
                 words[0] += p[k:]
             ph += p if i else p[k:]
             ph_note += [i] * (len(p) if i else len(p) - k)
-        i64 = lambda x: np.array([x], np.int64)  # noqa: E731
+
+        def i64(x: Any) -> Array:
+            return np.array([x], np.int64)
+
         tokens, div, wdur = i64([self.ids[x] for x in ph]), i64([len(w) for w in words]), i64(nf)
         enc, mask = self.run("linguistic", {"tokens": tokens, "word_div": div, "word_dur": wdur})
         pred = self.run(
@@ -324,7 +330,10 @@ class Voice:
         breath, voicing = curves["breathiness"], curves["voicing"]
         if o.floor is not None:
             voicing = floor_vowels(ph, durs, voicing, o.floor, o.floor_release)
-        curve = lambda key, vo=False: phoneme_curve(ph, durs, ph_note, notes, key, vo)[None]  # noqa: E731
+
+        def curve(key: str, vo: bool = False) -> Array:
+            return phoneme_curve(ph, durs, ph_note, notes, key, vo)[None]
+
         breath = breath + curve("br", True)
         if o.vowel_br:
             breath = vowel_breath(ph, durs, breath, o.vowel_br)
@@ -370,11 +379,11 @@ class Voice:
 
 def fill_rests(mids: list[int | None]) -> list[int]:
     """Rests take the pitch of the next sung note (or the last one, at the end)."""
-    out: list = list(mids)
+    out: list[int | None] = list(mids)
     for i in reversed(range(len(out))):
         if out[i] is None and i + 1 < len(out):
             out[i] = out[i + 1]
     for i, m in enumerate(out):
         if m is None:
             out[i] = out[i - 1] if i else 60
-    return out
+    return [int(m) for m in out if m is not None]

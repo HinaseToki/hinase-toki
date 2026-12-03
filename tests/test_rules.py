@@ -1,0 +1,79 @@
+"""Score rules: っ put back, devoiced morae whispered, long notes on pitch and level; nothing moved."""
+
+from hypothesis import given
+from hypothesis import strategies as st
+
+import _en as en
+from hinase_toki import rules as sr
+
+READ = {
+    "く": ["k", "u"],
+    "わ": ["w", "a"],
+    "て": ["t", "e"],
+    "な": ["n", "a"],
+    "す": ["s", "u"],
+    "あ": ["a"],
+    "か": ["k", "a"],
+    "ら": ["r", "a"],
+    "ぼ": ["b", "o"],
+}
+
+
+def read(text):
+    return READ[text.rstrip("っ")]
+
+
+def test_sokuon_comes_back_from_the_lyrics_on_the_note_before_the_geminate():
+    notes = [en.Note(c, 69, 1) for c in "なてさけぶ"] + [en.Note("", None, 1)] + [en.Note(c, 69, 1) for c in "まてた"]
+    changed = sr.restore_sokuon(notes, "なってさけぶ\nまってた")
+    assert [n.lyric for n in notes if n.midi] == ["なっ", "て", "さ", "け", "ぶ", "まっ", "て", "た"]
+    assert changed == ["なっ", "まっ"]
+    assert sr.restore_sokuon(notes, "なってさけぶ\nまってた") == []  # already there: nothing twice
+
+
+def test_a_short_devoiced_mora_is_whispered_and_a_long_or_voiced_one_is_not():
+    notes = [
+        en.Note("ぼ", 69, 0.5),
+        en.Note("く", 69, 0.5),
+        en.Note("わ", 69, 0.5),
+        en.Note("な", 69, 0.5),
+        en.Note("く", 69, 0.5),
+        en.Note("て", 69, 0.5),
+        en.Note("く", 69, 2),
+        en.Note("て", 69, 0.5),
+        en.Note("す", 69, 0.5),
+        en.Note("な", 69, 0.5),
+    ]
+    marked = sr.devoice(notes, 0.5, read)
+    assert marked == ["くわ", "くて"]
+    assert notes[1].expr["voi"] == -30.0 and notes[4].expr["br"] == 6.0
+    assert "voi" not in notes[6].expr and "voi" not in notes[8].expr
+
+
+def test_long_notes_get_center_and_flat_and_keep_their_own_marks():
+    notes = [en.Note("あ", 69, 0.5), en.Note("あ", 69, 1), en.Note("あ", 69, 4, {"center": 0.0}), en.Note("", None, 4)]
+    assert sr.long_notes(notes, 0.5) == (1, 1)
+    assert "center" not in notes[0].expr and notes[1].expr == {"center": 0.35}
+    assert notes[2].expr == {"center": 0.0, "flat": 1.0}
+
+
+def test_apply_runs_only_the_rules_turned_on():
+    notes = [en.Note("な", 69, 0.5), en.Note("く", 69, 0.5), en.Note("て", 69, 4)]
+    info = sr.apply(notes, 0.5, read, {"devoice": None, "center_long": 0.4, "flat_long": None})
+    assert info == {"centred": 1, "held_level": 0} and "voi" not in notes[1].expr
+
+
+@given(
+    st.lists(
+        st.tuples(
+            st.sampled_from(list("なくてすあかぼわ") + [""]), st.integers(40, 90), st.floats(0.05, 4, allow_nan=False)
+        ),
+        min_size=1,
+        max_size=30,
+    )
+)
+def test_rules_never_move_or_retime_a_note(rows):
+    notes = [en.Note(l, None if not l else m, b) for l, m, b in rows]
+    before = [(n.midi, n.beats) for n in notes]
+    sr.apply(notes, 0.5, read, {"sokuon": True, "devoice": -30.0, "center_long": 0.4, "flat_long": 1.0}, "なってかって")
+    assert [(n.midi, n.beats) for n in notes] == before

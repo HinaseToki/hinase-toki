@@ -1,0 +1,37 @@
+"""The package sings the golden scores sample for sample as the workshop's engine did (tools/make_golden.py).
+
+Needs a real export: TOKI_TEST_MODEL=<folder with acoustic/ variance/ vocoder/>. CPU only."""
+
+import hashlib
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import hinase_toki as toki
+
+GOLDEN = Path(__file__).parent / "golden"
+MODEL = os.environ.get("TOKI_TEST_MODEL")
+pytestmark = pytest.mark.skipif(not MODEL, reason="set TOKI_TEST_MODEL to an export folder")
+
+
+@pytest.fixture(scope="module")
+def voice(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("voice")
+    for sub in ("acoustic", "variance", "vocoder"):
+        (folder / sub).symlink_to(Path(MODEL, sub).resolve())
+    (folder / "toki.json").write_text((GOLDEN / "toki.json").read_text(encoding="utf-8"), encoding="utf-8")
+    return toki.load(folder, providers=["CPUExecutionProvider"])
+
+
+@pytest.mark.parametrize("name", sorted(p.stem for p in GOLDEN.glob("*.txt")))
+def test_sings_as_the_workshop_engine(voice, name):
+    song = voice.sing(toki.Score.load(GOLDEN / f"{name}.txt"))
+    y = np.asarray(song.audio, np.float32)
+    want = (GOLDEN / f"{name}.sha256").read_text().strip()
+    if hashlib.sha256(y.tobytes()).hexdigest() != want and (GOLDEN / f"{name}.npy").exists():
+        ref = np.load(GOLDEN / f"{name}.npy")
+        assert len(y) == len(ref), (len(y), len(ref))
+        assert np.array_equal(y, ref), float(np.abs(y - ref).max())
+    assert hashlib.sha256(y.tobytes()).hexdigest() == want

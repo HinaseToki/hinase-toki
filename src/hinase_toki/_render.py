@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 
@@ -50,7 +52,7 @@ PHRASE_KEYS = (
 )  # what a part can set; split / max_seconds make the phrases
 
 
-def phrase_options(o: Options, over: dict | None) -> tuple[Options, int | None]:
+def phrase_options(o: Options, over: dict[str, Any] | None) -> tuple[Options, int | None]:
     """The song's options with a part's settings (seed apart); unknown keys are an error."""
     over = dict(over or {})
     bad = set(over) - set(PHRASE_KEYS)
@@ -65,10 +67,10 @@ def render(
     notes: list[Note],
     tempo: float,
     options: Options | None = None,
-    progress=None,
+    progress: Callable[..., None] | None = None,
     only: set[int] | None = None,
-    per_phrase: dict[int, dict] | None = None,
-    cache=None,
+    per_phrase: dict[int, dict[str, Any]] | None = None,
+    cache: Any = None,
     ceiling: bool = True,
 ) -> Song:
     """The whole song: every phrase sung on its own and placed at its time in the score. only: just these
@@ -88,15 +90,12 @@ def render(
     after = {
         k: (segs[k][0] if k < len(segs) else None) for k in range(1, len(segs) + 1)
     }  # where the next phrase begins
-    if only:
-        segs = [(k, sg) for k, sg in enumerate(segs, 1) if k in only]
-    else:
-        segs = list(enumerate(segs, 1))
+    todo = [(k, sg) for k, sg in enumerate(segs, 1) if not only or k in only]
     mix = np.zeros(int((beats * beat + 2) * SR), np.float32)
-    done = []
+    done: list[Phrase] = []
     head, tail = int((PAD - 0.04) * SR), int((PAD - 0.28) * SR)  # 0.04 s before, 0.28 s of release
     f1, f2 = int(0.02 * SR), int(0.05 * SR)
-    for i, (k, (start, ns)) in enumerate(segs):
+    for i, (k, (start, ns)) in enumerate(todo):
         ok, seed = phrase_options(o, (per_phrase or {}).get(k))
         v = voice.with_seed(seed)
         p = cache.sing(v, ns, beat, ok, k) if cache is not None else v.sing_phrase(ns, beat, ok)
@@ -107,16 +106,17 @@ def render(
         y[len(y) - tail :] = 0
         y[head : head + f1] *= np.linspace(0, 1, f1)
         y[len(y) - tail - f2 : len(y) - tail] *= np.linspace(1, 0, f2)
-        if after[k] is not None:  # the release ends where the next phrase begins
-            end_cut(y, int((after[k] * beat - (p.start - PAD)) * SR))
+        nxt = after[k]
+        if nxt is not None:  # the release ends where the next phrase begins
+            end_cut(y, int((nxt * beat - (p.start - PAD)) * SR))
         at = int((p.start - PAD) * SR)
         a = max(at, 0)
         y = y[a - at :][: len(mix) - a]
         mix[a : a + len(y)] += y
         done.append(p)
         if progress:
-            progress(i + 1, len(segs), p, ns)
+            progress(i + 1, len(todo), p, ns)
     peak = float(np.abs(mix).max())
     if ceiling and peak > CEILING:  # the model's own level, kept; only clipping is
         mix *= CEILING / peak  # turned down (whole songs and retakes alike)
-    return Song(mix, done, sum(1 for _, (_, ns) in segs for n in ns if n.lyric == "AP"))
+    return Song(mix, done, sum(1 for _, (_, ns) in todo for n in ns if n.lyric == "AP"))

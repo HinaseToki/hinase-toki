@@ -77,9 +77,10 @@ class Voice:
         seed: int | None = None,
         providers: Sequence[str] | None = None,
         threads: int | None = None,
+        _session: _voice.SessionFactory | None = None,
     ) -> None:
         self.folder = Path(folder)
-        self._engine = _voice.Voice(self.folder, _voice.ort_sessions(providers, threads))
+        self._engine = _voice.Voice(self.folder, _session or _voice.ort_sessions(providers, threads))
         self._lock = threading.Lock()
         self.seed = seed
         meta = self.folder / "toki.json"
