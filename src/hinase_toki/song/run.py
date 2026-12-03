@@ -29,143 +29,21 @@ kept next to each take.
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
-import re
 import time
 from pathlib import Path
 
 import numpy as np
 
-from . import _ko, hooks
-from .._audio import SR, mmss, read_wav, to_mp3, write_wav
+from .._audio import SR, read_wav, write_wav
+from .._audio import to_mp3  # noqa: F401  (the mix stage calls run.to_mp3, which a test or host may replace)
 from . import _en as en
 from . import arrange as ar
 from . import assemble as asm
 from . import judge as jd
 from . import listen as ls
-from . import band as bd
-from . import harmony_part as hp
-from . import mix as mx
 from . import natural as nt
-from . import score_rules as sr
 from . import spec as sp
 from . import takes as tk
-from . import tidy as td
-
-
-def next_version(folder: Path, name: str) -> str:
-    seen = [
-        int(m.group(1)) for f in folder.glob(f"{name}_toki_mix_v*.wav") if (m := re.search(r"_v(\d+)\.wav$", f.name))
-    ]
-    return f"v{max(seen, default=0) + 1}"
-
-
-def measured(wav: Path, notes: list[jd.Sung]) -> np.ndarray:
-    """judge.analyse rows, kept next to the take (.judge.npy) for as long as the take and its notes stay."""
-    key = hashlib.sha1(
-        f"{wav.stat().st_size}:{wav.stat().st_mtime_ns}:{[(n.midi, round(n.start, 4)) for n in notes]}".encode()
-    ).hexdigest()
-    cache = wav.with_suffix(".judge.npz")
-    if cache.exists():
-        z = np.load(cache)
-        if str(z["key"]) == key:
-            return z["rows"]
-    y, sr = read_wav(wav)
-    rows = jd.analyse(y, sr, notes)
-    np.savez(cache, rows=rows, key=key)
-    return rows
-
-
-def _cache(s: sp.Spec, w: Path, ext: str) -> Path:
-    """Next to a take; for anything else (the final vocal) in cover/."""
-    return w.with_suffix(ext) if w.parent == s.work / "takes" else s.work / f"{w.stem}{ext}"
-
-
-def hear(
-    s: sp.Spec, wavs: dict[str, Path], segs: list, texts: list[str], sang: dict[str, set | None] | None = None
-) -> dict:
-    """Letters misheard per phrase and take, kept next to each take (.heard.json) for as long as it and the
-    phrase times stay. listen.here: written down in this process, else by the host's hooks.hear_remote."""
-    sang = sang or {}
-    out, todo = {}, {}
-    for k, w in wavs.items():
-        only = sang.get(k)
-        key = hashlib.sha1(
-            json.dumps(
-                [
-                    w.stat().st_size,
-                    w.stat().st_mtime_ns,
-                    segs,
-                    texts,
-                    s.listen["model"],
-                    sorted(only) if only is not None else None,
-                ]
-            ).encode()
-        ).hexdigest()
-        cache = _cache(s, w, ".heard.json")
-        if cache.exists() and (c := json.loads(cache.read_text(encoding="utf-8"))).get("key") == key:
-            out[k] = c["scored"]
-        else:
-            todo[k] = (w, cache, key)
-    if not todo:
-        return out
-    if s.listen.get("here"):
-        heard = ls.transcribe_here({k: v[0] for k, v in todo.items()}, segs, s.listen["model"], sang)
-        scored = ls.score(heard, texts)
-    else:
-        if hooks.hear_remote is None:
-            raise RuntimeError("listen.here is off and no host hears the takes (hinase_toki.song.hooks.hear_remote)")
-        scored = hooks.hear_remote(s, {k: v[0] for k, v in todo.items()}, segs, texts, sang)
-    for k, (w, cache, key) in todo.items():
-        if k in scored:
-            out[k] = scored[k]
-            cache.write_text(json.dumps({"key": key, "scored": scored[k]}, ensure_ascii=False), encoding="utf-8")
-    return out
-
-
-def naturalness(s: sp.Spec, wavs: dict[str, Path], segs: list, sang: dict[str, set | None]) -> dict:
-    """Each phrase's predicted MOS per take, kept next to the take (.mos.json)."""
-    out, todo = {}, {}
-    for k, w in wavs.items():
-        only = sang.get(k)
-        key = hashlib.sha1(
-            json.dumps(
-                [
-                    w.stat().st_size,
-                    w.stat().st_mtime_ns,
-                    segs,
-                    s.judge["model"],
-                    sorted(only) if only is not None else None,
-                ]
-            ).encode()
-        ).hexdigest()
-        cache = _cache(s, w, ".mos.json")
-        if cache.exists() and (c := json.loads(cache.read_text(encoding="utf-8"))).get("key") == key:
-            out[k] = c["mos"]
-        else:
-            todo[k] = (w, cache, key)
-    if todo:
-        got = nt.phrases({k: v[0] for k, v in todo.items()}, segs, sang, s.judge["model"])
-        for k, (w, cache, key) in todo.items():
-            out[k] = got[k]
-            cache.write_text(json.dumps({"key": key, "mos": got[k]}), encoding="utf-8")
-    return out
-
-
-def moved_notes(before: list[en.Note], after: list[en.Note]) -> list[int]:
-    """Sung notes (judge.sung_notes order) whose cents or breathiness the habit changed."""
-    sung = lambda ns: [x for x in ns if x.sung]  # noqa: E731
-    return [
-        i
-        for i, (x, y) in enumerate(zip(sung(before), sung(after)))
-        if x.expr.get("cents") != y.expr.get("cents") or x.expr.get("br") != y.expr.get("br")
-    ]
-
-
-def _parts(s: sp.Spec) -> dict:
-    """tk.sing's parts argument, only when the song has parts."""
-    return {"parts": (s.parts, s.beats_per_bar)} if s.parts else {}
 
 
 def reader(s: sp.Spec):
@@ -178,57 +56,12 @@ def reader(s: sp.Spec):
     return lambda text, prev="a": en.kana_phonemes(dic, text, prev)
 
 
-def _style(s: sp.Spec, score: Path, beat: float) -> dict | None:
-    """The score with hinase_toki/song/style.py's expression (None when the spec turns it off)."""
-    if not (s.style.get("push") or s.style.get("follow")):
-        return None
-    from . import style as sy
-    from . import reference as rf
-
-    notes = en.read_score(score)
-    ref = rf.vocal(s) if s.style.get("follow") else None
-    info = sy.apply(notes, beat, ref, bool(s.style.get("push")), fit_min=float(s.style.get("follow_fit") or 0))
-    return {**info, "notes": notes}
-
-
 def build(s: sp.Spec, listen: bool | None = None, version: str | None = None) -> dict:
     s.work.mkdir(parents=True, exist_ok=True)
     version = version or next_version(s.folder, s.name)
     beat = s.beat
     A, t = s.assemble, s.takes
-    # 0. tidy
-    score0, tidied = s.score, None
-    if s.tidy is not None:
-        read, notes0 = reader(s), en.read_score(s.score)
-        problems = td.check(notes0, read, td.note_lines(s.score))
-        if problems:
-            raise SystemExit(f"{s.score}: lyrics the voice cannot sing:\n" + "\n".join(problems))
-        notes0, tidied = td.tidy(notes0, beat, read, s.tidy["legato"], s.tidy["borrow"])
-        score0 = s.work / "score_0.txt"
-        en.write_score(score0, notes0)
-        print(
-            f"tidy: {tidied['legato']} short rests joined, {tidied['borrowed']} notes lent time, "
-            f"{len(tidied['short'])} still short",
-            flush=True,
-        )
-    # 0b. style (hinase_toki/song/style.py): the push, and the reference vocal's scoops and levels
-    styled = _style(s, score0, beat)
-    if styled:
-        score0 = s.work / "score_0s.txt"
-        en.write_score(score0, styled["notes"])
-        print("style:", {k: v for k, v in styled.items() if k != "notes"}, flush=True)
-    # 0c. score rules (hinase_toki/song/score_rules.py): っ back from the lyrics, devoiced morae whispered, long notes on pitch
-    # and level
-    notes_r = en.read_score(score0)
-    rules = sr.apply(notes_r, beat, reader(s), s.arrange, s.lyrics)
-    if rules:
-        score0 = s.work / "score_0r.txt"
-        en.write_score(score0, notes_r)
-        print("score rules:", rules, flush=True)
-    # 1. arrange
-    score1 = s.work / "score_1.txt"
-    info = ar.prepare(score0, score1, s.tempo, s.arrange)
-    print(f"arrange: {info['notes']} notes, vibrato on {info['vibrato_notes']}", flush=True)
+    score0, score1, tidied, rules = prepare_scores(s, beat)
     # 2. whole takes (with a probe: cheap ones, only to find the habit)
     probe, timing = t.get("probe"), {}
     notes1 = en.read_score(score1)
@@ -481,241 +314,55 @@ def build(s: sp.Spec, listen: bool | None = None, version: str | None = None) ->
             final_mos = naturalness(s, {"final": vocal}, segs, {})["final"]
         except Exception as e:
             nat_note = f"{type(e).__name__}: {str(e)[:160]}"
-    # 7. mix
-    m = s.mix
-    if s.midi is None and s.band["source"] != "audio":
-        raise SystemExit("mix: the spec has no 'midi' for the band")
-    L, R, band_info = bd.band(s, s.work, len(voice))
-    fir = np.load(s.file(m["band_eq"])) if m.get("band_eq") else None
-    sung_voice = mx.polish(voice) if m.get("tame") else voice
-    harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR)  # 7a. the harmony under the choruses
-    band_info.update(harm_info)
-    if harm_wav is not None:
-        sung_voice = mx.with_harmony(sung_voice, read_wav(harm_wav)[0], float(s.harmony["db"]))
-        print(f"harmony: {harm_info['harmony_phrases']} phrases, {harm_info['harmony_notes']} notes", flush=True)
-    st, lowered, clear = mx.mix_clear(sung_voice, L, R, m, fir)
-    band_info["lowered_db"] = lowered
-    out = s.folder / f"{s.name}_toki_mix_{version}.wav"
-    from .master import write as write_stereo
-
-    write_stereo(out, st)
-    to_mp3(out)
-    # 8. report
-    tr2 = jd.track(voice, SR)
-    phrase_pick = [sorted({pick[j] for j in range(len(pick)) if P.owner[j] == p}) for p in range(len(spans))]
-    result = {
-        "version": version,
-        "vocal": str(vocal),
-        "mix": str(out.with_suffix(".mp3")),
-        "base": base,
-        "phrases_from_other_takes": sum(any(k != base for k in ks) for ks in phrase_pick),
-        "phrases": len(spans),
-        "spans": [[round(a, 3), round(b, 3)] for a, b in spans],
-        "pieces": len(P.spans),
-        "pieces_from_other_takes": sum(k != base for k in pick),
-        "pick": pick,
-        "takes": {k: round(jd.faults(r), 1) for k, r in rows.items() if have[k] is None},
-        "probe": {k: round(jd.faults(r), 1) for k, r in found.items()} if probe else None,
-        "fixed": [p + 1 for p in fixed],
-        "kept": sorted(p + 1 for p in kept if p not in fixed),
-        "timing": timing,
-        "retakes": rounds,
-        "sung_phrases": sung_phrases,
-        "whole_takes_equal": round(sung_phrases / max(1, len(spans)), 1),
-        "probe_phrases": probe_phrases,
-        "probe_steps": probe["steps"] if probe else None,
-        "notes": jd.summary(final_rows),
-        "manner": jd.manner(voice, SR, sung, tr2),
-        "breaths": jd.breaths(voice, SR, sung, tr2),
-        "breaths_lowered": breaths,
-        "ends_eased": ends,
-        "clicks": jd.clicks(voice, SR),
-        "rests_cleaned": rests,
-        "clicks_mended": mended,
-        "clarity": round(clear, 3),
-        "tidy": tidied,
-        "habit_notes": moved,
-        "rough_notes_smoothed": smoothed,
-        "misheard": {k: v["misheard"] for k, v in heard.items() if have.get(k) is None} if heard else None,
-        "final_misheard": final_heard["misheard"] if final_heard else None,
-        "naturalness": nt.mean(final_mos) if final_mos else None,
-        "naturalness_takes": {k: nt.mean(v) for k, v in natural.items() if have.get(k) is None} or None,
-        "naturalness_note": nat_note,
-        "listen_note": listen_note,
-        "band": band_info,
-        "rules": rules,
-        "post": post_info and {k: post_info[k] for k in ("before", "after")},
-        "listen_here": listen_here(final_rows, P, spans, pick, misheard, final_mos, kept - set(fixed)),
-    }
-    write_report(s, result)
-    return result
-
-
-def listen_here(rows, P, spans, pick, misheard, mos=None, first=()) -> list[dict]:
-    """The phrases most worth a listen: first the ones wrong the same way in every take (`first`), then the
-    most faults in the final voice (and what was misheard there, how natural it sounds)."""
-    items = []
-    for p, (a, b) in enumerate(spans):
-        js = [j for j in range(len(P.groups)) if P.owner[j] == p]
-        f = sum(jd.faults(rows, P.groups[j]) for j in js)
-        got = [
-            misheard[pick[j]][p] for j in js if misheard and pick[j] in misheard and misheard[pick[j]][p] is not None
-        ]
-        mh = max(got) if got else None
-        m = mos[p] if mos else None
-        items.append(
-            {
-                "at": mmss(a),
-                "phrase": p + 1,
-                "faults": round(f, 1),
-                "misheard": mh,
-                "mos": m,
-                "every_take": p in first,
-                "score": f + 4 * (mh or 0) + (max(0.0, 3.5 - m) if m is not None else 0),
-            }
-        )
-    items = [i for i in items if i["score"] > 0 or i["every_take"]]
-    return [
-        {k: v for k, v in i.items() if k != "score"}
-        for i in sorted(items, key=lambda i: (not i["every_take"], -i["score"]))[:6]
-    ]
-
-
-def previous_reports(work: Path, version: str) -> list[Path]:
-    """The other versions' reports, oldest first: numbered ones (v36) by number, any other name (vfinal) before them."""
-
-    def num(p: Path) -> int:
-        m = re.fullmatch(r"report_v(\d+)", p.stem)
-        return int(m.group(1)) if m else -1
-
-    return sorted(
-        (p for p in work.glob("report_v*.json") if p.stem != f"report_{version}"),
-        key=lambda p: (num(p), p.stat().st_mtime),
+    return _mix_and_report(
+        s,
+        voice=voice,
+        score0=score0,
+        version=version,
+        pick=pick,
+        spans=spans,
+        P=P,
+        base=base,
+        timing=timing,
+        rounds=rounds,
+        sung_phrases=sung_phrases,
+        probe_phrases=probe_phrases,
+        breaths=breaths,
+        ends=ends,
+        rests=rests,
+        mended=mended,
+        tidied=tidied,
+        moved=moved,
+        smoothed=smoothed,
+        nat_note=nat_note,
+        listen_note=listen_note,
+        rules=rules,
+        vocal=vocal,
+        probe=probe,
+        final_rows=final_rows,
+        sung=sung,
+        heard=heard,
+        final_heard=final_heard,
+        final_mos=final_mos,
+        post_info=post_info,
+        misheard=misheard,
+        fixed=fixed,
+        kept=kept,
+        rows=rows,
+        have=have,
+        found=found,
+        natural=natural,
     )
 
 
-def write_report(s: sp.Spec, r: dict) -> Path:
-    prev = previous_reports(s.work, r["version"])
-    old = json.loads(prev[-1].read_text(encoding="utf-8")) if prev else None
-    (s.work / f"report_{r['version']}.json").write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8")
-    n, o = r["notes"], (old or {}).get("notes", {})
-    vs = lambda k, x: f"{x}" + (f" (before {o[k]})" if k in o and o[k] != x else "")  # noqa: E731
-    lines = [
-        f"# {s.name} {r['version']}",
-        "",
-        f"- Mix: `{r['mix']}`",
-        f"- Vocal: `{r['vocal']}`",
-        "",
-        "## Notes",
-        f"- within half a semitone: {vs('within_half', n['within_half'])}, within 0.3 semitone: {vs('within_third', n['within_third'])}",
-        f"- weak notes {vs('unvoiced', n['unvoiced'])}, quiet notes {vs('quiet', n['quiet'])}, rough notes {vs('rough', n['rough'])}, fault score {vs('faults', n['faults'])}",
-        f"- movement of long notes (10/50/90%, cents) {r['manner']['movement']}, vibrato {r['manner']['vibrato']}",
-        f"- breath sounds (dB against the voice) typical {r['breaths']['median_db']}, loudest {r['breaths']['loudest_db']}",
-        f"- clicks {r['clicks']}, hasty ends eased {r['ends_eased']} places, breaths lowered {r['breaths_lowered']} places",
-        f"- rests cleaned {r.get('rests_cleaned', 0)} places, clicks mended {r.get('clicks_mended', 0)} places",
-        *(
-            [
-                f"- score tidied: rests joined {r['tidy']['legato']}, notes lent length {r['tidy']['borrowed']}, short notes left "
-                + (", ".join(mmss(x) for x in r["tidy"]["short"]) or "none")
-            ]
-            if r.get("tidy")
-            else []
-        ),
-        "",
-        "## Choosing",
-        f"- base take {r['base']}, phrases from other takes {r['phrases_from_other_takes']}/{r['phrases']}"
-        + (f", pieces {r['pieces_from_other_takes']}/{r['pieces']}" if r.get("pieces") else ""),
-        f"- fault score per take: {r['takes']}",
-        f"- pitch habit corrected: notes {r['habit_notes']}"
-        + (
-            f", rough notes made less breathy: notes {r['rough_notes_smoothed']}"
-            if r.get("rough_notes_smoothed")
-            else ""
-        ),
-    ]
-    if r.get("probe"):
-        lines.append(f"- probe takes (to find the habit, never chosen) fault score: {r['probe']}")
-    for d in r.get("retakes") or []:
-        name = {"again": "again after the habit", "fix": "again after the score fix"}.get(
-            d["round"], f"retake {d['round']}"
-        )
-        lines.append(f"- {name}: phrases {d['phrases'] or 'none'}" + (f", seeds {d['seeds']}" if d["seeds"] else ""))
-    if r.get("sung_phrases") is not None:
-        lines.append(
-            f"- phrases sung {r['sung_phrases']} ({r['whole_takes_equal']} times the whole song)"
-            + (
-                f", before {old['whole_takes_equal']}"
-                if old and old.get("whole_takes_equal") not in (None, r["whole_takes_equal"])
-                else ""
-            )
-            + (
-                f", probe phrases apart {r['probe_phrases']} (steps {r['probe_steps']})"
-                if r.get("probe_phrases")
-                else ""
-            )
-        )
-    if r.get("kept"):
-        lines.append(f"- the same fault in every take (not sung again): phrases {r['kept']}")
-    if r.get("timing"):
-        names = {"probe": "probe", "takes": "takes", "again": "again", "fix": "fix"}
-        lines.append(
-            "- time taken: "
-            + ", ".join(f"{names.get(k, k.replace('retake', 'retake '))} {v:.0f} s" for k, v in r["timing"].items())
-        )
-    b = r.get("band") or {}
-    lines += [
-        "",
-        "## Mix",
-        f"- clarity (STOI) {r['clarity']}"
-        + (f" (before {old['clarity']})" if old and old.get("clarity") != r["clarity"] else ""),
-    ]
-    if b:
-        lines.append(
-            f"- band: {b.get('source')}"
-            + (f" ({b['note']})" if b.get("note") else "")
-            + (f", placed at {b['offset']:+.3f} s" if b.get("offset") is not None else "")
-            + (f", drift at most {b['drift_ms']} ms" if b.get("drift_ms") is not None else "")
-            + (f", lowered for the voice by {b['lowered_db']} dB" if b.get("lowered_db") else "")
-        )
-    if r.get("naturalness") is not None or r.get("naturalness_note"):
-        lines += ["", "## Naturalness (SingMOS)"]
-        if r.get("naturalness") is not None:
-            prev = old.get("naturalness") if old else None
-            lines.append(
-                f"- final vocal mean {r['naturalness']}"
-                + (f" (before {prev})" if prev not in (None, r["naturalness"]) else "")
-            )
-        if r.get("naturalness_takes"):
-            lines.append(f"- per take: {r['naturalness_takes']}")
-        if r.get("naturalness_note"):
-            lines.append(f"- off: {r['naturalness_note']}")
-    if r.get("listen_note"):
-        lines += ["", "## Transcription (Whisper)", f"- off: {r['listen_note']}"]
-    if r["misheard"]:
-        lines += [
-            "",
-            "## Transcription (Whisper)",
-            f"- letters misheard per take: { {k: f'{v:.1%}' for k, v in r['misheard'].items()} }",
-        ]
-        if r.get("final_misheard") is not None:
-            prev = old.get("final_misheard") if old else None
-            lines.append(
-                f"- final vocal: {r['final_misheard']:.1%}"
-                + (f" (before {prev:.1%})" if prev not in (None, r["final_misheard"]) else "")
-            )
-    lines += ["", "## Places to listen to"] + [
-        f"- {i['at']}: "
-        + ("the same fault in every take, " if i.get("every_take") else "")
-        + f"fault score {i['faults']}"
-        + (f", letters misheard {i['misheard']:.0%}" if i.get("misheard") is not None else "")
-        + (f", MOS {i['mos']}" if i.get("mos") is not None else "")
-        for i in r["listen_here"]
-    ]
-    p = s.work / f"report_{r['version']}.md"
-    text = "\n".join(lines) + "\n"
-    p.write_text(_ko.to_ko(text) if hooks.report_lang == "ko" else text, encoding="utf-8")
-    print(p.read_text(encoding="utf-8"), flush=True)
-    return p
+from ._run_steps import _cache, hear, measured, moved_notes, naturalness, next_version  # noqa: E402,F401  (moved; the names stay)
+
+
+from ._run_report import listen_here, previous_reports, write_report  # noqa: E402,F401  (moved; the names stay)
+from ._run_finish import _mix_and_report  # noqa: E402,F401  (moved; the names stay)
+
+
+from ._run_prepare import _parts, _style, prepare_scores  # noqa: E402,F401  (moved; the names stay)
 
 
 def main():

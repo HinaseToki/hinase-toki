@@ -4,11 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
-import warnings
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -31,146 +27,21 @@ from ._lanes import Lane, frame_times, per_note
 from ._lanes import apply as apply_lane
 from ._pitch import add_vibrato, center_notes, flatten_notes, lift_attacks, shape_pitch, sing_long, steady_notes
 from ._score import Note, frame_counts
+from ._session import (  # noqa: F401
+    NOISE_GRAPHS,
+    Session,
+    SessionFactory,
+    _flags,
+    _noise_shape,
+    _one,
+    _set_seed,
+    ort_sessions,
+)
 from ._text import VOWELS, kana_phonemes, last_vowel, read_dictionary
+from ._types import Options, Phrase, Plan  # noqa: F401
 
 log = logging.getLogger("hinase_toki")
 PAD = 0.3  # silence around each phrase in its own pass
-
-
-@dataclass
-class Options:
-    steps: int = 50  # acoustic sampling steps
-    vsteps: int = 20  # pitch / variance sampling steps
-    clamp: bool = True  # consonants, ん and っ keep an audible length
-    split: float = 1.0  # rests this long (beats) separate phrases
-    max_seconds: float = 12.0  # longer phrases are cut at an inner rest
-    center: float | None = 0.35  # notes further off than this (semitones) are moved onto the score
-    center_min: float | None = None  # only notes at least this long (s); shorter ones keep the model's line
-    vibrato: bool = True
-    floor: float | None = 4.0  # sung vowels stay within this many dB of the phrase's voicing
-    depth: float = 0.6
-    vowel_share: float | None = None  # a vowel keeps at least this share of its note (see clamp_durations)
-    attack: float | None = None  # a note reached from the one before is on its pitch by then (s); see steady_notes
-    hold: float | None = None  # a phrase's last note falls at most this far into the rest (semitones)
-    natural: bool = False  # flat note starts lifted, long notes sung like a singer (sing_long)
-    speed: float = 1.0  # notes under FAST_NOTE s get the acoustic model's speed input up to this (fast_velocity)
-    high: int | None = None  # notes at this MIDI number or above, held HIGH_HOLD s or more: their vowels
-    high_br: float = -6.0  # less breathy by high_br dB and voiced within high_floor dB of the phrase
-    high_floor: float = 2.0  # (high_notes); consonants and short notes untouched
-    vowel_br: float | None = None  # every sung vowel (and ん) this many dB less breathy; consonants keep their breath
-    hold_late: bool = False  # attack/hold after vibrato and sing_long (the order before 2026-12-02; to compare)
-    # candidates for the sound (2026-12-02), off by default until a listening test picks them:
-    floor_release: float | None = None  # floor_vowels leaves this last share of a vowel before a rest to fade
-    vib_jitter: bool = False  # vibratos with a drifting rate and depth (add_vibrato, sing_long)
-    dyn_timbre: float | None = None  # a note's dyn also on its vowels' voicing (+) and breathiness (-), per dB
-    gate: bool = True  # gate(): silent margins, quiet inner rests, softer breaths
-    gate_soft: bool = False  # gate()'s inner rests eased in and out (cosine) instead of linear steps
-
-
-@dataclass
-class Phrase:
-    start: float  # seconds from the start of the song
-    wav: np.ndarray
-    ph: list[str]
-    durs: list[int]
-    pitch: np.ndarray  # MIDI units per frame
-    settings: dict[str, Any] = field(default_factory=dict)  # the part settings it was sung with (render's per_phrase)
-
-
-@dataclass
-class Plan:
-    """A phrase planned by Voice.plan_phrase: its notes (with the silent margins), frames per note, phonemes,
-    their frames, the note of each phoneme, the words, the pitch curve [1, n] (MIDI) and the variance curves."""
-
-    notes: list[Note]
-    nf: list[int]
-    ph: list[str]
-    durs: list[int]
-    ph_note: list[int]
-    words: list[list[str]]
-    pitch: np.ndarray
-    curves: dict[str, np.ndarray]
-    raw_pitch: np.ndarray | None = None  # the pitch graph's own line, before the engine shaped it
-
-
-# ---------------------------------------------------------------- the exported voice
-Session = Any
-NOISE_GRAPHS = {"pitch": 1, "variance": 2, "acoustic": 3}  # graphs that draw noise, and their part of its key
-
-
-def _noise_shape(session: Session, feeds: dict[str, Array], kind: str) -> tuple[int, ...] | None:
-    """[1, C, B, frames] when the graph takes its noise as an input (None: it draws its own)."""
-    inputs = getattr(session, "get_inputs", None)
-    if inputs is None:
-        return None
-    spec = next((i for i in inputs() if i.name == "noise"), None)
-    if spec is None:
-        return None
-    frames = int((feeds["f0"] if kind == "acoustic" else feeds["pitch"]).shape[1])
-    return (*(int(d) for d in spec.shape[:-1]), frames)
-
-
-SessionFactory = Callable[[Path], Session]
-
-
-def _set_seed(seed: int) -> None:
-    import onnxruntime as ort
-
-    ort.set_seed(seed)
-
-
-def ort_sessions(providers: Sequence[str] | None = None, threads: int | None = None) -> SessionFactory:
-    """A factory of onnxruntime sessions.
-
-    providers: execution providers in order of preference; None is the CPU (and CUDA where it is installed).
-    ``"CoreMLExecutionProvider"`` runs only the vocoder on CoreML (the other graphs have dynamic shapes it cannot
-    run); if CoreML fails the vocoder falls back to the CPU with a warning. threads: intra-op threads
-    (default ``$TOKI_THREADS``, else onnxruntime's own choice).
-    """
-    if threads is None and os.environ.get("TOKI_THREADS"):
-        threads = max(1, int(os.environ["TOKI_THREADS"]))
-    coreml = os.environ.get("TOKI_COREML") == "vocoder" or (
-        providers is not None and "CoreMLExecutionProvider" in providers
-    )
-
-    def make(path: Path) -> Session:
-        import onnxruntime as ort
-
-        have = ort.get_available_providers()
-        if coreml and "vocoder" in Path(path).parts and "CoreMLExecutionProvider" in have:
-            try:
-                core = ("CoreMLExecutionProvider", {"MLComputeUnits": "ALL", "ModelFormat": "MLProgram"})
-                return ort.InferenceSession(str(path), providers=[core, "CPUExecutionProvider"])
-            except Exception as e:  # noqa: BLE001 (any CoreML failure: the CPU instead)
-                warnings.warn(f"CoreML could not load {path.name} ({e}); using the CPU", RuntimeWarning, stacklevel=2)
-        so = ort.SessionOptions()
-        if threads:
-            so.intra_op_num_threads = threads
-        wanted = [
-            p
-            for p in (providers or ("CUDAExecutionProvider", "CPUExecutionProvider"))
-            if p != "CoreMLExecutionProvider"
-        ]
-        chosen = [p for p in wanted if p in have] or ["CPUExecutionProvider"]
-        return ort.InferenceSession(str(path), so, providers=chosen)
-
-    return make
-
-
-def _one(folder: Path, pattern: str) -> Path:
-    hits = sorted(folder.glob(pattern))
-    if len(hits) != 1:
-        raise ValueError(f"{folder}: expected one {pattern}, found {len(hits)} (is this a DiffSinger export folder?)")
-    return hits[0]
-
-
-def _flags(folder: Path) -> dict[str, bool]:
-    """use_* / predict_* switches of an export's dsconfig.yaml (which inputs its graphs take)."""
-    f = folder / "dsconfig.yaml"
-    if not f.exists():
-        return {}
-    rows = (line.split(":", 1) for line in f.read_text(encoding="utf-8").splitlines() if ":" in line)
-    return {k.strip(): v.strip() == "true" for k, v in rows if k.startswith(("use_", "predict_"))}
 
 
 class Voice:
@@ -382,50 +253,9 @@ class Voice:
     def repredict(self, plan: Plan, o: Options, pitch: Array | None, curves: Array | None) -> Plan:
         """The plan with its pitch (frames where `pitch` [n] is True) and its voice curves (where `curves` [n] is
         True) predicted again around what is kept; None: kept as they are. The phonemes and their lengths stay."""
-        idx = np.array([self.ids[x] for x in plan.ph], np.int64)[None]
-        div = np.array([[len(w) for w in plan.words]], np.int64)
-        wdur = np.array([plan.nf], np.int64)
-        enc, _ = self.run("linguistic", {"tokens": idx, "word_div": div, "word_dur": wdur})
-        ph_dur = np.array([plan.durs], np.int64)
-        n = int(sum(plan.durs))
-        mids = fill_rests([x.midi for x in plan.notes])
-        new_pitch = np.array(plan.pitch, copy=True)
-        if pitch is not None and pitch.any():
-            times = frame_times(self.t0, n, FT)
-            expr = per_note(plan.nf, [x.expr.get("expr", 1.0) for x in plan.notes])
-            expr = apply_lane(expr, self.lanes.get("expr"), times)
-            got = self.run(
-                "pitch",
-                {
-                    "encoder_out": enc,
-                    "ph_dur": ph_dur,
-                    "note_midi": np.array([mids], np.float32),
-                    "note_rest": np.array([[x.midi is None for x in plan.notes]]),
-                    "note_dur": wdur,
-                    "pitch": plan.pitch.astype(np.float32),
-                    "expr": expr.astype(np.float32),
-                    "retake": pitch[None].astype(bool),
-                    "steps": np.array(o.vsteps, np.int64),
-                },
-            )[0]
-            new_pitch[0, pitch] = got[0, pitch]
-        new_curves = {k: np.array(v, copy=True) for k, v in plan.curves.items()}
-        if curves is not None and curves.any():
-            kinds = self._kinds()
-            got_c = self.run(
-                "variance",
-                {
-                    "encoder_out": enc,
-                    "ph_dur": ph_dur,
-                    "pitch": new_pitch.astype(np.float32),
-                    **{k: plan.curves[k].astype(np.float32) for k in kinds},
-                    "retake": np.repeat(curves[None, :, None], len(kinds), axis=2).astype(bool),
-                    "steps": np.array(o.vsteps, np.int64),
-                },
-            )
-            for k, v in zip(kinds, got_c):
-                new_curves[k][0, curves] = v[0, curves]
-        return replace(plan, pitch=new_pitch, curves=new_curves)
+        from ._repredict import repredict
+
+        return repredict(self, plan, o, pitch, curves)
 
     def voice_phrase(self, plan: Plan, o: Options) -> Phrase:
         """The expensive part: the acoustic graph and the vocoder on a plan."""
@@ -521,3 +351,18 @@ def fill_rests(mids: list[int | None]) -> list[int]:
         if m is None:
             out[i] = out[i - 1] if i else 60
     return [int(m) for m in out if m is not None]
+
+
+__all__ = [
+    "NOISE_GRAPHS",
+    "PAD",
+    "Options",
+    "Phrase",
+    "Plan",
+    "Session",
+    "SessionFactory",
+    "Voice",
+    "fill_rests",
+    "log",
+    "ort_sessions",
+]

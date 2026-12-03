@@ -63,14 +63,19 @@ def eq(x: np.ndarray, bands: list) -> np.ndarray:
 def band(midi: Path, melody_track: int, cache: Path | None = None) -> tuple[np.ndarray, np.ndarray]:
     """The band's two channels, kept in `cache` (.npy) next to the MIDI's size and time."""
     key = f"{Path(midi).resolve()}:{Path(midi).stat().st_size}:{Path(midi).stat().st_mtime_ns}:{melody_track}"
-    if cache and cache.exists() and cache.with_suffix(".key").exists() and cache.with_suffix(".key").read_text() == key:
+    if (
+        cache
+        and cache.exists()
+        and cache.with_suffix(".key").exists()
+        and cache.with_suffix(".key").read_text(encoding="utf-8") == key
+    ):
         L, R = np.load(cache)
         return L, R
     L, R = bm.backing(str(midi), melody_track)
     if cache:
         cache.parent.mkdir(parents=True, exist_ok=True)
         np.save(cache, np.array([L, R], np.float32))
-        cache.with_suffix(".key").write_text(key)
+        cache.with_suffix(".key").write_text(key, encoding="utf-8")
     return L, R
 
 

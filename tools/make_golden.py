@@ -37,7 +37,7 @@ def main() -> None:
         sr.apply(notes, 60 / tempo, voice.kana_phonemes, meta["rules"], None)
         song = en.render(voice, notes, tempo, en.Options(**meta["defaults"]))
         y = np.asarray(song.audio, np.float32)
-        (a.out / f"{f.stem}.sha256").write_text(hashlib.sha256(y.tobytes()).hexdigest() + "\n")
+        (a.out / f"{f.stem}.sha256").write_text(hashlib.sha256(y.tobytes()).hexdigest() + "\n", encoding="utf-8")
         np.save(a.out / f"{f.stem}.npy", y)
         print(f.stem, len(y) / 44100, "s")
 

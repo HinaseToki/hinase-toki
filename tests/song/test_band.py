@@ -57,7 +57,7 @@ def test_a_recording_is_lined_up_with_the_midi_by_its_onsets():
 
 def test_a_recording_is_placed_by_its_offset(tmp_path, monkeypatch):
     (tmp_path / "song.yaml").write_text(
-        "score: s.txt\ntempo: 120\nband: {source: audio, audio: inst.wav, offset: 0.5}\n"
+        "score: s.txt\ntempo: 120\nband: {source: audio, audio: inst.wav, offset: 0.5}\n", encoding="utf-8"
     )
     s = sp.load(tmp_path / "song.yaml")
     x = np.zeros(3 * SR, np.float32)
@@ -69,7 +69,7 @@ def test_a_recording_is_placed_by_its_offset(tmp_path, monkeypatch):
 
 
 def test_auto_falls_back_to_the_synthesised_band_and_says_why(tmp_path, monkeypatch):
-    (tmp_path / "song.yaml").write_text("score: s.txt\ntempo: 120\nmidi: m.mid\nmelody_track: 1\n")
+    (tmp_path / "song.yaml").write_text("score: s.txt\ntempo: 120\nmidi: m.mid\nmelody_track: 1\n", encoding="utf-8")
     s = sp.load(tmp_path / "song.yaml")
     monkeypatch.setattr(bd, "fluidsynth", lambda: None)
     monkeypatch.setattr(mx, "band", lambda midi, track, cache=None: (np.ones(10), np.ones(10)))

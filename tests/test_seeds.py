@@ -29,8 +29,8 @@ class NoisySession(StandIn):
 
 def _voice(tmp_path):
     folder = make_voice_dir(tmp_path / "v")
-    meta = json.loads((folder / "toki.json").read_text())
-    (folder / "toki.json").write_text(json.dumps({**meta, "noise_inputs": True}))
+    meta = json.loads((folder / "toki.json").read_text(encoding="utf-8"))
+    (folder / "toki.json").write_text(json.dumps({**meta, "noise_inputs": True}), encoding="utf-8")
     return en.Voice(folder, session=NoisySession, seed=3)
 
 

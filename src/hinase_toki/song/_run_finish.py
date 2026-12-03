@@ -1,0 +1,130 @@
+"""A cover's last stages: the mix (band, harmony, voice) and the report."""
+
+from __future__ import annotations
+import numpy as np
+from .._audio import SR, read_wav
+from . import judge as jd
+from . import band as bd
+from . import harmony_part as hp
+from . import mix as mx
+from . import natural as nt
+from . import spec as sp
+from ._run_report import listen_here, previous_reports, write_report  # noqa: E402,F401  (moved; the names stay)
+from ._run_steps import _cache, hear, measured, moved_notes, naturalness, next_version  # noqa: E402,F401  (moved; the names stay)
+
+
+def _run():  # noqa: ANN202 (run, imported when first used: its to_mp3 is the one a test or host replaces)
+    from . import run
+
+    return run
+
+
+def _mix_and_report(
+    s: sp.Spec,
+    *,
+    voice,
+    score0,
+    version,
+    pick,
+    spans,
+    P,
+    base,
+    timing,
+    rounds,
+    sung_phrases,
+    probe_phrases,
+    breaths,
+    ends,
+    rests,
+    mended,
+    tidied,
+    moved,
+    smoothed,
+    nat_note,
+    listen_note,
+    rules,
+    vocal,
+    probe,
+    final_rows,
+    sung,
+    heard,
+    final_heard,
+    final_mos,
+    post_info,
+    misheard,
+    fixed,
+    kept,
+    rows,
+    have,
+    found,
+    natural,
+) -> dict:
+    """Stages 7 (the mix: band, harmony, voice) and 8 (the report) of build."""
+    # 7. mix
+    m = s.mix
+    if s.midi is None and s.band["source"] != "audio":
+        raise SystemExit("mix: the spec has no 'midi' for the band")
+    L, R, band_info = bd.band(s, s.work, len(voice))
+    fir = np.load(s.file(m["band_eq"])) if m.get("band_eq") else None
+    sung_voice = mx.polish(voice) if m.get("tame") else voice
+    harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR)  # 7a. the harmony under the choruses
+    band_info.update(harm_info)
+    if harm_wav is not None:
+        sung_voice = mx.with_harmony(sung_voice, read_wav(harm_wav)[0], float(s.harmony["db"]))
+        print(f"harmony: {harm_info['harmony_phrases']} phrases, {harm_info['harmony_notes']} notes", flush=True)
+    st, lowered, clear = mx.mix_clear(sung_voice, L, R, m, fir)
+    band_info["lowered_db"] = lowered
+    out = s.folder / f"{s.name}_toki_mix_{version}.wav"
+    from .master import write as write_stereo
+
+    write_stereo(out, st)
+    _run().to_mp3(out)
+    # 8. report
+    tr2 = jd.track(voice, SR)
+    phrase_pick = [sorted({pick[j] for j in range(len(pick)) if P.owner[j] == p}) for p in range(len(spans))]
+    result = {
+        "version": version,
+        "vocal": str(vocal),
+        "mix": str(out.with_suffix(".mp3")),
+        "base": base,
+        "phrases_from_other_takes": sum(any(k != base for k in ks) for ks in phrase_pick),
+        "phrases": len(spans),
+        "spans": [[round(a, 3), round(b, 3)] for a, b in spans],
+        "pieces": len(P.spans),
+        "pieces_from_other_takes": sum(k != base for k in pick),
+        "pick": pick,
+        "takes": {k: round(jd.faults(r), 1) for k, r in rows.items() if have[k] is None},
+        "probe": {k: round(jd.faults(r), 1) for k, r in found.items()} if probe else None,
+        "fixed": [p + 1 for p in fixed],
+        "kept": sorted(p + 1 for p in kept if p not in fixed),
+        "timing": timing,
+        "retakes": rounds,
+        "sung_phrases": sung_phrases,
+        "whole_takes_equal": round(sung_phrases / max(1, len(spans)), 1),
+        "probe_phrases": probe_phrases,
+        "probe_steps": probe["steps"] if probe else None,
+        "notes": jd.summary(final_rows),
+        "manner": jd.manner(voice, SR, sung, tr2),
+        "breaths": jd.breaths(voice, SR, sung, tr2),
+        "breaths_lowered": breaths,
+        "ends_eased": ends,
+        "clicks": jd.clicks(voice, SR),
+        "rests_cleaned": rests,
+        "clicks_mended": mended,
+        "clarity": round(clear, 3),
+        "tidy": tidied,
+        "habit_notes": moved,
+        "rough_notes_smoothed": smoothed,
+        "misheard": {k: v["misheard"] for k, v in heard.items() if have.get(k) is None} if heard else None,
+        "final_misheard": final_heard["misheard"] if final_heard else None,
+        "naturalness": nt.mean(final_mos) if final_mos else None,
+        "naturalness_takes": {k: nt.mean(v) for k, v in natural.items() if have.get(k) is None} or None,
+        "naturalness_note": nat_note,
+        "listen_note": listen_note,
+        "band": band_info,
+        "rules": rules,
+        "post": post_info and {k: post_info[k] for k in ("before", "after")},
+        "listen_here": listen_here(final_rows, P, spans, pick, misheard, final_mos, kept - set(fixed)),
+    }
+    write_report(s, result)
+    return result

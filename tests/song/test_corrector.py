@@ -93,9 +93,9 @@ def test_under_300_notes_there_is_no_model(tmp_path, monkeypatch):
     assert co.add("fp", X, Y, "b.wav:1") == 400
     m = co.train("fp")
     assert m is not None and m.n == 400 and co.load("fp").n == 400
-    d = json.loads(co.model_file("fp").read_text())
+    d = json.loads(co.model_file("fp").read_text(encoding="utf-8"))
     d["names"] = d["names"][:-1]
-    co.model_file("fp").write_text(json.dumps(d))
+    co.model_file("fp").write_text(json.dumps(d), encoding="utf-8")
     assert co.load("fp") is None  # made with other features
 
 
@@ -122,12 +122,15 @@ def test_ingest_reads_each_take_once_with_its_phrases(tmp_path, monkeypatch):
     t.mkdir(parents=True)
     notes = jd.sung_notes(_notes(tmp_path, score), 0.5)
     write_wav(t / "a1.wav", tone(notes, 6), 44100)
-    (t / "a1.json").write_text(json.dumps({"voice": {"timbre": "v"}, "score": score, "tempo": 120, "seed": 1}))
+    (t / "a1.json").write_text(
+        json.dumps({"voice": {"timbre": "v"}, "score": score, "tempo": 120, "seed": 1}), encoding="utf-8"
+    )
     write_wav(t / "r1-1.wav", tone(notes, 6), 44100)
     (t / "r1-1.json").write_text(
-        json.dumps({"voice": {"timbre": "v"}, "score": score, "tempo": 120, "seed": 1, "phrases": [2]})
+        json.dumps({"voice": {"timbre": "v"}, "score": score, "tempo": 120, "seed": 1, "phrases": [2]}),
+        encoding="utf-8",
     )
-    (t / "a1.heard.json").write_text("{}")  # not a recipe: left alone
+    (t / "a1.heard.json").write_text("{}", encoding="utf-8")  # not a recipe: left alone
     assert co.ingest(tmp_path / "covers") == {"fp": 4 + 2}
     assert co.ingest(tmp_path / "covers") == {"fp": 6}
     z = np.load(co.data_file("fp"))

@@ -15,6 +15,9 @@ def calls(kind):
     return [f for k, f in StandIn.calls if k == kind]
 
 
+MARGIN = round((0.3 + 0.35) / (512 / 44100))  # frames before 0 s: the 0.3 s margin and the first breath (0.35 s)
+
+
 def test_a_pitch_curve_raises_the_melody_where_it_is_drawn(voice):
     s = score(("か", "A4", 4))
     voice.sing(s, rules=False)
@@ -23,7 +26,8 @@ def test_a_pitch_curve_raises_the_melody_where_it_is_drawn(voice):
     s.curves["pitch"] = toki.Curve([(0.0, 100), (5.0, 100)], unit="cents")
     voice.sing(s, rules=False)
     up = calls("acoustic")[-1]["f0"][0]
-    assert np.allclose(up / base, 2 ** (1 / 12), rtol=1e-3)
+    assert np.allclose(up[MARGIN + 2 :] / base[MARGIN + 2 :], 2 ** (1 / 12), rtol=1e-3)
+    assert np.allclose(up[: MARGIN - 2], base[: MARGIN - 2])  # before the curve: untouched
 
 
 def test_breathiness_and_dynamics_curves_add_db(voice):
@@ -33,7 +37,7 @@ def test_breathiness_and_dynamics_curves_add_db(voice):
     StandIn.calls.clear()
     s.curves["breathiness"] = toki.Curve([(0.0, 6.0)], unit="dB")
     voice.sing(s, rules=False)
-    assert np.allclose(calls("acoustic")[-1]["breathiness"][0] - b0, 6.0)
+    assert np.allclose((calls("acoustic")[-1]["breathiness"][0] - b0)[MARGIN + 2 :], 6.0)
 
 
 def test_replace_holds_a_value_and_scale_flattens_movement(voice):
@@ -41,10 +45,16 @@ def test_replace_holds_a_value_and_scale_flattens_movement(voice):
     s.curves["pitch"] = toki.Curve([(0.0, 0.0)], mode="scale")
     voice.sing(s, rules=False)
     f0 = calls("acoustic")[-1]["f0"][0]
-    assert np.allclose(f0, 440.0, rtol=1e-4)  # no movement around the note
+    assert np.allclose(f0[MARGIN + 2 :], 440.0, rtol=1e-4)  # no movement around the note from 0 s on
 
 
-def test_expr_reaches_the_pitch_graph(voice):
+def test_expr_reaches_the_pitch_graph(tmp_path):
+    from fakes import make_voice_dir
+    from hinase_toki.voice import Voice
+
+    folder = make_voice_dir(tmp_path / "v")
+    (folder / "variance" / "dsconfig.yaml").write_text("use_expr: true\n", encoding="utf-8")
+    voice = Voice(folder, _session=StandIn)
     voice.sing(score(("か", "A4", 2, {"expr": 0.0})), rules=False)
     e = calls("pitch")[-1]["expr"][0]
     assert e.min() == 0.0 and e.max() == 1.0  # the margins keep 1

@@ -121,6 +121,8 @@ def test_song_yaml_parts_reach_the_takes(tmp_path):
     assert args[args.index("--parts") + 1].endswith("parts.json")
     r1 = tk.recipe(dict(s.voice), s.score, 120, 1, parts={"parts": s.parts})
     assert r1 != tk.recipe(dict(s.voice), s.score, 120, 1, parts={"parts": []})  # a changed part sings the take again
-    (tmp_path / "bad.yaml").write_text("score: s.txt\ntempo: 120\nparts:\n  - {phrases: [1], set: {loud: 3}}\n")
+    (tmp_path / "bad.yaml").write_text(
+        "score: s.txt\ntempo: 120\nparts:\n  - {phrases: [1], set: {loud: 3}}\n", encoding="utf-8"
+    )
     with pytest.raises(ValueError):
         sp.load(tmp_path / "bad.yaml")

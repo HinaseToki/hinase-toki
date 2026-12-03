@@ -322,10 +322,10 @@ class Aligner:
             from ..hub import fetch_files
 
             path = fetch_files("HinaseToki/toki-aligner", ["aligner.npz"]) / "aligner.npz"
-        z = np.load(path, allow_pickle=False)
-        if [str(c) for c in z["classes"]] != CLASSES:
-            raise ValueError("this aligner was trained with a different phoneme set")
-        self.w: dict[str, Any] = {k: z[k].astype(np.float64) for k in z.files if k != "classes"}
+        with np.load(path, allow_pickle=False) as z:
+            if [str(c) for c in z["classes"]] != CLASSES:
+                raise ValueError("this aligner was trained with a different phoneme set")
+            self.w: dict[str, Any] = {k: z[k].astype(np.float64) for k in z.files if k != "classes"}
 
     def logp(self, feats: np.ndarray) -> np.ndarray:
         w = self.w

@@ -98,8 +98,8 @@ def test_issues_name_a_wrong_note_and_a_sung_rest():
 
 
 def test_no_reference_no_separation(tmp_path, monkeypatch):
-    (tmp_path / "s.txt").write_text("か A4 1\n")
-    (tmp_path / "a.yaml").write_text("score: s.txt\ntempo: 120\n")
+    (tmp_path / "s.txt").write_text("か A4 1\n", encoding="utf-8")
+    (tmp_path / "a.yaml").write_text("score: s.txt\ntempo: 120\n", encoding="utf-8")
     from hinase_toki.song import band as bd
 
     monkeypatch.setattr(bd, "separate", lambda *a: pytest.fail("separated"))
@@ -107,7 +107,7 @@ def test_no_reference_no_separation(tmp_path, monkeypatch):
 
 
 def test_a_given_reference_vocal_is_used_as_it_is(tmp_path):
-    (tmp_path / "s.txt").write_text("か A4 1\n")
+    (tmp_path / "s.txt").write_text("か A4 1\n", encoding="utf-8")
     (tmp_path / "v.wav").write_bytes(b"")
-    (tmp_path / "a.yaml").write_text("score: s.txt\ntempo: 120\nreference_vocal: v.wav\n")
+    (tmp_path / "a.yaml").write_text("score: s.txt\ntempo: 120\nreference_vocal: v.wav\n", encoding="utf-8")
     assert rf.vocal(sp.load(tmp_path / "a.yaml")) == tmp_path / "v.wav"

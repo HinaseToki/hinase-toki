@@ -29,7 +29,7 @@ def voice(tmp_path_factory):
 def test_sings_as_the_workshop_engine(voice, name):
     song = voice.sing(toki.Score.load(GOLDEN / f"{name}.txt"))
     y = np.asarray(song.audio, np.float32)
-    want = (GOLDEN / f"{name}.sha256").read_text().strip()
+    want = (GOLDEN / f"{name}.sha256").read_text(encoding="utf-8").strip()
     if hashlib.sha256(y.tobytes()).hexdigest() != want and (GOLDEN / f"{name}.npy").exists():
         ref = np.load(GOLDEN / f"{name}.npy")
         assert len(y) == len(ref), (len(y), len(ref))

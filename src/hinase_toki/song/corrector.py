@@ -203,8 +203,8 @@ def add_many(fp: str, items: list[tuple[np.ndarray, np.ndarray, str]]) -> int:
     """Several (X, Y, source) at once, the file read and written once; a source already there is skipped."""
     f = data_file(fp)
     if f.exists():
-        z = np.load(f, allow_pickle=False)
-        Xs, Ys, sources = [z["X"]], [z["Y"]], z["sources"].tolist()
+        with np.load(f, allow_pickle=False) as z:  # closed before the file is replaced (Windows)
+            Xs, Ys, sources = [z["X"]], [z["Y"]], z["sources"].tolist()
     else:
         Xs, Ys, sources = [np.zeros((0, len(NAMES)))], [np.zeros((0, len(TARGETS)))], []
     seen, n0 = set(sources), len(sources)
@@ -230,18 +230,22 @@ def train(fp: str) -> Model | None:
     f = data_file(fp)
     if not f.exists():
         return None
-    z = np.load(f, allow_pickle=False)
-    if len(z["X"]) < MIN_NOTES:
+    with np.load(f, allow_pickle=False) as z:
+        X, Y = z["X"], z["Y"]
+    if len(X) < MIN_NOTES:
         model_file(fp).unlink(missing_ok=True)
         return None
-    m = Model.fit(z["X"], z["Y"])
+    m = Model.fit(X, Y)
     model_file(fp).write_text(json.dumps(m.to_json()), encoding="utf-8")
     return m
 
 
 def notes_of_data(fp: str) -> int:
     f = data_file(fp)
-    return len(np.load(f, allow_pickle=False)["X"]) if f.exists() else 0
+    if not f.exists():
+        return 0
+    with np.load(f, allow_pickle=False) as z:
+        return len(z["X"])
 
 
 def load(fp: str) -> Model | None:

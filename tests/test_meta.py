@@ -15,7 +15,7 @@ def test_forbidden_words_absent():
 
 
 def test_forbidden_words_are_found(tmp_path):
-    (tmp_path / "x.py").write_text("# from the " + "kag" + "gle run\n")
+    (tmp_path / "x.py").write_text("# from the " + "kag" + "gle run\n", encoding="utf-8")
     r = subprocess.run(
         [sys.executable, str(ROOT / "tools" / "forbidden.py"), str(tmp_path)], capture_output=True, text=True
     )

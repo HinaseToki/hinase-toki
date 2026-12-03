@@ -134,9 +134,9 @@ def test_the_spec_can_turn_the_phrase_mos_off(tmp_path):
 def test_a_version_not_numbered_does_not_break_the_report(tmp_path):
     s = sp.load(_song(tmp_path))
     s.work.mkdir()
-    (s.work / "report_v3.json").write_text(json.dumps({"notes": {"faults": 1}}))
-    (s.work / "report_vfinal.json").write_text("{}")
-    (s.work / "report_v12.json").write_text("{}")
+    (s.work / "report_v3.json").write_text(json.dumps({"notes": {"faults": 1}}), encoding="utf-8")
+    (s.work / "report_vfinal.json").write_text("{}", encoding="utf-8")
+    (s.work / "report_v12.json").write_text("{}", encoding="utf-8")
     assert [p.name for p in rn.previous_reports(s.work, "v12")] == ["report_vfinal.json", "report_v3.json"]
 
 

@@ -117,7 +117,7 @@ def test_cover_post_cli(tmp_path):
     )
     import json
 
-    assert json.loads((tmp_path / "r.json").read_text())["spliced"] == [[1, "i", "t/a1"]]
+    assert json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))["spliced"] == [[1, "i", "t/a1"]]
     y, sr = read_wav(tmp_path / "o.wav")
     assert sr == SR and len(y) == int(3.4 * SR) and (tmp_path / "d.wav").exists()
 
