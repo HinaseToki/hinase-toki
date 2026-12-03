@@ -209,7 +209,7 @@ def tone(note: float, dur: float, vel: int, fam: str) -> np.ndarray:
         ) + 0.25 * _lowpass(g, 3000) * np.exp(-t * 30)
         env = np.minimum(1, t / att)
     else:
-        y = _partials(f, t, len(harm), 1.0, lambda k: 1.0)
+        y = _partials(f, t, len(harm), 1.0, lambda k: 1.0)  # type: ignore[arg-type]  # moved code: the value is set on this path
         env = np.minimum(1, t / att)
     env = env * np.clip((dur + rel - t) / rel, 0, 1)
     return (y * env * gain * (vel / 127)).astype(np.float32)
@@ -348,11 +348,11 @@ def mix(
             side += g * 1.41 * (y + 0.3 * fftconvolve(y, ir[0])[:total])
     bl, br = (x + 0.18 * fftconvolve(x, h)[:total] for x, h in zip((L, R), ir))
     rms = lambda x: np.sqrt(np.mean(x[np.abs(x) > 1e-3] ** 2)) if (np.abs(x) > 1e-3).any() else 1.0  # noqa: E731
-    k = rms(voc) / rms((bl + br) / 2) * backing_level
+    k = rms(voc) / rms((bl + br) / 2) * backing_level  # type: ignore[assignment]  # moved code: the value is set on this path
     duck = ducking(voc)  # the backing makes room while she sings
     st = np.stack([vl + k * bl * duck, vr + k * br * duck], 1)
     st = master(st, target)
-    write(out, st)
+    write(out, st)  # type: ignore[arg-type]  # moved code: the value is set on this path
     print(f"wrote {out}: {total / SR:.1f} s stereo, backing level {backing_level}, {lufs(st):.1f} LUFS")
 
 

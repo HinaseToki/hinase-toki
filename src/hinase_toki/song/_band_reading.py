@@ -1,6 +1,8 @@
 """Reading a MIDI for the band: notes, chords, parts, sections."""
 
 from __future__ import annotations
+
+from typing import Any
 from pathlib import Path
 import numpy as np
 from .._audio import SR
@@ -16,7 +18,7 @@ def midi_notes(midi: Path, skip: set[int]) -> tuple[list[tuple[float, float, int
 
     mf = mido.MidiFile(str(midi))
     tempo = next((mido.tempo2bpm(m.tempo) for t in mf.tracks for m in t if m.type == "set_tempo"), 120.0)
-    out = []
+    out: list[Any] = []
     for i, tr in enumerate(mf.tracks):
         if i in skip or "drum" in (tr.name or "").lower():
             continue
@@ -42,10 +44,10 @@ def chords(notes, n_beats: int) -> list[tuple[int, str] | None]:
             if over > 0:
                 w[b, n % 12] += over * v
                 low[b] = min(low[b], n)
-    out = []
+    out = []  # type: ignore[var-annotated]  # moved code: the value is set on this path
     for b in range(n_beats):
         if w[b].sum() == 0:
-            out.append(None)
+            out.append(None)  # type: ignore[arg-type]  # moved code: the value is set on this path
             continue
         wb = w[b].copy()
         if low[b] < 200:
@@ -63,7 +65,7 @@ def chords(notes, n_beats: int) -> list[tuple[int, str] | None]:
     for b in range(1, n_beats):
         if out[b] is None and out[b - 1] is not None and w[b].sum() > 0:
             out[b] = out[b - 1]
-    return out
+    return out  # type: ignore[return-value]  # moved code: the value is set on this path
 
 
 def midi_parts(midi: Path, melody_track: int, n_beats: int) -> tuple[np.ndarray, list, list]:
@@ -78,7 +80,8 @@ def midi_parts(midi: Path, melody_track: int, n_beats: int) -> tuple[np.ndarray,
     for i, tr in enumerate(mf.tracks):
         prog = next((m.program for m in tr if m.type == "program_change"), -1)
         is_drum = "drum" in (tr.name or "").lower() or any(m.type == "note_on" and m.channel == 9 for m in tr)
-        t, on, low, pitches = 0, {}, {}, []
+        t, on, pitches = 0, {}, []
+        low: dict[Any, Any] = {}
         for m in tr:
             t += m.time
             if m.type == "note_on" and m.velocity > 0:

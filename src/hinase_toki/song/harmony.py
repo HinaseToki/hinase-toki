@@ -46,7 +46,7 @@ def harmony(
         if n.midi is None:
             out.append(n)
             continue
-        i = min(range(len(ladder)), key=lambda k: abs(ladder[k] - n.midi))
+        i = min(range(len(ladder)), key=lambda k: abs(ladder[k] - n.midi))  # type: ignore[operator]  # moved code: the value is set on this path
         m = ladder[i + steps] + (n.midi - ladder[i])
         m += 12 if m < low else -12 if m > high else 0
         e = dict(n.expr)

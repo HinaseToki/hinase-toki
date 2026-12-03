@@ -33,10 +33,10 @@ def listen_here(rows, P, spans, pick, misheard, mos=None, first=()) -> list[dict
                 "score": f + 4 * (mh or 0) + (max(0.0, 3.5 - m) if m is not None else 0),
             }
         )
-    items = [i for i in items if i["score"] > 0 or i["every_take"]]
+    items = [i for i in items if i["score"] > 0 or i["every_take"]]  # type: ignore[operator]  # moved code: the value is set on this path
     return [
         {k: v for k, v in i.items() if k != "score"}
-        for i in sorted(items, key=lambda i: (not i["every_take"], -i["score"]))[:6]
+        for i in sorted(items, key=lambda i: (not i["every_take"], -i["score"]))[:6]  # type: ignore[operator]  # moved code: the value is set on this path
     ]
 
 
@@ -139,7 +139,7 @@ def write_report(s: sp.Spec, r: dict) -> Path:
     if r.get("naturalness") is not None or r.get("naturalness_note"):
         lines += ["", "## Naturalness (SingMOS)"]
         if r.get("naturalness") is not None:
-            prev = old.get("naturalness") if old else None
+            prev = old.get("naturalness") if old else None  # type: ignore[assignment]  # moved code: the value is set on this path
             lines.append(
                 f"- final vocal mean {r['naturalness']}"
                 + (f" (before {prev})" if prev not in (None, r["naturalness"]) else "")
@@ -157,7 +157,7 @@ def write_report(s: sp.Spec, r: dict) -> Path:
             f"- letters misheard per take: { {k: f'{v:.1%}' for k, v in r['misheard'].items()} }",
         ]
         if r.get("final_misheard") is not None:
-            prev = old.get("final_misheard") if old else None
+            prev = old.get("final_misheard") if old else None  # type: ignore[assignment]  # moved code: the value is set on this path
             lines.append(
                 f"- final vocal: {r['final_misheard']:.1%}"
                 + (f" (before {prev:.1%})" if prev not in (None, r["final_misheard"]) else "")

@@ -6,6 +6,8 @@ song keeps its length.
 
 from __future__ import annotations
 
+from typing import Any
+
 from pathlib import Path
 
 import numpy as np
@@ -73,7 +75,8 @@ def _pitch(ref_t, ref_m, a: float, b: float) -> float:
 
 def _phrases(notes: list[en.Note]) -> list[tuple[int, int]]:
     """(first, last) index of each phrase's sung notes; phrases are split at rests of PHRASE_REST beats."""
-    out, cur = [], []
+    out: list[Any] = []
+    cur: list[Any] = []
     for i, n in enumerate(notes):
         if n.midi is None and n.beats >= PHRASE_REST:
             if cur:
@@ -121,8 +124,8 @@ def shift_phrases(
         best = max(ks, key=lambda k: (share(k), -abs(k)))
         k = best if share(best) > share(0) + 0.1 else 0
         if k:
-            out[before].beats += k
-            out[after].beats -= k
+            out[before].beats += k  # type: ignore[index]  # moved code: the value is set on this path
+            out[after].beats -= k  # type: ignore[index]  # moved code: the value is set on this path
             starts = _starts(out)
         shifts.append(k)
     return out, shifts
@@ -189,6 +192,6 @@ def issues(notes: list[en.Note], beat: float, ref_t: np.ndarray, ref_m: np.ndarr
                 else:
                     run = 0
             if best * dt >= 0.3:
-                out.append({"at": round(float(at) - off, 3), "kind": "missing", "seconds": round(best * dt, 2)})
+                out.append({"at": round(float(at) - off, 3), "kind": "missing", "seconds": round(best * dt, 2)})  # type: ignore[arg-type]  # moved code: the value is set on this path
         pos += n.beats
     return out

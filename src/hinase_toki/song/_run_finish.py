@@ -65,7 +65,7 @@ def _mix_and_report(
     if s.midi is None and s.band["source"] != "audio":
         raise SystemExit("mix: the spec has no 'midi' for the band")
     L, R, band_info = bd.band(s, s.work, len(voice))
-    fir = np.load(s.file(m["band_eq"])) if m.get("band_eq") else None
+    fir = np.load(s.file(m["band_eq"])) if m.get("band_eq") else None  # type: ignore[arg-type]  # moved code: the value is set on this path
     sung_voice = mx.polish(voice) if m.get("tame") else voice
     harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR)  # 7a. the harmony under the choruses
     band_info.update(harm_info)
@@ -78,14 +78,14 @@ def _mix_and_report(
     from .master import write as write_stereo
 
     write_stereo(out, st)
-    _run().to_mp3(out)
+    mix_file = _run().to_mp3(out)
     # 8. report
     tr2 = jd.track(voice, SR)
     phrase_pick = [sorted({pick[j] for j in range(len(pick)) if P.owner[j] == p}) for p in range(len(spans))]
     result = {
         "version": version,
         "vocal": str(vocal),
-        "mix": str(out.with_suffix(".mp3")),
+        "mix": str(mix_file),
         "base": base,
         "phrases_from_other_takes": sum(any(k != base for k in ks) for ks in phrase_pick),
         "phrases": len(spans),

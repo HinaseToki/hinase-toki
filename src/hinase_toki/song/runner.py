@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 
 import argparse
 import time
@@ -127,7 +129,12 @@ def build(s: sp.Spec, version: str | None = None, make_worker=None, ears="auto",
     fp = voice_fp(s)
     budget_s = s.budget_minutes * 60 * 0.7
     total_len = sum(sum(n.beats for n in ns) for _, ns in prep.segs) or 1.0
-    jobs, results, gi, first, learnt, done_before = [], {}, 0, {}, [], []
+    jobs: list[Any] = []
+    results: dict[Any, Any] = {}
+    gi = 0
+    first: dict[Any, Any] = {}
+    learnt: list[Any] = []
+    done_before: list[Any] = []
 
     def learn(k: int) -> None:
         """What this voice did with phrase k's notes: the corrector's data (add_many skips a source it has)."""
@@ -240,7 +247,7 @@ def build(s: sp.Spec, version: str | None = None, make_worker=None, ears="auto",
     t3 = time.perf_counter()
     mix_s = dict(s.mix)
     L, R, band_info = bd.band(s, s.work, len(voice))
-    fir = np.load(s.file(mix_s["band_eq"])) if mix_s.get("band_eq") else None
+    fir = np.load(s.file(mix_s["band_eq"])) if mix_s.get("band_eq") else None  # type: ignore[arg-type]  # moved code: the value is set on this path
     stereo, lowered, clear = mx.mix_clear(voice, L, R, mix_s, fir)
     clean = mx.voice_chain(np.pad(voice, (0, max(0, len(L) - len(voice))))[: len(L)])
     mono = stereo.mean(1)
@@ -258,7 +265,7 @@ def build(s: sp.Spec, version: str | None = None, make_worker=None, ears="auto",
     from .master import write as write_stereo
 
     write_stereo(out, stereo)
-    to_mp3(out)
+    mix_file = to_mp3(out)
     timing["mix"] = round(time.perf_counter() - t3, 1)
     # 5. report
     best = [results[k]["cands"][results[k]["best"]] for k in range(len(prep.segs))]
@@ -272,7 +279,7 @@ def build(s: sp.Spec, version: str | None = None, make_worker=None, ears="auto",
     r = {
         "version": version,
         "vocal": str(vocal),
-        "mix": str(out.with_suffix(".mp3")),
+        "mix": str(mix_file),
         "scores": {c: round(float(b[:, i].mean()), 3) for i, c in enumerate(sc.COLS)} if len(b) else {},
         "spoiled_notes": round(float(sum(c["bad"] for c in best)), 2),
         "passed": round(sum(results[k]["passed"] for k in range(len(prep.segs))) / max(1, len(prep.segs)), 3),

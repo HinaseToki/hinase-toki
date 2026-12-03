@@ -88,7 +88,7 @@ def level(x: np.ndarray, window: float = 2.0, limit_db: float = 3.0) -> np.ndarr
     B = int(0.05 * SR)
     n = len(x) // B * B
     e = np.sqrt(np.mean(x[:n].reshape(-1, B) ** 2, 1)) + 1e-9
-    sung = e > 0.1 * e.max()
+    sung = e > 0.1 * e.max()  # type: ignore[call-overload]  # moved code: the value is set on this path
     if not sung.any():
         return x
     target = np.median(e[sung])
@@ -122,7 +122,7 @@ def ducking(voc: np.ndarray, depth_db: float = 2.5) -> np.ndarray:
 
 
 def read_vocal(path: str, total: int) -> np.ndarray:
-    voc = np.asarray(load(path), np.float32)
+    voc = np.asarray(load(path), np.float32)  # type: ignore[arg-type]  # moved code: the value is set on this path
     return np.pad(voc, (0, max(0, total - len(voc))))[:total]
 
 

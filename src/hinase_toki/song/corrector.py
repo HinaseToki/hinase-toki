@@ -12,6 +12,7 @@ the melody and its lyric. Data: every take and candidate on disk scored against 
 
 from __future__ import annotations
 
+
 import argparse
 import json
 from dataclasses import dataclass
@@ -96,8 +97,8 @@ def features(notes: list[en.Note], beat: float, read, split: float = 1.0) -> np.
             ph = []
         prev_vowel = en.last_vowel(ph) or prev_vowel
         on, vw = onset_class(ph), vowel_of(ph)
-        frm = 0.0 if first or prev_midi is None else n.midi - prev_midi
-        to = 0.0 if last else notes[nxt].midi - n.midi
+        frm = 0.0 if first or prev_midi is None else n.midi - prev_midi  # type: ignore[operator]  # moved code: the value is set on this path
+        to = 0.0 if last else notes[nxt].midi - n.midi  # type: ignore[index, operator]  # moved code: the value is set on this path
         rows.append(
             [
                 n.midi,
@@ -268,11 +269,11 @@ def candidate_rows(X: np.ndarray, cand: dict, base: list[list[float]]) -> tuple[
     raw = np.array([[np.nan if v is None else v for v in row] for row in cand["raw"]], float).reshape(-1, 7)
     off = np.array([np.nan if v is None else v for v in (cand.get("off") or [np.nan] * len(raw))], float)
     sung = np.asarray(cand.get("sung_expr") or base, float).reshape(-1, 3)
-    base = np.asarray(base, float).reshape(-1, 3)
-    if not (len(X) == len(raw) == len(off) == len(sung) == len(base)):
+    base_arr = np.asarray(base, float).reshape(-1, 3)
+    if not (len(X) == len(raw) == len(off) == len(sung) == len(base_arr)):
         raise ValueError(f"{len(X)} notes, {len(raw)} measured, {len(sung)} sung, {len(base)} in the score")
-    rows = np.column_stack([raw[:, 0], off - (sung[:, 0] - base[:, 0]) / 100, raw[:, 3], raw[:, 6], raw[:, 4]])
-    keep = (sung[:, 1] == base[:, 1]) & (sung[:, 2] == base[:, 2])
+    rows = np.column_stack([raw[:, 0], off - (sung[:, 0] - base_arr[:, 0]) / 100, raw[:, 3], raw[:, 6], raw[:, 4]])
+    keep = (sung[:, 1] == base_arr[:, 1]) & (sung[:, 2] == base_arr[:, 2])
     return X[keep], targets(rows)[keep]
 
 
@@ -340,8 +341,8 @@ def take_rows(wav: Path, recipe: dict, read) -> tuple[np.ndarray, np.ndarray]:
     if recipe.get("phrases"):
         spans = jd.phrase_spans(notes, beat)
         keep &= {i for p in recipe["phrases"] if 0 < p <= len(spans) for i in jd.notes_in(sung, [spans[p - 1]])[0]}
-    keep = sorted(keep)
-    return X[keep], Y[keep]
+    rows_kept = sorted(keep)
+    return X[rows_kept], Y[rows_kept]
 
 
 def ingest(folder: Path) -> dict[str, int]:

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
+import warnings
 import wave
 from math import gcd
 from pathlib import Path
@@ -40,6 +42,12 @@ def midi_to_note(midi: int) -> str:
 
 def read_wav(path: str | Path) -> tuple[Array, int]:
     """Mono float [-1, 1] and sample rate; 16/24/32-bit PCM, any channel count."""
+    y, sr = read_wav_channels(path)
+    return (y.mean(axis=1) if y.shape[1] > 1 else y[:, 0]), sr
+
+
+def read_wav_channels(path: str | Path) -> tuple[Array, int]:
+    """Float [-1, 1] as (samples, channels) and sample rate; 16/24/32-bit PCM."""
     with wave.open(str(path)) as w:
         ch, sw, sr, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
         raw = w.readframes(n)
@@ -54,9 +62,7 @@ def read_wav(path: str | Path) -> tuple[Array, int]:
         y = np.frombuffer(raw, "<i4").astype(np.float64) / 2147483648
     else:
         raise ValueError(f"{path}: unsupported sample width {sw}")
-    if ch > 1:
-        y = y.reshape(-1, ch).mean(axis=1)
-    return y, sr
+    return y.reshape(-1, ch), sr
 
 
 def write_wav(path: str | Path, y: Array, sr: int = SR) -> Path:
@@ -121,8 +127,14 @@ def envelope(x: Any, ms: float = 10.0, sr: int = SR) -> Array:
 
 
 def to_mp3(wav: Path, mp3: Path | None = None, quality: int = 2) -> Path:
-    """An MP3 (LAME VBR `quality`, 0 best) next to the WAV (or at `mp3`); returns its path."""
+    """An MP3 (LAME VBR `quality`, 0 best) next to the WAV (or at `mp3`); returns its path.
+
+    Without ffmpeg on PATH it warns and returns the WAV: the MP3 is a convenience, not a step.
+    """
     mp3 = Path(mp3) if mp3 else Path(wav).with_suffix(".mp3")
+    if shutil.which("ffmpeg") is None:
+        warnings.warn(f"ffmpeg not found: kept {wav} without an MP3 (install ffmpeg for MP3s)", stacklevel=2)
+        return Path(wav)
     subprocess.run(
         [
             "ffmpeg",

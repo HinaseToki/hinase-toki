@@ -15,6 +15,8 @@ seed another one; --phrases renders only some of them (a retake: the rest of the
 
 from __future__ import annotations
 
+from typing import Any
+
 import argparse
 import json
 from pathlib import Path
@@ -123,7 +125,7 @@ def cover_options() -> en.Options:
     """engine.Options as a cover sings: hinase_toki/song/spec.py VOICE."""
     from . import spec as sp
 
-    v = sp.VOICE
+    v: dict[str, Any] = sp.VOICE
     return en.Options(
         steps=v["steps"],
         vsteps=v["vsteps"],

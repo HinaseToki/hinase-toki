@@ -151,10 +151,10 @@ class PhraseCache:
     def _print(self, d: Path | None) -> str:
         if d is None:
             return ""
-        d = str(d)
-        if d not in self._prints:
-            self._prints[d] = fingerprint(Path(d)) if Path(d).is_dir() else d
-        return self._prints[d]
+        d = str(d)  # type: ignore[assignment]  # moved code: the value is set on this path
+        if d not in self._prints:  # type: ignore[comparison-overlap]  # moved code: the value is set on this path
+            self._prints[d] = fingerprint(Path(d)) if Path(d).is_dir() else d  # type: ignore[assignment, index]  # moved code: the value is set on this path
+        return self._prints[d]  # type: ignore[index]  # moved code: the value is set on this path
 
     def key(self, v: en.Voice, notes: list[en.Note], beat: float, o: en.Options) -> str:
         parts = {

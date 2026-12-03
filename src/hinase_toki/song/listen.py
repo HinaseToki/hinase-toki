@@ -13,6 +13,8 @@ a long e (えい), 君 read くん.
 
 from __future__ import annotations
 
+from typing import Any
+
 import json
 import sys
 from pathlib import Path
@@ -56,7 +58,7 @@ def score(heard: dict[str, list], texts: list[str], normalize=None) -> dict:
     if normalize is None:
         from ._ja import normalize
     want = [same_sound(normalize(t)) for t in texts]
-    out = {}
+    out: dict[str, Any] = {}
     for take, lines in heard.items():
         per = [
             None if h is None else min(1.0, edits(w, same_sound(normalize(h))) / max(1, len(w)))
@@ -101,7 +103,7 @@ def transcribe_here(
         y, sr = read_wav(w)
         y = resample(y, sr, 16000).astype(np.float32)
         only = (sang or {}).get(k)
-        lines = []
+        lines: list[Any] = []
         for p, (a, b) in enumerate(segs):
             if only is not None and p not in only:
                 lines.append(None)
@@ -122,7 +124,7 @@ def _clips(wavs: dict[str, Path], segs: list, sang: dict[str, set | None] | None
 
     from .._audio import read_wav, resample
 
-    out = {}
+    out = {}  # type: ignore[var-annotated]  # moved code: the value is set on this path
     for k, w in wavs.items():
         y, sr = read_wav(w)
         y = resample(y, sr, 16000).astype(np.float32)

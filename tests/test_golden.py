@@ -1,6 +1,8 @@
 """The package sings the golden scores sample for sample as the workshop's engine did (tools/make_golden.py).
 
-Needs a real export: TOKI_TEST_MODEL=<folder with acoustic/ variance/ vocoder/>. CPU only."""
+Needs a real export: TOKI_TEST_MODEL=<folder with acoustic/ variance/ vocoder/>. CPU only, on macOS arm64 (where
+the hashes were made: onnxruntime's float results differ by platform). The voice workflow sings with the real voice
+everywhere else."""
 
 import hashlib
 import os

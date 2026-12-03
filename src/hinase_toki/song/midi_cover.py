@@ -16,6 +16,8 @@ not committed) and follow the original author's guidelines before sharing anythi
 
 from __future__ import annotations
 
+from typing import Any
+
 import argparse
 import re
 from pathlib import Path
@@ -80,7 +82,7 @@ def melody(path: Path, track: int) -> tuple[float, list[tuple[int, float, float]
     mid = MidiFile(path)
     notes = [(n, mid.beats(a), round(mid.beats(b) - mid.beats(a), 8)) for n, a, b in mid.spans(track)]
     notes.sort(key=lambda n: (n[1], -n[0]))
-    mono = []
+    mono: list[Any] = []
     for n in notes:
         if mono and abs(mono[-1][1] - n[1]) < 1e-6:
             continue  # chord: keep the highest note
@@ -190,7 +192,9 @@ def fit_indexed(units, notes, unit=0.25):
         i = min(range(len(units) - 1), key=lambda k: len(units[k]) + len(units[k + 1]))
         units[i : i + 2] = [units[i] + units[i + 1]]
         last[i : i + 2] = [last[i + 1]]
-    out, src, k = [], [], 0
+    out: list[Any] = []
+    src: list[Any] = []
+    k = 0
     for j, (p, s, d) in enumerate(notes):
         # spread the morae evenly over the notes; notes between get the held vowel
         target = round((j + 1) * len(units) / len(notes)) if units else 0

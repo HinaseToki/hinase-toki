@@ -154,7 +154,7 @@ def build_states(ph: list[str], lang: str = LANG, min_frames: int | list[int] = 
         if i in starts:
             states.append((SIL, True, -1, unit))
             unit += 1
-        states += [((CID[p],), False, i, unit)] * mins[i]
+        states += [((CID[p],), False, i, unit)] * mins[i]  # type: ignore[list-item]  # moved code: the value is set on this path
         unit += 1
     states.append((SIL, True, -1, unit))
     return states
@@ -188,7 +188,7 @@ def viterbi(logp: np.ndarray, states, sil_penalty: float = 2.0, window=None):
     skips = np.flatnonzero(can_skip)  # the other states keep NEG + enter
     enter_skip, every = enter[skips], np.arange(S)
     best = np.zeros(S, np.intp)
-    for t in range(1, T):
+    for t in range(1, T):  # type: ignore[assignment]  # moved code: the value is set on this path
         cand[0] = dp
         np.add(dp[:-1], enter[1:], out=cand[1, 1:])
         cand[2, skips] = dp[skips - 2] + enter_skip
@@ -200,7 +200,7 @@ def viterbi(logp: np.ndarray, states, sil_penalty: float = 2.0, window=None):
         last = S - 2
     path = np.empty(T, np.int64)
     s = last
-    for t in range(T - 1, -1, -1):
+    for t in range(T - 1, -1, -1):  # type: ignore[assignment]  # moved code: the value is set on this path
         path[t] = s
         s -= int(back[t, s])
     return path, float(dp[last])
@@ -217,7 +217,7 @@ def segments_from_path(
         if t == len(path) or units[t] != units[start]:
             runs.append([int(path[start]), start, t])
             start = t
-    segs = []
+    segs: list[Any] = []
     for k, (s, a, b) in enumerate(runs):
         _, optional, idx, _ = states[s]
         if optional:

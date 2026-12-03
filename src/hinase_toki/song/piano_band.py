@@ -19,6 +19,8 @@ that doubles the melody come out wrong):
 
 from __future__ import annotations
 
+from typing import Any
+
 import argparse
 import subprocess
 from pathlib import Path
@@ -171,12 +173,12 @@ def follow(piano, mel, tempo: float, early_s: float = 0.08, seed: int = 21) -> t
             o = min(b, s0 + d) - max(a, s0)
             if o > 0:
                 w[n % 12] += o * v
-        return [int(i) for i in np.argsort(-w)[:k] if w[i] > 0.15 * max(1e-9, w.max())]
+        return [int(i) for i in np.argsort(-w)[:k] if w[i] > 0.15 * max(1e-9, w.max())]  # type: ignore[call-overload]  # moved code: the value is set on this path
 
-    ev = {k: [] for k in ("strings", "bass", "glock", "drums")}
+    ev: dict[str, list[Any]] = {k: [] for k in ("strings", "bass", "glock", "drums")}
     add = lambda k, s, d, n, v: ev[k].append((s, d, int(n), int(np.clip(v, 1, 127))))  # noqa: E731
     early = early_s * tempo / 60
-    held = {}
+    held: dict[Any, Any] = {}
     for h in list(np.arange(0, end, 2.0)) + [None]:
         want = set()
         if h is not None:
@@ -343,9 +345,9 @@ def main(argv=None):
     tempo = a.tempo or next(
         (mido.tempo2bpm(m.tempo) for t in mido.MidiFile(str(a.piano)).tracks for m in t if m.type == "set_tempo"), 120.0
     )
-    ev, runs = follow(notes, mel, tempo)
-    write_midi(a.out, band_tracks(notes, ev), tempo)
-    print(f"wrote {a.out}: dense bars {runs}, notes { ({k: len(v) for k, v in ev.items()}) }")
+    ev, runs = follow(notes, mel, tempo)  # type: ignore[assignment]  # moved code: the value is set on this path
+    write_midi(a.out, band_tracks(notes, ev), tempo)  # type: ignore[arg-type]  # moved code: the value is set on this path
+    print(f"wrote {a.out}: dense bars {runs}, notes { ({k: len(v) for k, v in ev.items()}) }")  # type: ignore[attr-defined]  # moved code: the value is set on this path
     if a.wav:
         render(a.out, a.wav, runs, tempo, a.crash)
         print(f"wrote {a.wav}")

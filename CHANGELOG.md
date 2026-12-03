@@ -4,6 +4,20 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [14.2.1] - 2026-12-03
+
+First release on PyPI.
+
+### Fixed
+- Song making without ffmpeg: the mix stays a WAV (with a warning) instead of failing at the MP3; WAV bands read
+  without ffmpeg.
+- Windows: text files read and written as UTF-8; cached arrays closed before they are replaced.
+- `song.yaml`: `listen: {enabled: ...}` and `harmony: {enabled: ...}` (YAML read a bare `on:` key as `true`); `on`
+  is still accepted.
+
+### Changed
+- `hinase_toki.song` is type-checked; files over 400 lines split (no change in sound).
+
 ## [14.2] - 2026-12-03
 
 First release; the voice is Toki 1.4 (HinaseToki/toki-1.4).

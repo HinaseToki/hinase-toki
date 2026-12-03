@@ -28,6 +28,8 @@ kept next to each take.
 
 from __future__ import annotations
 
+from typing import Any
+
 import argparse
 import time
 from pathlib import Path
@@ -101,7 +103,7 @@ def build(s: sp.Spec, listen: bool | None = None, version: str | None = None) ->
     spans = jd.phrase_spans(notes2, beat)
     P = jd.pieces(sung, spans, A["split_rest"])
     segs, texts = ls.phrases_text(sung, spans)
-    listening = listen if listen is not None else s.listen["on"]
+    listening = listen if listen is not None else s.listen["enabled"]
     nat_on, nat_note = nt.wanted(s.judge["naturalness"]), None
     heard, natural = {}, {}
     sung_phrases = 0 if probe else len(spans) * len(got)  # full-quality phrases; the probe's are counted apart
@@ -156,7 +158,8 @@ def build(s: sp.Spec, listen: bool | None = None, version: str | None = None) ->
         return [k for k in rows if origin[k] >= level and asm._sang(have, k, p)]
 
     def split(p: int) -> tuple[set[int], set[int]]:
-        systematic, random = set(), set()
+        systematic: set[Any] = set()
+        random: set[Any] = set()
         for level in sorted({int(since[i]) for i in group[p]}):
             g = [i for i in group[p] if since[i] == level]
             a, b = asm.classify({k: rows[k] for k in took(p, level)}, g, have, p, t["share"], A["rough"])
@@ -276,7 +279,14 @@ def build(s: sp.Spec, listen: bool | None = None, version: str | None = None) ->
     base, pick, misheard = choice()
     audio = {k: read_wav(w)[0] for k, w in wavs.items()}
     voice = asm.join(
-        audio, P.spans, pick, sung, P.groups, SR, P.cuts, lambda k, j: have[k] is None or P.owner[j] in have[k]
+        audio,
+        P.spans,
+        pick,
+        sung,
+        P.groups,
+        SR,
+        P.cuts,
+        lambda k, j: have[k] is None or P.owner[j] in have[k],  # type: ignore[operator]  # moved code: the value is set on this path
     )
     tr = jd.track(voice, SR)
     breaths = asm.quiet_breaths(voice, SR, sung, A["breath_under"], tr)

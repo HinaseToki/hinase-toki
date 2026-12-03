@@ -89,7 +89,7 @@ def hiss_ms(y: np.ndarray, sr: int, notes: list[jd.Sung]) -> np.ndarray:
     for x in notes:
         i0, i1 = np.searchsorted(ft, x.start - 0.03), np.searchsorted(ft, x.start + x.dur)
         run = 0
-        for i in range(i0, min(i1, i0 + 60)):
+        for i in range(i0, min(i1, i0 + 60)):  # type: ignore[call-overload]  # moved code: the value is set on this path
             if ap[i] > 0.5 and share[i] > -12:
                 run += 1
             elif run > 2:

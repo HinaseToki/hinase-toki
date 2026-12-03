@@ -1,0 +1,42 @@
+name: voice
+# Sings with the real voice from Hugging Face (cached): the examples, and a song through song making.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  sing:
+    runs-on: ubuntu-latest
+    env:
+      TOKI_HOME: ${{ github.workspace }}/.toki
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: .toki
+          key: toki-voice-${{ hashFiles('src/hinase_toki/hub.py') }}
+      - run: pip install ".[song]"
+      - name: Download the voice
+        run: toki download latest
+      - name: Examples
+        working-directory: ${{ runner.temp }}
+        run: |
+          for e in sing notes curves plan retake ustx; do
+            (cd "$GITHUB_WORKSPACE" && python examples/$e.py) || exit 1
+          done
+          ls -la "$GITHUB_WORKSPACE"/*.wav
+      - name: CLI
+        run: |
+          toki sing examples/score.txt -o cli.wav --json
+          toki render song.ustx -o render.wav
+      - name: Song making (an original song, no extras)
+        run: |
+          cp -r examples/song /tmp/song
+          toki song /tmp/song/song.yaml --no-listen
+          ls /tmp/song/*_mix_*.wav
