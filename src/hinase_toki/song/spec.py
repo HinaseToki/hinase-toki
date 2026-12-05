@@ -33,7 +33,7 @@ import yaml
 from . import _paths as paths
 from . import hooks
 
-# the voice: one export ("latest": Toki 1.4). Two-export recipes (singing, pitch_from, blend, fast) were removed (2026-12-03)
+# the voice: one export ("latest": Toki 1.5). Two-export recipes (singing, pitch_from, blend, fast) were removed (2026-12-03)
 # hold 0: a note before a rest does not fall into it, floor 2: vowels stay within 2 dB of the phrase (2026-12-01;
 # were 0.5 and 3). vowel_br -3: vowels
 # less breathy (local eval 2026-11-30, 1 seed: CER .359 -> .334, faults/100 3.73 -> 2.87; -8 dB: CER .455)
