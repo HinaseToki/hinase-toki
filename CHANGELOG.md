@@ -4,6 +4,16 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [15.0] - 2026-12-05
+
+A new default voice (workshop v15.0).
+
+### Changed
+- `latest` is Toki 1.5 (`toki-1.5`, internal `jadur1x`): Toki 1.4 with its phoneme lengths learned again from
+  GTSinger's Japanese singers. In a listening test (3 seeds) Whisper got 0.286 of the letters wrong against Toki 1.4's
+  0.313; misheard r, h and z 36 % (41 %). Timbre, melody and curves are Toki 1.4's. `toki-1.4` stays available.
+- A written `.ustx` names the new default voice's OpenUtau voicebank, `HinaseToki_1.5`.
+
 ## [14.3.1] - 2026-12-03
 
 ### Fixed
