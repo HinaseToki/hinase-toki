@@ -4,6 +4,7 @@ import mido
 import pytest
 
 import hinase_toki as toki
+from hinase_toki import hub
 
 
 def song():
@@ -67,7 +68,7 @@ def test_a_written_ustx_sings_in_openutau_with_toki(tmp_path):
 
     toki.Score([toki.Note("か", "A4", 1)], tempo=120).save(tmp_path / "p.ustx")
     track = yaml.safe_load((tmp_path / "p.ustx").read_text(encoding="utf-8"))["tracks"][0]
-    assert track["singer"] == "HinaseToki_1.4"
+    assert track["singer"] == "HinaseToki_" + hub.LATEST.split("-", 1)[1]  # the default voice's voicebank
     assert track["phonemizer"] == "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer"
     assert track["renderer_settings"] == {"renderer": "DIFFSINGER"}
 
