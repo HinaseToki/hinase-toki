@@ -46,6 +46,22 @@ Lanes: pitch, dynamics, breathiness, voicing, gender, velocity, expr (`voice.inf
 
 `Score.load` / `save`: `.txt`, `.toki.yaml` (a whole project), `.ustx` (OpenUtau), `.mid` with `lyrics=`.
 `toki render song.ustx -o vocal.wav` sings an OpenUtau project with the recommended settings.
+
+## OpenUtau
+
+OpenUtau runs the voice's graphs but not Toki's engine, so the same notes sound different there. `toki bake` writes
+what the engine decides into a project that OpenUtau's own renderer sings with the play button:
+
+```bash
+toki bake song.ustx -o song_baked.ustx      # or a .txt / .toki.yaml score, or a .mid with --lyrics
+```
+
+Written: the score rules and the engine's breaths (notes), its whole pitch line (PITD over notes kept as steps),
+dynamics, what it adds to breathiness and voicing, gender, velocity, and the consonants its limits moved. Not
+written, because OpenUtau has no place for them: the take's noise (a seed), voicing raised above the model's or
+lowered by more than 12 dB, the gate on rests. Set the steps and depth the project's comment names in
+OpenUtau's preferences, and do not use Load Rendered Pitch on a baked part. `.ustx` curves are read and written in
+OpenUtau's own units (BREC and VOIC 0.12 dB a step, GENC 100 = 12 semitones down, VELC 100 + 100 log2).
 Tempo maps: `Score(notes, tempo=[(0, 120), (32, 140)])`.
 
 ## Song making

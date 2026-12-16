@@ -3,13 +3,13 @@
 Read: every voice part of the first track, notes (rests in the gaps), lyrics (``+``, ``+~`` and ``-`` hold the
 vowel), phoneme overrides, vibrato, the tempo map, time signatures, and these curves:
 
-    OpenUtau  Toki lane     conversion (approximate)
+    OpenUtau  Toki lane     conversion (as OpenUtau's DiffSinger renderer reads them)
     PITD      pitch         cents, added to the model's pitch
     DYN       dynamics      value / 10 dB
-    BREC      breathiness   value / 10 dB
-    VOIC      voicing       (value - 100) / 10 dB
-    GENC      gender        value / 100 (-1..1)
-    VELC      velocity      value / 100, scaling
+    BREC      breathiness   value x 0.12 dB (100 is 12 dB)
+    VOIC      voicing       (value - 100) x 0.12 dB
+    GENC      gender        -value x 5 / 12 / 100 (100 is 12 semitones down; the voice's range is 5)
+    VELC      velocity      2 ^ ((value - 100) / 100), scaling
 
 Written: one track, one part, the same mapping back. The track sings with the default voice's OpenUtau voicebank
 (DiffSinger renderer, Japanese phonemizer), or with the singer and phonemizer of the .ustx the score was read from.
@@ -22,6 +22,7 @@ PITD bends OpenUtau's own base pitch, not Toki's, so the same values do not soun
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -79,10 +80,10 @@ Conv = Callable[[float], float]
 LANES: dict[str, tuple[str, str, str, Conv, Conv]] = {  # abbr: (lane, unit, mode, to_toki, from_toki)
     "pitd": ("pitch", "cents", "add", lambda y: y, lambda v: v),
     "dyn": ("dynamics", "dB", "add", lambda y: y / 10, lambda v: v * 10),
-    "brec": ("breathiness", "dB", "add", lambda y: y / 10, lambda v: v * 10),
-    "voic": ("voicing", "dB", "add", lambda y: (y - 100) / 10, lambda v: v * 10 + 100),
-    "genc": ("gender", "", "add", lambda y: y / 100, lambda v: v * 100),
-    "velc": ("velocity", "", "scale", lambda y: y / 100, lambda v: v * 100),
+    "brec": ("breathiness", "dB", "add", lambda y: y * 0.12, lambda v: v / 0.12),
+    "voic": ("voicing", "dB", "add", lambda y: (y - 100) * 0.12, lambda v: v / 0.12 + 100),
+    "genc": ("gender", "", "add", lambda y: -y * 12 / 5 / 100, lambda v: -v * 100 * 5 / 12),
+    "velc": ("velocity", "", "scale", lambda y: 2 ** ((y - 100) / 100), lambda v: 100 + 100 * math.log2(max(v, 1e-3))),
 }
 HOLD = ("+", "+~", "-", "+*")
 
