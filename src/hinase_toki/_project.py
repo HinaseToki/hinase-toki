@@ -60,6 +60,8 @@ def load(path: Path) -> Score:
         tempo = [(float(b), float(bpm)) for b, bpm in tempo]
     score = Score([_note(r, i) for i, r in enumerate(raw.get("notes") or [])], tempo)
     for lane, c in (raw.get("curves") or {}).items():
+        if not isinstance(c, dict) or "points" not in c:
+            raise ScoreError(f"{path}: curve {lane!r} needs points: [[seconds, value], ...]")
         score.curves[str(lane)] = Curve(
             [tuple(p) for p in c["points"]],
             unit=c.get("unit", ""),

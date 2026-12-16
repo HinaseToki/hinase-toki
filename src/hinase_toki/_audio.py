@@ -14,6 +14,8 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from .errors import ScoreError
+
 SR = 44100
 HOP = 512
 FT = HOP / SR  # seconds per frame
@@ -26,10 +28,10 @@ _SEMI = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 
 def note_to_midi(name: str) -> int:
-    """`"A4"` -> 69. Raises ValueError for anything else."""
-    m = _NOTE_RE.match(name.strip())
+    """`"A4"` -> 69. Raises ScoreError (a ValueError) for anything else."""
+    m = _NOTE_RE.match(str(name).strip())
     if not m:
-        raise ValueError(f"bad note name: {name!r}")
+        raise ScoreError(f"bad note name: {name!r} (a letter A-G, # or b, an octave: A4, C#5, Bb3)")
     letter, acc, octave = m.groups()
     semi = _SEMI[letter.upper()] + (1 if acc == "#" else -1 if acc == "b" else 0)
     return (int(octave) + 1) * 12 + semi

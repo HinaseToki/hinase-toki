@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .errors import LyricError
+
 VOWELS = {"a", "i", "u", "e", "o", "N", "cl", "wa", "ya", "yo", "yu", "wi", "we", "wo", "ye", "AP", "SP"}
 SUNG = VOWELS - {"cl", "AP", "SP"}
 AS_SUNG = {"は": "わ", "へ": "え", "を": "お"}  # the particles as they are sung
@@ -176,7 +178,7 @@ def kana_phonemes(dictionary: dict[str, list[str]], text: str, prev_vowel: str =
             elif text[i] in "ー-":
                 out.append(last_vowel(out) or prev_vowel)
             else:
-                raise ValueError(f"no reading for {text[i]!r}")
+                raise LyricError(f"no reading for {text[i]!r}")
             i += 1
     return out
 

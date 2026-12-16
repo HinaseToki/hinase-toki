@@ -1,13 +1,15 @@
 """The ``toki`` command.
 
     toki sing score.txt -o vocal.wav [--voice toki-1.5] [--seed 1234] [--no-rules] [--tempo 120] [--lyrics lyrics.txt]
+    toki sing song.mid --lyrics lyrics.txt [--track 0] -o vocal.wav      a MIDI melody with its words
+    toki render song.ustx -o vocal.wav [--workers 2]                     a .toki.yaml or OpenUtau project
     toki voices
     toki download toki-1.5
 
 Song making ([song] extra), each with its own --help:
 
     toki song song.yaml [--listen] [--version v2]     the whole cover pipeline (harmony, band, mix)
-    toki song run|compare|post|check|band-mix|piano-band|explain ...
+    toki song compare|post|check|band-mix|piano-band|explain ...
     toki score midi|ust|melody ...                    scores from MIDI + lyrics, a UST, or a new melody
     toki harmony | mix | master | sing-exact ...
 
@@ -26,13 +28,22 @@ from pathlib import Path
 from .errors import DownloadError, MissingExtra, ScoreError, TokiError, VoiceNotFound
 
 EXIT_SCORE, EXIT_VOICE, EXIT_EXTRA = 3, 4, 5
+SONG_HELP = """song making (pip install "hinase-toki[song]"), each with its own --help:
+  toki song song.yaml              a whole song: takes, harmony, a band from the MIDI, mix and master
+  toki song explain                every song.yaml setting and its default
+  toki song compare | post | check | band-mix | piano-band
+  toki score midi | ust | melody   a score from a MIDI and lyrics, from a UST, or a new melody
+  toki harmony | mix | master | sing-exact
+
+exit codes: 0 done, 2 usage, 3 score or settings, 4 voice or download, 5 a missing optional dependency"""
 
 
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="toki",
         description="Hinase Toki, a Japanese singing voice.",
-        epilog="song making: toki song song.yaml | toki song explain | toki score midi|ust|melody | toki master ...",
+        epilog=SONG_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     ap.add_argument("--quiet", action="store_true", help="no progress on stderr")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -47,7 +58,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--voice", default="latest", help="voice name (toki-1.5, latest) or export folder")
     s.add_argument("--tempo", type=float, help="beats per minute (default: the score's tempo line)")
     s.add_argument("--seed", type=int, help="the take (default 1)")
-    s.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ)")
+    s.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ; a .mid's words)")
+    s.add_argument("--track", type=int, help="a .mid's melody track (default: the first with notes)")
     s.add_argument("--no-rules", action="store_true", help="sing the score exactly as written")
     s.add_argument("--json", action="store_true", help="print a JSON summary")
     s.add_argument("--workers", type=int, default=1, help="phrases sung side by side (the same song, sooner)")
@@ -75,9 +87,10 @@ def _sing(a: argparse.Namespace) -> int:
     from .score import Score
     from .voice import load
 
-    score = Score.load(a.score)
-    voice = load(a.voice)
     lyrics = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
+    is_midi = a.score.suffix.lower() in (".mid", ".midi")
+    score = Score.load(a.score, lyrics=lyrics, track=a.track) if is_midi else Score.load(a.score)
+    voice = load(a.voice)
 
     def progress(done: int, total: int) -> None:
         if not a.quiet:
@@ -111,7 +124,10 @@ def _render(a: argparse.Namespace) -> int:
     meta = score.meta
     voice = load(a.voice or meta.get("voice") or "latest")
     rules = False if a.no_rules else meta.get("rules", True)
-    opts = SingOptions(**meta["options"]) if meta.get("options") else None
+    try:
+        opts = SingOptions(**meta["options"]) if meta.get("options") else None
+    except TypeError as e:  # a setting the project names that SingOptions does not have
+        raise ScoreError(f"{a.project}: options: {e}") from None
     song = voice.sing(
         score,
         lyrics=meta.get("lyrics"),
@@ -231,7 +247,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (VoiceNotFound, DownloadError) as e:
         print(f"toki: {e}", file=sys.stderr)
         return EXIT_VOICE
-    except (TokiError, FileNotFoundError) as e:
+    except (TokiError, FileNotFoundError, ValueError) as e:  # no traceback for what the user can put right
         print(f"toki: {e}", file=sys.stderr)
         return EXIT_SCORE
 

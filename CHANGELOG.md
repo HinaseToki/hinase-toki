@@ -5,6 +5,12 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 ## [Unreleased]
 
 ### Added
+- `toki sing song.mid --lyrics words.txt [--track n]` sings a MIDI melody from the command; `toki --help` lists the
+  song-making commands and the exit codes.
+- `NotAVoice` (a `VoiceNotFound`, and still a `ValueError`): a folder that is there but is no voice this version can
+  sing, with the reason. A voice made for another sample rate is refused when it is loaded.
+- A song is checked before a take is sung: `Spec.missing()` names every file a song.yaml points at that is not
+  there and a band it has no source for (a missing MIDI was found after every take).
 - Voices beside the lead in the mix: `mix.mix(..., sides=[mix.Side(audio, pan, db, delay)])` puts a harmony or a
   double to one side (-1 left .. 1 right, equal power), level set against the lead where both sing. In a song.yaml,
   `harmony: {pan: 0.25}` sits the harmony a little right; 0 (the default) keeps it in the centre under the lead, as
@@ -34,6 +40,11 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   spurious あ), and the morae start evenly over the notes.
 
 ### Fixed
+- What a user can put right is a `TokiError` with the place and the cure, and one line from the command instead of
+  a traceback: a bad note name, an unknown word on a score line, a lyric with no vowel, a negative seed, a bad
+  `TOKI_THREADS`, a project's unknown option or a curve without points.
+- A song.yaml's `tempo`, `takes.seeds`, `voice.steps` / `vsteps` and a section written as a word instead of settings
+  are refused when it is read (they loaded and failed later).
 - `Voice.replan(keep="durations")` and `Voice.retake(at=...)` sang the pitch model's own line where they predicted
   again: notes not kept on pitch, no vibrato, no scoop / fall / cents / portamento, no pitch curve. The predicted
   frames are now shaped like a first plan's; `raw_pitch` follows.

@@ -121,3 +121,77 @@ def test_render_takes_seed_zero(tmp_path, voice_dir, monkeypatch):
     (tmp_path / "p.toki.yaml").write_text(text + "seed: 7\n", encoding="utf-8")
     assert cli.main(["render", str(tmp_path / "p.toki.yaml"), "-o", str(tmp_path / "o.wav"), "--seed", "0"]) == 0
     assert seen["seed"] == 0
+
+
+def test_what_a_user_can_put_right_is_a_toki_error(tmp_path, voice, monkeypatch):
+    """A bad note name, an unknown word in a score line, a folder that is no voice, a lyric with no vowel, a bad
+    seed and a bad TOKI_THREADS were bare ValueErrors (a traceback from the command)."""
+    from hinase_toki import _session, errors
+    from hinase_toki.voice import Voice
+
+    with pytest.raises(errors.ScoreError, match="A4"):
+        toki.Note("か", "H9", 1)
+    f = tmp_path / "s.txt"
+    f.write_text("か A4 1 wobble=2\n", encoding="utf-8")
+    with pytest.raises(errors.ScoreError, match="wobble"):
+        toki.Score.load(f)
+    (tmp_path / "empty" / "acoustic").mkdir(parents=True)
+    with pytest.raises(errors.NotAVoice) as e:
+        Voice(tmp_path / "empty", _session=StandIn)
+    assert isinstance(e.value, errors.VoiceNotFound) and isinstance(e.value, ValueError)
+    with pytest.raises(errors.LyricError, match="vowel"):
+        voice.sing(toki.Score([toki.Note("x", "A4", 1, phonemes=["k"])], tempo=120), rules=False)
+    with pytest.raises(errors.ScoreError, match="seed"):
+        voice.sing(toki.Score([toki.Note("か", "A4", 1)], tempo=120), seed=-1)
+    monkeypatch.setenv("TOKI_THREADS", "many")
+    with pytest.raises(errors.TokiError, match="TOKI_THREADS"):
+        _session.ort_sessions()
+
+
+def test_a_voice_at_another_sample_rate_is_refused(tmp_path):
+    import json
+
+    from fakes import TOKI_JSON, make_voice_dir
+    from hinase_toki import errors
+    from hinase_toki.voice import Voice
+
+    folder = make_voice_dir(tmp_path / "v", {**TOKI_JSON, "sample_rate": 48000})
+    assert json.loads((folder / "toki.json").read_text(encoding="utf-8"))["sample_rate"] == 48000
+    with pytest.raises(errors.NotAVoice, match="48000"):
+        Voice(folder, _session=StandIn)
+
+
+def test_the_command_says_what_is_wrong_without_a_traceback(tmp_path, capsys, voice_dir, monkeypatch):
+    from hinase_toki import cli
+    from hinase_toki import voice as voice_mod
+
+    monkeypatch.setattr(voice_mod, "load", lambda *a, **k: voice_mod.Voice(voice_dir, _session=StandIn))
+    p = tmp_path / "p.toki.yaml"
+    p.write_text("tempo: 120\nnotes:\n- [か, A4, 1]\noptions: {wobble: 3}\n", encoding="utf-8")
+    assert cli.main(["render", str(p), "-o", str(tmp_path / "o.wav")]) == cli.EXIT_SCORE
+    assert "options" in capsys.readouterr().err
+    p.write_text("tempo: 120\nnotes:\n- [か, A4, 1]\ncurves: {pitch: {unit: cents}}\n", encoding="utf-8")
+    assert cli.main(["render", str(p), "-o", str(tmp_path / "o.wav")]) == cli.EXIT_SCORE
+    assert "points" in capsys.readouterr().err
+
+
+def test_a_midi_melody_is_sung_with_its_words_from_the_command(tmp_path, voice_dir, monkeypatch):
+    from hinase_toki import cli
+    from hinase_toki import voice as voice_mod
+
+    monkeypatch.setattr(voice_mod, "load", lambda *a, **k: voice_mod.Voice(voice_dir, _session=StandIn))
+    mid = _midi(tmp_path / "m.mid", [(0, 120)])
+    words = tmp_path / "w.txt"
+    words.write_text("か" * 12, encoding="utf-8")
+    out = tmp_path / "o.wav"
+    assert cli.main(["sing", str(mid), "--lyrics", str(words), "--track", "1", "-o", str(out), "--quiet"]) == 0
+    assert out.stat().st_size > 1000
+
+
+def test_help_names_the_song_commands(capsys):
+    from hinase_toki import cli
+
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    text = capsys.readouterr().out
+    assert "toki song explain" in text and "toki score midi" in text and "exit codes" in text

@@ -187,6 +187,25 @@ class Spec:
         p = Path(name)
         return p if p.is_absolute() else self.folder / p
 
+    def missing(self) -> list[str]:
+        """What this song names that is not there, and what it lacks for its band: said before anything is sung
+        (a missing MIDI was only found after every take, an hour in)."""
+        out = []
+        named = [
+            ("score", self.score),
+            ("midi", self.midi),
+            ("lyrics", self.lyrics),
+            ("band.audio", self.band.get("audio")),
+        ]
+        named += [("reference", self.reference), ("reference_vocal", self.reference_vocal)]
+        named += [("band.soundfont", self.band.get("soundfont")), ("mix.band_eq", self.file(self.mix.get("band_eq")))]
+        for key, f in named:
+            if f and not Path(f).is_file():
+                out.append(f"{key}: no file {f}")
+        if self.midi is None and self.band["source"] != "audio":
+            out.append("the band needs midi: (with melody_track:) or band: {source: audio, audio: ...}")
+        return out
+
     @property
     def beat(self) -> float:
         return 60.0 / self.tempo
@@ -253,6 +272,10 @@ def load(path: Path) -> Spec:
         ("style", STYLE),
         ("harmony", HARMONY),
     ):
+        if raw.get(key) is not None and not isinstance(raw[key], dict):
+            raise ValueError(
+                f"{path}: {key} is settings by name ({key}: {{{next(iter(base))}: ...}}), not {raw[key]!r}"
+            )
         extra = set(raw.get(key) or {}) - set(base)
         gone = extra & REMOVED if key == "voice" else set()
         if gone:
@@ -267,6 +290,17 @@ def load(path: Path) -> Spec:
     if set(retake) - set(TAKES["retake"]):  # type: ignore[call-overload]  # moved code: the value is set on this path
         raise ValueError(f"{path}: unknown takes.retake settings {sorted(set(retake) - set(TAKES['retake']))}")  # type: ignore[call-overload]  # moved code: the value is set on this path
     merged["takes"]["retake"] = {**TAKES["retake"], **retake}  # type: ignore[dict-item]  # moved code: the value is set on this path
+    seeds = merged["takes"]["seeds"]
+    if (
+        not isinstance(seeds, list)
+        or not seeds
+        or not all(isinstance(x, int) and not isinstance(x, bool) for x in seeds)
+    ):
+        raise ValueError(f"{path}: takes.seeds is a list of whole numbers, one take each ([1, 2, 3]), not {seeds!r}")
+    for key in ("steps", "vsteps"):
+        v = merged["voice"][key]
+        if not isinstance(v, int) or isinstance(v, bool) or v < 1:
+            raise ValueError(f"{path}: voice.{key} is a whole number of steps, 1 or more, not {v!r}")
     if not 0 < float(merged["takes"]["share"]) <= 1:
         raise ValueError(f"{path}: takes.share is a share of the takes, 0 < share <= 1")
     probe = merged["takes"]["probe"]
@@ -319,12 +353,18 @@ def load(path: Path) -> Spec:
     for p in parts:
         en.phrase_options(en.Options(), p.get("set") or {})  # unknown settings: an error here
     merged["parts"] = parts
+    try:
+        tempo = float(raw["tempo"])
+    except (TypeError, ValueError):
+        raise ValueError(f"{path}: tempo is beats per minute (tempo: 120), not {raw['tempo']!r}") from None
+    if not 0 < tempo < 1000:
+        raise ValueError(f"{path}: tempo is beats per minute (tempo: 120), not {raw['tempo']!r}")
     return Spec(
         path,
         folder,
         raw.get("name") or folder.name,
         rel(raw["score"]),  # type: ignore[arg-type]  # moved code: the value is set on this path
-        float(raw["tempo"]),
+        tempo,
         rel(raw.get("midi")),
         raw.get("melody_track"),
         rel(raw.get("lyrics")),

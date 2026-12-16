@@ -20,6 +20,8 @@ voice.sing(score).save("vocal.wav")
 toki sing score.txt -o vocal.wav --tempo 120
 ```
 
+A MIDI melody with its words: `toki sing song.mid --lyrics words.txt -o vocal.wav`.
+
 Score file: one note per line, `lyric NOTE beats [key=value ...]`, rests `- 0 beats`, optional `tempo: 120`.
 Lyrics are hiragana, katakana or Korean spelling of Japanese.
 

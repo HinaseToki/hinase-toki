@@ -39,6 +39,7 @@ from ._session import (  # noqa: F401
 )
 from ._text import VOWELS, kana_phonemes, last_vowel, read_dictionary
 from ._types import Options, Phrase, Plan  # noqa: F401
+from .errors import LyricError
 
 log = logging.getLogger("hinase_toki")
 PAD = 0.3  # silence around each phrase in its own pass
@@ -138,7 +139,7 @@ class Voice:
             prev = last_vowel(p) or prev
             k = next((j for j, x in enumerate(p) if x in VOWELS), len(p))
             if k == len(p):
-                raise ValueError(f"{n.lyric!r} has no vowel to sing")
+                raise LyricError(f"{n.lyric!r} has no vowel to sing")
             if i:
                 words[-1] += p[:k]
                 words.append(p[k:])

@@ -59,6 +59,9 @@ def reader(s: sp.Spec):
 
 
 def build(s: sp.Spec, listen: bool | None = None, version: str | None = None) -> dict:
+    lacking = s.missing()
+    if lacking:  # before a take is sung
+        raise SystemExit(f"{s.path}: " + "; ".join(lacking))
     s.work.mkdir(parents=True, exist_ok=True)
     version = version or next_version(s.folder, s.name)
     beat = s.beat
