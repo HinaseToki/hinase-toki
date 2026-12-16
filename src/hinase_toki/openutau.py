@@ -13,7 +13,7 @@ RenderPhrase):
     breathiness, voicing          BREC, VOIC: what the engine adds to the model's own curves (0.12 dB a step)
     gender, velocity              GENC (-100 is the voice's whole range up), VELC (100 + 100 log2)
     consonant lengths             phoneme offsets: where the engine's limits moved a consonant from where the
-                                  duration model had it
+                                  duration model had it, and what a .ustx had moved by hand already
 
 What cannot be written, because OpenUtau has no place for it: the takes' noise (a seed), a voicing raised above
 the model's (VOIC only lowers, by 12 dB at most: the floor on sung vowels and a whisper below -12 dB are cut
@@ -120,6 +120,7 @@ def bake(
     def tick(seconds: float) -> int:
         return _ustx._ticks_at(timed, max(0.0, seconds))
 
+    by_hand: dict[str, dict[str, int]] = score.meta.get("openutau_offsets") or {}
     notes: list[dict[str, Any]] = []
     spans: list[tuple[int, int, int]] = []  # (start tick, end tick, tone) of every note written
     frames: list[tuple[np.ndarray, dict[str, np.ndarray]]] = []  # per phrase: frame times, what to draw there
@@ -195,13 +196,22 @@ def bake(
                     if pl.ph[k] not in VOWELS and abs(by) >= PITCH_TICKS:
                         over_ph.setdefault(j, {"index": j})["offset"] = int(by)
                         moved += 1
+                for j_, by_ in (by_hand.get(str(a)) or {}).items():  # and what was moved by hand in OpenUtau
+                    slot = over_ph.setdefault(int(j_), {"index": int(j_)})
+                    slot["offset"] = int(slot.get("offset", 0)) + int(by_)
                 item["phoneme_overrides"] = [over_ph[j] for j in sorted(over_ph)]
             notes.append(item)
             spans.append((a, b, int(mids[i])))
 
     # OpenUtau's base pitch at a tick: the tone of the first note that has not ended yet
     end_tick = max((b for _, b, _ in spans), default=0)
-    xs = np.arange(0, end_tick + PITCH_TICKS, PITCH_TICKS)
+    # every 5 ticks, and the tick before and the tick of each note's end: OpenUtau's base steps to the next note's
+    # tone exactly there, on a 5-tick grid of its own that starts wherever the phrase does, so the PITD that takes
+    # the step out must jump between those two ticks and nowhere else (a slope over 5 ticks left up to half the
+    # step in the pitch for a few milliseconds wherever a note does not end on a multiple of 5)
+    edges = [x for _, b, _ in spans for x in (b - 1, b)]
+    xs = np.unique(np.concatenate([np.arange(0, end_tick + PITCH_TICKS, PITCH_TICKS), np.array(edges, int)]))
+    xs = xs[xs >= 0]
     ends = np.array([b for _, b, _ in spans])
     tones = np.array([tone for _, _, tone in spans], float)
     base = (

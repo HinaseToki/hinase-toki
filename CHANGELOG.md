@@ -33,6 +33,9 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 - `song/_lang.py`, `song/score_check.py`, `sing_exact.keep_phrases`: unused.
 
 ### Changed
+- A `.ustx` is read with what was drawn and moved by hand in OpenUtau: pitch drawn on a note (its pitch points,
+  where they leave the note's own pitch) is added to the pitch curve, eased as OpenUtau eases it; phoneme starts
+  moved by hand are kept for `toki bake`. Before, only OpenUtau sang a drawn scoop.
 - `.ustx` curves are read and written as OpenUtau's renderer means them: BREC and VOIC are 0.12 dB a step (they were
   read as 0.1), GENC 100 is 12 semitones down against the voice's range of 5 (it was read as +1 a 100, the other
   way round), VELC is 100 + 100 log2 of the speed. A `.ustx` with these curves sings a little differently with

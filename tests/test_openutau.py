@@ -172,3 +172,109 @@ def test_a_phrase_s_end_is_not_drawn_over_by_the_next_phrase_s_margin(voice, tmp
     pitd = next(c for c in part["curves"] if c["abbr"] == "pitd")
     last = [y for x, y in zip(pitd["xs"], pitd["ys"]) if 1700 <= x < 1915]  # the end of ら (C5), ticks
     assert last and max(abs(y) for y in last) < 60  # the stand-in sings 20 cents over the note, not E4 (-800)
+
+
+def test_the_pitch_holds_at_note_edges_that_are_off_openutau_s_grid(tmp_path):
+    """OpenUtau samples a phrase every 5 ticks from wherever the phrase starts. With notes that end between those
+    ticks and a voice that glides from note to note, the step OpenUtau's base makes at the note's end has to be
+    taken out by PITD on exactly that tick: on any of the five grids the pitch read back is the engine's."""
+    from fakes import StandIn, make_voice_dir
+    from hinase_toki.voice import Voice
+
+    class Glide(StandIn):
+        """A pitch graph that glides between the notes (a raised-cosine average over 0.25 s), as a voice does."""
+
+        def run(self, out, f):
+            got = super().run(out, f)
+            if self.kind == "pitch":
+                w = np.hanning(23)
+                return [
+                    np.convolve(np.pad(got[0][0], 11, mode="edge"), w / w.sum(), mode="valid")[None].astype("float32")
+                ]
+            return got
+
+    voice = Voice(make_voice_dir(tmp_path / "v"), _session=Glide)
+    beats = [0.61, 0.83, 1.17, 0.39, 1.4]  # at 97 bpm none of these ends on a multiple of 5 ticks
+    notes = [toki.Note("ら", p, b) for p, b in zip(("A4", "D5", "F4", "C5", "G4"), beats)]
+    score = toki.Score(notes, tempo=97)
+    openutau.bake(voice, score, tmp_path / "b.ustx", rules=False)
+    part = yaml.safe_load((tmp_path / "b.ustx").read_text(encoding="utf-8"))["voice_parts"][0]
+    assert any((n["position"] + n["duration"]) % 5 for n in part["notes"])
+    p = voice.plan(score, rules=False).phrases[0]
+    t = p.start - 0.3 + np.arange(len(p.pitch)) * FT
+    inside = (t > p.start + 0.02) & (t < p.start + sum(beats) * 60 / 97 - 0.02)
+    ticks = t[inside] * 97 / 60 * 480  # where each frame is, in ticks (not rounded: the glide is steep)
+    worst = []
+    for phase in range(5):
+        grid = np.arange(int(ticks.min()) // 5 * 5 - 5 + phase, ticks.max() + 10, 5)
+        got = np.interp(ticks, grid, openutau_pitch(part, 97, grid))
+        worst.append(float(np.abs(got - p.pitch[inside]).max()))
+    # the notes are 5 to 9 semitones apart: a PITD that sloped over the edge left up to half of that (250-450
+    # cents) in the pitch. What is left is OpenUtau's 5-tick grid reading a glide the engine has frame by frame
+    # (a frame is 11.6 ms, 5 ticks here 6.4 ms: where the glide bends between two grid ticks, a few cents).
+    assert max(worst) < 0.08, worst
+
+
+def _ustx_with(tmp_path, notes):
+    s = toki.Score([toki.Note("か", "A4", 2), toki.Note("ら", "C5", 2)], tempo=120)
+    s.save(tmp_path / "p.ustx")
+    doc = yaml.safe_load((tmp_path / "p.ustx").read_text(encoding="utf-8"))
+    for n, change in zip(doc["voice_parts"][0]["notes"], notes):
+        n.update(change)
+    (tmp_path / "p.ustx").write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return tmp_path / "p.ustx"
+
+
+def test_pitch_drawn_on_a_note_in_openutau_is_sung(tmp_path):
+    """A scoop drawn on a note (its pitch points) was not read: only OpenUtau sang it."""
+    scoop = {
+        "data": [
+            {"x": -25, "y": 0, "shape": "io"},
+            {"x": 40, "y": -8, "shape": "io"},
+            {"x": 240, "y": 0, "shape": "io"},
+        ],
+        "snap_first": True,
+    }
+    f = _ustx_with(tmp_path, [{}, {"pitch": scoop}])
+    c = toki.Score.load(f).curves["pitch"]
+    at = lambda t: float(np.interp(t, [p[0] for p in c.points], [p[1] for p in c.points]))  # noqa: E731
+    assert c.unit == "cents" and c.mode == "add"
+    assert at(1.04) == pytest.approx(-80, abs=1)  # 0.8 semitone under, 40 ms into the second note (it starts at 1 s)
+    assert at(1.14) == pytest.approx(-40, abs=3)  # halfway back, eased
+    assert at(0.5) == 0 and at(1.5) == pytest.approx(0, abs=1)  # the first note and the rest of the second: untouched
+    plain = toki.Score.load(_ustx_with(tmp_path, [{}, {}]))
+    assert "pitch" not in plain.curves  # the glide OpenUtau gives every note is not a bend of its own
+
+
+def test_a_drawn_bend_is_added_to_the_pitch_curve_that_is_there(tmp_path):
+    f = _ustx_with(
+        tmp_path,
+        [
+            {},
+            {
+                "pitch": {
+                    "data": [{"x": 0, "y": 5, "shape": "l"}, {"x": 100, "y": 5, "shape": "l"}],
+                    "snap_first": False,
+                }
+            },
+        ],
+    )
+    doc = yaml.safe_load(f.read_text(encoding="utf-8"))
+    doc["voice_parts"][0]["curves"] = [{"xs": [0, 1920], "ys": [20, 20], "abbr": "pitd"}]
+    f.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    c = toki.Score.load(f).curves["pitch"]
+    at = lambda t: float(np.interp(t, [p[0] for p in c.points], [p[1] for p in c.points]))  # noqa: E731
+    assert at(0.5) == pytest.approx(20) and at(1.05) == pytest.approx(70, abs=1) and at(1.9) == pytest.approx(70, abs=1)
+
+
+def test_a_phoneme_moved_by_hand_in_openutau_stays_moved_when_baked(voice, tmp_path):
+    f = _ustx_with(tmp_path, [{}, {"phoneme_overrides": [{"index": 0, "offset": 25}]}])
+    score = toki.Score.load(f)
+    assert score.meta["openutau_offsets"] == {"960": {"0": 25}}
+    openutau.bake(voice, score, tmp_path / "b.ustx", rules=False)
+    part = yaml.safe_load((tmp_path / "b.ustx").read_text(encoding="utf-8"))["voice_parts"][0]
+    engine_only = toki.Score.load(_ustx_with(tmp_path, [{}, {}]))
+    openutau.bake(voice, engine_only, tmp_path / "c.ustx", rules=False)
+    other = yaml.safe_load((tmp_path / "c.ustx").read_text(encoding="utf-8"))["voice_parts"][0]
+    off = lambda p: next((o.get("offset", 0) for o in p["notes"][-1]["phoneme_overrides"] if o["index"] == 0), 0)  # noqa: E731
+    assert off(part) - off(other) == 25
