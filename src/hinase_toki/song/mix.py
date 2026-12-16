@@ -7,10 +7,16 @@ dip where words are heard, a little width, and optional slow level changes by se
 points). `presence` lifts the voice around 3.5 kHz (dB) so its words cut through the band; `voice_eq` shapes the
 voice's tone further ([kind, Hz, dB, q] bands: peak, lowshelf, highshelf). The result is
 brought to a loudness with a true-peak ceiling (hinase_toki.song.master).
+
+The lead is always in the centre. Other voices (`sides`: a harmony, a double) may sit beside it: each a
+:class:`Side` with its place (-1 left .. 1 right), its level under the lead and how far behind it comes in. They
+get the voice's tone and hall, not its compression: their level is set against the lead where both sing.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -79,19 +85,72 @@ def band(midi: Path, melody_track: int, cache: Path | None = None) -> tuple[np.n
     return L, R
 
 
+@dataclass
+class Side:
+    """A voice beside the lead in the mix: its audio (sung on the lead's clock), where it sits (-1 left .. 1 right,
+    0 the centre), how many dB under the lead it is where both sing, and how far behind it comes in (s)."""
+
+    audio: np.ndarray
+    pan: float = 0.0
+    db: float = -8.0
+    delay: float = 0.012
+
+
+def pan(x: np.ndarray, where: float) -> tuple[np.ndarray, np.ndarray]:
+    """(left, right) of a voice at `where` (-1 left .. 1 right), equal power: the centre keeps its level on both
+    sides, a quarter to the right is 3.5 dB louder there than on the left."""
+    a = (float(np.clip(where, -1.0, 1.0)) + 1) * np.pi / 4
+    return x * np.cos(a) * np.sqrt(2), x * np.sin(a) * np.sqrt(2)
+
+
+def beside(front: np.ndarray, part: np.ndarray, db: float = -8.0, delay: float = 0.012) -> np.ndarray:
+    """A voice to put beside the lead (`front`, after its chain), kept apart from it: no rumble, softened (6.5 kHz
+    low-pass, its s/sh tamed) as with_harmony softens it, `db` under the lead where both sing, `delay` s behind."""
+    T = len(front)
+    part = np.pad(np.asarray(part, float), (0, max(0, T - len(part))))[:T]
+    part = sosfilt(butter(2, 90, "high", fs=SR, output="sos"), part)
+    part = sosfilt(butter(2, 6500, "low", fs=SR, output="sos"), part)
+    part, _ = tame(part, 5000, 10000, over=12, most=6)
+    both = (np.abs(part) > 1e-3) & (np.abs(front) > 1e-3)
+    if both.any():
+        part = part * 10 ** (db / 20) * np.sqrt(np.mean(front[both] ** 2)) / np.sqrt(np.mean(part[both] ** 2) + 1e-12)
+    out: np.ndarray = np.r_[np.zeros(int(delay * SR)), part][:T]
+    return out
+
+
 def voice_chain(v: np.ndarray) -> np.ndarray:
     v = sosfilt(butter(2, 90, "high", fs=SR, output="sos"), v).astype(np.float32)
     v = bm.compress(bm.level(bm.de_ess(v))).astype(float)
     return v / max(1e-9, float(np.abs(v).max()))
 
 
-def mix(vocal: np.ndarray, L: np.ndarray, R: np.ndarray, s: dict, band_fir: np.ndarray | None = None) -> np.ndarray:
+def mix(
+    vocal: np.ndarray,
+    L: np.ndarray,
+    R: np.ndarray,
+    s: dict,
+    band_fir: np.ndarray | None = None,
+    sides: Sequence[Side] | None = None,
+) -> np.ndarray:
+    """The lead (centre), the voices beside it (`sides`) and the band, mixed and mastered. Without sides the lead
+    alone is the voice, as ever."""
     T = len(L)
     v = voice_chain(np.pad(vocal, (0, max(0, T - len(vocal))))[:T])
-    if s.get("presence"):  # the voice's consonants and edge forward (dB around 3.5 kHz)
-        v = eq(v, [("peak", 3500, float(s["presence"]), 0.8)])
-    if s.get("voice_eq"):  # the voice's own tone: [kind, Hz, dB, q] bands
-        v = eq(v, [(k, float(f), float(g), float(q)) for k, f, g, q in s["voice_eq"]])
+    beside_it = [(beside(v, p.audio, p.db, p.delay), p.pan) for p in sides or ()]  # against the lead before its tone
+
+    def tone(x: np.ndarray) -> np.ndarray:
+        if s.get("presence"):  # the voice's consonants and edge forward (dB around 3.5 kHz)
+            x = eq(x, [("peak", 3500, float(s["presence"]), 0.8)])
+        if s.get("voice_eq"):  # the voice's own tone: [kind, Hz, dB, q] bands
+            x = eq(x, [(k, float(f), float(g), float(q)) for k, f, g, q in s["voice_eq"]])
+        return x
+
+    v = tone(v)
+    vl, vr = v, v  # the lead: the centre, untouched
+    for part, where in beside_it:
+        part = tone(part)
+        left, right = pan(part, where)
+        vl, vr, v = vl + left, vr + right, v + part  # v: every voice together (the hall, the level, the ducking)
     shape = (BAND_TONE if s.get("band_tone") else []) + [("peak", 2000, -float(s["dip"]), 0.6)]
     L, R = (eq(fftconvolve(x, band_fir, "same") if band_fir is not None else x, shape) for x in (L, R))
     hall = bm.reverb_ir()
@@ -105,12 +164,18 @@ def mix(vocal: np.ndarray, L: np.ndarray, R: np.ndarray, s: dict, band_fir: np.n
     d = bm.ducking(v.astype(np.float32), s["duck"]) * sections
     mid, side = (bl + br) / 2, (bl - br) / 2 * 10 ** (s["wide"] / 20)
     bl, br = mid + side, mid - side
-    st = np.stack([v + wet[0] + k * bl * d, v + wet[1] + k * br * d], 1)
+    st = np.stack([vl + wet[0] + k * bl * d, vr + wet[1] + k * br * d], 1)
     return ms.master(st / max(1e-9, np.abs(st).max()) * 0.89, s["loudness"], s["ceiling"])
 
 
 def mix_clear(
-    vocal: np.ndarray, L: np.ndarray, R: np.ndarray, s: dict, band_fir: np.ndarray | None = None, step: float = 1.0
+    vocal: np.ndarray,
+    L: np.ndarray,
+    R: np.ndarray,
+    s: dict,
+    band_fir: np.ndarray | None = None,
+    step: float = 1.0,
+    sides: Sequence[Side] | None = None,
 ) -> tuple[np.ndarray, float, float]:
     """mix(), with the band brought down `step` dB at a time (to s['band_floor'] dB at most) until the voice's
     clarity in it (judge.clarity, STOI) reaches s['clarity']; None: as set. Returns the mix, the dB the band
@@ -118,13 +183,13 @@ def mix_clear(
     from . import judge as jd
 
     clean = voice_chain(np.pad(vocal, (0, max(0, len(L) - len(vocal))))[: len(L)])
-    st = mix(vocal, L, R, s, band_fir)
+    st = mix(vocal, L, R, s, band_fir, sides)
     c = jd.clarity(clean, st.mean(1), SR)
     target, low = s.get("clarity"), float(s.get("band_floor", -6.0))
     down = 0.0
     while target and c < target and down - step >= low - 1e-9:
         down -= step
-        st = mix(vocal, L, R, {**s, "level": s["level"] * 10 ** (down / 20)}, band_fir)
+        st = mix(vocal, L, R, {**s, "level": s["level"] * 10 ** (down / 20)}, band_fir, sides)
         c = jd.clarity(clean, st.mean(1), SR)
     return st, down, c
 

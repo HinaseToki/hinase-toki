@@ -5,6 +5,10 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 ## [Unreleased]
 
 ### Added
+- Voices beside the lead in the mix: `mix.mix(..., sides=[mix.Side(audio, pan, db, delay)])` puts a harmony or a
+  double to one side (-1 left .. 1 right, equal power), level set against the lead where both sing. In a song.yaml,
+  `harmony: {pan: 0.25}` sits the harmony a little right; 0 (the default) keeps it in the centre under the lead, as
+  before.
 - `Voice.sing(..., workers=n)`, `Voice.render(plan, workers=n)` and `toki sing/render --workers n`: phrases sung side
   by side. The song is the same sample for sample (checked on toki-1.5); it is sooner only on machines with more
   cores than one phrase already uses (no gain measured on 4 cores).

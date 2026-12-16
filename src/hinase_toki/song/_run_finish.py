@@ -69,10 +69,16 @@ def _mix_and_report(
     sung_voice = mx.polish(voice) if m.get("tame") else voice
     harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR)  # 7a. the harmony under the choruses
     band_info.update(harm_info)
+    sides = []
     if harm_wav is not None:
-        sung_voice = mx.with_harmony(sung_voice, read_wav(harm_wav)[0], float(s.harmony["db"]))
+        where, under = float(s.harmony.get("pan") or 0.0), float(s.harmony["db"])
+        if where:  # beside the lead (harmony.pan): a voice of its own in the stereo picture
+            sides.append(mx.Side(read_wav(harm_wav)[0], where, under))
+            band_info["harmony_pan"] = where
+        else:  # under the lead, in the centre with it
+            sung_voice = mx.with_harmony(sung_voice, read_wav(harm_wav)[0], under)
         print(f"harmony: {harm_info['harmony_phrases']} phrases, {harm_info['harmony_notes']} notes", flush=True)
-    st, lowered, clear = mx.mix_clear(sung_voice, L, R, m, fir)
+    st, lowered, clear = mx.mix_clear(sung_voice, L, R, m, fir, sides=sides)
     band_info["lowered_db"] = lowered
     out = s.folder / f"{s.name}_toki_mix_{version}.wav"
     from .master import write as write_stereo

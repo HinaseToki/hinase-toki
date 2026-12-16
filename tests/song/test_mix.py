@@ -9,6 +9,7 @@ from hinase_toki.song._midi import MidiFile
 from hinase_toki.song import backing_mix as bm
 from hinase_toki.song import harmony as hm
 from hinase_toki.song import master as ms
+from hinase_toki.song import mix as mx
 from hinase_toki.song import _en as en
 
 M, MM = mido.Message, mido.MetaMessage
@@ -198,3 +199,55 @@ def test_score_is_written_back(tmp_path):
 
 
 # ---------------------------------------------------------------- lyric video
+
+
+def _voice_and_band(seconds=4.0):
+    t = np.arange(int(seconds * SR)) / SR
+    env = (np.sin(2 * np.pi * 1.0 * t) > -0.5).astype(float)  # sung phrases with gaps
+    lead = (0.3 * np.sin(2 * np.pi * 220 * t) * env).astype(np.float32)
+    harm = (0.3 * np.sin(2 * np.pi * 277 * t) * env).astype(np.float32)
+    rng = np.random.default_rng(0)
+    band = (0.05 * rng.standard_normal(len(t))).astype(np.float32)
+    return lead, harm, band
+
+
+def test_a_voice_beside_the_lead_is_louder_on_its_side_and_under_the_lead():
+    from hinase_toki.song import spec as sp
+
+    lead, harm, band = _voice_and_band()
+    left, right = mx.pan(harm, 0.25)
+    ratio = 20 * np.log10(np.sqrt(np.mean(right**2)) / np.sqrt(np.mean(left**2)))
+    assert ratio == pytest.approx(3.5, abs=0.1)  # a quarter to the right
+    centre = mx.pan(harm, 0.0)
+    assert np.allclose(centre[0], harm) and np.allclose(centre[1], harm)
+    front = mx.voice_chain(lead)
+    part = mx.beside(front, harm, db=-8.0, delay=0.0)
+    both = (np.abs(part) > 1e-3) & (np.abs(front) > 1e-3)
+    under = 20 * np.log10(np.sqrt(np.mean(part[both] ** 2)) / np.sqrt(np.mean(front[both] ** 2)))
+    assert under == pytest.approx(-8.0, abs=0.3)
+    s = dict(sp.MIX)
+    plain = mx.mix(lead, band, band.copy(), s)
+    assert np.array_equal(plain, mx.mix(lead, band, band.copy(), s, sides=[]))  # no sides: the mix as ever
+    wide = mx.mix(lead, band, band.copy(), s, sides=[mx.Side(harm, 1.0, -8.0)])  # hard right
+    tone = lambda x, hz: abs(np.fft.rfft(x)[int(round(hz * len(x) / SR))])  # noqa: E731
+    assert tone(wide[:, 1], 277) > 4 * tone(wide[:, 0], 277)  # the harmony is on the right
+    # the lead stays where it was (the hall alone makes its two sides differ, with or without a side voice)
+    assert tone(wide[:, 0], 220) / tone(wide[:, 1], 220) == pytest.approx(
+        tone(plain[:, 0], 220) / tone(plain[:, 1], 220), rel=0.1
+    )
+    st, _, _ = mx.mix_clear(lead, band, band.copy(), s, sides=[mx.Side(harm, -1.0)])
+    assert tone(st[:, 0], 277) > 4 * tone(st[:, 1], 277)
+
+
+def test_the_harmony_s_place_is_a_setting_of_the_song(tmp_path):
+    import yaml
+
+    from hinase_toki.song import spec as sp
+
+    (tmp_path / "s.txt").write_text("ら C4 1\n", encoding="utf-8")
+    f = tmp_path / "song.yaml"
+    f.write_text(yaml.safe_dump({"score": "s.txt", "tempo": 120, "harmony": {"pan": 0.25}}), encoding="utf-8")
+    assert sp.load(f).harmony["pan"] == 0.25 and sp.HARMONY["pan"] == 0.0
+    f.write_text(yaml.safe_dump({"score": "s.txt", "tempo": 120, "harmony": {"pan": 25}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="harmony.pan"):
+        sp.load(f)

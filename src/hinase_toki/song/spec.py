@@ -126,8 +126,9 @@ MIX = {
     ],
 }
 # a second voice under the lead where the band plays loud (the choruses): `steps` in the key (-2: a third below,
-# warmer than above and never strained), `db` under the lead, sung kept on pitch (center .35, attack .08)
-HARMONY = {"enabled": True, "steps": -2, "db": -8.0, "seed": 7}
+# warmer than above and never strained), `db` under the lead, sung kept on pitch (center .35, attack .08); `pan`: where
+# it sits (-1 left .. 1 right; 0: in the centre, summed under the lead as ever)
+HARMONY = {"enabled": True, "steps": -2, "db": -8.0, "seed": 7, "pan": 0.0}
 # how Toki sings (hinase_toki/song/style.py): push = a supported, forward voice; follow = copy the reference vocal's scoops
 # and levels note by note (reference / reference_vocal)
 # a listening test 2026-12-02 (Toki 1.4, 8 songs x 3 seeds): push doubled the misheard letters (CER .32 -> .63; its breath
@@ -297,6 +298,13 @@ def load(path: Path) -> Spec:
         if set(tidy or {}) - set(TIDY):
             raise ValueError(f"{path}: unknown tidy settings {sorted(set(tidy) - set(TIDY))}")
         merged["tidy"] = {**TIDY, **(tidy or {})}
+    try:
+        where = float(merged["harmony"].get("pan") or 0.0)
+    except (TypeError, ValueError):
+        raise ValueError(f"{path}: harmony.pan is a number, -1 (left) .. 1 (right)") from None
+    if not -1.0 <= where <= 1.0:
+        raise ValueError(f"{path}: harmony.pan is -1 (left) .. 1 (right), not {where:g}")
+    merged["harmony"]["pan"] = where
     if raw.get("midi") and raw.get("melody_track") is None:
         raise ValueError(f"{path}: 'melody_track' is required with 'midi' (the band leaves it out)")
     merged["reference"], merged["reference_vocal"] = rel(raw.get("reference")), rel(raw.get("reference_vocal"))
