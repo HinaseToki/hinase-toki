@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from ._audio import FT, midi_to_note, note_to_midi
+from .errors import ScoreError
 
 EXPRESSION = (
     "vib",
@@ -68,7 +69,7 @@ def read_score(path: Path) -> list[Note]:
         if not p or line.lstrip().startswith("#") or p[0].rstrip(":").lower() in ("tempo", "mode", "signature"):
             continue
         if len(p) < 3:
-            raise ValueError(f"line {i}: expected 'lyric NOTE beats', got {line!r}")
+            raise ScoreError(f"line {i}: expected 'lyric NOTE beats', got {line!r}")
         expr: dict[str, float] = {}
         ph: list[str] | None = None
         ph_len: list[float | None] | None = None
@@ -81,7 +82,7 @@ def read_score(path: Path) -> list[Note]:
             elif k in EXPRESSION:
                 expr[k] = float(v)
             else:
-                raise ValueError(f"line {i}: unknown expression {k!r} (one of {', '.join(EXPRESSION + LISTS)})")
+                raise ScoreError(f"line {i}: unknown expression {k!r} (one of {', '.join(EXPRESSION + LISTS)})")
         rest = p[0] in ("-", "R")
         silent = rest or p[0] == "AP"  # a breath has no pitch either: `AP 0 0.5`
         out.append(Note("" if rest else p[0], None if silent else note_to_midi(p[1]), float(p[2]), expr, ph, ph_len))

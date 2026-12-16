@@ -11,6 +11,7 @@ import numpy as np
 from ._audio import SR
 from ._score import CEILING, Note, phrases
 from ._voice import PAD, Options, Phrase, Voice
+from .errors import LyricError, ScoreError
 
 
 @dataclass
@@ -58,7 +59,7 @@ def phrase_options(o: Options, over: dict[str, Any] | None) -> tuple[Options, in
     over = dict(over or {})
     bad = set(over) - set(PHRASE_KEYS)
     if bad:
-        raise ValueError(f"unknown phrase settings {sorted(bad)} (one of {', '.join(PHRASE_KEYS)})")
+        raise ScoreError(f"unknown phrase settings {sorted(bad)} (one of {', '.join(PHRASE_KEYS)})")
     seed = over.pop("seed", None)
     return (replace(o, **over) if over else o), (int(seed) if seed is not None else None)
 
@@ -82,13 +83,13 @@ def render(
     beat = 60 / tempo
     segs, beats = phrases(notes, beat, o.split, o.max_seconds)
     if not segs:
-        raise ValueError("no notes to sing")
+        raise ScoreError("no notes to sing")
     for i, n in enumerate(notes, 1):  # every lyric read before the first graph runs
         if n.sung:
             try:
                 voice.kana_phonemes(n.lyric)
             except ValueError as e:
-                raise ValueError(f"note {i} ({n.lyric!r}): {e}") from None
+                raise LyricError(f"note {i} ({n.lyric!r}): {e}") from None
     after = {
         k: (segs[k][0] if k < len(segs) else None) for k in range(1, len(segs) + 1)
     }  # where the next phrase begins

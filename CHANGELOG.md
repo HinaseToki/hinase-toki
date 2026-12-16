@@ -5,12 +5,24 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 ## [Unreleased]
 
 ### Added
+- `toki sing song.mid --lyrics words.txt [--track n]` sings a MIDI melody from the command; `toki --help` lists the
+  song-making commands and the exit codes.
+- `NotAVoice` (a `VoiceNotFound`, and still a `ValueError`): a folder that is there but is no voice this version can
+  sing, with the reason. A voice made for another sample rate is refused when it is loaded.
+- A song is checked before a take is sung: `Spec.missing()` names every file a song.yaml points at that is not
+  there and a band it has no source for (a missing MIDI was found after every take).
+- Voices beside the lead in the mix: `mix.mix(..., sides=[mix.Side(audio, pan, db, delay)])` puts a harmony or a
+  double to one side (-1 left .. 1 right, equal power), level set against the lead where both sing. In a song.yaml,
+  `harmony: {pan: 0.25}` sits the harmony a little right; 0 (the default) keeps it in the centre under the lead, as
+  before.
 - `Voice.sing(..., workers=n)`, `Voice.render(plan, workers=n)` and `toki sing/render --workers n`: phrases sung side
   by side. The song is the same sample for sample (checked on toki-1.5); it is sooner only on machines with more
   cores than one phrase already uses (no gain measured on 4 cores).
 - A breath can be written in a `.txt` score (`AP 0 0.5`) and is written back as one.
 
 ### Removed
+- `examples/`: the README shows the calls; the real voice is checked by `tools/smoke.py` (CI) instead of by scripts
+  that only ran. The original test song lives in `tests/data/song`.
 - `toki song run` (the phrase-search runner) with its learned corrector, the aligner-based note scores and
   `toki song corrector`: there is one way to make a song, `toki song song.yaml`. `search:`, `workers:` and
   `budget_minutes:` in a song.yaml are read past with a warning.
@@ -28,6 +40,11 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   spurious あ), and the morae start evenly over the notes.
 
 ### Fixed
+- What a user can put right is a `TokiError` with the place and the cure, and one line from the command instead of
+  a traceback: a bad note name, an unknown word on a score line, a lyric with no vowel, a negative seed, a bad
+  `TOKI_THREADS`, a project's unknown option or a curve without points.
+- A song.yaml's `tempo`, `takes.seeds`, `voice.steps` / `vsteps` and a section written as a word instead of settings
+  are refused when it is read (they loaded and failed later).
 - `Voice.replan(keep="durations")` and `Voice.retake(at=...)` sang the pitch model's own line where they predicted
   again: notes not kept on pitch, no vibrato, no scoop / fall / cents / portamento, no pitch curve. The predicted
   frames are now shaped like a first plan's; `raw_pitch` follows.
@@ -39,7 +56,7 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 - Song making: a note cut before a rest was only eased in the first 66 s of a song; lyrics on a melody that never
   rests (more than 12 lines a phrase) or on an empty melody, and a UST that shares no lyric with the melody, stop
   with a reason; `toki song ...` says why a tool stopped (a bad `song.yaml` printed nothing or a traceback).
-- README, examples and help name the default voice (`toki-1.5`).
+- README and help name the default voice (`toki-1.5`).
 
 ## [15.0] - 2026-12-05
 

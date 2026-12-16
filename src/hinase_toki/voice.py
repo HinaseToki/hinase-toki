@@ -16,7 +16,7 @@ from . import _voice
 from . import plan as _plan
 from . import rules as _rules
 from ._audio import SR, Array, write_wav
-from .errors import LyricError, ScoreError, UnsupportedControl, VoiceNotFound
+from .errors import LyricError, NotAVoice, ScoreError, UnsupportedControl, VoiceNotFound
 from .options import SingOptions
 from .plan import PhrasePlan, Plan
 from .score import LANES, Note, Score
@@ -139,6 +139,10 @@ class Voice:
                 stacklevel=3,
             )
             raw = {}
+        if int(raw.get("sample_rate", SR)) != SR:
+            raise NotAVoice(
+                f"{self.folder}: a {raw['sample_rate']} Hz voice; this version of hinase-toki sings {SR} Hz voices"
+            )
         self.info = VoiceInfo(
             name=raw.get("name", self.folder.name),
             sample_rate=int(raw.get("sample_rate", SR)),
@@ -225,6 +229,11 @@ class Voice:
         _rules.apply(notes, 60 / beat_tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
         opts = (options or SingOptions()).resolve(self.info.defaults, _experimental)
         use = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
+        seeds = [use, *score.phrase_seeds.values()]
+        if any(not isinstance(x, int) or isinstance(x, bool) or x < 0 for x in seeds):
+            raise ScoreError(
+                f"a seed is a whole number, 0 or more (got {[x for x in seeds if not isinstance(x, int) or x < 0]})"
+            )
         lanes = {k: c._lane() for k, c in score.curves.items()}
         with self._lock:
             return _plan.make(self._engine, notes, beat_tempo, opts, use, dict(score.phrase_seeds), lanes)

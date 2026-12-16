@@ -92,3 +92,48 @@ def test_the_same_words_later_in_the_song_are_another_cached_phrase(tmp_path):
     assert (cache.sung, cache.hits) == (2, 0)
     en.render(v, notes, 120, en.Options(), cache=cache)
     assert (cache.sung, cache.hits) == (2, 2) and not list((tmp_path / "c").glob("*.tmp.npz"))
+
+
+def _song_yaml(tmp_path, **extra):
+    import yaml
+
+    (tmp_path / "s.txt").write_text("ら C4 1\n", encoding="utf-8")
+    f = tmp_path / "song.yaml"
+    f.write_text(yaml.safe_dump({"score": "s.txt", "tempo": 120, **extra}), encoding="utf-8")
+    return f
+
+
+@pytest.mark.parametrize(
+    "extra, says",
+    [
+        ({"tempo": 0}, "tempo"),
+        ({"tempo": "fast"}, "tempo"),
+        ({"voice": "latest"}, "voice is settings by name"),
+        ({"takes": {"seeds": 3}}, "takes.seeds"),
+        ({"takes": {"seeds": []}}, "takes.seeds"),
+        ({"voice": {"steps": "many"}}, "voice.steps"),
+        ({"voice": {"vsteps": 0}}, "voice.vsteps"),
+    ],
+)
+def test_a_song_s_settings_are_checked_when_it_is_read(tmp_path, extra, says):
+    from hinase_toki.song import spec as sp
+
+    with pytest.raises(ValueError, match=says):
+        sp.load(_song_yaml(tmp_path, **extra))
+
+
+def test_what_a_song_lacks_is_said_before_a_take_is_sung(tmp_path, monkeypatch):
+    from hinase_toki.song import run as rn
+    from hinase_toki.song import spec as sp
+    from hinase_toki.song import takes as tk
+
+    s = sp.load(_song_yaml(tmp_path, midi="gone.mid", melody_track=1, lyrics="words.txt"))
+    assert [m.split(":")[0] for m in s.missing()] == ["midi", "lyrics"]
+    sung = []
+    monkeypatch.setattr(tk, "sing", lambda *a, **k: sung.append(a))
+    with pytest.raises(SystemExit, match="gone.mid"):
+        rn.build(s, listen=False)
+    assert not sung
+    assert sp.load(_song_yaml(tmp_path)).missing() == [
+        "the band needs midi: (with melody_track:) or band: {source: audio, audio: ...}"
+    ]

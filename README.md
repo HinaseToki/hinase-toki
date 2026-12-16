@@ -20,6 +20,8 @@ voice.sing(score).save("vocal.wav")
 toki sing score.txt -o vocal.wav --tempo 120
 ```
 
+A MIDI melody with its words: `toki sing song.mid --lyrics words.txt -o vocal.wav`.
+
 Score file: one note per line, `lyric NOTE beats [key=value ...]`, rests `- 0 beats`, optional `tempo: 120`.
 Lyrics are hiragana, katakana or Korean spelling of Japanese.
 
@@ -50,16 +52,22 @@ Tempo maps: `Score(notes, tempo=[(0, 120), (32, 140)])`.
 
 ```bash
 pip install "hinase-toki[song]"
-toki song examples/song/song.yaml        # harmony, a band from the MIDI, takes chosen, mixed and mastered
+toki song song.yaml                      # harmony, a band from the MIDI, takes chosen, mixed and mastered
 toki song explain                        # every song.yaml setting and its default
+```
+
+```yaml
+# song.yaml: a score, its tempo, and a band (a MIDI with the melody's track named, or a recording)
+score: score.txt
+tempo: 112
+midi: song.mid
+melody_track: 1
+lyrics: lyrics.txt        # the song's words in kana (puts back small っ)
+harmony: {pan: 0.25}      # optional: the harmony a little to the right of the lead
 ```
 
 Extras: `[listen]` (Whisper hears the takes), `[judge]` (SingMOS naturalness), `[separate]` (Demucs), `[all]`.
 A soundfont band needs FluidSynth and a `.sf2`; reading other audio and MP3 output need ffmpeg.
-
-## Examples
-
-`examples/`: `sing.py`, `notes.py`, `curves.py`, `plan.py`, `retake.py`, `ustx.py`, and `song/` (song making).
 
 ## License
 

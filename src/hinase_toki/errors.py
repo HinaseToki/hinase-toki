@@ -6,6 +6,7 @@ __all__ = [
     "DownloadError",
     "LyricError",
     "MissingExtra",
+    "NotAVoice",
     "ScoreError",
     "TokiError",
     "UnsupportedControl",
@@ -27,6 +28,11 @@ class LyricError(ScoreError):
 
 class VoiceNotFound(TokiError, FileNotFoundError):
     """No voice by that name or at that path."""
+
+
+class NotAVoice(VoiceNotFound, ValueError):
+    """The folder is there but is not a voice this version can sing: a graph is missing or there are two of one,
+    or it was made for another sample rate. (Also a ValueError, as it was before it had a name.)"""
 
 
 class DownloadError(TokiError, OSError):

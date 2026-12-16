@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ._audio import Array
+from .errors import NotAVoice, TokiError
 
 # ---------------------------------------------------------------- the exported voice
 Session = Any
@@ -45,7 +46,10 @@ def ort_sessions(providers: Sequence[str] | None = None, threads: int | None = N
     (default ``$TOKI_THREADS``, else onnxruntime's own choice).
     """
     if threads is None and os.environ.get("TOKI_THREADS"):
-        threads = max(1, int(os.environ["TOKI_THREADS"]))
+        try:
+            threads = max(1, int(os.environ["TOKI_THREADS"]))
+        except ValueError:
+            raise TokiError(f"TOKI_THREADS is a number of threads, not {os.environ['TOKI_THREADS']!r}") from None
     coreml = os.environ.get("TOKI_COREML") == "vocoder" or (
         providers is not None and "CoreMLExecutionProvider" in providers
     )
@@ -77,7 +81,7 @@ def ort_sessions(providers: Sequence[str] | None = None, threads: int | None = N
 def _one(folder: Path, pattern: str) -> Path:
     hits = sorted(folder.glob(pattern))
     if len(hits) != 1:
-        raise ValueError(f"{folder}: expected one {pattern}, found {len(hits)} (is this a DiffSinger export folder?)")
+        raise NotAVoice(f"{folder}: expected one {pattern}, found {len(hits)} (is this a DiffSinger export folder?)")
     return hits[0]
 
 
