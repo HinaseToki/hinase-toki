@@ -1,4 +1,4 @@
-# an original song: `toki song examples/song/song.yaml` sings it with harmony, a MIDI band and a mix
+# an original song, the tests' own: `toki song` sings it with harmony, a MIDI band and a mix
 name: example
 score: score.txt
 tempo: 112

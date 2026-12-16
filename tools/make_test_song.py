@@ -1,6 +1,6 @@
-"""Writes examples/song/: an original 8-bar song (melody, piano, bass, drums as MIDI; lyrics; score; song.yaml).
+"""Writes tests/data/song/: an original 8-bar song (melody, piano, bass, drums as MIDI; lyrics; score; song.yaml).
 
-python tools/make_example_song.py
+python tools/make_test_song.py
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import mido
 
-OUT = Path(__file__).resolve().parents[1] / "examples" / "song"
+OUT = Path(__file__).resolve().parents[1] / "tests" / "data" / "song"
 TEMPO, TPB = 112, 480
 # (kana, MIDI note, beats); "-" is a rest
 MELODY = [
@@ -102,7 +102,7 @@ def main() -> None:
     (OUT / "score.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (OUT / "lyrics.txt").write_text("あおいそらに ひかりがふる\nてをのばせば とどくよう\n", encoding="utf-8")
     (OUT / "song.yaml").write_text(
-        "# an original song: `toki song examples/song/song.yaml` sings it with harmony, a MIDI band and a mix\n"
+        "# an original song, the tests' own: `toki song` sings it with harmony, a MIDI band and a mix\n"
         "name: example\nscore: score.txt\ntempo: 112\nmidi: song.mid\nmelody_track: 1\nlyrics: lyrics.txt\n"
         "band: {source: synth}\ntakes: {seeds: [1, 2], again: [], retake: {rounds: 0}}\n",
         encoding="utf-8",

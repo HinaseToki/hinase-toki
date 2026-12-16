@@ -22,7 +22,7 @@ def test_forbidden_words_are_found(tmp_path):
     assert r.returncode == 1 and "kag" + "gle" in r.stdout
 
 
-def test_readme_and_examples_name_the_default_voice():
+def test_readme_names_the_default_voice():
     """The default voice is named in hub.LATEST; what a reader copies must sing with it."""
     import re
     from pathlib import Path
@@ -30,6 +30,6 @@ def test_readme_and_examples_name_the_default_voice():
     from hinase_toki import hub
 
     root = Path(__file__).resolve().parents[1]
-    files = [root / "README.md", root / "pyproject.toml", *sorted((root / "examples").glob("*.py"))]
+    files = [root / "README.md", root / "pyproject.toml"]
     named = {v for f in files for v in re.findall(r"toki-\d+\.\d+", f.read_text(encoding="utf-8"))}
     assert named == {hub.LATEST}

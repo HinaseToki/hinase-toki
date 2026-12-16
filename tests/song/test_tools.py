@@ -10,7 +10,7 @@ from song_fakes import FakeSession, _fake_voice_dir
 
 from hinase_toki._audio import SR, read_wav, write_wav
 
-EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "song"
+EXAMPLE = Path(__file__).resolve().parents[1] / "data" / "song"
 
 
 def run_main(module, argv, monkeypatch):

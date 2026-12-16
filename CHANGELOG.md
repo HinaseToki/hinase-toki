@@ -15,6 +15,8 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 - A breath can be written in a `.txt` score (`AP 0 0.5`) and is written back as one.
 
 ### Removed
+- `examples/`: the README shows the calls; the real voice is checked by `tools/smoke.py` (CI) instead of by scripts
+  that only ran. The original test song lives in `tests/data/song`.
 - `toki song run` (the phrase-search runner) with its learned corrector, the aligner-based note scores and
   `toki song corrector`: there is one way to make a song, `toki song song.yaml`. `search:`, `workers:` and
   `budget_minutes:` in a song.yaml are read past with a warning.
@@ -43,7 +45,7 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 - Song making: a note cut before a rest was only eased in the first 66 s of a song; lyrics on a melody that never
   rests (more than 12 lines a phrase) or on an empty melody, and a UST that shares no lyric with the melody, stop
   with a reason; `toki song ...` says why a tool stopped (a bad `song.yaml` printed nothing or a traceback).
-- README, examples and help name the default voice (`toki-1.5`).
+- README and help name the default voice (`toki-1.5`).
 
 ## [15.0] - 2026-12-05
 
