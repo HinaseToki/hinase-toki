@@ -1,6 +1,6 @@
 """The settings of one cover (song.yaml next to its files). Paths are relative to the yaml's folder;
 the voice (`voice.timbre`) is an export folder, a name a host registered (hinase_toki.song._paths.MODELS) or a
-Hugging Face voice ("latest", "toki-1.4").
+Hugging Face voice ("latest", "toki-1.5").
 
     score: score.txt                # lyric NOTE beats (toki score midi lines ... --exact)
     tempo: 171
@@ -22,6 +22,8 @@ habit (never chosen); takes.again then sings every phrase.
 """
 
 from __future__ import annotations
+
+import logging
 
 from typing import Any
 
@@ -139,13 +141,7 @@ LISTEN = {"enabled": False, "here": True, "user": None, "model": "large-v3-turbo
 BAND = {"source": "auto", "soundfont": None, "audio": None, "separate": False, "offset": "auto"}
 JUDGE = {"naturalness": "auto", "model": "singmos_pro"}
 TIDY = {"legato": 0.06, "borrow": 0.04}
-SEARCH = {
-    "k": 8,
-    "m": 2,
-    "rounds": 4,
-    "accept": 0.1,
-    "mos": "final",
-}  # mos: final = the kept candidates, in the main process     # cover-run (hinase_toki/song/runner.py)
+SONG_RUN = ("search", "workers", "budget_minutes")  # settings of the removed `toki song run`: read past, with a word
 
 
 def model_dir(name: str | None) -> Path | None:
@@ -176,9 +172,6 @@ class Spec:
     tidy: dict | None = field(default_factory=lambda: dict(TIDY))  # None: the score is sung as written
     reference: Path | None = None  # the original song (with its voice): separated, the timing reference
     reference_vocal: Path | None = None  # or the original voice alone
-    budget_minutes: float = 30.0  # cover-run: one run's time
-    search: dict = field(default_factory=lambda: dict(SEARCH))
-    workers: int = 3
     threads: int = 5
     parts: list = field(default_factory=list)  # settings for parts of the song (hinase_toki/song/parts.py)
     beats_per_bar: float = 4.0  # what `bars:` in parts counts
@@ -207,6 +200,14 @@ def load(path: Path) -> Spec:
         sec = raw.get(key)
         if isinstance(sec, dict):
             raw[key] = {("enabled" if k is True or k == "on" else k): v for k, v in sec.items()}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path}: a song is settings by name (score: ..., tempo: ...)")
+    past = [k for k in SONG_RUN if k in raw]
+    if past:
+        logging.getLogger("hinase_toki").warning(
+            "%s: %s: settings of `toki song run` (removed), read past", path, ", ".join(past)
+        )
+        raw = {k: v for k, v in raw.items() if k not in SONG_RUN}
     for key in ("score", "tempo"):
         if key not in raw:
             raise ValueError(f"{path}: '{key}' is required")
@@ -228,9 +229,6 @@ def load(path: Path) -> Spec:
         "tidy",
         "reference",
         "reference_vocal",
-        "budget_minutes",
-        "search",
-        "workers",
         "threads",
         "parts",
         "beats_per_bar",
@@ -302,12 +300,7 @@ def load(path: Path) -> Spec:
     if raw.get("midi") and raw.get("melody_track") is None:
         raise ValueError(f"{path}: 'melody_track' is required with 'midi' (the band leaves it out)")
     merged["reference"], merged["reference_vocal"] = rel(raw.get("reference")), rel(raw.get("reference_vocal"))
-    if set(raw.get("search") or {}) - set(SEARCH):
-        raise ValueError(f"{path}: unknown search settings {sorted(set(raw['search']) - set(SEARCH))}")
-    merged["search"] = {**SEARCH, **(raw.get("search") or {})}
-    if int(merged["search"]["m"]) < 1 or int(merged["search"]["k"]) < 1:
-        raise ValueError(f"{path}: search.k and search.m are at least 1")
-    for key, kind in (("budget_minutes", float), ("workers", int), ("threads", int), ("beats_per_bar", float)):
+    for key, kind in (("threads", int), ("beats_per_bar", float)):
         if key in raw:
             merged[key] = kind(raw[key])
     parts = raw.get("parts") or []

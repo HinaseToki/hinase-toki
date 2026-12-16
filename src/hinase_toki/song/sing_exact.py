@@ -98,29 +98,6 @@ def load_parts(path: Path | None) -> tuple[list[dict], float]:
     return list(raw or []), 4.0
 
 
-def keep_phrases(notes: list[en.Note], beat: float, o: en.Options, only: set[int]) -> list[en.Note]:
-    """The score with every phrase but the given ones (1, 2, ...) turned into rests (a retake now uses
-    engine.render's `only`, which keeps each phrase's breath as the whole song has it)."""
-    segs, _ = en.phrases(notes, beat, o.split, o.max_seconds)
-    spans = [(s, s + sum(n.beats for n in ns)) for k, (s, ns) in enumerate(segs, 1) if k in only]
-    out, t = [], 0.0
-    for n in notes:
-        inside = any(a - 1e-6 <= t and t + n.beats <= b + 1e-6 for a, b in spans)
-        out.append(n if inside or n.midi is None else en.Note("", None, n.beats))
-        t += n.beats
-    return merge_rests(out)
-
-
-def merge_rests(notes: list[en.Note]) -> list[en.Note]:
-    out: list[en.Note] = []
-    for n in notes:
-        if n.midi is None and out and out[-1].midi is None:
-            out[-1] = en.Note("", None, out[-1].beats + n.beats)
-        else:
-            out.append(n)
-    return out
-
-
 def cover_options() -> en.Options:
     """engine.Options as a cover sings: hinase_toki/song/spec.py VOICE."""
     from . import spec as sp

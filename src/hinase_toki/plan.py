@@ -8,7 +8,9 @@ kept; ``Voice.render`` sings the plan.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -116,7 +118,9 @@ def _restretch(arr: Array, old: list[int], new: list[int]) -> Array:
 
 
 def _voice_for(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> _voice.Voice:
-    v = engine.with_seed(p.seed)
+    """The engine as this phrase sings with it: its seed, its place in the song, the song's lanes. A copy of its
+    own (the graphs are shared), so phrases sung side by side never see each other's place."""
+    v = copy.copy(engine.with_seed(p.seed))
     v.phrase = p.index + 1
     v.lanes = dict(plan.lanes)
     v.t0 = p.start - _voice.PAD
@@ -198,14 +202,32 @@ def _word_frames(words: list[list[str]], durs: list[int]) -> list[int]:
     return out
 
 
-def sing(engine: _voice.Voice, plan: Plan, progress: Any = None) -> tuple[Array, list[_voice.Phrase], float]:
-    """The plan sung and placed: (audio, phrases, gain)."""
+def sing(
+    engine: _voice.Voice, plan: Plan, progress: Any = None, workers: int = 1
+) -> tuple[Array, list[_voice.Phrase], float]:
+    """The plan sung and placed: (audio, phrases, gain). workers: phrases sung side by side (threads; the graphs
+    are shared and their noise is each phrase's own, so the song is the same sample for sample). Only an export
+    that takes its noise as an input can: an older one draws from one process-wide stream, in order."""
     mix = np.zeros(int((plan.length + 2) * SR), np.float32)
     done = []
-    for i, p in enumerate(plan.phrases):
-        v = _voice_for(engine, p, plan)
-        ph = v.voice_phrase(p._plan, plan.options)
+
+    def one(p: PhrasePlan) -> _voice.Phrase:
+        ph = _voice_for(engine, p, plan).voice_phrase(p._plan, plan.options)
         ph.start = p.start
+        return ph
+
+    workers = min(max(1, int(workers)), len(plan.phrases)) if engine.noise_inputs else 1
+    if workers > 1:
+        engine.warm(("acoustic", "vocoder"))  # loaded once, before the threads ask for them together
+        with ThreadPoolExecutor(workers) as pool:
+            sung = pool.map(one, plan.phrases)  # in the song's order, whichever is ready first
+            for i, (p, ph) in enumerate(zip(plan.phrases, sung)):
+                _render.place(mix, ph.wav, p.start, p.next_start)
+                done.append(ph)
+                if progress is not None:
+                    progress(i + 1, len(plan.phrases))
+    for i, p in enumerate(plan.phrases if workers == 1 else []):
+        ph = one(p)
         _render.place(mix, ph.wav, p.start, p.next_start)
         done.append(ph)
         if progress is not None:

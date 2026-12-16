@@ -2,7 +2,7 @@
 
 import hinase_toki as toki
 
-voice = toki.load("toki-1.4")
+voice = toki.load("toki-1.5")
 plan = voice.plan(toki.Score.load("examples/score.txt"))
 for p in plan:
     print(p.index, f"{p.start:.2f}s", " ".join(p.phonemes[1:-1]))

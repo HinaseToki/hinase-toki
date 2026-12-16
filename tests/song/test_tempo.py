@@ -80,3 +80,50 @@ def test_equal_notes_stay_exactly_equal(tmp_path):
         ev += [M("note_on", note=60, velocity=90), M("note_off", note=60, time=160)]
     _, notes = mc.melody(_mid(tmp_path, [ev]), 0)
     assert len({d for _, _, d in notes}) == 1
+
+
+def _two_tempos(path, change_at=8, later=60):
+    """A band note and a melody note every beat for 16 beats; from beat `change_at` the tempo is `later` (was 120)."""
+    import mido
+
+    mid = mido.MidiFile(ticks_per_beat=480)
+    meta = mido.MidiTrack(
+        [
+            mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(120), time=0),
+            mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(later), time=change_at * 480),
+        ]
+    )
+    band = mido.MidiTrack([mido.MetaMessage("track_name", name="piano")])
+    for _ in range(16):
+        band += [mido.Message("note_on", note=60, velocity=90, time=0), mido.Message("note_off", note=60, time=480)]
+    mid.tracks += [meta, band]
+    mid.save(str(path))
+    return path
+
+
+def test_band_notes_after_a_tempo_change_stay_at_their_real_time(tmp_path):
+    """Ticks alone put the 12th note at beat 11; at half the tempo from beat 8 it sounds at beat 14 of the first."""
+    from hinase_toki.song import _band_reading as br
+    from hinase_toki.song import piano_band as pb
+    from hinase_toki.song import ust_score as us
+    from hinase_toki.song._midi import MidiFile
+
+    f = _two_tempos(tmp_path / "t.mid")
+    notes, tempo = br.midi_notes(f, set())
+    starts = sorted(n[0] for n in notes)
+    assert tempo == pytest.approx(120) and starts[:9] == [float(i) for i in range(9)]
+    assert starts[11] == pytest.approx(14.0) and notes[11][1] == pytest.approx(
+        2.0
+    )  # twice as long, in first-tempo beats
+    whole = MidiFile(f)
+    assert starts[11] == pytest.approx(whole.beats(11 * 480))  # the same clock the melody is read with
+    assert [s for s, _, _ in us.midi_melody(f, 1)][11] == pytest.approx(14.0)
+    assert pb.midi_tracks(f)[0][1][1][11][0] == pytest.approx(14.0)
+
+
+def test_a_file_at_one_tempo_is_read_in_its_own_beats(tmp_path):
+    from hinase_toki.song import _band_reading as br
+
+    f = _two_tempos(tmp_path / "one.mid", later=120)  # the "change" changes nothing
+    notes, _ = br.midi_notes(f, set())
+    assert sorted(n[0] for n in notes) == [float(i) for i in range(16)] and {n[1] for n in notes} == {1.0}

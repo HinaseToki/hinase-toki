@@ -1,6 +1,6 @@
 """Speed of singing: real-time factor on a 30 s score, first-call latency, peak memory.
 
-python tools/bench.py MODEL_DIR [--steps 40]
+python tools/bench.py MODEL_DIR
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def main() -> None:
             (folder / sub).symlink_to((a.model / sub).resolve())
         (folder / "toki.json").write_text((GOLDEN / "toki.json").read_text(encoding="utf-8"), encoding="utf-8")
         one = toki.Score.load(GOLDEN / "a.txt")
-        score = toki.Score(list(one) * 3, one.tempo)  # ~29 s
+        score = toki.Score(list(one) * 3, one.tempo)  # ~25 s
         t0 = time.perf_counter()
         voice = toki.load(folder, providers=["CPUExecutionProvider"])
         voice.sing(toki.Score.load(GOLDEN / "c.txt")[:3])

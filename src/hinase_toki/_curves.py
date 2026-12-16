@@ -111,8 +111,9 @@ def clamp_durations(
 def set_lengths(
     ph: list[str], durs: list[int], words: list[list[str]], ph_note: list[int], notes: list[Note]
 ) -> list[int]:
-    """Each note's ph_len (seconds, None: keep) on its phonemes; the word's vowel gives or takes the difference so
-    the word keeps its frames (never below one frame)."""
+    """Each note's ph_len (seconds, None: keep) on its phonemes; the word's vowel (for the vowel itself, its
+    longest other phoneme) gives or takes the difference, so the word always keeps its frames (none falls below one
+    frame)."""
     durs = list(durs)
     word_of: list[int] = []
     for wi, w in enumerate(words):
@@ -127,11 +128,14 @@ def set_lengths(
                 continue
             want = max(1, round(sec / FT))
             wi = word_of[j]
-            head = next((q for q in range(starts[wi], starts[wi + 1]) if ph[q] in VOWELS and q != j), None)
-            delta = want - durs[j]
-            if head is not None:
-                delta = min(delta, durs[head] - 1)
-                durs[head] -= delta
+            others = [q for q in range(starts[wi], starts[wi + 1]) if q != j]
+            head = next((q for q in others if ph[q] in VOWELS), None)
+            if head is None and others:  # the vowel's own length: the word's longest other phoneme gives or takes
+                head = max(others, key=lambda q: durs[q])
+            if head is None:  # the word is this phoneme alone: its length is the note's
+                continue
+            delta = min(want - durs[j], durs[head] - 1)
+            durs[head] -= delta
             durs[j] += delta
     return durs
 

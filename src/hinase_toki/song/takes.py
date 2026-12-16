@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import _paths as envs
+from . import parts as pt
 from . import spec as sp
 
 
@@ -24,6 +25,7 @@ def command(
     seed: int,
     phrases: list[int] | None = None,
     parts_file: Path | None = None,
+    cache: Path | None = None,
 ) -> list[str]:
     v = voice
     args = [
@@ -59,6 +61,8 @@ def command(
         args += ["--phrases", ",".join(str(p) for p in sorted(phrases))]
     if parts_file:  # settings for parts of the song (song.yaml parts:)
         args += ["--parts", str(parts_file)]
+    if cache:  # phrases sung before with the same notes, settings, seed and voice are taken from here
+        args += ["--cache", str(cache)]
     return args
 
 
@@ -89,6 +93,7 @@ def recipe(
         "tempo": tempo,
         "seed": seed,
         "models": models(voice),
+        "engine": pt.ENGINE,  # a take made by another version of the engine is sung again
     }
     if parts:
         r["parts"] = parts
@@ -111,7 +116,8 @@ def sing(
     parts: tuple | None = None,
 ) -> dict[int, Path]:
     """Every seed's take in folder/<tag><seed>.wav (made only if missing or made differently); phrases: only
-    these (1-based), the rest silent."""
+    these (1-based), the rest silent. A take made again (a note changed, a part's setting) sings only the phrases
+    that are not as they were: the others come from folder/phrases (parts.PhraseCache)."""
     folder.mkdir(parents=True, exist_ok=True)
     run = runner or _run
     pdata, pfile = None, None
@@ -131,7 +137,7 @@ def sing(
     def one(item):
         s, wav, note, want = item
         log = folder / f"{tag}{s}.log"
-        run(command(voice, score, tempo, wav, s, phrases, pfile), log, threads)
+        run(command(voice, score, tempo, wav, s, phrases, pfile, cache=folder / "phrases"), log, threads)
         note.write_text(json.dumps(want, ensure_ascii=False), encoding="utf-8")
 
     with ThreadPoolExecutor(max(1, jobs)) as ex:

@@ -217,7 +217,8 @@ def ease_ends(y: np.ndarray, sr: int, notes: list[jd.Sung], drop: float = 26.0) 
     for p, q in zip(notes, notes[1:] + [jd.Sung("", 0, 1e9, 0)]):
         if q.start - p.start - p.dur <= 0.2:
             continue
-        e0 = int((p.start + p.dur) / 0.005)
+        e0 = int((p.start + p.dur) * sr / 220)  # db's frames are 220 samples apart (4.99 ms, not 5: by 66 s the
+        # note's end had left the window and nothing after it was eased)
         z = db[max(0, e0 - 8) : e0 + 30]
         if len(z) < 8:
             continue

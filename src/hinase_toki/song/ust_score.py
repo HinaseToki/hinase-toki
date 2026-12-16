@@ -35,6 +35,7 @@ from pathlib import Path
 import numpy as np
 
 from .._audio import midi_to_note, note_to_midi
+from ._midi import beat_clock
 
 TICKS = 480
 VOWELS = set("あいうえお")
@@ -85,6 +86,10 @@ def align(ust: list, notes: list, offset: float | None = None, shift: int | None
         prev = True
     sm = difflib.SequenceMatcher(a=[u[1] for u in U], b=[o[1] for o in notes], autojunk=False)
     pairs = [(U[b.a + k], notes[b.b + k]) for b in sm.get_matching_blocks() for k in range(b.size)]
+    if not pairs:
+        raise SystemExit(
+            "the UST and the melody share no lyric (a VCV UST such as '- か', 'a き' has to be CV: one kana a note)"
+        )
     if offset is None:
         offset = collections.Counter(round(o[0] - u[0], 3) for u, o in pairs).most_common(1)[0][0]
     if shift is None:
@@ -146,6 +151,7 @@ def midi_melody(path: Path, track: int = 0) -> list[tuple[float, float, int]]:
     import mido
 
     mf = mido.MidiFile(str(path))
+    beat, span = beat_clock(mf)
     t = 0
     on: dict[Any, Any] = {}
     top: dict[Any, Any] = {}
@@ -155,9 +161,9 @@ def midi_melody(path: Path, track: int = 0) -> list[tuple[float, float, int]]:
             on[m.note] = t
         elif m.type in ("note_off", "note_on") and m.note in on:
             s = on.pop(m.note)
-            k = round(s / mf.ticks_per_beat * 96) / 96
+            k = round(beat(s) * 96) / 96
             if k not in top or m.note > top[k][1]:
-                top[k] = ((t - s) / mf.ticks_per_beat, m.note)
+                top[k] = (span(s, t), m.note)
     return [(s, d, n) for s, (d, n) in sorted(top.items())]
 
 

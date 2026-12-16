@@ -3,9 +3,43 @@ and the notes as they are meant to sound (program, volume, expression, pan, sust
 
 from __future__ import annotations
 
+import bisect
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
+from typing import Any
+
+
+def beat_clock(mid: Any) -> tuple[Callable[[float], float], Callable[[float, float], float]]:
+    """(beat, span) of a mido file: a tick as a beat, and the beats between two ticks. In a file at one tempo
+    these are ticks / ticks per beat, as written. In a file that changes tempo they are real time counted in
+    beats of the first tempo (MidiFile.beats), so what is read from the file (band layers, flourishes, a melody)
+    stays in time with a song sung at that one tempo, where ticks alone drift apart from it after the change."""
+    tpb = mid.ticks_per_beat
+    changes: list[tuple[int, int]] = []
+    for tr in mid.tracks:
+        tick = 0
+        for m in tr:
+            tick += m.time
+            if m.type == "set_tempo":
+                changes.append((tick, m.tempo))
+    changes.sort(key=lambda c: c[0])
+    if len({us for _, us in changes}) <= 1:
+        return (lambda tick: tick / tpb), (lambda a, b: (b - a) / tpb)
+    if changes[0][0] > 0:
+        changes.insert(0, (0, 500000))
+    first = changes[0][1]
+    ticks = [t for t, _ in changes]
+    at = [0.0]  # beats of the first tempo at each change
+    for (t0, us), (t1, _) in zip(changes, changes[1:]):
+        at.append(at[-1] + (t1 - t0) / tpb * us / first)
+
+    def beat(tick: float) -> float:
+        i = bisect.bisect_right(ticks, tick) - 1
+        return round(at[i] + (tick - ticks[i]) / tpb * changes[i][1] / first, 9)
+
+    return beat, (lambda a, b: beat(b) - beat(a))
 
 
 @dataclass

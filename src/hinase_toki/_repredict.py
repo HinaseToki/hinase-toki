@@ -34,6 +34,7 @@ def repredict(v: Voice, plan: Plan, o: Options, pitch: Array | None, curves: Arr
     n = int(sum(plan.durs))
     mids = _fill_rests([x.midi for x in plan.notes])
     new_pitch = np.array(plan.pitch, copy=True)
+    raw = None if plan.raw_pitch is None else np.array(plan.raw_pitch, copy=True)
     if pitch is not None and pitch.any():
         times = frame_times(v.t0, n, FT)
         expr = per_note(plan.nf, [x.expr.get("expr", 1.0) for x in plan.notes])
@@ -52,7 +53,13 @@ def repredict(v: Voice, plan: Plan, o: Options, pitch: Array | None, curves: Arr
                 "steps": np.array(o.vsteps, np.int64),
             },
         )[0]
-        new_pitch[0, pitch] = got[0, pitch]
+        if raw is not None and raw.shape == got.shape:
+            raw[0, pitch] = got[0, pitch]
+        # the model's own line is shaped like a first plan's (notes on pitch, vibrato, scoops, the pitch lane)
+        # before the frames asked for are taken from it: a phrase predicted again is sung like the rest
+        base = np.concatenate([np.full(f, m, np.float32) for f, m in zip(plan.nf, mids)])[None]
+        shaped = v.shape(np.array(got, copy=True), base, plan.notes, plan.nf, o) if base.shape == got.shape else got
+        new_pitch[0, pitch] = shaped[0, pitch]
     new_curves = {k: np.array(v, copy=True) for k, v in plan.curves.items()}
     if curves is not None and curves.any():
         kinds = v._kinds()
@@ -69,4 +76,4 @@ def repredict(v: Voice, plan: Plan, o: Options, pitch: Array | None, curves: Arr
         )
         for k, arr in zip(kinds, got_c):
             new_curves[k][0, curves] = arr[0, curves]
-    return replace(plan, pitch=new_pitch, curves=new_curves)
+    return replace(plan, pitch=new_pitch, curves=new_curves, raw_pitch=raw)

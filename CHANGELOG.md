@@ -4,6 +4,43 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+### Added
+- `Voice.sing(..., workers=n)`, `Voice.render(plan, workers=n)` and `toki sing/render --workers n`: phrases sung side
+  by side. The song is the same sample for sample (checked on toki-1.5); it is sooner only on machines with more
+  cores than one phrase already uses (no gain measured on 4 cores).
+- A breath can be written in a `.txt` score (`AP 0 0.5`) and is written back as one.
+
+### Removed
+- `toki song run` (the phrase-search runner) with its learned corrector, the aligner-based note scores and
+  `toki song corrector`: there is one way to make a song, `toki song song.yaml`. `search:`, `workers:` and
+  `budget_minutes:` in a song.yaml are read past with a warning.
+- `song/_lang.py`, `song/score_check.py`, `sing_exact.keep_phrases`: unused.
+
+### Changed
+- Takes sing through a phrase cache (`<work>/takes/phrases`): a take made again after a note or a part's setting
+  changed sings only the phrases that are not as they were. A take's recipe names the engine's version, so the
+  first `toki song` after this update sings its takes once more.
+- A phrase's cache key holds its place in the song where that matters (noise inputs, curves): the same words later
+  in a song are no longer the first phrase's take.
+- Band layers, flourishes, the piano band and a MIDI melody read from a file that changes tempo stay at their real
+  time (they drifted after the change); a file at one tempo is read as before.
+- `toki score midi`: when a line has fewer morae than notes, the first note sings the first mora (it sang a
+  spurious あ), and the morae start evenly over the notes.
+
+### Fixed
+- `Voice.replan(keep="durations")` and `Voice.retake(at=...)` sang the pitch model's own line where they predicted
+  again: notes not kept on pitch, no vibrato, no scoop / fall / cents / portamento, no pitch curve. The predicted
+  frames are now shaped like a first plan's; `raw_pitch` follows.
+- `ph_len` on a note that is one vowel changed the phoneme lengths without the pitch's frames.
+- `Score.from_midi` dropped a tempo of 120 at beat 0 when the file changed tempo later, and failed on a file whose
+  first tempo comes after beat 0.
+- `toki render --seed 0` used the project's seed; `--quiet` is taken after the command too.
+- `python -m hinase_toki.export X X` emptied the export it was reading.
+- Song making: a note cut before a rest was only eased in the first 66 s of a song; lyrics on a melody that never
+  rests (more than 12 lines a phrase) or on an empty melody, and a UST that shares no lyric with the melody, stop
+  with a reason; `toki song ...` says why a tool stopped (a bad `song.yaml` printed nothing or a traceback).
+- README, examples and help name the default voice (`toki-1.5`).
+
 ## [15.0] - 2026-12-05
 
 A new default voice (workshop v15.0).

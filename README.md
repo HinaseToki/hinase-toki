@@ -6,12 +6,12 @@ Hinase Toki, a Japanese singing voice (DiffSinger, ONNX), as a Python library an
 pip install hinase-toki            # Python 3.10+; or the wheel of a GitHub release
 ```
 
-The voice: [HinaseToki/toki-1.4](https://huggingface.co/HinaseToki/toki-1.4) (also an OpenUtau voicebank).
+The voice: [HinaseToki/toki-1.5](https://huggingface.co/HinaseToki/toki-1.5) (also an OpenUtau voicebank).
 
 ```python
 import hinase_toki as toki
 
-voice = toki.load("toki-1.4")  # downloads the voice once (~490 MB)
+voice = toki.load("toki-1.5")  # downloads the voice once (~490 MB)
 score = toki.Score([toki.Note("か", "A4", 1), toki.Note("ぜ", "C5", 1, vib=0.3), toki.Note.rest(1)], tempo=120)
 voice.sing(score).save("vocal.wav")
 ```

@@ -74,15 +74,23 @@ class Voice:
         self.lanes: dict[str, Lane] = {}  # curves over the song (Score.curves), by lane
         self.t0 = 0.0  # where the phrase's first frame is in the song (s); render sets it
 
-    def run(self, kind: str, feeds: dict[str, Array]) -> list[Array]:
-        """Runs one graph (linguistic, dur, pitch, variance, acoustic, vocoder), loading it the first time."""
+    def _session(self, kind: str) -> Session:
         if kind not in self._sessions:
             where = {"acoustic": ("acoustic", "*.onnx"), "vocoder": ("vocoder", "*.onnx")}
             folder, pattern = where.get(kind, ("", f"*.{kind}.onnx"))
             if self.seed is not None:  # the seed is process-wide: a voice made after this
                 _set_seed(self.seed)  # one must not hand its seed to these graphs
             self._sessions[kind] = self._make(_one(self.dir / folder if folder else self.var_dir, pattern))
-        session = self._sessions[kind]
+        return self._sessions[kind]
+
+    def warm(self, kinds: tuple[str, ...]) -> None:
+        """Loads these graphs now (before threads share them)."""
+        for kind in kinds:
+            self._session(kind)
+
+    def run(self, kind: str, feeds: dict[str, Array]) -> list[Array]:
+        """Runs one graph (linguistic, dur, pitch, variance, acoustic, vocoder), loading it the first time."""
+        session = self._session(kind)
         if kind in NOISE_GRAPHS and "noise" not in feeds:
             shape = _noise_shape(session, feeds, kind)
             if shape is not None:
@@ -191,6 +199,31 @@ class Voice:
             },
         )[0]
         raw_pitch = np.array(pitch, copy=True)
+        pitch = self.shape(pitch, base, notes, nf, o)
+        z = np.zeros((1, n_frames), np.float32)
+        kinds = self._kinds()
+        curves = dict(
+            zip(
+                kinds,
+                self.run(
+                    "variance",
+                    {
+                        "encoder_out": enc,
+                        "ph_dur": ph_dur,
+                        "pitch": pitch,
+                        **{k: z for k in kinds},
+                        "retake": np.ones((1, n_frames, len(kinds)), bool),
+                        "steps": np.array(o.vsteps, np.int64),
+                    },
+                ),
+            )
+        )
+        return Plan(notes, nf, ph, durs, ph_note, words, pitch, curves, raw_pitch)
+
+    def shape(self, pitch: Array, base: Array, notes: list[Note], nf: list[int], o: Options) -> Array:
+        """The pitch model's line [1, n] as it is sung: notes kept on pitch, held level, vibrato, each note's own
+        scoop / fall / cents / portamento, then the song's pitch lane. One chain for a first plan and for every
+        prediction after it (replan, retake), so a phrase predicted again is shaped like the rest."""
         limits = [n.expr.get("center") for n in notes]
         if o.center is not None or any(x is not None for x in limits):
             pitch = center_notes(
@@ -216,34 +249,15 @@ class Voice:
         if o.hold_late:
             pitch = steady_notes(pitch, nf, notes, o.attack, o.hold)
         pitch = shape_pitch(pitch, nf, notes)
-        pitch = apply_lane(
+        lane = self.lanes.get("pitch")
+        shaped: Array = apply_lane(
             pitch,
-            self.lanes.get("pitch"),
+            lane,
             frame_times(self.t0, int(pitch.shape[1]), FT),
-            0.01 if self.lanes.get("pitch") is not None and self.lanes["pitch"].mode == "add" else 1.0,
+            0.01 if lane is not None and lane.mode == "add" else 1.0,
             base,
         )
-        z = np.zeros((1, n_frames), np.float32)
-        kinds = [
-            k for k in ("energy", "breathiness", "voicing", "tension") if self.flags.get(f"predict_{k}", k != "tension")
-        ]
-        curves = dict(
-            zip(
-                kinds,
-                self.run(
-                    "variance",
-                    {
-                        "encoder_out": enc,
-                        "ph_dur": ph_dur,
-                        "pitch": pitch,
-                        **{k: z for k in kinds},
-                        "retake": np.ones((1, n_frames, len(kinds)), bool),
-                        "steps": np.array(o.vsteps, np.int64),
-                    },
-                ),
-            )
-        )
-        return Plan(notes, nf, ph, durs, ph_note, words, pitch, curves, raw_pitch)
+        return shaped
 
     def _kinds(self) -> list[str]:
         return [

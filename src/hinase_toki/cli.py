@@ -1,8 +1,8 @@
 """The ``toki`` command.
 
-    toki sing score.txt -o vocal.wav [--voice toki-1.4] [--seed 1234] [--no-rules] [--tempo 120] [--lyrics lyrics.txt]
+    toki sing score.txt -o vocal.wav [--voice toki-1.5] [--seed 1234] [--no-rules] [--tempo 120] [--lyrics lyrics.txt]
     toki voices
-    toki download toki-1.4
+    toki download toki-1.5
 
 Song making ([song] extra), each with its own --help:
 
@@ -44,12 +44,14 @@ def _parser() -> argparse.ArgumentParser:
     )
     s.add_argument("score", type=Path)
     s.add_argument("-o", "--out", type=Path, required=True, help="output .wav")
-    s.add_argument("--voice", default="latest", help="voice name (toki-1.4, latest) or export folder")
+    s.add_argument("--voice", default="latest", help="voice name (toki-1.5, latest) or export folder")
     s.add_argument("--tempo", type=float, help="beats per minute (default: the score's tempo line)")
     s.add_argument("--seed", type=int, help="the take (default 1)")
     s.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ)")
     s.add_argument("--no-rules", action="store_true", help="sing the score exactly as written")
     s.add_argument("--json", action="store_true", help="print a JSON summary")
+    s.add_argument("--workers", type=int, default=1, help="phrases sung side by side (the same song, sooner)")
+    s.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no progress on stderr")
     r = sub.add_parser(
         "render",
         help="sing a project (.toki.yaml) or an OpenUtau project (.ustx)",
@@ -61,6 +63,8 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--voice", help="voice name or export folder (default: the project's, else latest)")
     r.add_argument("--seed", type=int, help="the take (default: the project's, else 1)")
     r.add_argument("--no-rules", action="store_true", help="sing the notes exactly as written")
+    r.add_argument("--workers", type=int, default=1, help="phrases sung side by side (the same song, sooner)")
+    r.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no progress on stderr")
     sub.add_parser("voices", help="list cached and known voices")
     d = sub.add_parser("download", help="download a voice into the cache")
     d.add_argument("name")
@@ -79,7 +83,9 @@ def _sing(a: argparse.Namespace) -> int:
         if not a.quiet:
             print(f"\rphrase {done}/{total}", end="" if done < total else "\n", file=sys.stderr, flush=True)
 
-    song = voice.sing(score, tempo=a.tempo, lyrics=lyrics, rules=not a.no_rules, seed=a.seed, progress=progress)
+    song = voice.sing(
+        score, tempo=a.tempo, lyrics=lyrics, rules=not a.no_rules, seed=a.seed, progress=progress, workers=a.workers
+    )
     out = song.save(a.out)
     if a.json:
         print(
@@ -106,7 +112,14 @@ def _render(a: argparse.Namespace) -> int:
     voice = load(a.voice or meta.get("voice") or "latest")
     rules = False if a.no_rules else meta.get("rules", True)
     opts = SingOptions(**meta["options"]) if meta.get("options") else None
-    song = voice.sing(score, lyrics=meta.get("lyrics"), rules=rules, options=opts, seed=a.seed or meta.get("seed"))
+    song = voice.sing(
+        score,
+        lyrics=meta.get("lyrics"),
+        rules=rules,
+        options=opts,
+        seed=a.seed if a.seed is not None else meta.get("seed"),
+        workers=a.workers,
+    )
     print(song.save(a.out))
     return 0
 
@@ -129,13 +142,11 @@ def _download(name: str) -> int:
 
 
 SONG = {  # toki song <name> -> module (each module's main reads sys.argv)
-    "run": "runner",
     "compare": "compare",
     "post": "post",
     "check": "measure",
     "band-mix": "band_mix",
     "piano-band": "piano_band",
-    "corrector": "corrector",
 }
 SCORE = {"midi": "midi_cover", "ust": "ust_score", "melody": "auto_melody"}
 TOOLS = {"harmony": "harmony", "mix": "backing_mix", "master": "master", "sing-exact": "sing_exact"}
@@ -162,8 +173,14 @@ def _song_tool(module: str, prog: str, args: list[str]) -> int:
     sys.argv = [prog, *args]
     try:
         out = mod.main()
-    except SystemExit as e:
-        return e.code if isinstance(e.code, int) else (0 if e.code is None else 2)
+    except SystemExit as e:  # a tool's sys.exit("why"): the reason is said, as python would say it
+        if isinstance(e.code, int) or e.code is None:
+            return e.code or 0
+        print(f"toki: {e.code}", file=sys.stderr)
+        return EXIT_SCORE
+    except (TokiError, ValueError, FileNotFoundError) as e:  # a bad song.yaml, a missing file: no traceback
+        print(f"toki: {e}", file=sys.stderr)
+        return EXIT_SCORE
     finally:
         sys.argv = old
     return int(out or 0)
@@ -177,6 +194,9 @@ def _dispatch(argv: list[str]) -> int | None:
     if head == "song":
         if rest and rest[0] == "explain":
             return _explain()
+        if rest and rest[0] == "run":  # the phrase-search runner, removed: one way to make a song
+            print("toki: `toki song run` was removed; `toki song song.yaml` makes the song", file=sys.stderr)
+            return EXIT_SCORE
         if rest and rest[0] in SONG:
             return _song_tool(SONG[rest[0]], f"toki song {rest[0]}", rest[1:])
         return _song_tool("run", "toki song", rest)

@@ -59,3 +59,35 @@ def test_noise_keys_differ_by_seed_phrase_and_graph(tmp_path):
 def test_seeds_share_the_loaded_graphs(tmp_path):
     v = _voice(tmp_path)
     assert v.with_seed(9)._sessions is v._sessions
+
+
+def test_phrases_sung_side_by_side_are_the_same_song(tmp_path):
+    import hinase_toki as toki
+    from hinase_toki.voice import Voice
+
+    folder = make_voice_dir(tmp_path / "w")
+    meta = json.loads((folder / "toki.json").read_text(encoding="utf-8"))
+    (folder / "toki.json").write_text(json.dumps({**meta, "noise_inputs": True}), encoding="utf-8")
+    voice = Voice(folder, _session=NoisySession)
+    rows = [("か", "A4", 2), ("ら", "C5", 2), ("と", "D5", 2), ("か", "E5", 2), ("ら", "G4", 2)]
+    notes = [n for lyric, pitch, beats in rows for n in (toki.Note(lyric, pitch, beats), toki.Note.rest(2))]
+    score = toki.Score(notes, tempo=120)
+    score.phrase_seeds = {1: 9, 3: 4}
+    seen = []
+    one = voice.sing(score, rules=False)
+    many = voice.sing(score, rules=False, workers=4, progress=lambda done, total: seen.append((done, total)))
+    assert len(one.phrases) == 5 and np.array_equal(one.audio, many.audio)
+    assert all(np.array_equal(a.pitch, b.pitch) for a, b in zip(one.phrases, many.phrases))
+    assert seen == [(i, 5) for i in range(1, 6)]
+
+
+def test_an_export_that_draws_its_own_noise_is_sung_in_order(tmp_path):
+    from hinase_toki import plan as _plan
+
+    v = en.Voice(make_voice_dir(tmp_path / "old"), session=StandIn, seed=3)
+    assert not v.noise_inputs
+    notes = _notes(("か", 69, 2), ("", None, 2), ("ら", 72, 2))
+    p = _plan.make(v, notes, 120, en.Options(), 1, {}, {})
+    StandIn.calls = []
+    _plan.sing(v, p, workers=4)
+    assert [k for k, _ in StandIn.calls] == ["acoustic", "vocoder", "acoustic", "vocoder"]
