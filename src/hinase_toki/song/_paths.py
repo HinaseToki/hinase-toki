@@ -11,7 +11,7 @@ from ..hub import cache_dir
 
 MODELS: dict[str, Path] = {}  # short voice names a host maps to export folders
 DATA: Path | None = None
-_FETCHED: dict[str, Path] = {}  # where the corrector keeps what it learnt (default: <TOKI_HOME>/song)
+_FETCHED: dict[str, Path] = {}
 
 
 def work() -> Path:

@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from . import ust_score as us
+from ._midi import beat_clock
 
 TPB = 480
 DRUM_CH = 9
@@ -38,6 +39,7 @@ def midi_tracks(path: Path) -> tuple[list[tuple[int | None, list[tuple[float, fl
     import mido
 
     mf = mido.MidiFile(str(path))
+    beat, span = beat_clock(mf)
     out = []
     for tr in mf.tracks:
         t, on, ns, ch = 0, {}, [], None
@@ -48,7 +50,7 @@ def midi_tracks(path: Path) -> tuple[list[tuple[int | None, list[tuple[float, fl
                 ch = m.channel
             elif m.type in ("note_off", "note_on") and (m.channel, m.note) in on:
                 s, v = on.pop((m.channel, m.note))
-                ns.append((s / mf.ticks_per_beat, (t - s) / mf.ticks_per_beat, m.note, v))
+                ns.append((beat(s), span(s, t), m.note, v))
         out.append((ch, sorted(ns)))
     return out, mf.ticks_per_beat
 

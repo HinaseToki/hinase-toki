@@ -142,13 +142,11 @@ def _download(name: str) -> int:
 
 
 SONG = {  # toki song <name> -> module (each module's main reads sys.argv)
-    "run": "runner",
     "compare": "compare",
     "post": "post",
     "check": "measure",
     "band-mix": "band_mix",
     "piano-band": "piano_band",
-    "corrector": "corrector",
 }
 SCORE = {"midi": "midi_cover", "ust": "ust_score", "melody": "auto_melody"}
 TOOLS = {"harmony": "harmony", "mix": "backing_mix", "master": "master", "sing-exact": "sing_exact"}
@@ -196,6 +194,9 @@ def _dispatch(argv: list[str]) -> int | None:
     if head == "song":
         if rest and rest[0] == "explain":
             return _explain()
+        if rest and rest[0] == "run":  # the phrase-search runner, removed: one way to make a song
+            print("toki: `toki song run` was removed; `toki song song.yaml` makes the song", file=sys.stderr)
+            return EXIT_SCORE
         if rest and rest[0] in SONG:
             return _song_tool(SONG[rest[0]], f"toki song {rest[0]}", rest[1:])
         return _song_tool("run", "toki song", rest)

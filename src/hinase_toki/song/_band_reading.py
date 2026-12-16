@@ -6,6 +6,7 @@ from typing import Any
 from pathlib import Path
 import numpy as np
 from .._audio import SR
+from ._midi import beat_clock
 
 
 CHORD_SHAPES = {"maj": (0, 4, 7), "min": (0, 3, 7), "pow": (0, 7)}  # pow: major or minor unclear, no third
@@ -18,6 +19,7 @@ def midi_notes(midi: Path, skip: set[int]) -> tuple[list[tuple[float, float, int
 
     mf = mido.MidiFile(str(midi))
     tempo = next((mido.tempo2bpm(m.tempo) for t in mf.tracks for m in t if m.type == "set_tempo"), 120.0)
+    beat, span = beat_clock(mf)
     out: list[Any] = []
     for i, tr in enumerate(mf.tracks):
         if i in skip or "drum" in (tr.name or "").lower():
@@ -29,7 +31,7 @@ def midi_notes(midi: Path, skip: set[int]) -> tuple[list[tuple[float, float, int
                 on[m.note] = (t, m.velocity)
             elif m.type in ("note_off", "note_on") and m.note in on:
                 s, v = on.pop(m.note)
-                out.append((s / mf.ticks_per_beat, (t - s) / mf.ticks_per_beat, m.note, v))
+                out.append((beat(s), span(s, t), m.note, v))
     return out, tempo
 
 
@@ -75,6 +77,7 @@ def midi_parts(midi: Path, melody_track: int, n_beats: int) -> tuple[np.ndarray,
     import mido
 
     mf = mido.MidiFile(str(midi))
+    beat, _ = beat_clock(mf)
     drums, bass, melody = np.zeros(n_beats, bool), [None] * n_beats, []
     named, low_ones = [], []
     for i, tr in enumerate(mf.tracks):
@@ -87,12 +90,12 @@ def midi_parts(midi: Path, melody_track: int, n_beats: int) -> tuple[np.ndarray,
             if m.type == "note_on" and m.velocity > 0:
                 on[m.note] = t
                 pitches.append(m.note)
-                if is_drum and int(t / mf.ticks_per_beat) < n_beats:
-                    b = int(t / mf.ticks_per_beat) // 4 * 4
+                if is_drum and int(beat(t)) < n_beats:
+                    b = int(beat(t)) // 4 * 4
                     drums[b : b + 4] = True
             elif m.type in ("note_off", "note_on") and m.note in on:
-                s0 = on.pop(m.note) / mf.ticks_per_beat
-                d = t / mf.ticks_per_beat - s0
+                s0 = beat(on.pop(m.note))
+                d = beat(t) - s0
                 if i == melody_track:
                     melody.append((s0, d, m.note))
                 elif not is_drum:

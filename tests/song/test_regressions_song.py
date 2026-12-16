@@ -58,3 +58,37 @@ def test_a_song_tool_that_stops_says_why(tmp_path, capsys):
     spec.write_text("tempo: 120\n", encoding="utf-8")  # no score
     assert cli.main(["song", str(spec)]) != 0
     assert "toki:" in capsys.readouterr().err
+
+
+def test_a_take_names_its_engine_and_sings_through_the_phrase_cache(tmp_path):
+    from hinase_toki.song import parts as pt
+    from hinase_toki.song import spec as sp
+    from hinase_toki.song import takes as tk
+
+    score = tmp_path / "s.txt"
+    score.write_text("ら C4 1\n", encoding="utf-8")
+    assert tk.recipe(sp.VOICE, score, 120, 1)["engine"] == pt.ENGINE  # another engine version: the take is sung again
+    seen = []
+    tk.sing(sp.VOICE, score, 120, tmp_path / "t", [1], runner=lambda args, log, threads: seen.append(args))
+    at = seen[0].index("--cache")
+    assert seen[0][at + 1] == str(tmp_path / "t" / "phrases")
+
+
+def test_the_same_words_later_in_the_song_are_another_cached_phrase(tmp_path):
+    """An export fed its noise draws it from (seed, phrase): a repeated line must not come back as its first take."""
+    import json
+
+    from fakes import StandIn, make_voice_dir
+    from hinase_toki.song import _en as en
+    from hinase_toki.song import parts as pt
+
+    folder = make_voice_dir(tmp_path / "v")
+    meta = json.loads((folder / "toki.json").read_text(encoding="utf-8"))
+    (folder / "toki.json").write_text(json.dumps({**meta, "noise_inputs": True}), encoding="utf-8")
+    v = en.Voice(folder, session=StandIn, seed=3)
+    notes = [en.Note("か", 69, 2), en.Note("", None, 2), en.Note("か", 69, 2)]
+    cache = pt.PhraseCache(tmp_path / "c")
+    en.render(v, notes, 120, en.Options(), cache=cache)
+    assert (cache.sung, cache.hits) == (2, 0)
+    en.render(v, notes, 120, en.Options(), cache=cache)
+    assert (cache.sung, cache.hits) == (2, 2) and not list((tmp_path / "c").glob("*.tmp.npz"))

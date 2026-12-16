@@ -10,7 +10,20 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   cores than one phrase already uses (no gain measured on 4 cores).
 - A breath can be written in a `.txt` score (`AP 0 0.5`) and is written back as one.
 
+### Removed
+- `toki song run` (the phrase-search runner) with its learned corrector, the aligner-based note scores and
+  `toki song corrector`: there is one way to make a song, `toki song song.yaml`. `search:`, `workers:` and
+  `budget_minutes:` in a song.yaml are read past with a warning.
+- `song/_lang.py`, `song/score_check.py`, `sing_exact.keep_phrases`: unused.
+
 ### Changed
+- Takes sing through a phrase cache (`<work>/takes/phrases`): a take made again after a note or a part's setting
+  changed sings only the phrases that are not as they were. A take's recipe names the engine's version, so the
+  first `toki song` after this update sings its takes once more.
+- A phrase's cache key holds its place in the song where that matters (noise inputs, curves): the same words later
+  in a song are no longer the first phrase's take.
+- Band layers, flourishes, the piano band and a MIDI melody read from a file that changes tempo stay at their real
+  time (they drifted after the change); a file at one tempo is read as before.
 - `toki score midi`: when a line has fewer morae than notes, the first note sings the first mora (it sang a
   spurious あ), and the morae start evenly over the notes.
 

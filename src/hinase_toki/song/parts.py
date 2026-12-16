@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import asdict
 from pathlib import Path
 
@@ -162,6 +163,9 @@ class PhraseCache:
             "beat": round(beat, 9),
             "options": asdict(o),
             "seed": v.seed,
+            # where the phrase is in the song: an export fed its noise draws it from (seed, phrase), and curves over
+            # the song (lanes) fall on it by its time. The same words later in the song are another phrase.
+            "phrase": [v.phrase, round(v.t0, 6)] if v.noise_inputs or v.lanes else None,
             "engine": ENGINE,
             "exports": [self._print(v.dir)],
         }
@@ -174,7 +178,9 @@ class PhraseCache:
                 self.hits += 1
                 return en.Phrase(0.0, z["wav"], [str(x) for x in z["ph"]], [int(x) for x in z["durs"]], z["pitch"])
         p = v.sing_phrase(notes, beat, o)
-        np.savez(f, wav=p.wav, ph=np.array(p.ph), durs=np.array(p.durs), pitch=p.pitch)
+        tmp = f.with_name(f"{f.stem}.{os.getpid()}.tmp.npz")  # whole or not there: takes are sung side by side
+        np.savez(tmp, wav=p.wav, ph=np.array(p.ph), durs=np.array(p.durs), pitch=p.pitch)
+        os.replace(tmp, f)
         self.sung += 1
         return p
 

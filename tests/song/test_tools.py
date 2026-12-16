@@ -96,29 +96,6 @@ def test_japanese_readings():
     assert _ja.edit_distance("abc", "abd") == 1
 
 
-def test_the_aligner_runs_on_its_own_weights(tmp_path):
-    from hinase_toki.song import _align
-
-    rng = np.random.default_rng(0)
-    ch, w = 4, {}
-    w["inp.weight"], w["inp.bias"] = rng.normal(size=(ch, 80, 5)), np.zeros(ch)
-    for i in range(8):
-        w[f"blocks.{i}.conv.weight"], w[f"blocks.{i}.conv.bias"] = rng.normal(size=(ch, ch, 5)) * 0.1, np.zeros(ch)
-        w[f"blocks.{i}.norm.weight"], w[f"blocks.{i}.norm.bias"] = np.ones(ch), np.zeros(ch)
-        w[f"blocks.{i}.mix.weight"], w[f"blocks.{i}.mix.bias"] = rng.normal(size=(ch, ch, 1)) * 0.1, np.zeros(ch)
-    w["out.weight"], w["out.bias"] = rng.normal(size=(len(_align.CLASSES), ch, 1)), np.zeros(len(_align.CLASSES))
-    np.savez(tmp_path / "a.npz", classes=np.array(_align.CLASSES), **w)
-    al = _align.Aligner(tmp_path / "a.npz")
-    t = np.arange(SR * 2) / SR
-    lp = al.logp(_align.features(np.sin(2 * np.pi * 220 * t).astype(np.float32), SR))
-    assert lp.shape[1] == len(_align.CLASSES) and np.allclose(np.exp(lp).sum(1), 1, atol=1e-6)
-    segs, _ = _align.align(lp, ["k", "a", "r", "a"], 2.0)
-    assert [s[0] for s in segs if s[0] not in ("SP", "AP")] == ["k", "a", "r", "a"]
-    np.savez(tmp_path / "b.npz", classes=np.array(["x"]), **w)
-    with pytest.raises(ValueError, match="phoneme set"):
-        _align.Aligner(tmp_path / "b.npz")
-
-
 def _ust(path, events):
     path.write_bytes(
         (
