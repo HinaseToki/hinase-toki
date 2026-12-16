@@ -83,7 +83,8 @@ def read_score(path: Path) -> list[Note]:
             else:
                 raise ValueError(f"line {i}: unknown expression {k!r} (one of {', '.join(EXPRESSION + LISTS)})")
         rest = p[0] in ("-", "R")
-        out.append(Note("" if rest else p[0], None if rest else note_to_midi(p[1]), float(p[2]), expr, ph, ph_len))
+        silent = rest or p[0] == "AP"  # a breath has no pitch either: `AP 0 0.5`
+        out.append(Note("" if rest else p[0], None if silent else note_to_midi(p[1]), float(p[2]), expr, ph, ph_len))
     return out
 
 
@@ -95,14 +96,17 @@ def write_score(path: Path, notes: list[Note], tempo: float | None = None) -> No
             kv += " ph=" + ",".join(n.phonemes)
         if n.ph_len:
             kv += " ph_len=" + ",".join("" if x is None else f"{x:g}" for x in n.ph_len)
-        lines.append(f"- 0 {n.beats:.6g}" if n.midi is None else f"{n.lyric} {midi_to_note(n.midi)} {n.beats:.6g}{kv}")
+        if n.midi is None:
+            lines.append(f"{'AP' if n.lyric == 'AP' else '-'} 0 {n.beats:.6g}")
+            continue
+        lines.append(f"{n.lyric} {midi_to_note(n.midi)} {n.beats:.6g}{kv}")
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def score_tempo(path: Path) -> float | None:
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if line.lower().startswith("tempo:"):
-            return float(line.split(":", 1)[1])
+            return float(line.split(":", 1)[1].split()[0])
     return None
 
 

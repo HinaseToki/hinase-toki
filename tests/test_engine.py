@@ -539,10 +539,10 @@ def test_high_treatment_by_note_or_by_phrase():
 
 
 def test_hold_before_vibrato_keeps_the_vibratos_lower_half_on_a_phrase_end():
-    # plan_phrase runs steady_notes (hold) before add_vibrato: a held phrase end keeps a whole vibrato
+    # the pitch shaping runs steady_notes (hold) before add_vibrato: a held phrase end keeps a whole vibrato
     import inspect
 
-    src = inspect.getsource(en.Voice.plan_phrase)
+    src = inspect.getsource(en.Voice.shape)
     assert src.index("steady_notes(") < src.index("add_vibrato(") and src.index("steady_notes(") < src.index(
         "sing_long("
     )

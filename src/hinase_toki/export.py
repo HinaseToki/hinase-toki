@@ -63,7 +63,17 @@ def rewrite(src: Path, dst: Path) -> bool:
 
 def main(argv: list[str]) -> int:
     """EXPORT_DIR OUT_DIR: the export copied with its noise as inputs (and toki.json saying so)."""
+    if len(argv) != 2:
+        print("usage: python -m hinase_toki.export EXPORT_DIR OUT_DIR", file=sys.stderr)
+        return 2
     src, out = Path(argv[0]), Path(argv[1])
+    if not src.is_dir():
+        print(f"{src}: not an export folder", file=sys.stderr)
+        return 2
+    a, b = src.resolve(), out.resolve()
+    if a == b or a in b.parents or b in a.parents:  # OUT_DIR is emptied first: it must not hold the export
+        print(f"{out}: the output folder must be apart from the export ({src})", file=sys.stderr)
+        return 2
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(src, out)

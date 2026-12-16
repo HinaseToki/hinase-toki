@@ -50,6 +50,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ)")
     s.add_argument("--no-rules", action="store_true", help="sing the score exactly as written")
     s.add_argument("--json", action="store_true", help="print a JSON summary")
+    s.add_argument("--workers", type=int, default=1, help="phrases sung side by side (the same song, sooner)")
+    s.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no progress on stderr")
     r = sub.add_parser(
         "render",
         help="sing a project (.toki.yaml) or an OpenUtau project (.ustx)",
@@ -61,6 +63,8 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--voice", help="voice name or export folder (default: the project's, else latest)")
     r.add_argument("--seed", type=int, help="the take (default: the project's, else 1)")
     r.add_argument("--no-rules", action="store_true", help="sing the notes exactly as written")
+    r.add_argument("--workers", type=int, default=1, help="phrases sung side by side (the same song, sooner)")
+    r.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no progress on stderr")
     sub.add_parser("voices", help="list cached and known voices")
     d = sub.add_parser("download", help="download a voice into the cache")
     d.add_argument("name")
@@ -79,7 +83,9 @@ def _sing(a: argparse.Namespace) -> int:
         if not a.quiet:
             print(f"\rphrase {done}/{total}", end="" if done < total else "\n", file=sys.stderr, flush=True)
 
-    song = voice.sing(score, tempo=a.tempo, lyrics=lyrics, rules=not a.no_rules, seed=a.seed, progress=progress)
+    song = voice.sing(
+        score, tempo=a.tempo, lyrics=lyrics, rules=not a.no_rules, seed=a.seed, progress=progress, workers=a.workers
+    )
     out = song.save(a.out)
     if a.json:
         print(
@@ -106,7 +112,14 @@ def _render(a: argparse.Namespace) -> int:
     voice = load(a.voice or meta.get("voice") or "latest")
     rules = False if a.no_rules else meta.get("rules", True)
     opts = SingOptions(**meta["options"]) if meta.get("options") else None
-    song = voice.sing(score, lyrics=meta.get("lyrics"), rules=rules, options=opts, seed=a.seed or meta.get("seed"))
+    song = voice.sing(
+        score,
+        lyrics=meta.get("lyrics"),
+        rules=rules,
+        options=opts,
+        seed=a.seed if a.seed is not None else meta.get("seed"),
+        workers=a.workers,
+    )
     print(song.save(a.out))
     return 0
 

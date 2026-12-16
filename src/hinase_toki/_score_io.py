@@ -20,7 +20,7 @@ def from_midi(cls: Any, Note: Any, path: str | Path, track: int | None, lyrics: 
         raise ScoreError(f"{path}: no notes")
     tr = mid.tracks[track if track is not None else tracks[0]]
     tpb, tick, on, notes_t = mid.ticks_per_beat, 0, {}, []
-    tempos = [(0.0, 120.0)]
+    tempos: list[tuple[float, float]] = []
     for tr2 in mid.tracks:
         t2 = 0
         for m in tr2:
@@ -42,8 +42,20 @@ def from_midi(cls: Any, Note: Any, path: str | Path, track: int | None, lyrics: 
             out.append(Note.rest((a - pos) / tpb))
         out.append(Note(syl[i] if i < len(syl) else "ー", midi, (b - a) / tpb))
         pos = b
-    tmap = sorted({b: bpm for b, bpm in tempos if not (b == 0 and bpm == 120.0 and len(tempos) > 1)}.items())
-    return cls(out, tmap if len(tmap) > 1 else tmap[0][1])
+    return cls(out, tempo_map(tempos))
+
+
+def tempo_map(changes: list[tuple[float, float]]) -> float | list[tuple[float, float]]:
+    """A MIDI file's tempo changes [(beat, bpm)] as a Score's tempo: the last change at a beat wins, a file that
+    names no tempo at beat 0 starts at MIDI's 120, and changes that change nothing are dropped."""
+    at: dict[float, float] = {0.0: 120.0}
+    for beat, bpm in changes:  # in file order: a later event at the same beat replaces the earlier
+        at[beat] = bpm
+    out: list[tuple[float, float]] = []
+    for beat, bpm in sorted(at.items()):
+        if not out or out[-1][1] != bpm:
+            out.append((beat, bpm))
+    return out if len(out) > 1 else out[0][1]
 
 
 def tempo_lines(text: str) -> float | list[tuple[float, float]] | None:

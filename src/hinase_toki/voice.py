@@ -238,10 +238,11 @@ class Voice:
         with self._lock:
             return _plan.replan(self._engine, plan, keep, seed, set(phrases) if phrases is not None else None)
 
-    def render(self, plan: Plan, *, progress: Progress | None = None) -> Song:
-        """Sings a plan (acoustic model and vocoder), every phrase at its place in the song."""
+    def render(self, plan: Plan, *, progress: Progress | None = None, workers: int = 1) -> Song:
+        """Sings a plan (acoustic model and vocoder), every phrase at its place in the song. workers: phrases sung
+        side by side; the song is the same sample for sample (worth it on machines with more than four cores)."""
         with self._lock:
-            audio, phrases, gain = _plan.sing(self._engine, plan, progress)
+            audio, phrases, gain = _plan.sing(self._engine, plan, progress, workers)
         seed = plan.phrases[0].seed if plan.phrases else DEFAULT_SEED
         return Song(np.asarray(audio, np.float32), SR, phrases, seed, plan, gain)
 
@@ -280,6 +281,7 @@ class Voice:
         options: SingOptions | None = None,
         seed: int | None = None,
         progress: Progress | None = None,
+        workers: int = 1,
         _experimental: Mapping[str, Any] | None = None,
     ) -> Song:
         """Sings a score with this voice's recommended settings and score rules: :meth:`plan` then :meth:`render`.
@@ -287,11 +289,12 @@ class Voice:
         lyrics: the song's lyrics in kana (the っ rule reads them). rules: False sings the score as written; a mapping
         turns single rules off (``{"devoice": False}``). options: settings over the recommended ones. seed: the
         take (default: the voice's seed, else 1); ``score.phrase_seeds`` gives single phrases their own.
+        workers: phrases sung side by side, the same song sample for sample (see :meth:`render`).
         """
         plan = self.plan(
             score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, _experimental=_experimental
         )
-        song = self.render(plan, progress=progress)
+        song = self.render(plan, progress=progress, workers=workers)
         song.seed = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
         return song
 
