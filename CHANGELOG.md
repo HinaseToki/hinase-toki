@@ -4,6 +4,12 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [15.1] - 2026-12-16
+
+The engine read end to end: its faults fixed, one way to make a song, and the engine's singing for OpenUtau
+(workshop v15.1). The voice is Toki 1.5, as in 15.0. Breaks of the public API made on purpose are listed in
+`docs/api-breaks.txt`.
+
 ### Added
 - `toki bake` / `hinase_toki.openutau.bake`: a score planned by the engine and written as a `.ustx` that
   OpenUtau's own DiffSinger renderer sings the same way (the pitch line as PITD over stepped notes, dynamics, the

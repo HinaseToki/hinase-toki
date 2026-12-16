@@ -1,0 +1,22 @@
+# Breaks of the public API made on purpose, one line as tools/api_check.py prints it, under the version that
+# makes them. The release's API check passes these and stops on any other.
+
+# 15.1: one way to make a song (toki song run, its corrector, search and note scores are gone); unused helpers
+song/corrector.py: <module>: Public object was removed
+song/runner.py: <module>: Public object was removed
+song/score.py: <module>: Public object was removed
+song/score_check.py: <module>: Public object was removed
+song/search.py: <module>: Public object was removed
+song/sing_exact.py: keep_phrases: Public object was removed
+song/sing_exact.py: merge_rests: Public object was removed
+song/spec.py: SEARCH: Public object was removed
+song/spec.py: Spec.__init__(beats_per_bar): Positional parameter was moved
+song/spec.py: Spec.__init__(budget_minutes): Parameter was removed
+song/spec.py: Spec.__init__(parts): Positional parameter was moved
+song/spec.py: Spec.__init__(search): Parameter was removed
+song/spec.py: Spec.__init__(threads): Positional parameter was moved
+song/spec.py: Spec.__init__(workers): Parameter was removed
+song/spec.py: Spec.budget_minutes: Public object was removed
+song/spec.py: Spec.search: Public object was removed
+song/spec.py: Spec.workers: Public object was removed
+song/state.py: <module>: Public object was removed
