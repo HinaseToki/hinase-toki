@@ -64,3 +64,4 @@ class Plan:
     pitch: np.ndarray
     curves: dict[str, np.ndarray]
     raw_pitch: np.ndarray | None = None  # the pitch graph's own line, before the engine shaped it
+    raw_durs: list[int] | None = None  # the duration graph's lengths fitted to the notes, before clamp and ph_len

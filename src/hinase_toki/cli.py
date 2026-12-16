@@ -3,6 +3,7 @@
     toki sing score.txt -o vocal.wav [--voice toki-1.5] [--seed 1234] [--no-rules] [--tempo 120] [--lyrics lyrics.txt]
     toki sing song.mid --lyrics lyrics.txt [--track 0] -o vocal.wav      a MIDI melody with its words
     toki render song.ustx -o vocal.wav [--workers 2]                     a .toki.yaml or OpenUtau project
+    toki bake score.txt -o baked.ustx [--lyrics ...] [--no-rules]        the engine's singing written for OpenUtau
     toki voices
     toki download toki-1.5
 
@@ -24,6 +25,7 @@ import logging
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from .errors import DownloadError, MissingExtra, ScoreError, TokiError, VoiceNotFound
 
@@ -77,6 +79,22 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--no-rules", action="store_true", help="sing the notes exactly as written")
     r.add_argument("--workers", type=int, default=1, help="phrases sung side by side (the same song, sooner)")
     r.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no progress on stderr")
+    b = sub.add_parser(
+        "bake",
+        help="write what the engine sings into an OpenUtau project",
+        description="Plan a score with Toki's engine and write it as a .ustx OpenUtau's own renderer sings the "
+        "same way: pitch, dynamics, breathiness, voicing, breaths and consonant lengths (hinase_toki.openutau).",
+        epilog="example: toki bake song.ustx -o song_baked.ustx",
+    )
+    b.add_argument("score", type=Path, help=".txt, .toki.yaml, .ustx or .mid (with --lyrics)")
+    b.add_argument("-o", "--out", type=Path, required=True, help="output .ustx")
+    b.add_argument("--voice", help="voice name or export folder (default: the project's, else latest)")
+    b.add_argument("--tempo", type=float, help="beats per minute (default: the score's)")
+    b.add_argument("--seed", type=int, help="the take the pitch is planned with (default 1)")
+    b.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ; a .mid's words)")
+    b.add_argument("--track", type=int, help="a .mid's melody track")
+    b.add_argument("--no-rules", action="store_true", help="plan the score exactly as written")
+    b.add_argument("--no-devoice", action="store_true", help="keep every short syllable voiced (rules but devoice)")
     sub.add_parser("voices", help="list cached and known voices")
     d = sub.add_parser("download", help="download a voice into the cache")
     d.add_argument("name")
@@ -137,6 +155,30 @@ def _render(a: argparse.Namespace) -> int:
         workers=a.workers,
     )
     print(song.save(a.out))
+    return 0
+
+
+def _bake(a: argparse.Namespace) -> int:
+    from . import openutau
+    from .options import SingOptions
+    from .score import Score
+    from .voice import load
+
+    lyrics = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
+    is_midi = a.score.suffix.lower() in (".mid", ".midi")
+    score = Score.load(a.score, lyrics=lyrics, track=a.track) if is_midi else Score.load(a.score)
+    meta = score.meta
+    voice = load(a.voice or meta.get("voice") or "latest")
+    rules: Any = False if a.no_rules else {"devoice": False} if a.no_devoice else meta.get("rules", True)
+    try:
+        opts = SingOptions(**meta["options"]) if meta.get("options") else None
+    except TypeError as e:
+        raise ScoreError(f"{a.score}: options: {e}") from None
+    seed = a.seed if a.seed is not None else meta.get("seed")
+    report = openutau.bake(
+        voice, score, a.out, tempo=a.tempo, lyrics=lyrics or meta.get("lyrics"), rules=rules, options=opts, seed=seed
+    )
+    print(json.dumps(report, ensure_ascii=False))
     return 0
 
 
@@ -235,6 +277,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _sing(a)
         if a.cmd == "render":
             return _render(a)
+        if a.cmd == "bake":
+            return _bake(a)
         if a.cmd == "voices":
             return _voices()
         return _download(a.name)

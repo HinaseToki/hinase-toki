@@ -1,15 +1,17 @@
 """OpenUtau projects (`.ustx`): read into a Score, written from one.
 
 Read: every voice part of the first track, notes (rests in the gaps), lyrics (``+``, ``+~`` and ``-`` hold the
-vowel), phoneme overrides, vibrato, the tempo map, time signatures, and these curves:
+vowel), phoneme overrides, vibrato, pitch drawn on a note (its pitch points, where they leave the note's own
+pitch: added to the pitch curve in cents; the plain glide OpenUtau gives every note is the voice's own to sing),
+the tempo map, time signatures, and these curves:
 
-    OpenUtau  Toki lane     conversion (approximate)
+    OpenUtau  Toki lane     conversion (as OpenUtau's DiffSinger renderer reads them)
     PITD      pitch         cents, added to the model's pitch
     DYN       dynamics      value / 10 dB
-    BREC      breathiness   value / 10 dB
-    VOIC      voicing       (value - 100) / 10 dB
-    GENC      gender        value / 100 (-1..1)
-    VELC      velocity      value / 100, scaling
+    BREC      breathiness   value x 0.12 dB (100 is 12 dB)
+    VOIC      voicing       (value - 100) x 0.12 dB
+    GENC      gender        -value x 5 / 12 / 100 (100 is 12 semitones down; the voice's range is 5)
+    VELC      velocity      2 ^ ((value - 100) / 100), scaling
 
 Written: one track, one part, the same mapping back. The track sings with the default voice's OpenUtau voicebank
 (DiffSinger renderer, Japanese phonemizer), or with the singer and phonemizer of the .ustx the score was read from.
@@ -22,6 +24,8 @@ PITD bends OpenUtau's own base pitch, not Toki's, so the same values do not soun
 
 from __future__ import annotations
 
+import bisect
+import math
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -79,12 +83,85 @@ Conv = Callable[[float], float]
 LANES: dict[str, tuple[str, str, str, Conv, Conv]] = {  # abbr: (lane, unit, mode, to_toki, from_toki)
     "pitd": ("pitch", "cents", "add", lambda y: y, lambda v: v),
     "dyn": ("dynamics", "dB", "add", lambda y: y / 10, lambda v: v * 10),
-    "brec": ("breathiness", "dB", "add", lambda y: y / 10, lambda v: v * 10),
-    "voic": ("voicing", "dB", "add", lambda y: (y - 100) / 10, lambda v: v * 10 + 100),
-    "genc": ("gender", "", "add", lambda y: y / 100, lambda v: v * 100),
-    "velc": ("velocity", "", "scale", lambda y: y / 100, lambda v: v * 100),
+    "brec": ("breathiness", "dB", "add", lambda y: y * 0.12, lambda v: v / 0.12),
+    "voic": ("voicing", "dB", "add", lambda y: (y - 100) * 0.12, lambda v: v / 0.12 + 100),
+    "genc": ("gender", "", "add", lambda y: -y * 12 / 5 / 100, lambda v: -v * 100 * 5 / 12),
+    "velc": ("velocity", "", "scale", lambda y: 2 ** ((y - 100) / 100), lambda v: 100 + 100 * math.log2(max(v, 1e-3))),
 }
 HOLD = ("+", "+~", "-", "+*")
+_EASE: dict[str, Callable[[float], float]] = {  # OpenUtau's pitch point shapes (MusicMath.InterpolateShape)
+    "io": lambda u: (1 - math.cos(u * math.pi)) / 2,
+    "sp": lambda u: (1 - math.cos(u * math.pi)) / 2,
+    "i": lambda u: 1 - math.cos(u * math.pi / 2),
+    "o": lambda u: math.sin(u * math.pi / 2),
+}
+
+
+def _linear(u: float) -> float:
+    return u
+
+
+def _drawn_pitch(note: dict[str, Any], start: float, end: float) -> list[tuple[float, float]]:
+    """(seconds, cents) of the pitch drawn on a note: its pitch points (x ms from the note's start, y tenths of a
+    semitone from its pitch), eased as OpenUtau eases them, the last held to the note's end. Empty when nothing
+    is drawn: only the first point, which OpenUtau keeps on the note before (snap_first), may be off the note."""
+    pitch = note.get("pitch") or {}
+    data = sorted(pitch.get("data") or [], key=lambda p: float(p["x"]))
+    if len(data) < 2:
+        return []
+    ys = [float(p["y"]) for p in data]
+    if pitch.get("snap_first", True):
+        ys[0] = 0.0  # where the note before left off: no bend of this note's own
+    if all(abs(y) < 0.05 for y in ys):
+        return []
+    xs = [start + float(p["x"]) / 1000 for p in data]
+    out: list[tuple[float, float]] = [(xs[0] - 0.002, 0.0)]
+    for i in range(len(data) - 1):
+        ease = _EASE.get(str(data[i].get("shape", "io")), _linear)
+        steps = max(1, round((xs[i + 1] - xs[i]) / 0.005))
+        for k in range(steps):
+            out.append((xs[i] + (xs[i + 1] - xs[i]) * k / steps, 10 * (ys[i] + (ys[i + 1] - ys[i]) * ease(k / steps))))
+    out.append((xs[-1], 10 * ys[-1]))
+    if end > xs[-1]:
+        out.append((end - 0.001, 10 * ys[-1]))
+    out.append((max(end, xs[-1]) + 0.001, 0.0))
+    return out
+
+
+def _add_cents(curve: Curve | None, drawn: list[tuple[float, float]]) -> Curve:
+    """The pitch curve (PITD) with the drawn bends added to it."""
+    drawn = sorted(drawn)
+    if curve is None or not curve.points:
+        return Curve(drawn, unit="cents", mode="add")
+    have = sorted(curve.points)
+    times = sorted({t for t, _ in have} | {t for t, _ in drawn})
+
+    def at(points: list[tuple[float, float]], t: float, after: float) -> float:
+        if t < points[0][0]:
+            return 0.0
+        if t >= points[-1][0]:
+            return after
+        i = bisect.bisect_right([p[0] for p in points], t) - 1
+        (t0, v0), (t1, v1) = points[i], points[i + 1]
+        return v0 + (v1 - v0) * (t - t0) / max(t1 - t0, 1e-9)
+
+    return Curve([(t, at(have, t, have[-1][1]) + at(drawn, t, 0.0)) for t in times], unit="cents", mode="add")
+
+
+def _by_hand(
+    events: list[tuple[int, dict[str, Any]]], score: Score, res: int
+) -> tuple[list[tuple[float, float]], dict[str, dict[str, int]]]:
+    """What was drawn or moved by hand in OpenUtau: the pitch on the notes (seconds, cents), and the phoneme
+    starts moved (ticks, by note position and phoneme index)."""
+    drawn: list[tuple[float, float]] = []
+    offsets: dict[str, dict[str, int]] = {}
+    for at, n in events:
+        end = at + int(n["duration"])
+        drawn += _drawn_pitch(n, score.time_at(at / res), score.time_at(end / res))
+        moved = {str(o["index"]): int(o["offset"]) for o in n.get("phoneme_overrides") or [] if o.get("offset")}
+        if moved:
+            offsets[str(at)] = moved
+    return drawn, offsets
 
 
 def load(path: Path) -> Score:
@@ -110,6 +187,7 @@ def load(path: Path) -> Score:
     events.sort(key=lambda e: e[0])
     score = Score([], tmap if len(tmap) > 1 else tmap[0][1])
     notes: list[Note] = []
+    drawn, offsets = _by_hand(events, score, res)
     pos = 0
     for at, n in events:
         if at > pos:
@@ -145,6 +223,10 @@ def load(path: Path) -> Score:
             if lane in score.curves:
                 pts = list(score.curves[lane].points) + pts
             score.curves[lane] = Curve(pts, unit=unit, mode=mode)
+    if drawn:
+        score.curves["pitch"] = _add_cents(score.curves.get("pitch"), drawn)
+    if offsets:  # phoneme starts moved by hand in OpenUtau (ticks, by note position): hinase_toki.openutau keeps them
+        score.meta["openutau_offsets"] = offsets
     if raw.get("time_signatures"):
         score.meta["time_signatures"] = [
             [int(t.get("bar_position", 0)), int(t.get("beat_per_bar", 4)), int(t.get("beat_unit", 4))]

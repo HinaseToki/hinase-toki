@@ -5,6 +5,10 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 ## [Unreleased]
 
 ### Added
+- `toki bake` / `hinase_toki.openutau.bake`: a score planned by the engine and written as a `.ustx` that
+  OpenUtau's own DiffSinger renderer sings the same way (the pitch line as PITD over stepped notes, dynamics, the
+  engine's breathiness and voicing shaping, breaths, gender, velocity, moved consonants). What OpenUtau has no place
+  for is named in the result.
 - `toki sing song.mid --lyrics words.txt [--track n]` sings a MIDI melody from the command; `toki --help` lists the
   song-making commands and the exit codes.
 - `NotAVoice` (a `VoiceNotFound`, and still a `ValueError`): a folder that is there but is no voice this version can
@@ -29,6 +33,13 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 - `song/_lang.py`, `song/score_check.py`, `sing_exact.keep_phrases`: unused.
 
 ### Changed
+- A `.ustx` is read with what was drawn and moved by hand in OpenUtau: pitch drawn on a note (its pitch points,
+  where they leave the note's own pitch) is added to the pitch curve, eased as OpenUtau eases it; phoneme starts
+  moved by hand are kept for `toki bake`. Before, only OpenUtau sang a drawn scoop.
+- `.ustx` curves are read and written as OpenUtau's renderer means them: BREC and VOIC are 0.12 dB a step (they were
+  read as 0.1), GENC 100 is 12 semitones down against the voice's range of 5 (it was read as +1 a 100, the other
+  way round), VELC is 100 + 100 log2 of the speed. A `.ustx` with these curves sings a little differently with
+  `toki render` than before, and as OpenUtau does.
 - Takes sing through a phrase cache (`<work>/takes/phrases`): a take made again after a note or a part's setting
   changed sings only the phrases that are not as they were. A take's recipe names the engine's version, so the
   first `toki song` after this update sings its takes once more.

@@ -176,6 +176,7 @@ class Voice:
         for w, f in zip(words, nf):
             durs += scale_durations(pred[k : k + len(w)], f)
             k += len(w)
+        raw_durs = list(durs)
         if o.clamp:
             durs = clamp_durations(ph, durs, words, o.vowel_share, [n.expr.get("vs") for n in notes])
         if any(n.ph_len for n in notes):  # the note's own phoneme lengths win over the model's and clamp's
@@ -219,7 +220,7 @@ class Voice:
                 ),
             )
         )
-        return Plan(notes, nf, ph, durs, ph_note, words, pitch, curves, raw_pitch)
+        return Plan(notes, nf, ph, durs, ph_note, words, pitch, curves, raw_pitch, raw_durs)
 
     def shape(self, pitch: Array, base: Array, notes: list[Note], nf: list[int], o: Options) -> Array:
         """The pitch model's line [1, n] as it is sung: notes kept on pitch, held level, vibrato, each note's own
@@ -286,9 +287,10 @@ class Voice:
         """The waveform of a mel spectrogram and its f0 [1, n] (Hz)."""
         return np.asarray(self.run("vocoder", {"mel": mel, "f0": f0})[0][0], np.float32)
 
-    def acoustic(self, plan: Plan, o: Options) -> tuple[Array, Array, Array]:
-        """The mel spectrogram, f0 [1, n] (Hz) and the dynamics (dB per frame) of a plan (its notes' br, dyn, gen and
-        ten are read here, so changing them needs no new plan)."""
+    def conditions(self, plan: Plan, o: Options) -> tuple[dict[str, Array], Array]:
+        """What the acoustic graph is given for a plan (tokens, durations, f0, breathiness and voicing after the
+        engine's own shaping, gender, velocity ...) and the dynamics (dB per frame). Nothing is run: the same values
+        are sung by :meth:`acoustic` and written into an OpenUtau project by hinase_toki.openutau."""
         notes, nf, ph, durs, ph_note, pitch, curves = (
             plan.notes,
             plan.nf,
@@ -340,20 +342,24 @@ class Voice:
             if not self.flags.get(flag) and key not in self._told and any(n.expr.get(key) for n in notes):
                 self._told.add(key)
                 log.warning("this export has no control for %s: ignored", key)
-        mel = self.run(
-            "acoustic",
-            {
-                **extra,
-                "tokens": tokens,
-                "durations": ph_dur,
-                "f0": f0,
-                "breathiness": breath.astype(np.float32),
-                "voicing": voicing.astype(np.float32),
-                "depth": np.array(o.depth, np.float32),
-                "steps": np.array(o.steps, np.int64),
-            },
-        )[0]
-        return mel, f0, apply_lane(curve("dyn"), self.lanes.get("dynamics"), times)
+        feeds = {
+            **extra,
+            "tokens": tokens,
+            "durations": ph_dur,
+            "f0": f0,
+            "breathiness": breath.astype(np.float32),
+            "voicing": voicing.astype(np.float32),
+            "depth": np.array(o.depth, np.float32),
+            "steps": np.array(o.steps, np.int64),
+        }
+        return feeds, apply_lane(curve("dyn"), self.lanes.get("dynamics"), times)
+
+    def acoustic(self, plan: Plan, o: Options) -> tuple[Array, Array, Array]:
+        """The mel spectrogram, f0 [1, n] (Hz) and the dynamics (dB per frame) of a plan (its notes' br, dyn, gen and
+        ten are read here, so changing them needs no new plan)."""
+        feeds, dyn = self.conditions(plan, o)
+        mel = self.run("acoustic", feeds)[0]
+        return mel, feeds["f0"], dyn
 
 
 def fill_rests(mids: list[int | None]) -> list[int]:
