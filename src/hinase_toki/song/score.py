@@ -13,7 +13,7 @@ Each sung note gets a badness b in [0, 1] per item (0 fine, 1 that item fully wr
 An unknown measure (nan) counts as .5. A note's badness is 1 - prod(1 - w_i b_i), a phrase's the sum over its notes
 plus up to two notes for naturalness (2 clip((3.5 - MOS) / 1)): its unit is "notes spoiled". A phrase passes at
 <= .5 with no note over .5.
-Edges checked on three finished covers (2026-11-30, hinase_toki/song/score_check.py): 80 % of the notes the old judge calls
+Edges checked on three finished covers (2026-11-30): 80 % of the notes the old judge calls
 clean get 0 on every item; the aligner is unsure on this voice, so timing and pronunciation catch gross faults only.
 """
 

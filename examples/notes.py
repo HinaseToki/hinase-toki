@@ -14,4 +14,4 @@ score = toki.Score(
     ],
     tempo=110,
 )
-toki.load("toki-1.4").sing(score, rules=False).save("notes.wav")
+toki.load("toki-1.5").sing(score, rules=False).save("notes.wav")

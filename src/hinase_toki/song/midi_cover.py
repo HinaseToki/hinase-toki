@@ -22,23 +22,23 @@ import argparse
 import re
 from pathlib import Path
 
-from . import _lang as eph
 from ._midi import MidiFile
 from .._audio import midi_to_note
+from .._text import kata_to_hira
 
 SMALL = set("ゃゅょぁぃぅぇぉゎ")
 
 
 def kana_syllables(kana: str) -> list[str]:
     """Hiragana -> sung syllables (morae): きゃ is one, っ and ん are their own, ー holds."""
-    kana = eph.kata_to_hira(kana)
+    kana = kata_to_hira(kana)
     out: list[str] = []
     for ch in kana:
         if ch in SMALL and out:
             out[-1] += ch
         elif ch == "ー" and out:
             out.append("-")
-        elif ch in eph.KANA or ch in ("っ", "ん") or (len(ch) == 1 and "ぁ" <= ch <= "ゖ"):
+        elif "ぁ" <= ch <= "ゖ":  # any hiragana (っ and ん are their own syllables)
             out.append(ch)
     return out
 
@@ -197,8 +197,8 @@ def fit_indexed(units, notes, unit=0.25):
     k = 0
     for j, (p, s, d) in enumerate(notes):
         # spread the morae evenly over the notes; notes between get the held vowel
-        target = round((j + 1) * len(units) / len(notes)) if units else 0
-        if k < target:
+        # (the k-th of U morae starts on note k * N // U: the first note always sings one)
+        if k < len(units) and j >= k * len(notes) // len(units):
             lyric = units[k]
             src.append(last[k])
             k += 1

@@ -1,8 +1,8 @@
 """The ``toki`` command.
 
-    toki sing score.txt -o vocal.wav [--voice toki-1.4] [--seed 1234] [--no-rules] [--tempo 120] [--lyrics lyrics.txt]
+    toki sing score.txt -o vocal.wav [--voice toki-1.5] [--seed 1234] [--no-rules] [--tempo 120] [--lyrics lyrics.txt]
     toki voices
-    toki download toki-1.4
+    toki download toki-1.5
 
 Song making ([song] extra), each with its own --help:
 
@@ -44,7 +44,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     s.add_argument("score", type=Path)
     s.add_argument("-o", "--out", type=Path, required=True, help="output .wav")
-    s.add_argument("--voice", default="latest", help="voice name (toki-1.4, latest) or export folder")
+    s.add_argument("--voice", default="latest", help="voice name (toki-1.5, latest) or export folder")
     s.add_argument("--tempo", type=float, help="beats per minute (default: the score's tempo line)")
     s.add_argument("--seed", type=int, help="the take (default 1)")
     s.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ)")
@@ -175,8 +175,14 @@ def _song_tool(module: str, prog: str, args: list[str]) -> int:
     sys.argv = [prog, *args]
     try:
         out = mod.main()
-    except SystemExit as e:
-        return e.code if isinstance(e.code, int) else (0 if e.code is None else 2)
+    except SystemExit as e:  # a tool's sys.exit("why"): the reason is said, as python would say it
+        if isinstance(e.code, int) or e.code is None:
+            return e.code or 0
+        print(f"toki: {e.code}", file=sys.stderr)
+        return EXIT_SCORE
+    except (TokiError, ValueError, FileNotFoundError) as e:  # a bad song.yaml, a missing file: no traceback
+        print(f"toki: {e}", file=sys.stderr)
+        return EXIT_SCORE
     finally:
         sys.argv = old
     return int(out or 0)

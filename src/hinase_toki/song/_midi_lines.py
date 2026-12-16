@@ -63,35 +63,46 @@ def align_free(
     """Lyric lines -> melody phrases by dynamic programming (a group of 1-12 lines takes a group of
     1-4 consecutive phrases; a phrase may also stay instrumental), then morae onto the notes of each
     group. Cost: morae that do not fit the group's notes even after splitting, plus notes left over."""
+    if not notes:
+        raise ValueError("the melody has no notes to put the lyrics on")
     ph = _mc().phrases(notes, gap)
     units = [_mc().word_units(l) for l in lines]
     slots = [sum(max(1, round(d / unit)) for _, _, d in p) for p in ph]
     INF = float("inf")
     L, P = len(units), len(ph)
-    best = [[INF] * (P + 1) for _ in range(L + 1)]
-    back: list[list[tuple | None]] = [[None] * (P + 1) for _ in range(L + 1)]
-    best[0][0] = 0.0
-    for i in range(L + 1):
-        for j in range(P + 1):
-            c0 = best[i][j]
-            if c0 == INF:
-                continue
-            if j < P:  # instrumental phrase: no lyrics
-                c = c0 + 0.6 * len(ph[j])
-                if c < best[i][j + 1]:
-                    best[i][j + 1], back[i][j + 1] = c, (i, j, "skip")
-            for k in range(1, 13):
-                if i + k > L:
-                    break
-                n = sum(len(u) for u in units[i : i + k])
-                for m in range(1, 5):
-                    if j + m > P:
+
+    def solve(most: int) -> tuple[list[list[float]], list[list[tuple | None]]]:
+        best = [[INF] * (P + 1) for _ in range(L + 1)]
+        back: list[list[tuple | None]] = [[None] * (P + 1) for _ in range(L + 1)]
+        best[0][0] = 0.0
+        for i in range(L + 1):
+            for j in range(P + 1):
+                c0 = best[i][j]
+                if c0 == INF:
+                    continue
+                if j < P:  # instrumental phrase: no lyrics
+                    c = c0 + 0.6 * len(ph[j])
+                    if c < best[i][j + 1]:
+                        best[i][j + 1], back[i][j + 1] = c, (i, j, "skip")
+                for k in range(1, most + 1):
+                    if i + k > L:
                         break
-                    notes_n = sum(len(p) for p in ph[j : j + m])
-                    cap = sum(slots[j : j + m])
-                    cost = 2.0 * max(0, n - cap) + 0.5 * max(0, notes_n - n) + 0.3 * (k + m - 2)
-                    if c0 + cost < best[i + k][j + m]:
-                        best[i + k][j + m], back[i + k][j + m] = c0 + cost, (i, j, "map")
+                    n = sum(len(u) for u in units[i : i + k])
+                    for m in range(1, 5):
+                        if j + m > P:
+                            break
+                        notes_n = sum(len(p) for p in ph[j : j + m])
+                        cap = sum(slots[j : j + m])
+                        cost = 2.0 * max(0, n - cap) + 0.5 * max(0, notes_n - n) + 0.3 * (k + m - 2)
+                        if c0 + cost < best[i + k][j + m]:
+                            best[i + k][j + m], back[i + k][j + m] = c0 + cost, (i, j, "map")
+        return best, back
+
+    best, back = solve(12)
+    if min(best[L]) == INF:  # more lines than 12 a phrase (a melody that never rests): any number may share one
+        best, back = solve(L)
+    if min(best[L]) == INF:
+        raise ValueError(f"{L} lyric lines do not fit the melody's {P} phrases")
     # end: every line used; phrases after the last lyric may stay instrumental
     j_end = min(range(P + 1), key=lambda j: best[L][j] + 0.6 * sum(len(p) for p in ph[j:]))
     groups, i, j = [], L, j_end

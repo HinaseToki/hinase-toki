@@ -1,6 +1,6 @@
 """The settings of one cover (song.yaml next to its files). Paths are relative to the yaml's folder;
 the voice (`voice.timbre`) is an export folder, a name a host registered (hinase_toki.song._paths.MODELS) or a
-Hugging Face voice ("latest", "toki-1.4").
+Hugging Face voice ("latest", "toki-1.5").
 
     score: score.txt                # lyric NOTE beats (toki score midi lines ... --exact)
     tempo: 171

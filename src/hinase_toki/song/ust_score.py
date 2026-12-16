@@ -85,6 +85,10 @@ def align(ust: list, notes: list, offset: float | None = None, shift: int | None
         prev = True
     sm = difflib.SequenceMatcher(a=[u[1] for u in U], b=[o[1] for o in notes], autojunk=False)
     pairs = [(U[b.a + k], notes[b.b + k]) for b in sm.get_matching_blocks() for k in range(b.size)]
+    if not pairs:
+        raise SystemExit(
+            "the UST and the melody share no lyric (a VCV UST such as '- か', 'a き' has to be CV: one kana a note)"
+        )
     if offset is None:
         offset = collections.Counter(round(o[0] - u[0], 3) for u, o in pairs).most_common(1)[0][0]
     if shift is None:

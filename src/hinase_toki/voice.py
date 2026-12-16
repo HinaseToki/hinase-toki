@@ -311,8 +311,8 @@ def load(
     revision: str | None = None,
     offline: bool = False,
 ) -> Voice:
-    """A voice from a local export folder, or by name from Hugging Face (``"toki-1.4"``, ``"latest"``,
-    ``"HinaseToki/toki-1.4"``), downloaded once into the cache (``$TOKI_HOME``, else ``~/.cache/hinase_toki``)."""
+    """A voice from a local export folder, or by name from Hugging Face (``"toki-1.5"``, ``"latest"``,
+    ``"HinaseToki/toki-1.5"``), downloaded once into the cache (``$TOKI_HOME``, else ``~/.cache/hinase_toki``)."""
     path = Path(name_or_path)
     if path.is_dir():
         return Voice(path, seed=seed, providers=providers, threads=threads)
