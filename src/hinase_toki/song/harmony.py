@@ -108,7 +108,7 @@ def choose(
                 w = np.zeros(len(times), bool)
                 w[int(np.argmin(np.abs(times - (a + e) / 2)))] = True
             for k in BELOW:
-                share = float(c[w, int(lines[k][i].midi) % 12].mean())  # type: ignore[arg-type]
+                share = float(c[w][:, int(lines[k][i].midi or 0) % 12].mean())
                 fits[k] = share if share >= 0.02 else 0.0  # under a quarter of an even share: not played
         marks = {k: v * (1 + prefer * (k == -2) + smooth * (k == last)) for k, v in fits.items()}
         best = max(BELOW, key=lambda k: (marks[k], k == last, k == -2))

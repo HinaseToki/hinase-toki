@@ -130,6 +130,20 @@ def test_take_command_carries_the_voice_and_a_take_is_not_sung_twice(tmp_path):
 
 
 # ---------------------------------------------------------------- judge
+
+
+def test_takes_say_how_many_are_done_and_about_how_long_is_left(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("AI_COVER_QUIET", raising=False)
+    score = tmp_path / "s.txt"
+    score.write_text("ら A4 1\n", encoding="utf-8")
+    tk.sing(sp.VOICE, score, 120, tmp_path / "t", [1, 2, 3], jobs=1, runner=lambda args, log, threads: None)
+    said = capsys.readouterr().out.splitlines()
+    assert len(said) == 2 and said[0].startswith("  take 1/3, about ") and said[1].startswith("  take 2/3, about ")
+    assert all(line.endswith(" left") for line in said)
+    tk.sing(sp.VOICE, score, 120, tmp_path / "u", [1], runner=lambda args, log, threads: None)
+    assert capsys.readouterr().out == ""  # one take: nothing to count
+
+
 @pytest.mark.parametrize("hz", [196.0, 330.0, 659.3, 987.8])
 def test_pitch_is_read_within_a_few_cents(hz):
     t = np.arange(SR) / SR
