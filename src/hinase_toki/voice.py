@@ -274,17 +274,41 @@ class Voice:
             return self._engine.vocode(mel, np.asarray(f0, np.float32).reshape(1, -1))
 
     def retake(
-        self, song: Song, *, phrase: int | None = None, at: tuple[float, float] | None = None, seed: int | None = None
+        self,
+        song: Song,
+        *,
+        phrase: int | None = None,
+        at: tuple[float, float] | None = None,
+        seed: int | None = None,
+        score: Score | None = None,
+        lyrics: str | None = None,
+        rules: RuleSwitch = True,
     ) -> Song:
         """The song with one phrase sung again with another seed (phrase=3), or the pitch and voice curves of a
         stretch predicted again around what is kept (at=(32.0, 34.5), seconds). Every other sample and the song's
-        level stay. seed: default the phrase's seed + 1000."""
+        level stay. seed: default the phrase's seed + 1000.
+
+        score: the song's score with expression changed (a detune, less breathiness on a note); the phrase is
+        sung from it, with its own seed unless another is given. lyrics, rules: as the song was sung."""
         target = phrase
+        notes = None
+        if score is not None:
+            if phrase is None or song.plan is None:
+                raise ScoreError("retake: score= goes with phrase= and a song that has its plan")
+            self._check_lyrics(score)
+            self._check_controls(score)
+            notes = score._for_engine()[1] if isinstance(score.tempo, list) else score._engine_notes()
+            beat = 60 / song.plan.tempo
+            _rules.apply(notes, beat, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
+            if seed is None and 0 <= phrase < len(song.plan):
+                seed = song.plan.phrases[phrase].seed
         if seed is None and song.plan is not None:
             base = song.plan.phrases[phrase].seed if phrase is not None and 0 <= phrase < len(song.plan) else song.seed
             seed = base + 1000
         with self._lock:
-            return _plan.retake(self._engine, song, target, at, seed if seed is not None else DEFAULT_SEED + 1000)
+            return _plan.retake(
+                self._engine, song, target, at, seed if seed is not None else DEFAULT_SEED + 1000, notes
+            )
 
     def sing(
         self,

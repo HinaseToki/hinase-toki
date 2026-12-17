@@ -10,22 +10,35 @@
 A squeak on a single very high note is often the pitch tracker, not the voice (it reads a strong lower partial as
 the pitch): those are listed as `doubtful` and never retaken.  Nothing here hears whether the take is beautiful.
 
-`mend` sings the phrases with trouble again with other seeds and keeps the best of each.
+A note whispered on purpose is not a fault: a short き/く/し/す/... before a voiceless onset (the devoice rule of
+hinase_toki.rules, under its `devoice_top`) or a note with its own `voi`.  With the song's plan at hand
+(`audit(song.audio, score, plan=song.plan)`) the notes are the ones that were sung whispered; without it the rule
+is applied to the score (`devoice=False`, `toki check --no-devoice`: the take was sung with the rule off).  The
+report counts them (`whispered`).  Each faulted note says what cures it: `retake` (rough, unvoiced, too quiet, a
+squeak: another seed) or `score` (voiced but off pitch: when other seeds sing it off too, a detune on the note).
+
+`mend` sings the phrases with trouble again with other seeds and keeps the best of each.  `refine` is the whole
+loop: sing, mend, then for the notes still off pitch a detune (`cents`) and for the rough ones less breathiness
+(`br`) written on the note, those phrases sung again and each change kept only where the faults went down
+(`toki sing --refine [ROUNDS]`).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
+from .. import rules as _rules
 from .._audio import SR
-from ..score import Score
+from ..score import Note, Score
 from . import judge as jd
+
+DEVOICE_TOP = _rules.DEVOICE_TOP
 
 
 def _runs(mask: np.ndarray, t: np.ndarray, least: float) -> list[tuple[float, float]]:
@@ -50,22 +63,62 @@ def spans(score: Score) -> list[tuple[float, float, str, int | None]]:
     return out
 
 
-def audit(audio: np.ndarray, score: Score, sr: int = SR) -> dict[str, Any]:
-    """The take measured against its score (see the module's notes)."""
+def _reader() -> Callable[[str], list[str]]:
+    """Kana -> phonemes with the package's Japanese dictionary; a lyric it cannot read has no onset."""
+    from .._text import kana_phonemes, read_dictionary
+
+    dic = read_dictionary(Path(__file__).resolve().parents[1] / "data" / "dictionary-ja.txt")
+
+    def read(text: str) -> list[str]:
+        try:
+            return kana_phonemes(dic, text) or [""]
+        except ValueError:
+            return [""]
+
+    return read
+
+
+def whispered(
+    score: Score, plan: Any = None, *, devoice: bool = True, devoice_top: int | None = DEVOICE_TOP
+) -> list[bool]:
+    """For each sung note of the score (not rests, not breaths), whether it is whispered on purpose: as the plan
+    sang it when the song's plan is given, else by the devoice rule applied to the score (devoice=False: only the
+    notes with their own `voi`)."""
+    count = sum(n.midi is not None and n.lyric not in ("", "AP") for n in score)
+    phrases = getattr(plan, "phrases", None) or []
+    if phrases and all(getattr(p, "_plan", None) is not None for p in phrases):
+        got = [n.expr.get("voi", 0) <= jd.WHISPER for p in phrases for n in p._plan.notes if n.sung]
+        if len(got) == count:
+            return got
+    tempo, notes = score._for_engine()
+    if devoice:
+        _rules.devoice(notes, 60 / tempo, _reader(), top=devoice_top)
+    return [n.expr.get("voi", 0) <= jd.WHISPER for n in notes if n.sung]
+
+
+def _measure(
+    audio: np.ndarray, score: Score, sr: int, whisper: Sequence[bool]
+) -> tuple[dict[str, Any], list[jd.Sung], np.ndarray, list[int]]:
+    """(the report, the sung notes, their judge rows, each one's place in the score)."""
     y = np.asarray(audio, np.float32)
     t, m, _, db = jd.track(y, sr)
     notes = spans(score)
     voiced = np.isfinite(m)
     ref = float(np.percentile(db[voiced], 70)) if voiced.any() else -60.0
+    index = [i for i, n in enumerate(score) if n.midi is not None and n.lyric not in ("", "AP")]
+    sung = [jd.Sung(ly, midi, a, e - a) for a, e, ly, midi in notes if ly != "AP" and midi is not None]
+    for n, w in zip(sung, whisper):
+        n.whisper = bool(w)
     want = np.full(len(t), np.nan)
     kind = np.zeros(len(t), int)  # 0 rest, 1 sung, 2 breath
     edge = np.zeros(len(t), bool)  # a consonant belongs to the note after it, a release to the note before
-    for a, e, ly, midi in notes:
+    for a, e, ly, _midi in notes:
         w = (t >= a) & (t < e)
         kind[w] = 2 if ly == "AP" else 1
-        if ly != "AP" and midi is not None:
-            want[w] = midi
         edge |= (t >= a - 0.12) & (t < e + 0.15)
+    for n in sung:  # a whispered note has no pitch to be off
+        if not n.whisper:
+            want[(t >= n.start) & (t < n.start + n.dur)] = n.midi
 
     def describe(span: tuple[float, float]) -> dict[str, Any]:
         a, e = span
@@ -85,7 +138,10 @@ def audit(audio: np.ndarray, score: Score, sr: int = SR) -> dict[str, Any]:
     doubtful: list[dict[str, Any]] = []
     for s in found:  # a short "octave" on a note at A5 or above is the tracker reading a lower partial
         high = s["note"] is not None and int(s["note"].split()[-1]) >= 81
-        (doubtful if high and s["len"] <= 0.12 and s["pitch"] is not None and s["pitch"] < 70 else squeaks).append(s)
+        if high and s["len"] <= 0.12 and s["pitch"] is not None and s["pitch"] < 70:
+            doubtful.append(s)
+        else:
+            squeaks.append({**s, "cure": "retake"})
     sung_breaths = []
     for a, e, ly, _midi in notes:
         if ly != "AP":
@@ -94,9 +150,13 @@ def audit(audio: np.ndarray, score: Score, sr: int = SR) -> dict[str, Any]:
         share = float(voiced[w].mean()) if w.any() else 0.0
         if share > 0.4:
             sung_breaths.append(
-                {"at": round(a, 2), "voiced": round(share, 2), "level": round(float(np.percentile(db[w], 75) - ref), 1)}
+                {
+                    "at": round(a, 2),
+                    "voiced": round(share, 2),
+                    "level": round(float(np.percentile(db[w], 75) - ref), 1),
+                    "cure": "retake",
+                }
             )
-    sung = [jd.Sung(ly, midi, a, e - a) for a, e, ly, midi in notes if ly != "AP" and midi is not None]
     rows = jd.analyse(y, sr, sung, (t, m, _, db))
 
     def why(r: np.ndarray) -> str:
@@ -111,19 +171,43 @@ def audit(audio: np.ndarray, score: Score, sr: int = SR) -> dict[str, Any]:
             if on
         )
 
+    by_score = jd.pitch_fault(rows) & ~jd.rough_fault(rows) if len(rows) else np.zeros(0, bool)
     bad = [
-        {"at": round(n.start, 2), "note": f"{n.lyric} {n.midi}", "why": why(r)}
-        for n, r, f in zip(sung, rows, jd.note_faults(rows))
+        {
+            "at": round(n.start, 2),
+            "note": f"{n.lyric} {n.midi}",
+            "index": i,
+            "why": why(r),
+            "cure": "score" if s else "retake",
+        }
+        for n, r, f, i, s in zip(sung, rows, jd.note_faults(rows), index, by_score)
         if f >= 0.5
     ]
-    return {
+    rep = {
         "notes": jd.summary(rows) if len(rows) else {"notes": 0},
+        "whispered": sum(n.whisper for n in sung),
         "squeaks": squeaks,
         "doubtful": doubtful,
         "leaks": [describe(s) for s in _runs((kind == 0) & ~edge & (db > ref - 30), t, 0.04)],
         "sung_breaths": sung_breaths,
         "bad_notes": bad,
     }
+    return rep, sung, rows, index
+
+
+def audit(
+    audio: np.ndarray,
+    score: Score,
+    sr: int = SR,
+    *,
+    plan: Any = None,
+    devoice: bool = True,
+    devoice_top: int | None = DEVOICE_TOP,
+) -> dict[str, Any]:
+    """The take measured against its score (see the module's notes). plan: the song's plan (`song.plan`), which
+    knows the notes that were whispered; without it the devoice rule is applied to the score (devoice=False: the
+    take was sung with the rule off; devoice_top: the rule's top, a MIDI number or None)."""
+    return _measure(audio, score, sr, whispered(score, plan, devoice=devoice, devoice_top=devoice_top))[0]
 
 
 def troubles(
@@ -147,7 +231,7 @@ def mend(
     Returns the mended Song (the same object when nothing was wrong)."""
     from .._voice import PAD
 
-    rep = audit(song.audio, score, song.sample_rate)
+    rep = audit(song.audio, score, song.sample_rate, plan=song.plan)
     for i, p in enumerate(song.plan.phrases):
         a, e = p.start - PAD, p.start + p.seconds
         bad = troubles(rep, a, e, kinds)
@@ -156,7 +240,7 @@ def mend(
         best, least = song, len(bad)
         for seed in seeds:
             again = voice.retake(song, phrase=i, seed=seed)
-            n = len(troubles(audit(again.audio, score, again.sample_rate), a, e, kinds))
+            n = len(troubles(audit(again.audio, score, again.sample_rate, plan=again.plan), a, e, kinds))
             if log:
                 log(f"phrase {i + 1} ({a:.1f}-{e:.1f} s): {len(bad)} at {bad}; seed {seed} leaves {n}")
             if n < least:
@@ -202,6 +286,117 @@ def patch(
     return (old * (1 - gate) + new * gate).astype(np.float32)
 
 
+class Refined(NamedTuple):
+    """What `refine` returns: the take (mono, at the voice's sample rate), the score as mended, the report."""
+
+    audio: np.ndarray
+    score: Score
+    report: dict[str, Any]
+
+
+def refine(
+    voice: Any,
+    score: Score,
+    *,
+    rounds: int = 2,
+    seeds: Sequence[int] = (1001, 2001, 3001, 4001),
+    over: float = 0.28,
+    gain: float = 0.75,
+    limit: float = 110.0,
+    rough_br: float = -15.0,
+    log: Any = None,
+    **sing: Any,
+) -> Refined:
+    """The score sung, measured and corrected until it is as right as it gets.
+
+    1. sing (`**sing` goes to `voice.sing`: seed, lyrics, rules, tempo, options, workers, progress);
+    2. mend: each phrase that squeaks or sings a breath again with `seeds`, the best take kept;
+    3. up to `rounds` times: a note still off pitch by more than `over` semitones in the kept take gets a detune
+       on the note (`cents`: -`gain` of what was measured, within +-`limit` in all), a rough one less breathiness
+       (`br` += `rough_br`, down to -30); only those phrases are sung again (the same seed, the score changed),
+       and a phrase's changes are kept only if its faults went down, else taken back and not tried again.
+
+    Returns (audio, score, report): the take, the score with the kept changes (sing it again and the same take
+    comes out), and `audit`'s report with `refine`: {before, after, rounds, changed, seed, phrases}."""
+    timed = score
+    if sing.get("tempo"):  # sung at this tempo: measured at it
+        timed = score._with(list(score))
+        timed.tempo = float(sing["tempo"])
+    say = log or (lambda _m: None)
+    song = voice.sing(score, **sing)
+    if seeds:
+        song = mend(voice, song, timed, seeds, log=log)
+    sr = song.sample_rate
+    whisper = whispered(timed, song.plan)
+    notes = list(score)
+    starts = [p.start for p in song.plan.phrases]
+    again = {k: sing[k] for k in ("lyrics", "rules") if k in sing}
+
+    def phrase_of(at: float) -> int:
+        return max(0, int(np.searchsorted(starts, at + 1e-6, side="right")) - 1)
+
+    def faults(rep: dict[str, Any], sung: list[jd.Sung], rows: np.ndarray, p: int) -> float:
+        a = starts[p] - 0.3
+        e = starts[p + 1] - 0.3 if p + 1 < len(starts) else float("inf")
+        mine = [k for k, n in enumerate(sung) if phrase_of(n.start) == p]
+        return jd.faults(rows, mine) + len(troubles(rep, a, e))
+
+    rep, sung, rows, index = _measure(song.audio, timed, sr, whisper)
+    before = rep["notes"]
+    dead: set[int] = set()  # notes whose change did not help
+    history: list[dict[str, Any]] = []
+    for r in range(1, int(rounds) + 1):
+        pitch, rough = jd.pitch_fault(rows), jd.rough_fault(rows)
+        todo: dict[int, dict[int, Note]] = {}
+        for k, (n, row) in enumerate(zip(sung, rows)):
+            i, old = index[k], notes[index[k]]
+            if i in dead or n.whisper:
+                continue
+            if pitch[k] and abs(row[1]) > over:
+                cents = old.expr.get("cents", 0.0) - 100 * gain * float(np.clip(row[1], -1, 1))
+                new = old.replace(cents=float(round(float(np.clip(cents, -limit, limit)))))
+            elif rough[k]:
+                new = old.replace(br=round(max(-30.0, old.expr.get("br", 0.0) + rough_br), 1))
+            else:
+                continue
+            if new != old:
+                todo.setdefault(phrase_of(n.start), {})[i] = new
+        if not todo:
+            break
+        kept: list[int] = []
+        back: list[int] = []
+        for p, changes in sorted(todo.items()):
+            trial = list(notes)
+            for i, new in changes.items():
+                trial[i] = new
+            took = voice.retake(song, phrase=p, score=timed._with(trial), **again)
+            rep2, sung2, rows2, _ = _measure(took.audio, timed, sr, whisper)
+            was, now = faults(rep, sung, rows, p), faults(rep2, sung2, rows2, p)
+            say(f"round {r}, phrase {p + 1}: {len(changes)} notes changed in the score, faults {was:.1f} -> {now:.1f}")
+            if now < was - 1e-9:
+                song, notes, rep, sung, rows = took, trial, rep2, sung2, rows2
+                kept.append(p + 1)
+            else:
+                dead.update(changes)
+                back.append(p + 1)
+        history.append({"round": r, "kept": kept, "taken_back": back})
+    out = score._with(notes)
+    changed = [
+        {"index": i, "note": f"{n.lyric} {n.midi}", **{k: n.expr[k] for k in ("cents", "br") if k in n.expr}}
+        for i, (n, o) in enumerate(zip(notes, score))
+        if n != o
+    ]
+    rep["refine"] = {
+        "before": before,
+        "after": rep["notes"],
+        "rounds": history,
+        "changed": changed,
+        "seed": song.seed,
+        "phrases": len(starts),
+    }
+    return Refined(np.asarray(song.audio, np.float32), out, rep)
+
+
 def main() -> None:
     from .._audio import read_wav
 
@@ -212,19 +407,23 @@ def main() -> None:
     ap.add_argument("score", type=Path, help="its score")
     ap.add_argument("--lyrics", type=Path, help="a .mid's words")
     ap.add_argument("--track", type=int, help="a .mid's melody track")
+    ap.add_argument("--no-devoice", action="store_true", help="the take was sung with the devoice rule off")
+    ap.add_argument(
+        "--devoice-top", type=int, default=DEVOICE_TOP, metavar="MIDI", help="the rule's top as it was sung (72)"
+    )
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     words = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
     is_midi = a.score.suffix.lower() in (".mid", ".midi")
     score = Score.load(a.score, lyrics=words, track=a.track) if is_midi else Score.load(a.score)
     audio, sr = read_wav(a.vocal)
-    rep = audit(audio, score, sr)
+    rep = audit(audio, score, sr, devoice=not a.no_devoice, devoice_top=a.devoice_top)
     if a.json:
         print(json.dumps(rep, ensure_ascii=False))
         return
     n = rep["notes"]
     print(
-        f"{n.get('notes', 0)} notes: {n.get('over_semitone', 0)} over a semitone off, {n.get('unvoiced', 0)} unvoiced, {n.get('quiet', 0)} quiet, {n.get('rough', 0)} rough"
+        f"{n.get('notes', 0)} notes: {n.get('over_semitone', 0)} over a semitone off, {n.get('unvoiced', 0)} unvoiced, {n.get('quiet', 0)} quiet, {n.get('rough', 0)} rough; {rep['whispered']} whispered on purpose (not faults)"
     )
     for key, title in (
         ("squeaks", "squeaks"),

@@ -83,3 +83,100 @@ def test_mend_keeps_the_take_with_the_least_trouble_and_patch_replaces_only_its_
         patched[int(3.6 * SR) :], bad[int(3.6 * SR) :]
     )
     assert np.allclose(patched[int(2.7 * SR) : int(3.3 * SR)], clean[int(2.7 * SR) : int(3.3 * SR)] * 0.5)
+
+
+def test_a_note_whispered_on_purpose_is_not_a_fault_and_each_fault_names_its_cure():
+    N = toki.Note
+    score = toki.Score([N("な", 69, 0.5), N("く", 69, 0.5), N("て", 69, 0.5), N("な", 67, 2), N("あ", 72, 2)], 120)
+    y = np.concatenate(
+        [_tone(69, 0.25), np.zeros(int(0.25 * SR), np.float32), _tone(69, 0.25), _tone(66.3, 1), _tone(72, 1)]
+    )  # く silent, the long な 0.7 of a semitone flat
+    rep = au.audit(y, score)
+    assert rep["whispered"] == 1 and rep["notes"]["unvoiced"] == 0
+    assert [(b["note"], b["index"], b["cure"]) for b in rep["bad_notes"]] == [("な 67", 3, "score")]
+    sung_full = au.audit(y, score, devoice=False)  # the take was sung with the rule off: the hole is a fault
+    assert sung_full["whispered"] == 0
+    assert ("く 69", "retake") in [(b["note"], b["cure"]) for b in sung_full["bad_notes"]]
+    high = toki.Score([n.replace(pitch=n.midi + 12) for n in score], 120)
+    assert au.whispered(high) == [False] * 5 and au.whispered(high, devoice_top=None)[1]  # C5 and up stay voiced
+    own = toki.Score([N("あ", 69, 1, voi=-30), N("あ", 69, 1)], 120)
+    assert au.whispered(own, devoice=False) == [True, False]  # a note's own voi is always meant
+
+
+def _sharp_voice(tmp_path, sharp=0.6):
+    from fakes import StandIn, make_voice_dir
+    from hinase_toki.voice import Voice
+
+    class Sharp(StandIn):
+        def run(self, _, f):
+            if self.kind == "pitch":
+                return [f["pitch"] + sharp]
+            return super().run(_, f)
+
+    return Voice(make_voice_dir(tmp_path / "voice"), _session=Sharp)
+
+
+def _two_lines():
+    N = toki.Note
+    return toki.Score(
+        [N("か", 69, 0.6), N("ら", 71, 0.6), N("と", 72, 0.6), N.rest(2), N("あ", 67, 0.6), N("か", 69, 0.6)], 120
+    )
+
+
+def test_the_plan_says_which_notes_were_whispered(tmp_path):
+    voice = _sharp_voice(tmp_path, 0.0)
+    N = toki.Note
+    score = toki.Score([N("な", 69, 0.5), N("く", 69, 0.5), N("て", 69, 0.5), N("あ", 69, 1)], 120)
+    song = voice.sing(score)
+    assert au.whispered(score, song.plan) == [False, True, False, False]
+    assert au.whispered(score, voice.sing(score, rules={"devoice": False}).plan) == [False] * 4
+    assert au.audit(song.audio, score, plan=song.plan)["whispered"] == 1
+
+
+def test_refine_writes_a_detune_on_notes_every_take_sings_off_and_keeps_what_helped(tmp_path):
+    voice = _sharp_voice(tmp_path)
+    score = _two_lines()
+    said = []
+    audio, mended, rep = au.refine(voice, score, seed=3, log=said.append)
+    r = rep["refine"]
+    assert r["before"]["within_third"] == 0.0 and r["after"]["within_third"] == 1.0
+    assert r["rounds"][0] == {"round": 1, "kept": [1, 2], "taken_back": []} and r["phrases"] == 2
+    cents = [c["cents"] for c in r["changed"]]  # about -75 % of the 60 cents measured
+    assert len(cents) == 5 and all(-49 <= c <= -42 for c in cents) and all("cents" not in n.expr for n in score)
+    assert rep["bad_notes"] == [] and len(said) >= 2
+    again = voice.sing(mended, seed=3)  # the mended score sings the take that was kept
+    assert np.allclose(again.audio[: len(audio)], audio, atol=1e-4)
+    assert score == _two_lines()  # the score given is not changed
+
+
+def test_refine_takes_back_a_change_that_did_not_help_and_does_not_try_it_again(tmp_path):
+    voice = _sharp_voice(tmp_path)
+    asked = []
+    real = voice.retake
+
+    def deaf(song, **kw):  # the phrase comes out the same whatever the score says
+        asked.append(kw["phrase"])
+        return real(song, phrase=kw["phrase"], seed=song.plan.phrases[kw["phrase"]].seed)
+
+    voice.retake = deaf
+    audio, mended, rep = au.refine(voice, _two_lines(), rounds=3, seeds=())
+    assert mended == _two_lines() and rep["refine"]["changed"] == []
+    assert rep["refine"]["rounds"] == [{"round": 1, "kept": [], "taken_back": [1, 2]}] and asked == [0, 1]
+
+
+def test_a_retake_from_a_changed_score_sings_only_that_phrase_and_refuses_other_notes(tmp_path):
+    import pytest
+
+    voice = _sharp_voice(tmp_path, 0.0)
+    score = _two_lines()
+    song = voice.sing(score)
+    notes = list(score)
+    notes[4] = notes[4].replace(cents=50)
+    new = voice.retake(song, phrase=1, score=toki.Score(notes, 120))
+    cut = int(song.plan.phrases[1].start * SR) - int(0.4 * SR)
+    assert np.array_equal(new.audio[:cut], song.audio[:cut]) and not np.allclose(new.audio[cut:], song.audio[cut:])
+    assert new.plan.phrases[1].seed == song.plan.phrases[1].seed
+    with pytest.raises(toki.ScoreError, match="phrases"):
+        voice.retake(song, phrase=1, score=toki.Score(notes[:3], 120))
+    with pytest.raises(toki.ScoreError, match="score="):
+        voice.retake(song, at=(0.1, 0.3), score=score)
