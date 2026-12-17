@@ -72,6 +72,10 @@ def test_sections_finds_the_soft_and_the_sung_out_parts_from_the_score():
     flat = toki.Score([N("ら", 64, 1), N.rest(1)] * 12, 120)
     assert fl.sections(flat) == [(0.0, 24.0, "mid")] and fl.arc(flat, "bright") == []
     assert fl.sections(toki.Score([], 120)) == []
+    short = _song()[:60]  # one verse and one chorus, 12 s each: a short score has short parts
+    assert fl.sections(toki.Score(list(short), 120)) == [(0.0, 24.0, "soft"), (24.0, 48.0, "out")]
+    two = toki.Score(list(_song()[:14]), 120)  # two lines alike: one part, never "sung out" all through
+    assert [k for _, _, k in fl.sections(two)] == ["mid"]
 
 
 def test_the_automatic_arc_is_under_and_airy_where_soft_over_and_clean_where_sung_out():

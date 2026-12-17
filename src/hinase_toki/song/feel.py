@@ -203,7 +203,7 @@ def sections(score: Score, *, gap: float = 0.25, least: float = 8.0) -> list[tup
     Lines are the sung notes between rests (or breaths) of `gap` s or more.  Each line is marked by how high it
     lies and how dense it is (notes a second) against the song's median line; the mark is averaged with the lines
     around it (6 s each way), and a stretch well over is sung out (a chorus: high and dense), well under is soft.
-    A stretch shorter than `least` s joins its neighbours.  The parts cover the score from beat 0 to its end; a
+    A stretch shorter than `least` s (or a fifth of the song, if that is less) joins its neighbours.  The parts cover the score from beat 0 to its end; a
     song whose lines are all alike is one "mid" part."""
     lines: list[dict[str, float]] = []
     beat, rest, cur = 0.0, 1e9, None
@@ -238,6 +238,7 @@ def sections(score: Score, *, gap: float = 0.25, least: float = 8.0) -> list[tup
             runs[-1][2] = i
         else:
             runs.append([k, i, i])
+    least = min(least, 0.2 * (lines[-1]["e"] - lines[0]["a"]))  # a short score has short parts
     while len(runs) > 1:  # a stretch too short to be a part of the song joins what is around it
         seconds = [lines[r[2]]["e"] - lines[r[1]]["a"] for r in runs]
         j = int(np.argmin(seconds))
@@ -260,6 +261,8 @@ def sections(score: Score, *, gap: float = 0.25, least: float = 8.0) -> list[tup
             else:
                 merged.append(r)
         runs = merged
+    if len(runs) == 1:  # nothing stands out against anything: one part, sung as the manner says
+        runs[0][0] = "mid"
     starts = [0.0] + [lines[r[1]]["beat"] for r in runs[1:]] + [total]
     return [(float(a), float(e), str(r[0])) for r, a, e in zip(runs, starts, starts[1:])]
 

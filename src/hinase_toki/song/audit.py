@@ -353,7 +353,7 @@ def refine(
             if i in dead or n.whisper:
                 continue
             if pitch[k] and abs(row[1]) > over:
-                cents = old.expr.get("cents", 0.0) - 100 * gain * float(np.clip(row[1], -1, 1))
+                cents = old.expr.get("cents", 0.0) - 100 * gain * float(row[1])
                 new = old.replace(cents=float(round(float(np.clip(cents, -limit, limit)))))
             elif rough[k]:
                 new = old.replace(br=round(max(-30.0, old.expr.get("br", 0.0) + rough_br), 1))

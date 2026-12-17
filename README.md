@@ -114,9 +114,10 @@ toki sing song.ust --feel bright -o vocal.wav      # plain | close | lead | rock
 
 ```python
 from hinase_toki.song import feel
-score = feel.shape(score, "sweet")                 # bright, sweet, clear: the song's sections are found
-feel.sections(score)                               # [(0, 64, "soft"), (64, 96, "out"), ...] in beats
-feel.bake(score).save("score.txt")                 # the curves as per-note dyn / br: a .txt carries the manner
+
+score = feel.shape(score, "sweet")  # bright, sweet, clear: the song's sections are found
+feel.sections(score)  # [(0, 64, "soft"), (64, 96, "out"), ...] in beats
+feel.bake(score).save("score.txt")  # the curves as per-note dyn / br: a .txt carries the manner
 ```
 
 `feel.sections` finds the soft and the sung-out parts from the score (lines split at rests; the high, dense blocks
@@ -127,7 +128,8 @@ it with less. The three new manners do that by default; the older ones only when
 
 ```python
 from hinase_toki.song import harmony
-second = harmony.under(score, band=backing, offset=1.2)   # a third, a fourth or a sixth below, note by note
+
+second = harmony.under(score, band=backing, offset=1.2)  # a third, a fourth or a sixth below, note by note
 ```
 
 Each harmony note takes the interval whose pitch the backing plays most while it sounds, leaning to the third and
