@@ -4,6 +4,12 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [15.2] - 2026-12-17
+
+A MIDI or a UST straight to a song: scores read from what you have, one command to a finished mix, a take
+checked against its score (workshop v15.2). The voice is Toki 1.5, as in 15.1. No break of the public API; a MIDI
+file's melody track is now chosen instead of being the first track with notes (`track=` pins it).
+
 ### Added
 - A MIDI file is sung as it is: `toki sing song.mid -o vocal.wav` and `Score.load("song.mid")` need no lyrics file.
   The file's own lyric events are sung (kana, Korean or romaji; UTF-8, Shift-JIS and CP949 text is read), and a
