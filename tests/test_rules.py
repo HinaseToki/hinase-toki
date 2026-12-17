@@ -92,3 +92,16 @@ def test_rules_never_move_or_retime_a_note(rows):
     before = [(n.midi, n.beats) for n in notes]
     sr.apply(notes, 0.5, read, {"sokuon": True, "devoice": -30.0, "center_long": 0.4, "flat_long": 1.0}, "なってかって")
     assert [(n.midi, n.beats) for n in notes] == before
+
+
+def test_the_golden_scores_keep_the_devoicing_they_were_sung_with():
+    """tests/golden/*.sha256 are takes of the workshop's engine, which whispered at any pitch: the golden voice
+    says so (devoice_top: null), and score b has such a note at C5 (く before へ)."""
+    import json
+    from pathlib import Path
+
+    golden = Path(__file__).parent / "golden"
+    settings = json.loads((golden / "toki.json").read_text(encoding="utf-8"))["rules"]
+    assert "devoice_top" in settings and settings["devoice_top"] is None
+    notes = [en.Note("く", 72, 0.5), en.Note("へ", 74, 2)]
+    assert sr.apply(notes, 60 / 160, lambda t: {"く": ["k", "u"], "へ": ["h", "e"]}[t], settings)["devoiced"] == 1

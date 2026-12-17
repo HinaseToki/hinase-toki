@@ -20,6 +20,7 @@
     "sokuon": true,
     "devoice": -30.0,
     "devoice_br": 6.0,
+    "devoice_top": null,
     "center_long": 0.4,
     "flat_long": 1.0
   }
