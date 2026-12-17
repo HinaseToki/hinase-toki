@@ -23,6 +23,9 @@ def _run():  # noqa: ANN202 (run, imported when first used: its to_mp3 is the on
     return run
 
 
+PROFILE_PAN = 0.3  # the harmony's place on the profile path when harmony.pan is not set
+
+
 def structure(s: sp.Spec, score: Path, L: np.ndarray, R: np.ndarray) -> sx.Structure:
     """The song's structure, read once and kept as cover/structure.json. A MIDI that cannot be read (the band then
     came from elsewhere) is left out: the sections follow the band's level alone."""
@@ -82,13 +85,20 @@ def _mix_and_report(
         raise SystemExit("mix: the spec has no 'midi' for the band")
     L, R, band_info = bd.band(s, s.work, len(voice))
     fir = np.load(s.file(m["band_eq"])) if m.get("band_eq") else None  # type: ignore[arg-type]  # moved code: the value is set on this path
-    sung_voice = mx.polish(voice) if m.get("tame") else voice
+    toward = bool(m.get("profile"))  # the mix toward a profile (mix_profile.py)
+    sung_voice = mx.polish(voice, even=not toward) if m.get("tame") else voice
     st_song = structure(s, score0, L, R)
-    harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR, st_song.loud_spans)  # 7a. the harmony under the choruses
+    where_harmony = (sx.spans(st_song, "chorus") if toward else None) or st_song.loud_spans
+    harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR, where_harmony)  # 7a. the harmony under the choruses
     band_info.update(harm_info)
+    stems = band_info.pop("_stems", None)
+    if toward:
+        m = {**m, "_beat": s.beat, "_stems": stems}
     sides = []
     if harm_wav is not None:
         where, under = float(s.harmony.get("pan") or 0.0), float(s.harmony["db"])
+        if toward and not where:
+            where = PROFILE_PAN
         if where:  # beside the lead (harmony.pan): a voice of its own in the stereo picture
             sides.append(mx.Side(read_wav(harm_wav)[0], where, under))
             band_info["harmony_pan"] = where

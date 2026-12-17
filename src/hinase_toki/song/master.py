@@ -169,7 +169,7 @@ def compress(
         return x
     block = 64
     power = (x**2).max(axis=1) if x.ndim == 2 else x**2
-    level = np.sqrt(uniform_filter1d(power, size=int(0.01 * SR), mode="nearest"))
+    level = np.sqrt(np.maximum(uniform_filter1d(power, size=int(0.01 * SR), mode="nearest"), 0.0))  # never under 0
     n = -(-len(x) // block)
     peak = np.pad(level, (0, n * block - len(level))).reshape(n, block).max(axis=1)
     g = _gain_follow(20 * np.log10(peak + 1e-9), threshold, ratio, attack, release, block)

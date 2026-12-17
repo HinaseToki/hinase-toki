@@ -44,6 +44,16 @@ def test_a_band_moves_toward_the_wanted_width_by_at_most_six_db():
     assert np.allclose((outL + outR) / 2, (wide[0] + wide[1]) / 2, atol=1e-6)  # the middle is never touched
 
 
+def test_the_width_is_measured_against_the_whole_mix_when_given():
+    L, R = _noise(width=1.0)  # the band alone: sides as loud as its middle
+    want = pf.load("band")
+    voice = 4 * np.random.default_rng(9).standard_normal(len(L)) * 0.1  # a loud voice in the middle
+    alone = bus.width_by_band(L, R, want)
+    in_mix = bus.width_by_band(L, R, want, middle=(L + R) / 2 + voice)
+    side = lambda p: _power((p[0] - p[1]) / 2, 700, 1500)
+    assert side(in_mix) > side(alone) + 3  # with the voice counted the band may stay wider
+
+
 def test_the_bands_sum_back_when_no_width_changes():
     L, R = _noise()
     outL, outR = bus.width_by_band(L, R, pf.load("band"), mono_below=0.0, most=0.0)
@@ -70,6 +80,8 @@ def test_compress_lowers_the_crest_and_leaves_quiet_alone():
     mono = bus.compress(x[:, 0], threshold=-20.0, ratio=4.0)
     assert mono.shape == x[:, 0].shape and np.isfinite(mono).all()
     assert bus.compress(np.zeros((0, 2)), -20.0, 4.0).shape == (0, 2)
+    tail = np.concatenate([x, np.zeros((SR, 2))])  # silence after sound: the running level must not go under zero
+    assert np.isfinite(bus.compress(tail, threshold=-20.0, ratio=4.0)).all()
 
 
 def test_parallel_brings_up_what_lies_between_the_hits():

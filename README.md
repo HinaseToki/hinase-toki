@@ -82,6 +82,7 @@ midi: song.mid
 melody_track: 1
 lyrics: lyrics.txt        # the song's words in kana (puts back small っ)
 harmony: {pan: 0.25}      # optional: the harmony a little to the right of the lead
+mix: {profile: band}      # optional: mixed and mastered toward a profile (denser, wider; `toki song profile`)
 ```
 
 Extras: `[listen]` (Whisper hears the takes), `[judge]` (SingMOS naturalness), `[separate]` (Demucs), `[all]`.

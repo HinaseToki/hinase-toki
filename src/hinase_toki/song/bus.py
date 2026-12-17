@@ -21,16 +21,24 @@ def _db(p: float) -> float:
 
 
 def width_by_band(
-    L: np.ndarray, R: np.ndarray, want: Profile, mono_below: float = 120.0, most: float = 6.0
+    L: np.ndarray,
+    R: np.ndarray,
+    want: Profile,
+    mono_below: float = 120.0,
+    most: float = 6.0,
+    middle: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """The band with its sides, in each of four bands (split at 120, 500 and 2000 Hz), brought toward what the
     profile has there against the middle, by `most` dB at most; under `mono_below` Hz nothing stays on the sides.
-    The middle is not touched. A band with nothing on its sides stays as it is: there is nothing to widen."""
+    `middle`: the middle the sides are measured against, the whole mix's with the voice in it (a profile is of a
+    whole mix; None: the band's own). The band's middle is not touched. A band with nothing on its sides stays as
+    it is: there is nothing to widen."""
     L, R = np.asarray(L, float), np.asarray(R, float)
     mid, side = (L + R) / 2, (L - R) / 2
     if not len(side) or float(np.abs(side).max()) < 1e-9:
         return L.astype(np.float32), R.astype(np.float32)
-    s_bands, m_bands = split(side, SPLITS), split(mid, SPLITS)
+    against = mid if middle is None else np.asarray(middle, float)
+    s_bands, m_bands = split(side, SPLITS), split(against, SPLITS)
     edges = (0.0, *SPLITS, float("inf"))
     out = np.zeros_like(side)
     for i, (sb, mb) in enumerate(zip(s_bands, m_bands)):

@@ -124,7 +124,15 @@ MIX = {
         ["peak", 3000, 1.0, 0.9],
         ["highshelf", 9000, -1.5, 0.7],
     ],
+    # toward a profile (hinase_toki/song/profile.py; mix_profile.py): `profile` a name (band) or a JSON written by
+    # `toki song profile`; None: the plain mix. On that path: `profile_loudness` (LUFS, -10 at most), the voice's
+    # `plate` send and an eighth-note `echo` (dB; None: none), the harmony beside the lead in the choruses
+    "profile": None,
+    "profile_loudness": -12.0,
+    "plate": 0.12,
+    "echo": -18.0,
 }
+PROFILE_LOUDEST = -10.0  # LUFS: mix.profile_loudness over this is refused
 # a second voice under the lead where the band plays loud (the choruses): `steps` in the key (-2: a third below,
 # warmer than above and never strained), `db` under the lead, sung kept on pitch (center .35, attack .08); `pan`: where
 # it sits (-1 left .. 1 right; 0: in the centre, summed under the lead as ever)
@@ -202,6 +210,15 @@ class Spec:
         for key, f in named:
             if f and not Path(f).is_file():
                 out.append(f"{key}: no file {f}")
+        if self.mix.get("profile"):
+            from . import profile as pf
+
+            try:
+                pf.load(self.mix["profile"])
+            except FileNotFoundError:
+                out.append(f"mix.profile: no file {pf.path_of(self.mix['profile'])}")
+            except ValueError as e:
+                out.append(f"mix.profile: {e}")
         if self.midi is None and self.band["source"] != "audio":
             out.append("the band needs midi: (with melody_track:) or band: {source: audio, audio: ...}")
         return out
@@ -315,6 +332,24 @@ def load(path: Path) -> Spec:
         if not merged["takes"]["again"]:
             raise ValueError(f"{path}: takes.probe needs takes.again (the probe takes are never chosen)")
         merged["takes"]["probe"] = {"seeds": list(probe["seeds"]), "steps": int(probe["steps"])}
+    prof = merged["mix"]["profile"]
+    if prof is not None:
+        if not isinstance(prof, str) or not prof:
+            raise ValueError(f"{path}: mix.profile is a name (band) or a file written by `toki song profile`")
+        if Path(prof).suffix == ".json":
+            merged["mix"]["profile"] = str(rel(prof))
+        try:
+            loud = float(merged["mix"]["profile_loudness"])
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"{path}: mix.profile_loudness is LUFS (-12), not {merged['mix']['profile_loudness']!r}"
+            ) from None
+        if loud > PROFILE_LOUDEST:
+            raise ValueError(
+                f"{path}: mix.profile_loudness {loud:g} is over {PROFILE_LOUDEST:g} LUFS: louder than that distorts, and "
+                "streaming turns it down again"
+            )
+        merged["mix"]["profile_loudness"] = loud
     if merged["band"]["source"] not in ("auto", "synth", "soundfont", "audio"):
         raise ValueError(f"{path}: band.source is one of auto, synth, soundfont, audio")
     if merged["band"]["source"] == "audio" and not merged["band"]["audio"]:

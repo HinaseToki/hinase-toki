@@ -5,6 +5,11 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 ## [Unreleased]
 
 ### Added
+- `mix: {profile: band}` (or a JSON from `toki song profile`): the mix shaped and mastered toward a profile: the
+  band as wide per band as the profile and in the middle under 120 Hz, its tone toward the profile's balance (never
+  lifted at 1-4 kHz), a bus compressor, a short plate and an eighth-note echo on the voice, a denser master
+  (`master.master_dense`: -12 LUFS, `mix.profile_loudness`, -10 at most), the harmony beside the lead in the
+  choruses. Off by default: the plain mix is unchanged.
 - Every cover keeps its structure (`cover/structure.json`) and its report says how far the mix is from the `band`
   profile (or the one in `mix.profile`), row by row.
 - `toki song profile mix.wav -o name.json`: a finished mix as numbers (loudness, loudness range, crest, and per

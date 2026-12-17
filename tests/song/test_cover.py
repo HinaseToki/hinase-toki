@@ -311,6 +311,15 @@ def test_whole_cover_with_stand_in_takes(tmp_path, monkeypatch):
     r2 = rn.build(s, listen=False)
     assert "before" in (s.work / "report_v2.md").read_text(encoding="utf-8") or r2["notes"] == r["notes"]
     assert json.loads((s.work / "report_v2.json").read_text(encoding="utf-8"))["version"] == "v2"
+    # the same song toward a profile: denser and at the profile path's loudness, the report against that profile
+    s.mix.update(profile="band")
+    r3 = rn.build(s, listen=False)
+    from hinase_toki.song import master as ms
+
+    st3 = ms.read(tmp_path / "t_toki_mix_v3.wav")
+    assert ms.lufs(st3) == pytest.approx(-12.0, abs=0.5) and np.isfinite(st3).all()
+    assert r3["profile"]["against"] == "band" and r3["phrases"] == r["phrases"]
+    json.dumps(r3)  # nothing in the report that cannot be written
 
 
 # ---------------------------------------------------------------- no leaking hiss, no clicks, rough notes count more
