@@ -4,6 +4,10 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+### Changed
+- `toki song compare --ab` plays both versions at the same loudness (the quieter one's), so the louder mix does not
+  win for being louder; `--as-mixed` keeps each mix's own level.
+
 ## [15.1] - 2026-12-16
 
 The engine read end to end: its faults fixed, one way to make a song, and the engine's singing for OpenUtau

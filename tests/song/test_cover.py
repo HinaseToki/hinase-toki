@@ -689,7 +689,7 @@ def test_two_versions_side_by_side_and_a_blind_ab_of_their_phrases(tmp_path):
     assert "| rough notes | 9 | 4 | B |" in t and "| clarity (STOI) | 0.9 | 0.9 |  |" in t
     assert cp.phrases_to_hear(a, b, 2) == [0, 1]
     tone_a, tone_b = np.full((8 * SR, 2), 0.1), np.full((8 * SR, 2), 0.3)
-    wav, key = cp.ab(s, a, b, 3, audio=lambda r: tone_a if r["version"] == "v1" else tone_b)
+    wav, key = cp.ab(s, a, b, 3, audio=lambda r: tone_a if r["version"] == "v1" else tone_b, match=False)
     k = json.loads(key.read_text(encoding="utf-8"))
     assert [p["at"] for p in k] == ["0:00.5", "0:03.0", "0:05.5"] and {p["first"] for p in k} <= {"v1", "v2"}
     with wave.open(str(wav)) as w:

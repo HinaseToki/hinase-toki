@@ -106,13 +106,20 @@ def _clip(x: np.ndarray, lo: int, hi: int) -> np.ndarray:
     return y
 
 
-def ab(s: sp.Spec, a: dict, b: dict, n: int = 8, seed: int = 0, audio=None) -> tuple[Path, Path]:
+def ab(s: sp.Spec, a: dict, b: dict, n: int = 8, seed: int = 0, audio=None, match: bool = True) -> tuple[Path, Path]:
     """Each chosen phrase from both mixes, one after the other in a random order, a second of silence between
-    pairs. audio(report) -> stereo (tests)."""
-    from .master import write
+    pairs. Both at the quieter one's loudness (`match`): the louder of two mixes sounds better for that alone.
+    audio(report) -> stereo (tests)."""
+    from .master import lufs, write
 
     get = audio or (lambda r: mix_audio(s, r))
     xa, xb = get(a), get(b)
+    level = None
+    if match:
+        la, lb = lufs(xa), lufs(xb)
+        if np.isfinite(la) and np.isfinite(lb):  # a silent version has no loudness to match
+            level = min(la, lb)
+            xa, xb = xa * 10 ** ((level - la) / 20), xb * 10 ** ((level - lb) / 20)
     spans = a.get("spans") or b.get("spans")
     rng = np.random.default_rng(seed)
     gap, short = np.zeros((SR, 2)), np.zeros((int(0.4 * SR), 2))
@@ -128,6 +135,7 @@ def ab(s: sp.Spec, a: dict, b: dict, n: int = 8, seed: int = 0, audio=None) -> t
                 "at": f"{int(spans[p][0] // 60)}:{spans[p][0] % 60:04.1f}",  # type: ignore[index]  # moved code: the value is set on this path
                 "first": a["version"] if first == "A" else b["version"],
                 "second": b["version"] if first == "A" else a["version"],
+                **({"matched_lufs": round(level, 2)} if level is not None else {}),
             }
         )
     out = s.work / f"ab_{a['version']}_{b['version']}.wav"
@@ -145,12 +153,13 @@ def main(argv=None):
     ap.add_argument("a")
     ap.add_argument("b")
     ap.add_argument("--ab", type=int, default=0, help="this many phrases for a blind A/B")
+    ap.add_argument("--as-mixed", action="store_true", help="the A/B at each mix's own loudness (default: matched)")
     x = ap.parse_args(argv)
     s = sp.load(x.spec)
     ra, rb = report(s, x.a), report(s, x.b)
     print("\n".join(table(ra, rb)))
     if x.ab:
-        wav, key = ab(s, ra, rb, x.ab)
+        wav, key = ab(s, ra, rb, x.ab, match=not x.as_mixed)
         print(f"\nA/B: {wav} ({x.ab} pairs, each in random order) - listen, choose, then check {key}")
 
 
