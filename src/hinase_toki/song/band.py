@@ -67,7 +67,9 @@ def band(s, work: Path, at_least: int = 0) -> tuple[np.ndarray, np.ndarray, dict
         else:
             src, note = "synth", "FluidSynth or a soundfont not found"
     info = {"source": src}
-    if src == "synth":
+    if src == "none":  # no band: the voices alone
+        L = R = np.zeros(at_least, np.float32)
+    elif src == "synth":
         L, R = mx.band(s.midi, s.melody_track, work / "band.npy")
     elif src == "soundfont":
         sf = soundfont(b["soundfont"])
@@ -259,6 +261,60 @@ def align(ref: np.ndarray, rec: np.ndarray, window_s: float = 20.0, reach_s: flo
     }
 
 
+def chroma(
+    y: np.ndarray, size: int = 8192, hop: int = 2048, low: float = 180.0, high: float = 2500.0
+) -> tuple[np.ndarray, np.ndarray]:
+    """(frame times s, each frame's energy by pitch class, summing to 1) of a recording."""
+    win = np.hanning(size)
+    frames = np.array([np.abs(np.fft.rfft(win * y[i : i + size])) ** 2 for i in range(0, max(1, len(y) - size), hop)])
+    f = np.fft.rfftfreq(size, 1 / SR)
+    ok = (f > low) & (f < high)
+    pc = np.round(69 + 12 * np.log2(f[ok] / 440.0)).astype(int) % 12
+    c = np.stack([frames[:, ok][:, pc == k].sum(1) for k in range(12)], 1)
+    return (np.arange(len(frames)) * hop + size / 2) / SR, c / (c.sum(1, keepdims=True) + 1e-12)
+
+
+def align_score(
+    notes: list[tuple[float, float, int]], rec: np.ndarray, tempo: float, earliest: float = -5.0, latest: float = 30.0
+) -> dict:
+    """Where a recording lines up with a sung score that has no MIDI beside it.
+
+    notes: the sung notes (start s, length s, MIDI pitch).  The pitch class of each held sung note should be in
+    the recording while it is sung: the offset (the recording's time of the score's 0, between `earliest` and
+    `latest` s) is the half beat where they are there most, then set to 10 ms.  confidence: how far that fit
+    stands above the other half beats' (z).  Under 4 it is a guess: a recording that plays the tune lines up
+    clearly; one with no tune and the same chords all through fits everywhere alike, and an instrumental made by
+    taking the voice out of the song has the tune's notes taken out with it.  Give band.offset then."""
+    beat = 60.0 / tempo
+    t, c = chroma(rec)
+    lengths = sorted(d for _, d, _ in notes)
+    least = lengths[int(0.6 * len(lengths))] if lengths else 0.0  # the longest two fifths of the notes: the held ones
+    held = [(a, d, p) for a, d, p in notes if d >= least]
+    end = len(rec) / SR
+    if len(held) < 12 or len(t) < 4:
+        return {"offset": 0.0, "confidence": 0.0, "by": "score", "fit": 0.0}
+
+    def fit(off: float) -> float:
+        got = []
+        for a, d, p in held:
+            if a + off < 0 or a + off + d > end:
+                continue
+            w = (t >= a + off + 0.03) & (t < a + off + d)
+            if w.any():
+                got.append(c[w, p % 12].mean())
+        return float(np.mean(got)) if len(got) >= max(12, len(held) // 4) else 0.0
+
+    cands = np.arange(np.ceil(earliest / (beat / 2)), np.floor(latest / (beat / 2)) + 1) * beat / 2  # half beats
+    fits = np.asarray([fit(float(off)) for off in cands])
+    best = int(np.argmax(fits))
+    fine = np.arange(-beat / 4, beat / 4 + 1e-9, 0.01) + cands[best]  # then to 10 ms around the best half beat
+    exact = float(fine[int(np.argmax([fit(float(off)) for off in fine]))])
+    rest = np.delete(fits, best)
+    rest = rest[rest > 0]
+    z = float((fits[best] - rest.mean()) / (rest.std() + 1e-9)) if len(rest) > 2 else 0.0
+    return {"offset": round(exact, 3), "confidence": round(z, 1), "by": "score", "fit": round(float(fits[best]), 3)}
+
+
 def recording(s, audio: Path, work: Path) -> tuple[np.ndarray, np.ndarray, dict]:
     b, info = s.band, {}
     src = separate(audio, work) if b["separate"] else audio
@@ -266,11 +322,26 @@ def recording(s, audio: Path, work: Path) -> tuple[np.ndarray, np.ndarray, dict]
         info["separated"] = True
     L, R = stereo(src)
     off = b["offset"]
-    if off == "auto":
-        if s.midi is None:
-            raise SystemExit(
-                "band.offset auto lines the recording up with the MIDI: the spec has no 'midi' (give offset in seconds)"
+    if off == "auto" and s.midi is None:  # no MIDI beside the recording: it is lined up with what she sings
+        from ..score import Score
+
+        sc = Score.load(s.score)
+        sc = Score(list(sc), s.tempo)
+        sung, at = [], 0.0
+        for n in sc:
+            if n.midi is not None and n.lyric not in ("", "AP"):
+                sung.append((sc.time_at(at), sc.time_at(at + n.beats) - sc.time_at(at), int(n.midi)))
+            at += n.beats
+        got = align_score(sung, (L + R) / 2, s.tempo)
+        info.update(got)
+        off = got["offset"]
+        if got["confidence"] < 4:
+            print(
+                f"band: the recording lines up with the sung notes only weakly (z {got['confidence']}, {off} s): "
+                "check it by ear and give band.offset (seconds: the recording's time of the score's start)",
+                flush=True,
             )
+    elif off == "auto":
         ref = (
             render_soundfont(s.midi, s.melody_track, soundfont(b["soundfont"]), work)  # type: ignore[arg-type]  # moved code: the value is set on this path
             if fluidsynth() and soundfont(b["soundfont"])

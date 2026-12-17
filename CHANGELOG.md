@@ -26,6 +26,58 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 - `toki song compare --ab` plays both versions at the same loudness (the quieter one's), so the louder mix does not
   win for being louder; `--as-mixed` keeps each mix's own level.
 
+## [15.2] - 2026-12-17
+
+A MIDI or a UST straight to a song: scores read from what you have, one command to a finished mix, a take
+checked against its score (workshop v15.2). The voice is Toki 1.5, as in 15.1. No break of the public API; a MIDI
+file's melody track is now chosen instead of being the first track with notes (`track=` pins it).
+
+### Added
+- A MIDI file is sung as it is: `toki sing song.mid -o vocal.wav` and `Score.load("song.mid")` need no lyrics file.
+  The file's own lyric events are sung (kana, Korean or romaji; UTF-8, Shift-JIS and CP949 text is read), and a
+  file with no words is sung on la. `lyrics=` still wins when given.
+- The melody track is chosen, not assumed: `Score.midi_tracks(path)` and `toki tracks song.mid` list each track
+  with notes (name, range, how much of it is one voice, its words) and mark the one sung by default. Before, it
+  was the first track with notes. Chords in the melody track are sung by their top note, and a note still
+  sounding when the next starts ends there.
+- UTAU scores: `Score.load("song.ust")` / `Score.from_ust`. A UST's lyric field holds a voicebank's sample names,
+  and they are read as what they mean: a VCV alias (`a か`) and a pitch suffix (`か D4`) as the syllable, romaji as
+  kana, a breath sample (息, br2) as a breath, a lone t or k as a っ on the syllable before it, a vowel's release
+  (`a R`) as a rest; tempo changes are kept. `through=` sings through a bank-style score's small stops,
+  `breath=` drops or grows breaths too short to be breaths, `shortest=` gives a clipped syllable room.
+- `toki cover`: a finished song from the file you have. `toki cover song.mid`, `toki cover main.ust
+  harm_r.ust:1:-10 harm_l.ust:-1:-10 --backing inst.wav`, `--quick` for a one-take draft. It writes a song folder
+  (scores, band, `song.yaml`) and runs `toki song` on it.
+- `song.yaml`: `voices:` (other sung parts, each a score of its own with a `pan` and a `db` under the lead) and
+  `band: {source: none}` (the voices alone).
+- `toki check vocal.wav score.ust` (`hinase_toki.song.audit`): a take measured against its score frame by frame.
+  It lists squeaks (voiced more than 2.5 semitones from the note), sound in rests, breaths sung as notes and
+  notes with faults, each with its time; a short "octave" on a very high note is listed apart as doubtful (the
+  pitch tracker, most likely). `audit.mend` sings the faulted phrases again with other seeds and keeps the best,
+  `audit.patch` sings one stretch again and sets it into an existing take, `audit.quiet_rests` silences the rests.
+  `toki sing --mend [SEEDS] --quiet-rests` does the first and the last from the command line.
+- A recording is lined up with the song when there is no MIDI beside it (`band: {source: audio}` with a UST or a
+  plain score; `toki cover main.ust --backing inst.wav`): by where the held sung notes are in its harmony, to
+  10 ms. Before, `band.offset: auto` needed a MIDI. It says how sure it is: a recording that plays the tune lines
+  up clearly; one made by taking the voice out of the song does not, and the run says to check `band.offset`
+  (`toki cover --offset`).
+- `hinase_toki.song.chords`: the chord under a sung note for a band written from a bass line and a tune. The
+  chord is chosen among the key's triads that contain the bass's note (so D over F sharp is not F sharp minor), by
+  what is sung and played there, and its third gives way to a note she holds a semitone from it. `key`,
+  `triads`, `choose`, `chart`, `rubbing`.
+- `hinase_toki.song.feel`: how she sings a score, written into it. `feel.shape(score, "close" | "lead" | "rock")`
+  sets level and air, a lean toward each line's top, a push on the beat and vibrato on held notes; `arc=` gives
+  sections their own level and air; `breaths=` (`keep`, `none`, `few`, `normal`) says where she breathes and
+  `cut=` keeps short rests silent. `toki sing --feel lead --breaths few --cut 0.4`.
+- `hinase_toki.song.mix.stage`: a part placed on a stage around the listener (a direction and a distance, for
+  headphones) instead of a level between two speakers.
+- `toki cover --loudness -10`; a UST's readme next to it is copied into the song folder as its terms of use, and
+  the run says to read them before sharing.
+
+### Fixed
+- A song without a band is not turned down for clarity (there is nothing to turn down).
+- Type checks pass under mypy 2.5 (three array expressions it reads as untyped).
+
 ## [15.1] - 2026-12-16
 
 The engine read end to end: its faults fixed, one way to make a song, and the engine's singing for OpenUtau

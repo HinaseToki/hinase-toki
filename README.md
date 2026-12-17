@@ -20,7 +20,8 @@ voice.sing(score).save("vocal.wav")
 toki sing score.txt -o vocal.wav --tempo 120
 ```
 
-A MIDI melody with its words: `toki sing song.mid --lyrics words.txt -o vocal.wav`.
+A MIDI file: `toki sing song.mid -o vocal.wav` sings the track that is the tune (`toki tracks song.mid` shows which)
+with the file's own words, or with yours (`--lyrics words.txt`); a file with no words is sung on la.
 
 Score file: one note per line, `lyric NOTE beats [key=value ...]`, rests `- 0 beats`, optional `tempo: 120`.
 Lyrics are hiragana, katakana or Korean spelling of Japanese.
@@ -44,7 +45,8 @@ Lanes: pitch, dynamics, breathiness, voicing, gender, velocity, expr (`voice.inf
 
 ## Files
 
-`Score.load` / `save`: `.txt`, `.toki.yaml` (a whole project), `.ustx` (OpenUtau), `.mid` with `lyrics=`.
+`Score.load` / `save`: `.txt`, `.toki.yaml` (a whole project), `.ustx` (OpenUtau), `.mid` (its own words or `lyrics=`),
+`.ust` (UTAU: sample names read as syllables, breaths and stops; `Score.from_ust` for its options).
 `toki render song.ustx -o vocal.wav` sings an OpenUtau project with the recommended settings.
 
 ## OpenUtau
@@ -69,6 +71,9 @@ Tempo maps: `Score(notes, tempo=[(0, 120), (32, 140)])`.
 
 ```bash
 pip install "hinase-toki[song]"
+toki cover song.mid                      # a finished song from the file you have: writes the song folder, runs it
+toki cover main.ust harm.ust:-1:-10 --backing inst.wav --quick
+toki check vocal.wav score.ust           # the take against its score: squeaks, sound in rests, breaths sung as notes
 toki song song.yaml                      # harmony, a band from the MIDI, takes chosen, mixed and mastered
 toki song explain                        # every song.yaml setting and its default
 toki song profile mix.wav -o rock.json   # a mix you like as numbers (loudness, range, balance and width by octave)
