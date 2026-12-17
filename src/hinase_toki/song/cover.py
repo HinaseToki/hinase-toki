@@ -76,6 +76,7 @@ def prepare(
     lyrics: Path | None = None,
     track: int | None = None,
     backing: Path | None = None,
+    offset: float | None = None,
     through: float = 0.0,
     breath: float = 0.0,
     quick: bool = False,
@@ -98,6 +99,8 @@ def prepare(
             raise ValueError(f"{backing}: the backing is a recording ({', '.join(AUDIO)})")
         shutil.copyfile(backing, out / f"backing{backing.suffix.lower()}")
         spec["band"] = {"source": "audio", "audio": f"backing{backing.suffix.lower()}"}
+        if offset is not None:
+            spec["band"]["offset"] = offset
     elif is_midi and track is not None and band_track(lead, track) is not None:
         shutil.copyfile(lead, out / "song.mid")
         spec.update(midi="song.mid", melody_track=band_track(lead, track))
@@ -148,6 +151,7 @@ def main() -> None:
     ap.add_argument("--lyrics", type=Path, help="the words in kana or Korean spelling (a .mid: one syllable a note)")
     ap.add_argument("--track", type=int, help="a .mid's melody track (default: the likeliest, see toki tracks)")
     ap.add_argument("--backing", type=Path, help="a recording to sing over (set in time with the voice)")
+    ap.add_argument("--offset", type=float, help="the recording's time (s) of the score's start (default: found)")
     ap.add_argument("--through", type=float, default=0.0, help="a UST: gaps up to this many beats are sung through")
     ap.add_argument("--breath", type=float, default=0.0, help="a UST: breaths shorter than this many beats grow or go")
     ap.add_argument("--quick", action="store_true", help="one take, no retakes: a draft")
@@ -158,7 +162,7 @@ def main() -> None:
             raise SystemExit(f"no file {f}")
     out = a.out or a.lead.with_name(a.lead.stem + "_cover")
     spec = prepare(
-        a.lead, out, voices=a.voices, lyrics=a.lyrics, track=a.track, backing=a.backing, through=a.through,
+        a.lead, out, voices=a.voices, lyrics=a.lyrics, track=a.track, backing=a.backing, offset=a.offset, through=a.through,
         breath=a.breath, quick=a.quick,
     )  # fmt: skip
     print(f"song folder: {out} (edit {spec.name} and run `toki song {spec}` to make it again)", flush=True)

@@ -28,6 +28,15 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   pitch tracker, most likely). `audit.mend` sings the faulted phrases again with other seeds and keeps the best,
   `audit.patch` sings one stretch again and sets it into an existing take, `audit.quiet_rests` silences the rests.
   `toki sing --mend [SEEDS] --quiet-rests` does the first and the last from the command line.
+- A recording is lined up with the song when there is no MIDI beside it (`band: {source: audio}` with a UST or a
+  plain score; `toki cover main.ust --backing inst.wav`): by where the held sung notes are in its harmony, to
+  10 ms. Before, `band.offset: auto` needed a MIDI. It says how sure it is: a recording that plays the tune lines
+  up clearly; one made by taking the voice out of the song does not, and the run says to check `band.offset`
+  (`toki cover --offset`).
+- `hinase_toki.song.chords`: the chord under a sung note for a band written from a bass line and a tune. The
+  chord is chosen among the key's triads that contain the bass's note (so D over F sharp is not F sharp minor), by
+  what is sung and played there, and its third gives way to a note she holds a semitone from it. `key`,
+  `triads`, `choose`, `chart`, `rubbing`.
 
 ### Fixed
 - A song without a band is not turned down for clarity (there is nothing to turn down).

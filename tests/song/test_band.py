@@ -95,3 +95,18 @@ def test_a_recording_that_drifts_from_the_midi_says_so():
     ref = clicks(times, times[-1] + 2)
     rec = clicks(times * 1.004 + 0.5, times[-1] * 1.004 + 3, seed=4)
     assert bd.align(ref, rec)["drift_ms"] >= 100
+
+
+def test_a_recording_is_lined_up_with_the_sung_notes_when_there_is_no_midi():
+    rng = np.random.default_rng(3)
+    pitches = rng.choice([60, 62, 64, 65, 67, 69, 71], 60)
+    notes = [(i * 0.5, 0.45 if i % 3 else 0.2, int(p)) for i, p in enumerate(pitches)]
+    rec = 0.01 * rng.normal(0, 1, int(40 * bd.SR))
+    for a, d, p in notes:  # the band plays her note an octave down, 2.34 s into the recording
+        n = int(d * bd.SR)
+        at = int((a + 2.34) * bd.SR)
+        rec[at : at + n] += 0.3 * np.sin(2 * np.pi * 440 * 2 ** ((p - 81) / 12) * np.arange(n) / bd.SR)
+    got = bd.align_score(notes, rec, 120.0)
+    assert abs(got["offset"] - 2.34) <= 0.03 and got["confidence"] >= 4 and got["by"] == "score"
+    blind = bd.align_score(notes, 0.1 * rng.normal(0, 1, int(40 * bd.SR)), 120.0)
+    assert blind["confidence"] < 4  # nothing of her tune in it: a guess, and it says so
