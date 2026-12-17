@@ -303,9 +303,9 @@ class Voice:
 
         lyrics: the song's lyrics in kana (the っ rule reads them). rules: False sings the score as written; a mapping
         turns single rules off (``{"devoice": False}``) or sets the pitch from which short syllables stay voiced
-        (``{"devoice_top": 76}``; None: whispered at any pitch, as before 16.0). options: settings over the recommended ones. seed: the
-        take (default: the voice's seed, else 1); ``score.phrase_seeds`` gives single phrases their own.
-        workers: phrases sung side by side, the same song sample for sample (see :meth:`render`).
+        (``{"devoice_top": 76}``; None: whispered at any pitch, as before 16.0). options: settings over the
+        recommended ones. seed: the take (default: the voice's seed, else 1); ``score.phrase_seeds`` gives single
+        phrases their own. workers: phrases sung side by side, the same song sample for sample (see :meth:`render`).
         """
         plan = self.plan(
             score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, _experimental=_experimental
