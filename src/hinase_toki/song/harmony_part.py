@@ -10,24 +10,10 @@ from pathlib import Path
 
 import numpy as np
 
-from .._audio import db, loud_threshold
 from . import _en as en
 from . import harmony as hm
 from . import takes as tk
-
-
-def loud_spans(notes: list[en.Note], beat: float, band: np.ndarray, sr: int) -> list[tuple[float, float]]:
-    """The phrases (engine.phrases, seconds) where the band is loudest (core.audio.loud_threshold over the phrases'
-    band levels)."""
-    segs, _ = en.phrases(notes, beat)
-    spans = [(s * beat, (s + sum(n.beats for n in ns)) * beat) for s, ns in segs]
-    lv = []
-    for a, b in spans:
-        lv.append(db(band[int(a * sr) : int(b * sr)]))
-    th = loud_threshold(lv)
-    if th is None:  # no louder part to speak of: no harmony
-        return []
-    return [sp for sp, l in zip(spans, lv) if l >= th]
+from .structure import loud_spans  # noqa: F401  (moved; the name stays)
 
 
 def score(notes: list[en.Note], beat: float, spans: list[tuple[float, float]], steps: int) -> list[en.Note]:
