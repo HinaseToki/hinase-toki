@@ -13,6 +13,7 @@ Hugging Face voice ("latest", "toki-1.5").
       - {score: harm_l.txt, pan: -1, db: -10}
     tidy: {legato: 0.06, borrow: 0.04}   # step 0 (hinase_toki/song/tidy.py); tidy: false sings the score as written
     mix: {level: 0.9, reverb: 0.10, dip: 3, wide: 2.5, band_eq: band_eq.npy, band_tone: true, quiet: [[20, 0], [23, -1.6], [52, -1.6], [57, 0]]}
+    mix: {preset: dry, loudness: -14}   # a named mix (sweet | dry | bright | loud) under the song's own settings
     listen: {enabled: false}        # Whisper hears every take (here: in this process, [listen])
     judge: {naturalness: auto}      # SingMOS where torch and s3prl are installed ([judge]); off elsewhere
 
@@ -116,6 +117,8 @@ MIX = {
     "band_eq": None,
     "band_tone": False,
     "quiet": [],
+    "band_reverb": 0.18,
+    "preset": None,
     "loudness": -15.0,
     "ceiling": -1.0,
     "presence": 2.0,
@@ -129,6 +132,40 @@ MIX = {
         ["highshelf", 9000, -1.5, 0.7],
     ],
 }
+# named mixes (mix.preset): settings laid over the defaults and under the song's own mix keys.
+#   sweet   the defaults: a warm voice in a hall the band shares
+#   dry     no hall on voice or band, no added width, the words forward (presence 3.5), the box at 350 Hz out: a
+#           song that must be clear, "not human"
+#   bright  presence and an open top, little hall
+#   loud    -10 LUFS, the band up
+MIX_PRESETS: dict[str, dict[str, Any]] = {
+    "sweet": {},
+    "dry": {
+        "reverb": 0.0,
+        "band_reverb": 0.0,
+        "wide": 0.0,
+        "presence": 3.5,
+        "voice_eq": [["peak", 350, -3.0, 1.0], ["peak", 3000, 1.0, 0.9]],
+    },
+    "bright": {
+        "reverb": 0.06,
+        "band_reverb": 0.08,
+        "presence": 3.0,
+        "voice_eq": [["peak", 400, -1.5, 1.0], ["peak", 3000, 1.5, 0.9], ["highshelf", 9000, 2.0, 0.7]],
+    },
+    "loud": {"loudness": -10.0, "level": 1.15},
+}
+
+
+def mix_preset(name: str | None) -> dict[str, Any]:
+    """A named mix's settings ({} for None); an unknown name is an error that names the choices."""
+    if name is None:
+        return {}
+    if name not in MIX_PRESETS:
+        raise ValueError(f"mix.preset is one of {', '.join(MIX_PRESETS)}, not {name!r}")
+    return {k: (list(v) if isinstance(v, list) else v) for k, v in MIX_PRESETS[name].items()}
+
+
 # a second voice under the lead where the band plays loud (the choruses): `db` under the lead, sung kept on pitch
 # (center .35, attack .08); `pan`: where it sits (-1 left .. 1 right; 0: in the centre, summed under the lead as ever).
 # fit: each note a third, a fourth or a sixth below, whichever the band plays most under it (harmony.fitted, 16.0);
@@ -299,6 +336,11 @@ def load(path: Path) -> Spec:
             )
         if extra:
             raise ValueError(f"{path}: unknown {key} settings {sorted(extra)}")
+        if key == "mix":  # a named mix lies under the song's own keys
+            try:
+                base = {**base, **mix_preset((raw.get(key) or {}).get("preset"))}
+            except (TypeError, ValueError) as e:
+                raise ValueError(f"{path}: {e}") from None
         merged[key] = {**base, **(raw.get(key) or {})}
     if "steps" in (raw.get("harmony") or {}) and "fit" not in raw["harmony"]:
         merged["harmony"]["fit"] = False  # a song that names its interval keeps it

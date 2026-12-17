@@ -237,6 +237,39 @@ def test_plain_mix_reaches_its_loudness_and_keeps_the_band_steady():
     )
 
 
+def test_named_mixes_are_what_they_say_and_lie_under_the_song_s_own_settings(tmp_path):
+    from hinase_toki.song import master as ms
+
+    v = tone(line(12, dur=0.5), 9)
+    rng = np.random.default_rng(3)
+    L = np.convolve(rng.standard_normal(9 * SR), np.ones(20) / 20, "same") * 0.1
+    R = np.convolve(rng.standard_normal(9 * SR), np.ones(20) / 20, "same") * 0.1
+    sweet, dry, loud = (mx.mix(v, L, R, mx.preset(name)) for name in ("sweet", "dry", "loud"))
+    assert np.allclose(sweet, mx.mix(v, L, R, dict(sp.MIX)))  # sweet: the defaults
+    old = {k: x for k, x in sp.MIX.items() if k not in ("band_reverb", "preset")}
+    assert np.allclose(sweet, mx.mix(v, L, R, old))  # settings from before 16.0 mix as they did
+    tail = lambda st: 20 * np.log10(np.abs(st[int(8.7 * SR) :]).std() / np.abs(st).std())  # after the last note
+    side = lambda st: (st[:, 0] - st[:, 1]).std() / (st[:, 0] + st[:, 1]).std()
+    assert side(dry) < 0.8 * side(sweet)  # no added width, no hall spreading it
+    silent = np.zeros_like(L)
+    assert tail(mx.mix(v, silent, silent, mx.preset("dry"))) < tail(mx.mix(v, silent, silent, mx.preset("sweet"))) - 6
+    assert ms.lufs(loud) == pytest.approx(-10, abs=0.7) and ms.lufs(sweet) == pytest.approx(-15, abs=0.5)
+    assert mx.preset("bright")["presence"] > sp.MIX["presence"] and mx.preset("bright")["reverb"] < sp.MIX["reverb"]
+    assert mx.preset("dry", loudness=-14.0)["loudness"] == -14.0
+    (tmp_path / "s.txt").write_text("tempo: 120\nあ A4 1\n", encoding="utf-8")
+    f = tmp_path / "song.yaml"
+    head = "score: s.txt\ntempo: 120\nband: {source: none}\n"
+    f.write_text(head + "mix: {preset: dry, presence: 1.0}\n", encoding="utf-8")
+    m = sp.load(f).mix
+    assert (m["reverb"], m["band_reverb"], m["wide"], m["presence"]) == (0.0, 0.0, 0.0, 1.0)  # the song's key wins
+    assert m["voice_eq"][0][:2] == ["peak", 350] and sp.MIX["reverb"] == 0.15  # the defaults are not touched
+    f.write_text(head, encoding="utf-8")
+    assert sp.load(f).mix == sp.MIX
+    f.write_text(head + "mix: {preset: wet}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="sweet, dry, bright, loud"):
+        sp.load(f)
+
+
 # ---------------------------------------------------------------- listen
 def test_same_sounds_spelt_differently_are_not_errors():
     assert ls.same_sound("そう") == ls.same_sound("そお") == "そ"

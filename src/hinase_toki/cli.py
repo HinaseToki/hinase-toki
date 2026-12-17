@@ -326,6 +326,7 @@ def _explain() -> int:
     print(spec.__doc__)
     for name in ("VOICE", "TAKES", "ARRANGE", "ASSEMBLE", "MIX", "HARMONY", "STYLE", "LISTEN", "BAND", "JUDGE", "TIDY"):
         print(f"{name.lower()}: {json.dumps(getattr(spec, name), ensure_ascii=False)}")
+    print(f"mix presets: {json.dumps(spec.MIX_PRESETS, ensure_ascii=False)}")
     return 0
 
 
