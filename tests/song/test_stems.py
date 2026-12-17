@@ -349,3 +349,30 @@ def test_the_busiest_of_several_guitars_is_played_on_both_sides(tmp_path):
     assert info["tracks"]["guitar_l"] == ["rhythm", "lead"] and info["tracks"]["guitar_r"] == ["rhythm", "fill"]
     rms = lambda x: float(np.sqrt(np.mean(np.asarray(x, float) ** 2)))
     assert 0.5 < rms(stems["guitar_l"][0]) / rms(stems["guitar_r"][1]) < 2.0
+
+
+def test_a_repeated_note_is_not_cut_by_the_one_before_it(tmp_path):
+    # sixteen eighth-notes on one pitch, each ending on the tick the next starts (a palm-muted guitar): moved
+    # apart, an earlier note's end must never land after the next note's start, or it releases the new note
+    chug = mido.MidiTrack([MM("track_name", name="chug", time=0), M("program_change", channel=2, program=30, time=0)])
+    for _ in range(16):
+        chug += [
+            M("note_on", channel=2, note=40, velocity=90, time=0),
+            M("note_off", channel=2, note=40, velocity=0, time=240),
+        ]
+    midi = _midi(tmp_path, BAND[0], chug)
+    for seed in range(1, 6):
+        mf = MidiFile(stm.humanize(midi, 2, tmp_path / f"h{seed}.mid", seed=seed))
+        ev = [(t, m) for _, e in mf.tracks for t, m in e if m.type in ("note_on", "note_off")]
+        sounding, starts = False, 0
+        for _, m in ev:  # in file order: every start is followed by its own end before the next start
+            if m.type == "note_on" and m.velocity:
+                assert not sounding
+                sounding, starts = True, starts + 1
+            else:
+                assert sounding
+                sounding = False
+        assert starts == 16 and not sounding
+        ons = [t for t, m in ev if m.type == "note_on" and m.velocity]
+        offs = [t for t, m in ev if not (m.type == "note_on" and m.velocity)]
+        assert all(b - a >= 120 for a, b in zip(ons, offs))  # and no note shrinks to nothing

@@ -37,14 +37,32 @@ def mix_settings(m: dict, band_info: dict, beat: float) -> tuple[dict, dict | No
 
 def structure(s: sp.Spec, score: Path, L: np.ndarray, R: np.ndarray) -> sx.Structure:
     """The song's structure, read once and kept as cover/structure.json. A MIDI that cannot be read (the band then
-    came from elsewhere) is left out: the sections follow the band's level alone."""
+    came from elsewhere) is left out: the sections follow the band's level alone. This runs after every take is
+    sung, so no fault in it stops the cover: at worst the structure is only where the band is loud, as before."""
     notes = en.read_score(score)
     try:
-        st = sx.read(notes, s.beat, L, R, s.midi, s.melody_track, s.beats_per_bar)
-    except (OSError, EOFError, ValueError, KeyError, IndexError):
-        st = sx.read(notes, s.beat, L, R, None, None, s.beats_per_bar)
-    sx.save(st, s.work / "structure.json")
+        try:
+            st = sx.read(notes, s.beat, L, R, s.midi, s.melody_track, s.beats_per_bar)
+        except Exception:  # noqa: BLE001  (whatever a MIDI can do to its reader)
+            if s.midi is None:
+                raise
+            st = sx.read(notes, s.beat, L, R, None, None, s.beats_per_bar)
+        sx.save(st, s.work / "structure.json")
+    except Exception as e:  # noqa: BLE001
+        print(f"structure: not read ({type(e).__name__}: {e}); the harmony follows the band's level", flush=True)
+        st = sx.Structure(s.beat, s.beats_per_bar, [], [], sx.loud_spans(notes, s.beat, (L + R) / 2, SR), [], [])
     return st
+
+
+def against_profile(st: np.ndarray, name: str | None) -> dict | None:
+    """How far the finished mix is from its profile (the report's table); None if that cannot be worked out: the
+    mix is made by then, and a report without the table is better than no report."""
+    against = str(name or "band")
+    try:
+        return {"against": against, "rows": pf.compare(pf.measure(st), pf.load(against))}
+    except Exception as e:  # noqa: BLE001
+        print(f"profile: not compared ({type(e).__name__}: {e})", flush=True)
+        return None
 
 
 def _mix_and_report(
@@ -119,8 +137,7 @@ def _mix_and_report(
 
     write_stereo(out, st)
     mix_file = _run().to_mp3(out)
-    against = str(m.get("profile") or "band")
-    profile = {"against": against, "rows": pf.compare(pf.measure(st), pf.load(against))}
+    profile = against_profile(st, m.get("profile"))
     # 8. report
     tr2 = jd.track(voice, SR)
     phrase_pick = [sorted({pick[j] for j in range(len(pick)) if P.owner[j] == p}) for p in range(len(spans))]

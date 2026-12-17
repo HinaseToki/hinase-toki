@@ -119,3 +119,34 @@ def test_a_song_nobody_sings_is_one_inst_section():
 def test_an_empty_band_is_read_without_a_crash():
     st = sx.read(_notes(), BEAT, np.zeros(0, np.float32), np.zeros(0, np.float32))
     assert len(st.bars) == 1 and np.isfinite(st.bars[0].db)
+
+
+def test_a_structure_that_cannot_be_read_does_not_stop_a_cover(tmp_path, monkeypatch):
+    # the structure is read after every take is sung: a fault in it must not cost the cover
+    from hinase_toki.song import _run_finish as rf
+    from hinase_toki.song import spec as sp
+
+    (tmp_path / "s.txt").write_text("ら A4 2\n- 0 2\n" * 6, encoding="utf-8")
+    (tmp_path / "song.yaml").write_text("name: t\nscore: s.txt\ntempo: 120\nband: {source: audio, audio: b.wav}\n")
+    s = sp.load(tmp_path / "song.yaml")
+    L, R = _band(bars=6)
+    real = sx.read
+    monkeypatch.setattr(sx, "read", lambda *a, **k: 1 / 0)
+    st = rf.structure(s, tmp_path / "s.txt", L, R)
+    assert st.sections == [] and st.loud_spans == sx.loud_spans(
+        en.read_score(tmp_path / "s.txt"), s.beat, (L + R) / 2, SR
+    )
+    assert not (s.work / "structure.json").exists()
+    monkeypatch.setattr(sx, "read", lambda n, b, L, R, midi=None, *a, **k: 1 / 0 if midi else real(n, b, L, R))
+    s.midi = tmp_path / "x.mid"  # a MIDI that makes the reading fail: read again without it
+    assert rf.structure(s, tmp_path / "s.txt", L, R).sections and (s.work / "structure.json").is_file()
+
+
+def test_a_profile_that_cannot_be_measured_does_not_stop_a_cover(monkeypatch):
+    from hinase_toki.song import _run_finish as rf
+    from hinase_toki.song import profile as pf
+
+    st = np.random.default_rng(0).standard_normal((SR, 2)) * 0.1
+    assert rf.against_profile(st, None)["against"] == "band"
+    monkeypatch.setattr(pf, "measure", lambda *a, **k: 1 / 0)
+    assert rf.against_profile(st, None) is None

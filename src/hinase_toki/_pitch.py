@@ -200,7 +200,7 @@ def sing_long(
 
 
 def _ease(x: Array) -> Array:
-    return (1 - np.clip(x, 0, 1)) ** 2
+    return np.asarray((1 - np.clip(x, 0, 1)) ** 2)
 
 
 def shape_pitch(pitch: Array, frames: list[int], notes: list[Note]) -> Array:

@@ -135,24 +135,37 @@ def duck_bass(bass: np.ndarray, kicks: list[float], db: float = 1.5, hold: float
 
 def _humanized(ev: Events, tpb: int, tempo_us: int, seed: int, timing_ms: float, velocity: int) -> Events:
     """The events with each note moved by up to `timing_ms` either way (its end with it) and struck up to
-    `velocity` harder or softer."""
+    `velocity` harder or softer. A note never ends after the next note of its pitch starts (moved apart, the end
+    of one would release the next: a repeated note is the usual case), and never before it has sounded."""
     rng = np.random.default_rng(seed)
     reach = timing_ms / 1000 * 1e6 / tempo_us * tpb  # ticks
-    out: Events = []
-    moved: dict[tuple[int, int], list[int]] = {}
+    out: list[list] = []  # [tick, message], in the order they came
+    open_: dict[tuple[int, int], list[int]] = {}  # (channel, note) -> places in `out` of starts not yet ended
+    notes: dict[tuple[int, int], list[list[int]]] = {}  # (channel, note) -> [place of the start, place of the end]
     for tick, m in ev:
         if m.type == "note_on" and m.velocity:
-            dt = int(round(rng.uniform(-reach, reach)))
+            dt = max(int(round(rng.uniform(-reach, reach))), -tick)
             dv = int(rng.integers(-velocity, velocity + 1))
-            dt = max(dt, -tick)
-            moved.setdefault((m.channel, m.note), []).append(dt)
-            out.append((tick + dt, m.copy(velocity=int(np.clip(m.velocity + dv, 1, 127)))))
+            key = (m.channel, m.note)
+            open_.setdefault(key, []).append(len(out))
+            notes.setdefault(key, []).append([len(out), -1, dt])
+            out.append([tick + dt, m.copy(velocity=int(np.clip(m.velocity + dv, 1, 127)))])
         elif m.type in ("note_off", "note_on"):
-            waiting = moved.get((m.channel, m.note))
-            out.append((tick + (waiting.pop(0) if waiting else 0), m))
+            key = (m.channel, m.note)
+            if open_.get(key):
+                start = open_[key].pop(0)
+                note = next(n for n in notes[key] if n[0] == start)
+                note[1] = len(out)
+                out.append([tick + note[2], m])
+            else:
+                out.append([tick, m])
         else:
-            out.append((tick, m))
-    return out
+            out.append([tick, m])
+    for same in notes.values():
+        for this, after in zip(same, same[1:]):
+            if this[1] >= 0:  # its end: not past the next start, not before its own start
+                out[this[1]][0] = max(out[this[0]][0] + 1, min(out[this[1]][0], out[after[0]][0]))
+    return [(tick, m) for tick, m in out]
 
 
 def _write(mf: MidiFile, tracks: list[tuple[str, Events]], out: Path) -> Path:
