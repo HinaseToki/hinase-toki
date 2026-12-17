@@ -6,25 +6,14 @@ band's tone toward a profile.
 from __future__ import annotations
 
 import numpy as np
-from scipy.ndimage import uniform_filter1d
-from scipy.signal import butter, fftconvolve, firwin, sosfilt
+from scipy.signal import butter, sosfilt
 
 from .._audio import SR
+from .master import compress, split
 from .mix import eq
 from .profile import CENTRES, Profile
 
 SPLITS = (120.0, 500.0, 2000.0)  # the width's four bands
-TAPS = 4095
-
-
-def _split(x: np.ndarray, edges: tuple[float, ...]) -> list[np.ndarray]:
-    """x in bands that sum back to x exactly, none of them late (odd linear-phase low-passes, centred)."""
-    out, rest = [], np.asarray(x, float)
-    for hz in edges:
-        low = fftconvolve(rest, firwin(TAPS, hz, fs=SR), "same")
-        out.append(low)
-        rest = rest - low
-    return [*out, rest]
 
 
 def _db(p: float) -> float:
@@ -41,7 +30,7 @@ def width_by_band(
     mid, side = (L + R) / 2, (L - R) / 2
     if not len(side) or float(np.abs(side).max()) < 1e-9:
         return L.astype(np.float32), R.astype(np.float32)
-    s_bands, m_bands = _split(side, SPLITS), _split(mid, SPLITS)
+    s_bands, m_bands = split(side, SPLITS), split(mid, SPLITS)
     edges = (0.0, *SPLITS, float("inf"))
     out = np.zeros_like(side)
     for i, (sb, mb) in enumerate(zip(s_bands, m_bands)):
@@ -56,40 +45,6 @@ def width_by_band(
         gain = float(np.clip(np.mean(inside) - (_db(ps) - _db(pm)), -most, most))
         out += sb * 10 ** (gain / 20)
     return (mid + out).astype(np.float32), (mid - out).astype(np.float32)
-
-
-def _gain_follow(level_db: np.ndarray, threshold: float, ratio: float, attack: float, release: float, block: int):
-    """The gain (dB, <= 0) per block of a feed-forward compressor: down quickly, back slowly."""
-    want = -np.maximum(level_db - threshold, 0.0) * (1 - 1 / ratio)
-    att, rel = np.exp(-block / (attack * SR)), np.exp(-block / (release * SR))
-    out, g = np.empty_like(want), 0.0
-    for i, w in enumerate(want):
-        g = att * g + (1 - att) * w if w < g else rel * g + (1 - rel) * w
-        out[i] = g
-    return out
-
-
-def compress(
-    x: np.ndarray, threshold: float, ratio: float, attack: float = 0.03, release: float = 0.25, look: float = 0.005
-) -> np.ndarray:
-    """What stands over `threshold` (dBFS, of a 10 ms level; the louder channel) brought down by `ratio`; both
-    channels by the same gain, no make-up; the gain moves `look` seconds ahead of the sound, so a short attack
-    catches a hit's front. [n] or [n, 2]."""
-    x = np.asarray(x, float)
-    if not len(x):
-        return x
-    block = 64
-    power = (x**2).max(axis=1) if x.ndim == 2 else x**2
-    level = np.sqrt(uniform_filter1d(power, size=int(0.01 * SR), mode="nearest"))
-    n = -(-len(x) // block)
-    peak = np.pad(level, (0, n * block - len(level))).reshape(n, block).max(axis=1)
-    g = _gain_follow(20 * np.log10(peak + 1e-9), threshold, ratio, attack, release, block)
-    ahead = int(round(look * SR / block))
-    if ahead:
-        g = np.concatenate([g[ahead:], np.full(min(ahead, len(g)), g[-1])])[: len(g)]
-    gain = 10 ** (np.repeat(g, block)[: len(x)] / 20)
-    gain = uniform_filter1d(gain, size=block, mode="nearest")  # no steps between blocks
-    return x * (gain[:, None] if x.ndim == 2 else gain)
 
 
 def parallel(x: np.ndarray, threshold: float = -30.0, ratio: float = 8.0, mix: float = 0.35) -> np.ndarray:
