@@ -37,6 +37,14 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   chord is chosen among the key's triads that contain the bass's note (so D over F sharp is not F sharp minor), by
   what is sung and played there, and its third gives way to a note she holds a semitone from it. `key`,
   `triads`, `choose`, `chart`, `rubbing`.
+- `hinase_toki.song.feel`: how she sings a score, written into it. `feel.shape(score, "close" | "lead" | "rock")`
+  sets level and air, a lean toward each line's top, a push on the beat and vibrato on held notes; `arc=` gives
+  sections their own level and air; `breaths=` (`keep`, `none`, `few`, `normal`) says where she breathes and
+  `cut=` keeps short rests silent. `toki sing --feel lead --breaths few --cut 0.4`.
+- `hinase_toki.song.mix.stage`: a part placed on a stage around the listener (a direction and a distance, for
+  headphones) instead of a level between two speakers.
+- `toki cover --loudness -10`; a UST's readme next to it is copied into the song folder as its terms of use, and
+  the run says to read them before sharing.
 
 ### Fixed
 - A song without a band is not turned down for clarity (there is nothing to turn down).

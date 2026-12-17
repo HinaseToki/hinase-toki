@@ -80,6 +80,7 @@ def prepare(
     through: float = 0.0,
     breath: float = 0.0,
     quick: bool = False,
+    loudness: float | None = None,
 ) -> Path:
     """Writes the song folder `out` and returns its song.yaml."""
     out.mkdir(parents=True, exist_ok=True)
@@ -115,6 +116,14 @@ def prepare(
     if parts:
         spec["voices"] = parts
         spec["harmony"] = {"enabled": False}  # the song brings its own harmonies
+    if loudness is not None:
+        spec["mix"] = {"loudness": float(loudness)}
+    for src in [lead, *(p for p, _, _ in voices or [])]:  # what the score's author asks of those who use it
+        for readme in sorted(src.parent.glob("*.txt")):
+            if src.suffix.lower() == ".ust" and any(
+                k in readme.name.lower() for k in ("read", "りどみ", "規約", "利用")
+            ):
+                shutil.copyfile(readme, out / f"terms_{readme.name}")
     if quick:
         spec["takes"] = {"seeds": [1], "again": [], "retake": {"rounds": 0}}
         spec["assemble"] = {"post": False}
@@ -154,6 +163,7 @@ def main() -> None:
     ap.add_argument("--offset", type=float, help="the recording's time (s) of the score's start (default: found)")
     ap.add_argument("--through", type=float, default=0.0, help="a UST: gaps up to this many beats are sung through")
     ap.add_argument("--breath", type=float, default=0.0, help="a UST: breaths shorter than this many beats grow or go")
+    ap.add_argument("--loudness", type=float, help="the mix's loudness in LUFS (default -15; -14 streaming, -10 loud)")
     ap.add_argument("--quick", action="store_true", help="one take, no retakes: a draft")
     ap.add_argument("--no-run", action="store_true", help="write the song folder and stop")
     a = ap.parse_args()
@@ -163,9 +173,15 @@ def main() -> None:
     out = a.out or a.lead.with_name(a.lead.stem + "_cover")
     spec = prepare(
         a.lead, out, voices=a.voices, lyrics=a.lyrics, track=a.track, backing=a.backing, offset=a.offset, through=a.through,
-        breath=a.breath, quick=a.quick,
+        breath=a.breath, quick=a.quick, loudness=a.loudness,
     )  # fmt: skip
     print(f"song folder: {out} (edit {spec.name} and run `toki song {spec}` to make it again)", flush=True)
+    terms = sorted(out.glob("terms_*"))
+    if terms:
+        print(
+            f"the score's terms of use are in {', '.join(t.name for t in terms)}: read them before sharing the song",
+            flush=True,
+        )
     if a.no_run:
         return
     from . import run as rn

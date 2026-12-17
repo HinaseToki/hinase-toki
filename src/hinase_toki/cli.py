@@ -72,6 +72,15 @@ def _parser() -> argparse.ArgumentParser:
         help="sing again, with up to SEEDS other seeds (4), each phrase that squeaks or sings a breath ([song])",
     )  # fmt: skip
     s.add_argument("--quiet-rests", action="store_true", help="silence whatever sounds in the score's rests ([song])")
+    s.add_argument(
+        "--feel", choices=("plain", "close", "lead", "rock"), help="a manner of singing written into the score ([song])"
+    )
+    s.add_argument(
+        "--breaths", choices=("keep", "none", "few", "normal"), default="keep", help="where she breathes ([song])"
+    )
+    s.add_argument(
+        "--cut", type=float, default=0.0, metavar="S", help="rests shorter than this stay silent: cuts ([song])"
+    )
     s.add_argument("--json", action="store_true", help="print a JSON summary")
     s.add_argument("--workers", type=int, default=1, help="phrases sung side by side (the same song, sooner)")
     s.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no progress on stderr")
@@ -120,6 +129,13 @@ def _sing(a: argparse.Namespace) -> int:
     lyrics = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
     is_midi = a.score.suffix.lower() in (".mid", ".midi")
     score = Score.load(a.score, lyrics=lyrics, track=a.track) if is_midi else Score.load(a.score)
+    if a.feel or a.breaths != "keep" or a.cut:
+        from .song import feel
+
+        if a.tempo:  # seconds are counted at the tempo it will be sung at
+            score = score._with(list(score))
+            score.tempo = a.tempo
+        score = feel.shape(score, a.feel or "plain", breaths=a.breaths, cut=a.cut)
     voice = load(a.voice)
 
     def progress(done: int, total: int) -> None:

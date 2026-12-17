@@ -251,3 +251,17 @@ def test_the_harmony_s_place_is_a_setting_of_the_song(tmp_path):
     f.write_text(yaml.safe_dump({"score": "s.txt", "tempo": 120, "harmony": {"pan": 25}}), encoding="utf-8")
     with pytest.raises(ValueError, match="harmony.pan"):
         sp.load(f)
+
+
+def test_a_part_on_the_stage_has_a_direction_and_a_distance():
+    rng = np.random.default_rng(1)
+    x = rng.normal(0, 0.1, 22050)
+    level = lambda y: 10 * np.log10((y**2).mean(0))  # noqa: E731
+    mid, left, back = mx.stage(x, 0.0), mx.stage(x, -1.0), mx.stage(x, -1.0, far=1.0)
+    assert abs(level(mid)[0] - level(mid)[1]) < 0.2  # the centre is the same in both ears
+    assert level(left)[0] - level(left)[1] > 6  # the ear turned away hears it softer (and duller)
+    lag = int(np.argmax(np.correlate(left[:4000, 1], left[:4000, 0], "full"))) - 3999
+    assert 20 <= lag <= 35  # and later: about 0.66 ms
+    assert level(back)[0] < level(left)[0]  # further away: less of it direct
+    right = mx.stage(x, 1.0)
+    assert np.allclose(level(right)[::-1], level(left), atol=0.1)
