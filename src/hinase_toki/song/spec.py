@@ -68,7 +68,8 @@ TAKES = {
 }
 PROBE = {"seeds": [1, 2], "steps": 10}
 # sokuon / devoice / center_long / flat_long: the score rules of hinase_toki/rules.py (2026-12-02); sokuon
-# needs the song's lyrics (spec `lyrics:`, kana). devoice: the voi of a devoiced mora (None: off)
+# needs the song's lyrics (spec `lyrics:`, kana). devoice: the voi of a devoiced mora (None: off); devoice_top: notes
+# at this MIDI number or above stay voiced (72 = C5; null: whispered at any pitch, as before 16.0)
 ARRANGE = {
     "vibrato_from": 0.5,
     "vibrato_depth": [0.16, 0.30],
@@ -80,6 +81,7 @@ ARRANGE = {
     "sokuon": True,
     "devoice": -30.0,
     "devoice_br": 6.0,
+    "devoice_top": 72,
     "center_long": 0.4,
     "flat_long": 1.0,
 }

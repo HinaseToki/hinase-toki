@@ -25,7 +25,7 @@ __all__ = ["DEFAULT_SEED", "Song", "Voice", "VoiceInfo", "load"]
 
 DEFAULT_SEED = 1
 Progress = Callable[[int, int], None]
-RuleSwitch = bool | Mapping[str, bool]
+RuleSwitch = bool | Mapping[str, Any]
 
 
 @dataclass(frozen=True)
@@ -164,11 +164,17 @@ class Voice:
             return {}
         settings = dict(self.info.rules)
         if isinstance(rules, Mapping):
-            unknown = set(rules) - {"sokuon", "devoice", "center_long", "flat_long"}
+            unknown = set(rules) - {"sokuon", "devoice", "devoice_top", "center_long", "flat_long"}
             if unknown:
-                raise ScoreError(f"unknown rules {sorted(unknown)} (sokuon, devoice, center_long, flat_long)")
+                raise ScoreError(
+                    f"unknown rules {sorted(unknown)} (sokuon, devoice, devoice_top, center_long, flat_long)"
+                )
             for name, on in rules.items():
-                if not on:
+                if name == "devoice_top":  # a MIDI number; None or False: whispered at any pitch
+                    if on is True or (on not in (None, False) and not isinstance(on, (int, float))):
+                        raise ScoreError(f"rules devoice_top is a MIDI number (72 = C5) or None, not {on!r}")
+                    settings[name] = None if on in (None, False) else int(on)
+                elif not on:
                     settings[name] = False if name == "sokuon" else None
         return settings
 
@@ -296,7 +302,8 @@ class Voice:
         """Sings a score with this voice's recommended settings and score rules: :meth:`plan` then :meth:`render`.
 
         lyrics: the song's lyrics in kana (the っ rule reads them). rules: False sings the score as written; a mapping
-        turns single rules off (``{"devoice": False}``). options: settings over the recommended ones. seed: the
+        turns single rules off (``{"devoice": False}``) or sets the pitch from which short syllables stay voiced
+        (``{"devoice_top": 76}``; None: whispered at any pitch, as before 16.0). options: settings over the recommended ones. seed: the
         take (default: the voice's seed, else 1); ``score.phrase_seeds`` gives single phrases their own.
         workers: phrases sung side by side, the same song sample for sample (see :meth:`render`).
         """

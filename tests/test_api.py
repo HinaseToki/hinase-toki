@@ -121,6 +121,16 @@ def test_rules_false_sings_the_score_as_written(voice):
         voice.apply_rules(s, rules={"loud": False})
 
 
+def test_a_high_short_syllable_stays_voiced_unless_the_rule_is_told_otherwise(voice):
+    s = score(("な", "C5", 0.25), ("く", "C5", 0.25), ("て", "C5", 0.25))
+    assert voice.apply_rules(s)[1].expr == {}
+    assert voice.apply_rules(s, rules={"devoice_top": None})[1].expr == {"voi": -30.0, "br": 6.0}
+    assert voice.apply_rules(s, rules={"devoice_top": 73})[1].expr == {"voi": -30.0, "br": 6.0}
+    assert voice.apply_rules(s.transpose(-1))[1].expr == {"voi": -30.0, "br": 6.0}
+    with pytest.raises(toki.ScoreError, match="devoice_top"):
+        voice.apply_rules(s, rules={"devoice_top": "high"})
+
+
 def test_lyrics_put_small_tsu_back(voice):
     s = score(("な", "A4", 1), ("て", "A4", 1))
     assert [n.lyric for n in voice.apply_rules(s, lyrics="なって")] == ["なっ", "て"]
