@@ -1,6 +1,8 @@
 """The band's layers: guitars, stops and hits synthesised under the voice."""
 
 from __future__ import annotations
+
+from typing import Any
 from pathlib import Path
 import numpy as np
 from scipy.signal import butter, sosfilt
@@ -49,11 +51,43 @@ def band_layers(
     pad_level: float = 0.012,
     under: float = 3.0,
 ) -> np.ndarray:
+    """The band's weight (2, total): see _layers."""
+    out: np.ndarray = _layers(midi, melody_track, total, L, R, amount, pad_level, under, False)
+    return out
+
+
+def band_layer_parts(
+    midi: Path,
+    melody_track: int,
+    total: int,
+    L: np.ndarray,
+    R: np.ndarray,
+    amount: float = 1.0,
+    pad_level: float = 0.012,
+    under: float = 3.0,
+) -> dict[str, np.ndarray]:
+    """band_layers() by player, each (2, total): guitar_l, guitar_r (each on its own side), bass (the sub), drums,
+    other (the strings); they sum to band_layers()."""
+    out: dict[str, np.ndarray] = _layers(midi, melody_track, total, L, R, amount, pad_level, under, True)
+    return out
+
+
+def _layers(
+    midi: Path,
+    melody_track: int,
+    total: int,
+    L: np.ndarray,
+    R: np.ndarray,
+    amount: float,
+    pad_level: float,
+    under: float,
+    parts: bool,
+) -> Any:
     """The band's weight (2, total): guitars, strings, sub, kick, snare, crashes and fills (see the module doc).
     The guitars, kick, snare, crashes and fills play only in bars where the MIDI's own drums play (a verse or a
     break without drums stays without them); the guitars and the sub follow the bass where it walks off the
     chord's root; a strings tone a semitone from a sung note is left out; and in every bar the layers stay
-    `under` dB below the band they are laid under."""
+    `under` dB below the band they are laid under. parts: by player (band_layer_parts)."""
     notes, tempo = midi_notes(midi, {melody_track})
     beat = 60 / tempo
     n_beats = int(total / SR / beat) + 1
@@ -148,7 +182,19 @@ def band_layers(
 
     wet = np.stack([fftconvolve(gtr[c] + pad[c], hall[c])[:total] for c in range(2)])
     out = amount * (0.05 * gtr + pad_level * pad + 0.06 * wet * 0.35 + 0.07 * drm + 0.05 * sub)
-    return (out * under_band(out, L, R, 4 * beat, under) * follow_stops(L, R, total)).astype(np.float32)
+    gain = under_band(out, L, R, 4 * beat, under) * follow_stops(L, R, total)
+    if not parts:
+        return (out * gain).astype(np.float32)
+    wet_g = np.stack([fftconvolve(gtr[c], hall[c])[:total] for c in range(2)])
+    guitar = amount * (0.05 * gtr + 0.06 * 0.35 * wet_g) * gain
+    by = {
+        "guitar_l": np.stack([guitar[0], np.zeros(total)]),
+        "guitar_r": np.stack([np.zeros(total), guitar[1]]),
+        "bass": amount * 0.05 * np.stack([sub, sub]) * gain,
+        "drums": amount * 0.07 * drm * gain,
+        "other": amount * (pad_level * pad + 0.06 * 0.35 * (wet - wet_g)) * gain,
+    }
+    return {k: v.astype(np.float32) for k, v in by.items()}
 
 
 def under_band(layers: np.ndarray, L: np.ndarray, R: np.ndarray, bar: float, under: float = 3.0) -> np.ndarray:

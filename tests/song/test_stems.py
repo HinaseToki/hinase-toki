@@ -173,3 +173,105 @@ def test_stems_is_a_band_source_and_needs_a_midi(tmp_path):
             "name: t\nscore: s.txt\ntempo: 120\nband: {source: stem}\n", encoding="utf-8"
         )
         sp.load(tmp_path / "song.yaml")
+
+
+# ---------------------------------------------------------------- an amp, a bass under the kick, missing players
+def _band_power(x, lo, hi):
+    from scipy.signal import welch
+
+    f, p = welch(np.asarray(x, float), SR, nperseg=8192)
+    return 10 * np.log10(p[(f >= lo) & (f < hi)].sum() + 1e-30)
+
+
+def test_the_amp_adds_harmonics_and_keeps_the_level():
+    x = 0.3 * np.sin(2 * np.pi * 110 * np.arange(2 * SR) / SR)
+    y = stm.amp(x)
+    rms = lambda v: np.sqrt(np.mean(v**2))
+    assert _band_power(y, 300, 360) > _band_power(x, 300, 360) + 20
+    assert 20 * np.log10(rms(y) / rms(x)) == pytest.approx(0, abs=0.5)
+    assert np.allclose(stm.amp(np.zeros(1000)), 0) and len(stm.amp(np.zeros(0))) == 0
+
+
+def test_the_cab_has_nothing_above_ten_khz():
+    y = stm.cab(np.random.default_rng(0).standard_normal(4 * SR))
+    assert _band_power(y, 10000, 22000) < _band_power(y, 1000, 3000) - 30
+    assert _band_power(y, 20, 60) < _band_power(y, 1000, 3000) - 12
+
+
+def test_a_driven_guitar_is_rendered_clean_then_amped(tmp_path):
+    s = _song(tmp_path, _midi(tmp_path, *BAND))  # the guitar is program 30: distortion
+    assert stm.driven(s.midi, 4) and not stm.driven(s.midi, 5)
+    stems, _ = stm.render(s, s.work, play=_play())
+    programs = lambda f: [m.program for _, ev in MidiFile(f).tracks for _, m in ev if m.type == "program_change"]
+    assert programs(s.work / "stems" / "stem_guitar_l_4.mid") == [27]  # the soundfont plays it clean
+    played = _play()(s.work / "stems" / "stem_guitar_l_4.mid")[0]
+    n = min(len(played), len(stems["guitar_l"][0]))
+    assert not np.allclose(
+        stems["guitar_l"][0][:n], played[:n] * np.cos(0.1 * np.pi / 4) * np.sqrt(2), atol=1e-2
+    )  # amped
+    clean = stm.clean_guitar(s.midi, 4, tmp_path / "clean.mid")
+    assert programs(clean) == [27]
+
+
+def test_a_clean_guitar_is_left_as_it_is(tmp_path):
+    midi = _midi(tmp_path, BAND[0], _track("nylon", 2, 24))
+    s = _song(tmp_path, midi)
+    stm.render(s, s.work, play=_play(), fill=False)
+    f = s.work / "stems" / "stem_guitar_l_2.mid"
+    assert [m.program for _, ev in MidiFile(f).tracks for _, m in ev if m.type == "program_change"] == [24]
+
+
+def test_the_bass_is_mono_and_gives_way_to_the_kick(tmp_path):
+    s = _song(tmp_path, _midi(tmp_path, *BAND))
+    assert stm.kick_times(s.midi) == pytest.approx([0.0, 1.0])  # the kit plays 36 on beats 1 and 3
+    stems, _ = stm.render(s, s.work, play=_play())
+    assert np.array_equal(stems["bass"][0], stems["bass"][1]) and np.abs(stems["bass"][0]).max() > 0
+    tone = 0.3 * np.sin(2 * np.pi * 55 * np.arange(2 * SR) / SR)
+    ducked = stm.duck_bass(tone, [1.0])
+    rms = lambda v: np.sqrt(np.mean(v**2))
+    at_kick = slice(int(1.02 * SR), int(1.06 * SR))
+    assert 20 * np.log10(rms(ducked[at_kick]) / rms(tone[at_kick])) == pytest.approx(-1.5, abs=0.3)
+    assert np.allclose(ducked[: int(0.8 * SR)], tone[: int(0.8 * SR)]) and np.allclose(
+        ducked[int(1.5 * SR) :], tone[int(1.5 * SR) :]
+    )
+    assert np.allclose(stm.duck_bass(tone, []), tone) and np.isfinite(stm.duck_bass(tone, [99.0])).all()
+
+
+def _layers_song(tmp_path):
+    """Piano chords and drums over eight bars, no guitar and no bass."""
+    chords = [(n, bar * 1920) for bar in range(8) for n in (48, 52, 55)]
+    piano = mido.MidiTrack([MM("track_name", name="piano", time=0), M("program_change", channel=3, program=0, time=0)])
+    last = 0
+    for bar in range(8):
+        for n in (48, 52, 55):
+            piano.append(M("note_on", channel=3, note=n, velocity=90, time=bar * 1920 - last))
+            last = bar * 1920
+        for n in (48, 52, 55):
+            piano.append(M("note_off", channel=3, note=n, velocity=0, time=1900 if n == 48 else 0))
+            last = bar * 1920 + 1900
+    del chords
+    kit = _track("kit", 9, None, notes=tuple((36 if q % 2 == 0 else 38, q * 480) for q in range(32)))
+    return _midi(tmp_path, BAND[0], piano, kit)
+
+
+def test_layer_parts_sum_to_the_layers_as_before(tmp_path):
+    from hinase_toki.song import _band_layers as bl
+
+    midi = _layers_song(tmp_path)
+    total = 16 * SR
+    rng = np.random.default_rng(4)
+    L, R = (0.2 * rng.standard_normal(total).astype(np.float32) for _ in range(2))
+    whole = bl.band_layers(midi, 1, total, L, R)
+    parts = bl.band_layer_parts(midi, 1, total, L, R)
+    assert set(parts) == {"guitar_l", "guitar_r", "bass", "drums", "other"}
+    assert np.allclose(sum(parts.values()), whole, atol=1e-5) and np.abs(whole).max() > 0
+    assert not parts["guitar_l"][1].any() and not parts["guitar_r"][0].any()
+
+
+def test_a_midi_without_guitar_or_bass_gets_the_layer_players(tmp_path):
+    s = _song(tmp_path, _layers_song(tmp_path))
+    stems, info = stm.render(s, s.work, at_least=16 * SR, play=_play())
+    assert info["filled"] == ["guitar_l", "guitar_r", "bass"]
+    assert all(np.abs(stems[k][0]).max() + np.abs(stems[k][1]).max() > 0 for k in info["filled"])
+    full = _song(tmp_path, _midi(tmp_path, *BAND))
+    assert stm.render(full, full.work, play=_play())[1]["filled"] == []  # nothing missing: nothing filled in
