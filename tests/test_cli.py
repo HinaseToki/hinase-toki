@@ -24,6 +24,44 @@ def test_sing_writes_a_wav(tmp_path, voice_dir, monkeypatch, capsys):
     assert code == 0 and (tmp_path / "v.wav").exists() and '"seed": 1' in capsys.readouterr().out
 
 
+def test_sing_says_how_long_is_left_and_takes_the_devoice_top(tmp_path, voice_dir, monkeypatch, capsys):
+    _patch(monkeypatch)
+    (tmp_path / "s.txt").write_text(
+        "tempo: 120\nな C5 0.5\nく C5 0.5\nて C5 1\n- 0 2\nか A4 2\n- 0 2\nか A4 1\n", encoding="utf-8"
+    )
+    args = ["sing", str(tmp_path / "s.txt"), "-o", str(tmp_path / "v.wav"), "--voice", str(voice_dir)]
+    StandIn.calls = []
+    assert cli.main(args) == 0
+    err = capsys.readouterr().err
+    assert "phrase 1/3, about " in err and " left" in err and "phrase 3/3" in err.splitlines()[-1]
+    voicing = lambda: [f["voicing"].min() for k, f in StandIn.calls if k == "acoustic"][0]  # noqa: E731
+    high = voicing()  # く on C5 stays voiced
+    StandIn.calls = []
+    assert cli.main(["--quiet", *args, "--devoice-top", "128"]) == 0 and capsys.readouterr().err == ""
+    assert voicing() < high - 20  # whispered at any pitch, as before 16.0
+
+
+def test_sing_refine_corrects_the_take_and_keeps_the_mended_score(tmp_path, voice_dir, monkeypatch, capsys):
+    import json
+
+    class Sharp(StandIn):
+        def run(self, _, f):
+            return [f["pitch"] + 0.6] if self.kind == "pitch" else super().run(_, f)
+
+    real = Voice.__init__
+    monkeypatch.setattr(Voice, "__init__", lambda self, folder, **kw: real(self, folder, **{**kw, "_session": Sharp}))
+    (tmp_path / "s.txt").write_text("tempo: 120\nか A4 0.6\nら B4 0.6\nと C5 0.6\n", encoding="utf-8")
+    code = cli.main(
+        ["sing", str(tmp_path / "s.txt"), "-o", str(tmp_path / "v.wav"), "--voice", str(voice_dir), "--json"]
+        + ["--refine", "--keep-score", str(tmp_path / "kept.txt")]
+    )
+    out = capsys.readouterr()
+    got = json.loads(out.out)
+    assert code == 0 and got["phrases"] == 1 and got["refine"]["after"]["within_third"] == 1.0
+    assert "refine: 3 notes changed in the score" in out.err and "faults" in out.err
+    assert "cents=-4" in (tmp_path / "kept.txt").read_text(encoding="utf-8")
+
+
 def test_a_bad_score_exits_3(tmp_path, voice_dir, monkeypatch):
     _patch(monkeypatch)
     (tmp_path / "s.txt").write_text("tempo: 120\nゔぁ A4 2\n", encoding="utf-8")

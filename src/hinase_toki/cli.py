@@ -2,6 +2,7 @@
 
     toki sing score.txt -o vocal.wav [--voice toki-1.5] [--seed 1234] [--no-rules] [--tempo 120] [--lyrics lyrics.txt]
     toki sing song.mid [--lyrics lyrics.txt] [--track 0] -o vocal.wav    a MIDI melody (its own words, or these)
+    toki sing song.ust --feel bright --refine -o vocal.wav               a manner; sung, measured, corrected ([song])
     toki tracks song.mid                                                 its tracks, and the one that is sung
     toki render song.ustx -o vocal.wav [--workers 2]                     a .toki.yaml or OpenUtau project
     toki bake score.txt -o baked.ustx [--lyrics ...] [--no-rules]        the engine's singing written for OpenUtau
@@ -71,9 +72,21 @@ def _parser() -> argparse.ArgumentParser:
         "--mend", type=int, nargs="?", const=4, default=0, metavar="SEEDS",
         help="sing again, with up to SEEDS other seeds (4), each phrase that squeaks or sings a breath ([song])",
     )  # fmt: skip
+    s.add_argument(
+        "--refine", type=int, nargs="?", const=2, default=0, metavar="ROUNDS",
+        help="sing, mend, then up to ROUNDS times (2) write a detune on notes still off pitch and less breathiness "
+        "on rough ones, sing those phrases again and keep what helped ([song])",
+    )  # fmt: skip
+    s.add_argument("--keep-score", type=Path, metavar="FILE", help="the score as --refine mended it, written here")
     s.add_argument("--quiet-rests", action="store_true", help="silence whatever sounds in the score's rests ([song])")
     s.add_argument(
-        "--feel", choices=("plain", "close", "lead", "rock"), help="a manner of singing written into the score ([song])"
+        "--devoice-top", type=int, metavar="MIDI",
+        help="short syllables at this note or above stay voiced (72 = C5; 128: whispered at any pitch, as before 16.0)",
+    )  # fmt: skip
+    s.add_argument(
+        "--feel",
+        choices=("plain", "close", "lead", "rock", "bright", "sweet", "clear"),
+        help="a manner of singing written into the score; bright, sweet and clear find the song's sections ([song])",
     )
     s.add_argument(
         "--breaths", choices=("keep", "none", "few", "normal"), default="keep", help="where she breathes ([song])"
@@ -124,7 +137,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _sing(a: argparse.Namespace) -> int:
     from .score import Score
-    from .voice import load
+    from .voice import DEFAULT_SEED, Song, load
 
     lyrics = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
     is_midi = a.score.suffix.lower() in (".mid", ".midi")
@@ -137,26 +150,61 @@ def _sing(a: argparse.Namespace) -> int:
             score.tempo = a.tempo
         score = feel.shape(score, a.feel or "plain", breaths=a.breaths, cut=a.cut)
     voice = load(a.voice)
+    rules: Any = False if a.no_rules else True if a.devoice_top is None else {"devoice_top": a.devoice_top}
+    from ._eta import Clock
+
+    clock = Clock()
 
     def progress(done: int, total: int) -> None:
         if not a.quiet:
-            print(f"\rphrase {done}/{total}", end="" if done < total else "\n", file=sys.stderr, flush=True)
+            line = clock.line("phrase", done, total)
+            print(f"\r{line:<40}", end="" if done < total else "\n", file=sys.stderr, flush=True)
 
-    song = voice.sing(
-        score, tempo=a.tempo, lyrics=lyrics, rules=not a.no_rules, seed=a.seed, progress=progress, workers=a.workers
-    )
-    if a.mend or a.quiet_rests:
+    say = None if a.quiet else (lambda m: print(m, file=sys.stderr, flush=True))
+    if a.tempo:  # the take is sung at this tempo: it is measured at it
+        timed = score._with(list(score))
+        timed.tempo = a.tempo
+    else:
+        timed = score
+    refined = None
+    if a.refine:
+        from .song import audit
+
+        got = audit.refine(
+            voice, score, rounds=a.refine, seeds=[1001 + 1000 * i for i in range(a.mend or 4)], log=say,
+            tempo=a.tempo, lyrics=lyrics, rules=rules, seed=a.seed, progress=progress, workers=a.workers,
+        )  # fmt: skip
+        refined = got.report["refine"]
+        song = Song(got.audio, voice.info.sample_rate, [], refined["seed"])
+        if say:
+            b4, now = refined["before"], refined["after"]
+            say(
+                f"refine: {len(refined['changed'])} notes changed in the score; within a third of a semitone "
+                f"{b4.get('within_third')} -> {now.get('within_third')}, "
+                f"faults {b4.get('faults')} -> {now.get('faults')}"
+            )
+        if a.keep_score:
+            kept = got.score
+            if a.keep_score.suffix.lower() == ".txt" and kept.curves:  # a .txt holds no curves: on the notes
+                from .song import feel
+
+                kept = feel.bake(kept)
+            kept.save(a.keep_score)
+    else:
+        plan = voice.plan(score, tempo=a.tempo, lyrics=lyrics, rules=rules, seed=a.seed)
+        clock.weights = [p.seconds for p in plan]  # a long phrase takes longer than a short one
+        clock.start()
+        song = voice.render(plan, progress=progress, workers=a.workers)
+        song.seed = a.seed if a.seed is not None else DEFAULT_SEED
+    if (a.mend and not a.refine) or a.quiet_rests:
         import dataclasses
 
         from .song import audit
 
-        if a.tempo:  # the take was sung at this tempo: it is measured at it
-            score = Score(list(score), a.tempo)
-        if a.mend:
-            say = None if a.quiet else (lambda m: print(m, file=sys.stderr, flush=True))
-            song = audit.mend(voice, song, score, seeds=[1001 + 1000 * i for i in range(a.mend)], log=say)
+        if a.mend and not a.refine:
+            song = audit.mend(voice, song, timed, seeds=[1001 + 1000 * i for i in range(a.mend)], log=say)
         if a.quiet_rests:
-            song = dataclasses.replace(song, audio=audit.quiet_rests(song.audio, score, song.sample_rate))
+            song = dataclasses.replace(song, audio=audit.quiet_rests(song.audio, timed, song.sample_rate))
     out = song.save(a.out)
     if a.json:
         print(
@@ -165,8 +213,9 @@ def _sing(a: argparse.Namespace) -> int:
                     "out": str(out),
                     "seconds": round(song.seconds, 3),
                     "seed": song.seed,
-                    "phrases": len(song.phrases),
+                    "phrases": refined["phrases"] if refined else len(song.phrases),
                     "voice": voice.info.name,
+                    **({"refine": refined} if refined else {}),
                 }
             )
         )
