@@ -73,6 +73,7 @@ Tempo maps: `Score(notes, tempo=[(0, 120), (32, 140)])`.
 pip install "hinase-toki[song]"
 toki cover song.mid                      # a finished song from the file you have: writes the song folder, runs it
 toki cover main.ust harm.ust:-1:-10 --backing inst.wav --quick
+toki check vocal.wav score.ust           # the take against its score: squeaks, sound in rests, breaths sung as notes
 toki song song.yaml                      # harmony, a band from the MIDI, takes chosen, mixed and mastered
 toki song explain                        # every song.yaml setting and its default
 ```

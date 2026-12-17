@@ -34,6 +34,7 @@ from .errors import DownloadError, MissingExtra, ScoreError, TokiError, VoiceNot
 EXIT_SCORE, EXIT_VOICE, EXIT_EXTRA = 3, 4, 5
 SONG_HELP = """song making (pip install "hinase-toki[song]"), each with its own --help:
   toki cover song.mid|main.ust     a finished song from the file you have (writes the song folder, runs it)
+  toki check vocal.wav score.ust   a take measured against its score: squeaks, sound in rests, breaths sung as notes
   toki song song.yaml              a whole song: takes, harmony, a band from the MIDI, mix and master
   toki song explain                every song.yaml setting and its default
   toki song compare | post | check | band-mix | piano-band
@@ -66,6 +67,11 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ; a .mid's words)")
     s.add_argument("--track", type=int, help="a .mid's melody track (default: the likeliest, see toki tracks)")
     s.add_argument("--no-rules", action="store_true", help="sing the score exactly as written")
+    s.add_argument(
+        "--mend", type=int, nargs="?", const=4, default=0, metavar="SEEDS",
+        help="sing again, with up to SEEDS other seeds (4), each phrase that squeaks or sings a breath ([song])",
+    )  # fmt: skip
+    s.add_argument("--quiet-rests", action="store_true", help="silence whatever sounds in the score's rests ([song])")
     s.add_argument("--json", action="store_true", help="print a JSON summary")
     s.add_argument("--workers", type=int, default=1, help="phrases sung side by side (the same song, sooner)")
     s.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no progress on stderr")
@@ -123,6 +129,18 @@ def _sing(a: argparse.Namespace) -> int:
     song = voice.sing(
         score, tempo=a.tempo, lyrics=lyrics, rules=not a.no_rules, seed=a.seed, progress=progress, workers=a.workers
     )
+    if a.mend or a.quiet_rests:
+        import dataclasses
+
+        from .song import audit
+
+        if a.tempo:  # the take was sung at this tempo: it is measured at it
+            score = Score(list(score), a.tempo)
+        if a.mend:
+            say = None if a.quiet else (lambda m: print(m, file=sys.stderr, flush=True))
+            song = audit.mend(voice, song, score, seeds=[1001 + 1000 * i for i in range(a.mend)], log=say)
+        if a.quiet_rests:
+            song = dataclasses.replace(song, audio=audit.quiet_rests(song.audio, score, song.sample_rate))
     out = song.save(a.out)
     if a.json:
         print(
@@ -287,6 +305,8 @@ def _dispatch(argv: list[str]) -> int | None:
         return _song_tool("run", "toki song", rest)
     if head == "cover":
         return _song_tool("cover", "toki cover", rest)
+    if head == "check":
+        return _song_tool("audit", "toki check", rest)
     if head == "score" and rest and rest[0] in SCORE:
         return _song_tool(SCORE[rest[0]], f"toki score {rest[0]}", rest[1:])
     if head in TOOLS:

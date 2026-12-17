@@ -186,6 +186,8 @@ def mix_clear(
     st = mix(vocal, L, R, s, band_fir, sides)
     c = jd.clarity(clean, st.mean(1), SR)
     target, low = s.get("clarity"), float(s.get("band_floor", -6.0))
+    if not (np.abs(L) > 1e-6).any() and not (np.abs(R) > 1e-6).any():
+        target = None  # no band (band.source none): there is nothing to bring down
     down = 0.0
     while target and c < target and down - step >= low - 1e-9:
         down -= step

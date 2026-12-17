@@ -22,8 +22,15 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   (scores, band, `song.yaml`) and runs `toki song` on it.
 - `song.yaml`: `voices:` (other sung parts, each a score of its own with a `pan` and a `db` under the lead) and
   `band: {source: none}` (the voices alone).
+- `toki check vocal.wav score.ust` (`hinase_toki.song.audit`): a take measured against its score frame by frame.
+  It lists squeaks (voiced more than 2.5 semitones from the note), sound in rests, breaths sung as notes and
+  notes with faults, each with its time; a short "octave" on a very high note is listed apart as doubtful (the
+  pitch tracker, most likely). `audit.mend` sings the faulted phrases again with other seeds and keeps the best,
+  `audit.patch` sings one stretch again and sets it into an existing take, `audit.quiet_rests` silences the rests.
+  `toki sing --mend [SEEDS] --quiet-rests` does the first and the last from the command line.
 
 ### Fixed
+- A song without a band is not turned down for clarity (there is nothing to turn down).
 - Type checks pass under mypy 2.5 (three array expressions it reads as untyped).
 
 ## [15.1] - 2026-12-16
