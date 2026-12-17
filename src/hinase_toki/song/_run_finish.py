@@ -1,13 +1,17 @@
 """A cover's last stages: the mix (band, harmony, voice) and the report."""
 
 from __future__ import annotations
+from pathlib import Path
 import numpy as np
 from .._audio import SR, read_wav
+from . import _en as en
 from . import judge as jd
 from . import band as bd
 from . import harmony_part as hp
 from . import mix as mx
 from . import natural as nt
+from . import profile as pf
+from . import structure as sx
 from . import spec as sp
 from ._run_report import listen_here, previous_reports, write_report  # noqa: E402,F401  (moved; the names stay)
 from ._run_steps import _cache, hear, measured, moved_notes, naturalness, next_version  # noqa: E402,F401  (moved; the names stay)
@@ -17,6 +21,18 @@ def _run():  # noqa: ANN202 (run, imported when first used: its to_mp3 is the on
     from . import run
 
     return run
+
+
+def structure(s: sp.Spec, score: Path, L: np.ndarray, R: np.ndarray) -> sx.Structure:
+    """The song's structure, read once and kept as cover/structure.json. A MIDI that cannot be read (the band then
+    came from elsewhere) is left out: the sections follow the band's level alone."""
+    notes = en.read_score(score)
+    try:
+        st = sx.read(notes, s.beat, L, R, s.midi, s.melody_track, s.beats_per_bar)
+    except (OSError, EOFError, ValueError, KeyError, IndexError):
+        st = sx.read(notes, s.beat, L, R, None, None, s.beats_per_bar)
+    sx.save(st, s.work / "structure.json")
+    return st
 
 
 def _mix_and_report(
@@ -67,7 +83,8 @@ def _mix_and_report(
     L, R, band_info = bd.band(s, s.work, len(voice))
     fir = np.load(s.file(m["band_eq"])) if m.get("band_eq") else None  # type: ignore[arg-type]  # moved code: the value is set on this path
     sung_voice = mx.polish(voice) if m.get("tame") else voice
-    harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR)  # 7a. the harmony under the choruses
+    st_song = structure(s, score0, L, R)
+    harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR, st_song.loud_spans)  # 7a. the harmony under the choruses
     band_info.update(harm_info)
     sides = []
     if harm_wav is not None:
@@ -85,6 +102,8 @@ def _mix_and_report(
 
     write_stereo(out, st)
     mix_file = _run().to_mp3(out)
+    against = str(m.get("profile") or "band")
+    profile = {"against": against, "rows": pf.compare(pf.measure(st), pf.load(against))}
     # 8. report
     tr2 = jd.track(voice, SR)
     phrase_pick = [sorted({pick[j] for j in range(len(pick)) if P.owner[j] == p}) for p in range(len(spans))]
@@ -128,6 +147,8 @@ def _mix_and_report(
         "naturalness_note": nat_note,
         "listen_note": listen_note,
         "band": band_info,
+        "profile": profile,
+        "sections": [[x.kind, x.start, x.end] for x in st_song.sections],
         "rules": rules,
         "post": post_info and {k: post_info[k] for k in ("before", "after")},
         "listen_here": listen_here(final_rows, P, spans, pick, misheard, final_mos, kept - set(fixed)),

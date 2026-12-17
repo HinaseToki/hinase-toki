@@ -303,6 +303,10 @@ def test_whole_cover_with_stand_in_takes(tmp_path, monkeypatch):
     assert (s.work / "score_0.txt").exists() and r["tidy"] == {"legato": 0, "borrowed": 0, "short": []}
     with wave.open(str(tmp_path / "t_toki_mix_v1.wav")) as w:
         assert w.getnchannels() == 2
+    # the song's structure is kept, and the report says how far the mix is from the band profile
+    assert (s.work / "structure.json").is_file() and r["sections"] and r["sections"][0][1] == 0
+    assert r["profile"]["against"] == "band" and {x["what"] for x in r["profile"]["rows"]} >= {"lufs", "side 1000 Hz"}
+    assert "against profile `band`" in rep and "| lufs |" in rep
     assert rn.next_version(tmp_path, "t") == "v2"
     r2 = rn.build(s, listen=False)
     assert "before" in (s.work / "report_v2.md").read_text(encoding="utf-8") or r2["notes"] == r["notes"]

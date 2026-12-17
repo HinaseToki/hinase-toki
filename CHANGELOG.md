@@ -5,6 +5,8 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 ## [Unreleased]
 
 ### Added
+- Every cover keeps its structure (`cover/structure.json`) and its report says how far the mix is from the `band`
+  profile (or the one in `mix.profile`), row by row.
 - `toki song profile mix.wav -o name.json`: a finished mix as numbers (loudness, loudness range, crest, and per
   octave the middle's level and the width); `hinase_toki.song.profile`. A `band` profile ships.
 - `hinase_toki.song.structure`: a song's bars, sections (intro, verse, chorus, inst, outro) and energy read once.

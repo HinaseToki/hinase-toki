@@ -136,6 +136,10 @@ def write_report(s: sp.Spec, r: dict) -> Path:
             + (f", drift at most {b['drift_ms']} ms" if b.get("drift_ms") is not None else "")
             + (f", lowered for the voice by {b['lowered_db']} dB" if b.get("lowered_db") else "")
         )
+    if r.get("profile"):
+        from .profile import table
+
+        lines += ["", *table(r["profile"]["rows"], r["profile"]["against"])]
     if r.get("naturalness") is not None or r.get("naturalness_note"):
         lines += ["", "## Naturalness (SingMOS)"]
         if r.get("naturalness") is not None:
