@@ -3,8 +3,9 @@ the right, keys, and the rest, each rendered on its own by the soundfont and kep
 
 - tracks are sorted by what they play: channel 10 or a name with "drum" is the drums; General MIDI programs 33-40
   the bass, 25-32 a guitar, 1-24 keys (pianos, chromatic percussion, organs); everything else `other`
-- a lone guitar track is played twice, by two players who are not quite together (each note up to 8 ms early or
-  late and a little harder or softer), one on each side; two or more guitar tracks go to the sides in turn
+- the guitar that carries the song (a lone guitar track, or the busiest when it plays at least twice as much as
+  the next) is played twice, by two players who are not quite together (each note up to 8 ms early or late and a
+  little harder or softer), one on each side; the other guitar tracks go to the sides in turn
 - an overdriven or distortion guitar is rendered clean and driven here, through an amp and a cabinet of our own
   (a soundfont's sampled distortion is one recording, the same for both players)
 - the bass sits in the middle and gives way a little each time the kick hits
@@ -238,9 +239,13 @@ def render(
             parts[stem].append(one(stem, f"stem_{stem}.mid", [mf.tracks[i] for i in of(kind)]))
     guitars = of("guitar")
     sides = (("guitar_l", -SIDE), ("guitar_r", SIDE))
-    plays = [(g, k % 2, 1 + k) for k, g in enumerate(guitars)]  # (track, side, seed): to the sides in turn
-    if len(guitars) == 1:  # a lone guitar: two players, one on each side
-        plays = [(guitars[0], 0, 1), (guitars[0], 1, 2)]
+    count = lambda i: sum(1 for _, m in mf.tracks[i][1] if m.type == "note_on" and m.velocity)  # noqa: E731
+    by_notes = sorted(guitars, key=count, reverse=True)
+    # (track, side, seed). The guitar that carries the song is played by two players, one on each side: a lone
+    # guitar, or the busiest when it plays at least twice as much as the next; the others go to the sides in turn
+    both = by_notes[:1] if len(guitars) == 1 or (guitars and count(by_notes[0]) >= 2 * count(by_notes[1])) else []
+    plays = [(g, side, 1 + side) for g in both for side in (0, 1)]
+    plays += [(g, k % 2, 3 + k) for k, g in enumerate(g for g in guitars if g not in both)]
     for track, side, seed in plays:
         stem, where = sides[side]
         name, ev = mf.tracks[track]

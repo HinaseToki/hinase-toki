@@ -24,6 +24,7 @@ from . import master as ms
 CENTRES = (31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000)  # octaves: each from centre / sqrt(2) to centre * sqrt(2)
 LIMITS = {"lufs": 1.0, "lra": 1.5, "crest": 1.5, "mid": 3.0, "side": 3.0}  # further off than this: marked
 FLOOR = -90.0  # dB: where there is nothing
+MONO_BELOW = 120.0  # Hz: under this a mix keeps its sides empty (hinase_toki/song/bus.py)
 SHIPPED = Path(__file__).resolve().parents[1] / "data" / "profiles"
 
 
@@ -106,21 +107,17 @@ def save(p: Profile, path: Path) -> Path:
 def compare(got: Profile, want: Profile) -> list[dict]:
     """Row by row how far `got` is from `want`: {"what", "got", "want", "diff", "over"} (over: past LIMITS)."""
 
-    def row(what: str, kind: str, g: float, w: float) -> dict:
+    def row(what: str, kind: str, g: float, w: float, narrower_is_fine: bool = False) -> dict:
         g = max(float(g), FLOOR) if np.isfinite(g) else FLOOR
         d = round(g - w, 2)
-        return {
-            "what": what,
-            "got": round(g, 2),
-            "want": round(float(w), 2),
-            "diff": d,
-            "over": bool(abs(d) > LIMITS[kind]),
-        }
+        far = d > LIMITS[kind] if narrower_is_fine else abs(d) > LIMITS[kind]
+        return {"what": what, "got": round(g, 2), "want": round(float(w), 2), "diff": d, "over": bool(far)}
 
     rows = [row(k, k, getattr(got, k), getattr(want, k)) for k in ("lufs", "lra", "crest")]
     for kind in ("mid", "side"):
         for c, g, w in zip(CENTRES, getattr(got, kind), getattr(want, kind)):
-            rows.append(row(f"{kind} {c:g} Hz", kind, g, w))
+            # a bottom more in the middle than the profile's is as a mix is meant to be: only wider is marked
+            rows.append(row(f"{kind} {c:g} Hz", kind, g, w, narrower_is_fine=kind == "side" and c < MONO_BELOW))
     return rows
 
 

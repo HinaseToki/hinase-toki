@@ -127,7 +127,7 @@ def test_one_guitar_is_played_twice_left_and_right(tmp_path):
 
 
 def test_two_guitars_go_one_to_each_side(tmp_path):
-    midi = _midi(tmp_path, *BAND[:4], _track("gtr 2", 5, 29, notes=((72, 240), (74, 720))))
+    midi = _midi(tmp_path, *BAND[:4], _track("gtr 2", 5, 29, notes=((72, 240), (74, 720), (76, 1200)))  # about as busy as the first)
     s = _song(tmp_path, midi)
     stems, info = stm.render(s, s.work, play=_play())
     assert info["tracks"]["guitar_l"] == ["gtr"] and info["tracks"]["guitar_r"] == ["gtr 2"]
@@ -334,3 +334,17 @@ def test_the_stems_reach_the_profile_mix_and_the_report_has_no_arrays(tmp_path, 
     plain, _ = rf.mix_settings(dict(sp.MIX), info, 0.5)
     assert "_stems" not in plain and "_stems" not in info  # the plain mix takes the band whole
     json.dumps(info)
+
+
+def test_the_busiest_of_several_guitars_is_played_on_both_sides(tmp_path):
+    # a rhythm guitar that plays all the time and two that come in now and then: the rhythm guitar must not sit
+    # on one side alone
+    busy = _track("rhythm", 2, 30, notes=tuple((52, q * 240) for q in range(16)))
+    midi = _midi(
+        tmp_path, BAND[0], busy, _track("lead", 5, 30, notes=((72, 0),)), _track("fill", 6, 27, notes=((76, 480),))
+    )
+    s = _song(tmp_path, midi)
+    stems, info = stm.render(s, s.work, play=_play(), fill=False)
+    assert info["tracks"]["guitar_l"] == ["rhythm", "lead"] and info["tracks"]["guitar_r"] == ["rhythm", "fill"]
+    rms = lambda x: float(np.sqrt(np.mean(np.asarray(x, float) ** 2)))
+    assert 0.5 < rms(stems["guitar_l"][0]) / rms(stems["guitar_r"][1]) < 2.0

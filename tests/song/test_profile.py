@@ -84,3 +84,16 @@ def test_a_broken_profile_names_its_file(tmp_path):
     (tmp_path / "short.json").write_text('{"name": "x", "lufs": -12}', encoding="utf-8")
     with pytest.raises(ValueError, match="short.json"):
         pf.load(tmp_path / "short.json")
+
+
+def test_a_bottom_narrower_than_the_profile_is_not_marked():
+    want = pf.load("band")
+    low = pf.CENTRES.index(63)
+    narrow = pf.Profile("x", want.lufs, want.lra, want.crest, list(want.mid), [s - 30 for s in want.side], want.corr)
+    rows = {r["what"]: r for r in pf.compare(narrow, want)}
+    assert not rows["side 63 Hz"]["over"] and rows["side 63 Hz"]["diff"] == pytest.approx(
+        -30
+    )  # in the middle: as meant
+    assert rows["side 1000 Hz"]["over"]  # higher up, narrower than wanted is a difference
+    wide = pf.Profile("x", want.lufs, want.lra, want.crest, list(want.mid), [s + 8 for s in want.side], want.corr)
+    assert {r["what"]: r for r in pf.compare(wide, want)}["side 63 Hz"]["over"] and low == 1
