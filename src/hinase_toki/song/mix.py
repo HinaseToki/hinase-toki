@@ -103,6 +103,36 @@ def pan(x: np.ndarray, where: float) -> tuple[np.ndarray, np.ndarray]:
     return x * np.cos(a) * np.sqrt(2), x * np.sin(a) * np.sqrt(2)
 
 
+def stage(x: np.ndarray, where: float, far: float = 0.0) -> np.ndarray:
+    """A mono part as (samples, 2) on a stage around the listener, for headphones: a direction and a distance
+    instead of a level between two speakers.  where: -1 .. 1 is 80 degrees left .. right.  The ear turned away
+    hears the sound up to 0.66 ms later and duller (the head's shadow: up to 9 dB off above 1.5 kHz, 1.5 dB
+    below); two early reflections (the wall across at 14 ms, the wall behind at 23 ms) say how far away it is:
+    far 0 is at arm's length, 1 at the back wall.  On speakers it still reads as a wide stage; summed to mono the
+    delays colour the sides a little (about 1 dB in a full mix)."""
+    from scipy.signal import butter, sosfilt
+
+    x = np.asarray(x, float)
+    s = float(np.sin(np.deg2rad(80 * max(-1.0, min(1.0, where)))))
+    lp = lambda y, hz: sosfilt(butter(2, hz, "lowpass", fs=SR, output="sos"), y)  # noqa: E731
+    hp = lambda y, hz: sosfilt(butter(2, hz, "highpass", fs=SR, output="sos"), y)  # noqa: E731
+    shadow = lp(x, 1500) * 10 ** (-1.5 * abs(s) / 20) + hp(x, 1500) * 10 ** (-9 * abs(s) / 20)
+    late = int(round(0.00066 * abs(s) * SR))
+    shadow = np.concatenate([np.zeros(late), shadow])[: len(x)]
+    near = x * (1 + 0.25 * abs(s))
+    if abs(s) < 1e-6:
+        shadow = near  # straight ahead: both ears hear the same
+    left, right = (near, shadow) if s <= 0 else (shadow, near)
+    out = np.stack([left, right], axis=1) * (1 - 0.35 * far)
+    echo = lp(hp(x, 300), 3500)
+    for delay, level, side in ((0.014, -13.0, -np.sign(s)), (0.023, -16.0, 0.0)):
+        d = int(delay * SR * (1 + 0.6 * far))
+        e = np.concatenate([np.zeros(d), echo])[: len(x)] * 10 ** ((level + 7 * far) / 20)
+        out[:, 0] += e * (0.5 - 0.4 * side)
+        out[:, 1] += e * (0.5 + 0.4 * side)
+    return out
+
+
 def beside(front: np.ndarray, part: np.ndarray, db: float = -8.0, delay: float = 0.012) -> np.ndarray:
     """A voice to put beside the lead (`front`, after its chain), kept apart from it: no rumble, softened (6.5 kHz
     low-pass, its s/sh tamed) as with_harmony softens it, `db` under the lead where both sing, `delay` s behind."""
@@ -186,6 +216,8 @@ def mix_clear(
     st = mix(vocal, L, R, s, band_fir, sides)
     c = jd.clarity(clean, st.mean(1), SR)
     target, low = s.get("clarity"), float(s.get("band_floor", -6.0))
+    if not (np.abs(L) > 1e-6).any() and not (np.abs(R) > 1e-6).any():
+        target = None  # no band (band.source none): there is nothing to bring down
     down = 0.0
     while target and c < target and down - step >= low - 1e-9:
         down -= step

@@ -8,7 +8,9 @@ Hugging Face voice ("latest", "toki-1.5").
     melody_track: 12
     voice: {timbre: latest, vowel_share: 0.46, floor: 3, steps: 40}
     takes: {seeds: [1, 2, 3], again: [11, 12, 13], retake: {rounds: 2, seeds: 4, over: 0.6}}
-    band: {source: auto}            # auto | synth | soundfont | audio; audio: inst.wav (separate: true for a full song)
+    band: {source: auto}            # auto | synth | soundfont | audio | none; audio: inst.wav (separate: true for a full song)
+    voices:                         # other sung parts, each a score of its own (a UST's harmonies), beside the lead
+      - {score: harm_l.txt, pan: -1, db: -10}
     tidy: {legato: 0.06, borrow: 0.04}   # step 0 (hinase_toki/song/tidy.py); tidy: false sings the score as written
     mix: {level: 0.9, reverb: 0.10, dip: 3, wide: 2.5, band_eq: band_eq.npy, band_tone: true, quiet: [[20, 0], [23, -1.6], [52, -1.6], [57, 0]]}
     listen: {enabled: false}        # Whisper hears every take (here: in this process, [listen])
@@ -175,6 +177,7 @@ class Spec:
     reference_vocal: Path | None = None  # or the original voice alone
     threads: int = 5
     parts: list = field(default_factory=list)  # settings for parts of the song (hinase_toki/song/parts.py)
+    voices: list = field(default_factory=list)  # other sung parts: [{score, pan (-1..1), db (under the lead), seed}]
     beats_per_bar: float = 4.0  # what `bars:` in parts counts
 
     @property
@@ -202,8 +205,14 @@ class Spec:
         for key, f in named:
             if f and not Path(f).is_file():
                 out.append(f"{key}: no file {f}")
-        if self.midi is None and self.band["source"] != "audio":
-            out.append("the band needs midi: (with melody_track:) or band: {source: audio, audio: ...}")
+        for i, v in enumerate(self.voices):
+            f = self.file(v.get("score")) if isinstance(v, dict) else None
+            if f is None or not f.is_file():
+                out.append(f"voices[{i}]: no score file {f}")
+        if self.midi is None and self.band["source"] not in ("audio", "none"):
+            out.append(
+                "the band needs midi: (with melody_track:), band: {source: audio, audio: ...} or band: {source: none}"
+            )
         return out
 
     @property
@@ -254,6 +263,7 @@ def load(path: Path) -> Spec:
         "beats_per_bar",
         "style",
         "harmony",
+        "voices",
     }
     if unknown:
         raise ValueError(f"{path}: unknown settings {sorted(unknown)}")
@@ -315,8 +325,19 @@ def load(path: Path) -> Spec:
         if not merged["takes"]["again"]:
             raise ValueError(f"{path}: takes.probe needs takes.again (the probe takes are never chosen)")
         merged["takes"]["probe"] = {"seeds": list(probe["seeds"]), "steps": int(probe["steps"])}
-    if merged["band"]["source"] not in ("auto", "synth", "soundfont", "audio"):
-        raise ValueError(f"{path}: band.source is one of auto, synth, soundfont, audio")
+    if merged["band"]["source"] not in ("auto", "synth", "soundfont", "audio", "none"):
+        raise ValueError(f"{path}: band.source is one of auto, synth, soundfont, audio, none")
+    voices = raw.get("voices") or []
+    if not isinstance(voices, list) or not all(isinstance(v, dict) and v.get("score") for v in voices):
+        raise ValueError(
+            f"{path}: voices is a list of parts, each with its score ([{{score: harm.txt, pan: -1, db: -10}}])"
+        )
+    for v in voices:
+        if set(v) - {"score", "pan", "db", "seed"}:
+            raise ValueError(f"{path}: unknown voices settings {sorted(set(v) - {'score', 'pan', 'db', 'seed'})}")
+        if not -1.0 <= float(v.get("pan", 0.0)) <= 1.0:
+            raise ValueError(f"{path}: voices pan is -1 (left) .. 1 (right), not {v['pan']!r}")
+    merged["voices"] = [dict(v) for v in voices]
     if merged["band"]["source"] == "audio" and not merged["band"]["audio"]:
         raise ValueError(f"{path}: band.source audio needs band.audio (a file)")
     if merged["band"]["audio"]:

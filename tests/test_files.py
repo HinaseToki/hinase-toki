@@ -98,3 +98,147 @@ def test_a_written_ustx_has_only_lyrics_the_voicebank_reads(tmp_path):
     assert all(ly in _ustx._dictionary() or _ustx._as_phonemes(ly) for ly in lyrics)
     back = toki.Score.load(tmp_path / "p.ustx")
     assert [n.phonemes for n in back] == [None, ("k", "a", "cl"), ("a",), ("sh", "i", "yo", "u"), None, None]
+
+
+def _midi(tmp_path, tracks, name="m.mid", enc="utf-8"):
+    """tracks: [(track name, channel, [(start, end, pitch)], [(tick, word)])] at 480 ticks a beat."""
+    import mido
+
+    mid = mido.MidiFile(ticks_per_beat=480)
+    for title, channel, notes, words in tracks:
+        ev = [(a, 1, mido.Message("note_on", note=p, velocity=90, channel=channel)) for a, _, p in notes]
+        ev += [(b, 0, mido.Message("note_off", note=p, velocity=0, channel=channel)) for _, b, p in notes]
+        ev += [(t, -1, mido.MetaMessage("lyrics", text=w.encode(enc).decode("latin-1"))) for t, w in words]
+        tr = mido.MidiTrack([mido.MetaMessage("track_name", name=title.encode(enc).decode("latin-1"), time=0)])
+        now = 0
+        for tick, _, msg in sorted(ev, key=lambda e: (e[0], e[1])):
+            tr.append(msg.copy(time=tick - now))
+            now = tick
+        mid.tracks.append(tr)
+    mid.save(tmp_path / name)
+    return tmp_path / name
+
+
+def test_midi_sings_its_own_words_on_the_track_that_is_the_tune(tmp_path):
+    chords = [(i * 960, i * 960 + 900, p) for i in range(8) for p in (48, 55, 60)]
+    drums = [(i * 240, i * 240 + 60, 36) for i in range(32)]
+    tune = [(0, 480, 67), (480, 960, 69), (960, 1920, 72), (2400, 2880, 71)]
+    words = [(0, "か"), (470, "ze"), (960, "kyo"), (2400, "っ")]
+    path = _midi(tmp_path, [("Piano", 0, chords, []), ("Drums", 9, drums, []), ("x", 1, tune, words)])
+    info = {t["index"]: t for t in toki.Score.midi_tracks(path)}
+    assert info[1]["drums"] and info[0]["solo"] < 0.5 and info[2]["words"] == 4
+    s = toki.Score.load(path)
+    assert [(n.lyric, n.midi, n.beats) for n in s] == [
+        ("か", 67, 1.0),
+        ("ぜ", 69, 1.0),
+        ("きょっ", 72, 2.0),
+        ("", None, 1.0),
+        ("ー", 71, 1.0),
+    ]
+    assert [n.lyric for n in toki.Score.load(path, lyrics="あいうえ") if n.midi] == [
+        "あ",
+        "い",
+        "う",
+        "え",
+    ]  # given words win
+
+
+def test_midi_without_words_is_sung_on_la_and_a_chord_by_its_top_note(tmp_path):
+    notes = [(0, 480, 60), (0, 480, 64), (0, 700, 67), (480, 960, 65)]
+    path = _midi(tmp_path, [("Lead", 0, notes, [])])
+    s = toki.Score.load(path)
+    assert [(n.lyric, n.midi, n.beats) for n in s] == [
+        ("ら", 67, 1.0),
+        ("ら", 65, 1.0),
+    ]  # the held note ends at the next
+    with pytest.raises(toki.ScoreError, match="track 5"):
+        toki.Score.load(path, track=5)
+    sjis = _midi(tmp_path, [("ボーカル", 0, [(0, 480, 60)], [(0, "か")])], "sjis.mid", enc="cp932")
+    assert toki.Score.midi_tracks(sjis)[0]["name"] == "ボーカル" and toki.Score.load(sjis)[0].lyric == "か"
+
+
+def test_romaji_words():
+    from hinase_toki._score_io import romaji_to_kana
+
+    assert [romaji_to_kana(w) for w in ("ka", "shi", "kyo", "kitto", "n", "konna", "hello", "か")] == [
+        "か",
+        "し",
+        "きょ",
+        "きっと",
+        "ん",
+        "こんな",
+        "hello",
+        "か",
+    ]
+
+
+def _ust(tmp_path, rows, tempo=120, enc="cp932", name="s.ust"):
+    """rows: [(ticks, pitch, lyric)]."""
+    text = f"[#SETTING]\r\nTempo={tempo}\r\nProjectName=x\r\n"
+    for i, (ticks, pitch, lyric) in enumerate(rows):
+        text += f"[#{i:04d}]\r\nLength={ticks}\r\nLyric={lyric}\r\nNoteNum={pitch}\r\n"
+    (tmp_path / name).write_bytes((text + "[#TRACKEND]\r\n").encode(enc))
+    return tmp_path / name
+
+
+def test_ust_is_read_as_what_its_sample_names_mean(tmp_path):
+    rows = [
+        (480, 60, "R"),
+        (240, 67, "息"),
+        (480, 69, "- ね"),
+        (240, 67, "e あ D4"),
+        (120, 67, "t"),
+        (360, 60, "R"),
+        (480, 65, "ka"),
+        (240, 65, "a R"),
+        (480, 64, "キ"),
+        (30, 64, "く"),
+        (240, 62, "br2 F4"),
+    ]
+    s = toki.Score.load(_ust(tmp_path, rows, tempo=132))
+    assert s.tempo == 132
+    got = [(n.lyric, n.midi, n.beats) for n in s]
+    assert got == [
+        ("", None, 1.0),
+        ("AP", None, 0.5),
+        ("ね", 69, 1.0),
+        ("あっ", 67, 0.75),
+        ("", None, 0.75),
+        ("か", 65, 1.0),
+        ("", None, 0.5),
+        ("き", 64, 0.9375),
+        ("く", 64, 0.125),
+        ("AP", None, 0.5),
+    ]
+
+
+def test_ust_sung_through_and_with_real_breaths(tmp_path):
+    rows = [
+        (480, 60, "あ"),
+        (60, 60, "R"),
+        (480, 62, "い"),
+        (480, 60, "R"),
+        (40, 60, "br1"),
+        (480, 64, "う"),
+        (480, 60, "R"),
+        (480, 60, "R"),
+        (100, 60, "息"),
+        (480, 65, "え"),
+    ]
+    path = _ust(tmp_path, rows, enc="utf-8")
+    plain = [(n.lyric, n.beats) for n in toki.Score.from_ust(path)]
+    assert ("", 0.125) in plain and ("AP", 40 / 480) in plain  # every rest and breath as written
+    got = [(n.lyric, n.beats) for n in toki.Score.from_ust(path, through=0.3, breath=0.25)]
+    assert got == [
+        ("あ", 1.125),
+        ("い", 1.0),
+        ("", 0.8333333333333334),
+        ("AP", 0.25),
+        ("う", 1.0),
+        ("", 1.9583333333333333),
+        ("AP", 0.25),
+        ("え", 1.0),
+    ]
+    with pytest.raises(toki.ScoreError, match="not a UST"):
+        (tmp_path / "x.ust").write_text("hello")
+        toki.Score.load(tmp_path / "x.ust")

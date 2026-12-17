@@ -1,7 +1,8 @@
 """The ``toki`` command.
 
     toki sing score.txt -o vocal.wav [--voice toki-1.5] [--seed 1234] [--no-rules] [--tempo 120] [--lyrics lyrics.txt]
-    toki sing song.mid --lyrics lyrics.txt [--track 0] -o vocal.wav      a MIDI melody with its words
+    toki sing song.mid [--lyrics lyrics.txt] [--track 0] -o vocal.wav    a MIDI melody (its own words, or these)
+    toki tracks song.mid                                                 its tracks, and the one that is sung
     toki render song.ustx -o vocal.wav [--workers 2]                     a .toki.yaml or OpenUtau project
     toki bake score.txt -o baked.ustx [--lyrics ...] [--no-rules]        the engine's singing written for OpenUtau
     toki voices
@@ -9,6 +10,7 @@
 
 Song making ([song] extra), each with its own --help:
 
+    toki cover song.mid|main.ust [more parts] [--backing inst.mp3]   a finished song from the file you have
     toki song song.yaml [--listen] [--version v2]     the whole cover pipeline (harmony, band, mix)
     toki song compare|post|check|band-mix|piano-band|explain ...
     toki score midi|ust|melody ...                    scores from MIDI + lyrics, a UST, or a new melody
@@ -31,6 +33,8 @@ from .errors import DownloadError, MissingExtra, ScoreError, TokiError, VoiceNot
 
 EXIT_SCORE, EXIT_VOICE, EXIT_EXTRA = 3, 4, 5
 SONG_HELP = """song making (pip install "hinase-toki[song]"), each with its own --help:
+  toki cover song.mid|main.ust     a finished song from the file you have (writes the song folder, runs it)
+  toki check vocal.wav score.ust   a take measured against its score: squeaks, sound in rests, breaths sung as notes
   toki song song.yaml              a whole song: takes, harmony, a band from the MIDI, mix and master
   toki song explain                every song.yaml setting and its default
   toki song compare | post | check | band-mix | piano-band
@@ -61,8 +65,22 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--tempo", type=float, help="beats per minute (default: the score's tempo line)")
     s.add_argument("--seed", type=int, help="the take (default 1)")
     s.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ; a .mid's words)")
-    s.add_argument("--track", type=int, help="a .mid's melody track (default: the first with notes)")
+    s.add_argument("--track", type=int, help="a .mid's melody track (default: the likeliest, see toki tracks)")
     s.add_argument("--no-rules", action="store_true", help="sing the score exactly as written")
+    s.add_argument(
+        "--mend", type=int, nargs="?", const=4, default=0, metavar="SEEDS",
+        help="sing again, with up to SEEDS other seeds (4), each phrase that squeaks or sings a breath ([song])",
+    )  # fmt: skip
+    s.add_argument("--quiet-rests", action="store_true", help="silence whatever sounds in the score's rests ([song])")
+    s.add_argument(
+        "--feel", choices=("plain", "close", "lead", "rock"), help="a manner of singing written into the score ([song])"
+    )
+    s.add_argument(
+        "--breaths", choices=("keep", "none", "few", "normal"), default="keep", help="where she breathes ([song])"
+    )
+    s.add_argument(
+        "--cut", type=float, default=0.0, metavar="S", help="rests shorter than this stay silent: cuts ([song])"
+    )
     s.add_argument("--json", action="store_true", help="print a JSON summary")
     s.add_argument("--workers", type=int, default=1, help="phrases sung side by side (the same song, sooner)")
     s.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no progress on stderr")
@@ -95,6 +113,9 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--track", type=int, help="a .mid's melody track")
     b.add_argument("--no-rules", action="store_true", help="plan the score exactly as written")
     b.add_argument("--no-devoice", action="store_true", help="keep every short syllable voiced (rules but devoice)")
+    t = sub.add_parser("tracks", help="a MIDI file's tracks and the one sung by default")
+    t.add_argument("midi", type=Path)
+    t.add_argument("--json", action="store_true", help="print the tracks as JSON")
     sub.add_parser("voices", help="list cached and known voices")
     d = sub.add_parser("download", help="download a voice into the cache")
     d.add_argument("name")
@@ -108,6 +129,13 @@ def _sing(a: argparse.Namespace) -> int:
     lyrics = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
     is_midi = a.score.suffix.lower() in (".mid", ".midi")
     score = Score.load(a.score, lyrics=lyrics, track=a.track) if is_midi else Score.load(a.score)
+    if a.feel or a.breaths != "keep" or a.cut:
+        from .song import feel
+
+        if a.tempo:  # seconds are counted at the tempo it will be sung at
+            score = score._with(list(score))
+            score.tempo = a.tempo
+        score = feel.shape(score, a.feel or "plain", breaths=a.breaths, cut=a.cut)
     voice = load(a.voice)
 
     def progress(done: int, total: int) -> None:
@@ -117,6 +145,18 @@ def _sing(a: argparse.Namespace) -> int:
     song = voice.sing(
         score, tempo=a.tempo, lyrics=lyrics, rules=not a.no_rules, seed=a.seed, progress=progress, workers=a.workers
     )
+    if a.mend or a.quiet_rests:
+        import dataclasses
+
+        from .song import audit
+
+        if a.tempo:  # the take was sung at this tempo: it is measured at it
+            score = Score(list(score), a.tempo)
+        if a.mend:
+            say = None if a.quiet else (lambda m: print(m, file=sys.stderr, flush=True))
+            song = audit.mend(voice, song, score, seeds=[1001 + 1000 * i for i in range(a.mend)], log=say)
+        if a.quiet_rests:
+            song = dataclasses.replace(song, audio=audit.quiet_rests(song.audio, score, song.sample_rate))
     out = song.save(a.out)
     if a.json:
         print(
@@ -155,6 +195,27 @@ def _render(a: argparse.Namespace) -> int:
         workers=a.workers,
     )
     print(song.save(a.out))
+    return 0
+
+
+def _tracks(a: argparse.Namespace) -> int:
+    from .score import Score
+
+    info = Score.midi_tracks(a.midi)
+    if not info:
+        raise ScoreError(f"{a.midi}: no notes")
+    best = max(info, key=lambda t: (t["score"], -t["index"]))["index"]
+    if a.json:
+        print(json.dumps({"sung": best, "tracks": info}, ensure_ascii=False))
+        return 0
+    for t in info:
+        mark = "*" if t["index"] == best else " "
+        kind = "drums" if t["drums"] else f"{round(100 * t['solo'])}% one voice"
+        span = f"{t['low']:>3}-{t['high']:<3}"
+        print(
+            f"{mark} {t['index']:>2}  {t['name'] or '-':<24} {t['notes']:>5} notes  {span}  {kind}, {t['words']} words"
+        )
+    print(f"* sung by default (--track {best})")
     return 0
 
 
@@ -258,6 +319,10 @@ def _dispatch(argv: list[str]) -> int | None:
         if rest and rest[0] in SONG:
             return _song_tool(SONG[rest[0]], f"toki song {rest[0]}", rest[1:])
         return _song_tool("run", "toki song", rest)
+    if head == "cover":
+        return _song_tool("cover", "toki cover", rest)
+    if head == "check":
+        return _song_tool("audit", "toki check", rest)
     if head == "score" and rest and rest[0] in SCORE:
         return _song_tool(SCORE[rest[0]], f"toki score {rest[0]}", rest[1:])
     if head in TOOLS:
@@ -279,6 +344,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _render(a)
         if a.cmd == "bake":
             return _bake(a)
+        if a.cmd == "tracks":
+            return _tracks(a)
         if a.cmd == "voices":
             return _voices()
         return _download(a.name)
