@@ -8,7 +8,7 @@ Hugging Face voice ("latest", "toki-1.5").
     melody_track: 12
     voice: {timbre: latest, vowel_share: 0.46, floor: 3, steps: 40}
     takes: {seeds: [1, 2, 3], again: [11, 12, 13], retake: {rounds: 2, seeds: 4, over: 0.6}}
-    band: {source: auto}            # auto | synth | soundfont | audio; audio: inst.wav (separate: true for a full song)
+    band: {source: auto}            # auto | synth | soundfont | audio | stems; audio: inst.wav (separate: true for a full song)
     tidy: {legato: 0.06, borrow: 0.04}   # step 0 (hinase_toki/song/tidy.py); tidy: false sings the score as written
     mix: {level: 0.9, reverb: 0.10, dip: 3, wide: 2.5, band_eq: band_eq.npy, band_tone: true, quiet: [[20, 0], [23, -1.6], [52, -1.6], [57, 0]]}
     listen: {enabled: false}        # Whisper hears every take (here: in this process, [listen])
@@ -147,7 +147,14 @@ STYLE = {"push": False, "follow": True, "follow_fit": 0.7}
 # on: the takes are written down (Whisper) and that counts in the choice; here: in this process ([listen]),
 # else by the host's hooks.hear_remote
 LISTEN = {"enabled": False, "here": True, "user": None, "model": "large-v3-turbo"}
-BAND = {"source": "auto", "soundfont": None, "audio": None, "separate": False, "offset": "auto"}
+BAND = {
+    "source": "auto",
+    "soundfont": None,
+    "audio": None,
+    "separate": False,
+    "offset": "auto",
+    "drum_soundfont": None,  # source stems: a kit of their own for the drums
+}
 JUDGE = {"naturalness": "auto", "model": "singmos_pro"}
 TIDY = {"legato": 0.06, "borrow": 0.04}
 SONG_RUN = ("search", "workers", "budget_minutes")  # settings of the removed `toki song run`: read past, with a word
@@ -207,6 +214,7 @@ class Spec:
         ]
         named += [("reference", self.reference), ("reference_vocal", self.reference_vocal)]
         named += [("band.soundfont", self.band.get("soundfont")), ("mix.band_eq", self.file(self.mix.get("band_eq")))]
+        named += [("band.drum_soundfont", self.band.get("drum_soundfont"))]
         for key, f in named:
             if f and not Path(f).is_file():
                 out.append(f"{key}: no file {f}")
@@ -219,7 +227,9 @@ class Spec:
                 out.append(f"mix.profile: no file {pf.path_of(self.mix['profile'])}")
             except ValueError as e:
                 out.append(f"mix.profile: {e}")
-        if self.midi is None and self.band["source"] != "audio":
+        if self.midi is None and self.band["source"] == "stems":
+            out.append("band.source stems needs midi: (with melody_track:): the band is rendered from it by instrument")
+        elif self.midi is None and self.band["source"] != "audio":
             out.append("the band needs midi: (with melody_track:) or band: {source: audio, audio: ...}")
         return out
 
@@ -350,14 +360,15 @@ def load(path: Path) -> Spec:
                 "streaming turns it down again"
             )
         merged["mix"]["profile_loudness"] = loud
-    if merged["band"]["source"] not in ("auto", "synth", "soundfont", "audio"):
-        raise ValueError(f"{path}: band.source is one of auto, synth, soundfont, audio")
+    if merged["band"]["source"] not in ("auto", "synth", "soundfont", "audio", "stems"):
+        raise ValueError(f"{path}: band.source is one of auto, synth, soundfont, audio, stems")
     if merged["band"]["source"] == "audio" and not merged["band"]["audio"]:
         raise ValueError(f"{path}: band.source audio needs band.audio (a file)")
     if merged["band"]["audio"]:
         merged["band"]["audio"] = rel(merged["band"]["audio"])
-    if merged["band"]["soundfont"]:
-        merged["band"]["soundfont"] = rel(merged["band"]["soundfont"])
+    for key in ("soundfont", "drum_soundfont"):
+        if merged["band"][key]:
+            merged["band"][key] = rel(merged["band"][key])
     tidy = raw.get("tidy", {})
     if tidy is True:  # tidy: true is the defaults
         tidy = {}
