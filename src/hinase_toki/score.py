@@ -222,8 +222,8 @@ class Score(Sequence[Note]):
 
     @classmethod
     def load(cls, path: str | Path, *, lyrics: str | None = None, track: int | None = None) -> Score:
-        """Reads a score: ``.txt``, ``.toki.yaml`` (a whole project), ``.ustx`` (OpenUtau), or ``.mid`` with
-        ``lyrics`` (kana, one syllable per note) and ``track``."""
+        """Reads a score: ``.txt``, ``.toki.yaml`` (a whole project), ``.ustx`` (OpenUtau), or ``.mid`` (see
+        :meth:`from_midi` for ``lyrics`` and ``track``)."""
         p = Path(path)
         name = p.name.lower()
         if name.endswith(".toki.yaml") or name.endswith(".toki.yml"):
@@ -235,8 +235,6 @@ class Score(Sequence[Note]):
 
             return _ustx.load(p)
         if name.endswith((".mid", ".midi")):
-            if lyrics is None:
-                raise ScoreError(f"{p}: a MIDI file needs lyrics=")
             return cls.from_midi(p, track=track, lyrics=lyrics)
         try:
             notes = _score.read_score(p)
@@ -248,13 +246,26 @@ class Score(Sequence[Note]):
         return cls([Note._from_engine(n) for n in notes], tempo_lines(text))
 
     @classmethod
-    def from_midi(cls, path: str | Path, *, track: int | None = None, lyrics: str) -> Score:
-        """A MIDI melody (track: its index; default the first with notes) sung with these lyrics (kana or Korean
-        spelling; one syllable per note, っ and ゃゅょ joined to the syllable before; extra notes hold the vowel)."""
+    def from_midi(cls, path: str | Path, *, track: int | None = None, lyrics: str | None = None) -> Score:
+        """A MIDI melody as a score.
+
+        track: the melody's track index; by default the one most likely to be the sung tune (one voice, in a
+        singer's range, the one the file's words are on: see :meth:`midi_tracks`).  Chords in it are sung by
+        their top note.  lyrics: kana or Korean spelling, one syllable per note (っ and ゃゅょ joined to the
+        syllable before; extra notes hold the vowel); without them the file's own lyric events are sung (kana,
+        Korean or romaji), and a file with no words is sung on la."""
         from ._score_io import from_midi
 
         out: Score = from_midi(cls, Note, path, track, lyrics)
         return out
+
+    @staticmethod
+    def midi_tracks(path: str | Path) -> list[dict[str, Any]]:
+        """The tracks of a MIDI file that have notes, each with its name, note count, range, how much of it is one
+        voice, how many words it carries and a score: the highest is the track :meth:`from_midi` sings."""
+        from ._score_io import midi_tracks
+
+        return midi_tracks(path)
 
     def save(self, path: str | Path) -> None:
         """Writes the score: ``.txt`` (notes and tempo), ``.toki.yaml`` (everything) or ``.ustx`` (OpenUtau)."""

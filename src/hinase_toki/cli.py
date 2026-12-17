@@ -1,7 +1,8 @@
 """The ``toki`` command.
 
     toki sing score.txt -o vocal.wav [--voice toki-1.5] [--seed 1234] [--no-rules] [--tempo 120] [--lyrics lyrics.txt]
-    toki sing song.mid --lyrics lyrics.txt [--track 0] -o vocal.wav      a MIDI melody with its words
+    toki sing song.mid [--lyrics lyrics.txt] [--track 0] -o vocal.wav    a MIDI melody (its own words, or these)
+    toki tracks song.mid                                                 its tracks, and the one that is sung
     toki render song.ustx -o vocal.wav [--workers 2]                     a .toki.yaml or OpenUtau project
     toki bake score.txt -o baked.ustx [--lyrics ...] [--no-rules]        the engine's singing written for OpenUtau
     toki voices
@@ -61,7 +62,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--tempo", type=float, help="beats per minute (default: the score's tempo line)")
     s.add_argument("--seed", type=int, help="the take (default 1)")
     s.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ; a .mid's words)")
-    s.add_argument("--track", type=int, help="a .mid's melody track (default: the first with notes)")
+    s.add_argument("--track", type=int, help="a .mid's melody track (default: the likeliest, see toki tracks)")
     s.add_argument("--no-rules", action="store_true", help="sing the score exactly as written")
     s.add_argument("--json", action="store_true", help="print a JSON summary")
     s.add_argument("--workers", type=int, default=1, help="phrases sung side by side (the same song, sooner)")
@@ -95,6 +96,9 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--track", type=int, help="a .mid's melody track")
     b.add_argument("--no-rules", action="store_true", help="plan the score exactly as written")
     b.add_argument("--no-devoice", action="store_true", help="keep every short syllable voiced (rules but devoice)")
+    t = sub.add_parser("tracks", help="a MIDI file's tracks and the one sung by default")
+    t.add_argument("midi", type=Path)
+    t.add_argument("--json", action="store_true", help="print the tracks as JSON")
     sub.add_parser("voices", help="list cached and known voices")
     d = sub.add_parser("download", help="download a voice into the cache")
     d.add_argument("name")
@@ -155,6 +159,27 @@ def _render(a: argparse.Namespace) -> int:
         workers=a.workers,
     )
     print(song.save(a.out))
+    return 0
+
+
+def _tracks(a: argparse.Namespace) -> int:
+    from .score import Score
+
+    info = Score.midi_tracks(a.midi)
+    if not info:
+        raise ScoreError(f"{a.midi}: no notes")
+    best = max(info, key=lambda t: (t["score"], -t["index"]))["index"]
+    if a.json:
+        print(json.dumps({"sung": best, "tracks": info}, ensure_ascii=False))
+        return 0
+    for t in info:
+        mark = "*" if t["index"] == best else " "
+        kind = "drums" if t["drums"] else f"{round(100 * t['solo'])}% one voice"
+        span = f"{t['low']:>3}-{t['high']:<3}"
+        print(
+            f"{mark} {t['index']:>2}  {t['name'] or '-':<24} {t['notes']:>5} notes  {span}  {kind}, {t['words']} words"
+        )
+    print(f"* sung by default (--track {best})")
     return 0
 
 
@@ -279,6 +304,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _render(a)
         if a.cmd == "bake":
             return _bake(a)
+        if a.cmd == "tracks":
+            return _tracks(a)
         if a.cmd == "voices":
             return _voices()
         return _download(a.name)

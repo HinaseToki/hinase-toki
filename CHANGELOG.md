@@ -4,6 +4,15 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+### Added
+- A MIDI file is sung as it is: `toki sing song.mid -o vocal.wav` and `Score.load("song.mid")` need no lyrics file.
+  The file's own lyric events are sung (kana, Korean or romaji; UTF-8, Shift-JIS and CP949 text is read), and a
+  file with no words is sung on la. `lyrics=` still wins when given.
+- The melody track is chosen, not assumed: `Score.midi_tracks(path)` and `toki tracks song.mid` list each track
+  with notes (name, range, how much of it is one voice, its words) and mark the one sung by default. Before, it
+  was the first track with notes. Chords in the melody track are sung by their top note, and a note still
+  sounding when the next starts ends there.
+
 ## [15.1] - 2026-12-16
 
 The engine read end to end: its faults fixed, one way to make a song, and the engine's singing for OpenUtau

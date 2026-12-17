@@ -20,7 +20,8 @@ voice.sing(score).save("vocal.wav")
 toki sing score.txt -o vocal.wav --tempo 120
 ```
 
-A MIDI melody with its words: `toki sing song.mid --lyrics words.txt -o vocal.wav`.
+A MIDI file: `toki sing song.mid -o vocal.wav` sings the track that is the tune (`toki tracks song.mid` shows which)
+with the file's own words, or with yours (`--lyrics words.txt`); a file with no words is sung on la.
 
 Score file: one note per line, `lyric NOTE beats [key=value ...]`, rests `- 0 beats`, optional `tempo: 120`.
 Lyrics are hiragana, katakana or Korean spelling of Japanese.
@@ -44,7 +45,7 @@ Lanes: pitch, dynamics, breathiness, voicing, gender, velocity, expr (`voice.inf
 
 ## Files
 
-`Score.load` / `save`: `.txt`, `.toki.yaml` (a whole project), `.ustx` (OpenUtau), `.mid` with `lyrics=`.
+`Score.load` / `save`: `.txt`, `.toki.yaml` (a whole project), `.ustx` (OpenUtau), `.mid` (its own words or `lyrics=`).
 `toki render song.ustx -o vocal.wav` sings an OpenUtau project with the recommended settings.
 
 ## OpenUtau
