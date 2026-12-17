@@ -127,7 +127,8 @@ def test_one_guitar_is_played_twice_left_and_right(tmp_path):
 
 
 def test_two_guitars_go_one_to_each_side(tmp_path):
-    midi = _midi(tmp_path, *BAND[:4], _track("gtr 2", 5, 29, notes=((72, 240), (74, 720), (76, 1200)))  # about as busy as the first)
+    # the second about as busy as the first: neither carries the song alone
+    midi = _midi(tmp_path, *BAND[:4], _track("gtr 2", 5, 29, notes=((72, 240), (74, 720), (76, 1200))))
     s = _song(tmp_path, midi)
     stems, info = stm.render(s, s.work, play=_play())
     assert info["tracks"]["guitar_l"] == ["gtr"] and info["tracks"]["guitar_r"] == ["gtr 2"]
