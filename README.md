@@ -71,6 +71,7 @@ Tempo maps: `Score(notes, tempo=[(0, 120), (32, 140)])`.
 pip install "hinase-toki[song]"
 toki song song.yaml                      # harmony, a band from the MIDI, takes chosen, mixed and mastered
 toki song explain                        # every song.yaml setting and its default
+toki song profile mix.wav -o rock.json   # a mix you like as numbers (loudness, range, balance and width by octave)
 ```
 
 ```yaml

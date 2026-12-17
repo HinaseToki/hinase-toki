@@ -51,6 +51,45 @@ def lufs(x: np.ndarray) -> float:
     return float(db(z.mean()))
 
 
+def lra(x: np.ndarray) -> float:
+    """Loudness range (EBU Tech 3342): the spread of three-second loudness, 10th to 95th percentile, silence and
+    what lies 20 LU under the rest left out. 0 for what is too short or silent."""
+    x = np.atleast_2d(np.asarray(x, float).T).T
+    n, hop = int(3.0 * SR), int(1.0 * SR)
+    if len(x) < n:
+        return 0.0
+    y = _k_weight(x) ** 2
+    c = np.vstack([np.zeros((1, y.shape[1])), np.cumsum(y, axis=0)])
+    starts = np.arange(0, len(y) - n + 1, hop)
+    z = ((c[starts + n] - c[starts]) / n).sum(axis=1)
+    lv = -0.691 + 10 * np.log10(np.maximum(z, 1e-20))
+    lv = lv[lv > -70]
+    if not len(lv):
+        return 0.0
+    mean = -0.691 + 10 * np.log10(np.mean(10 ** ((lv + 0.691) / 10)))
+    lv = lv[lv > mean - 20]
+    if len(lv) < 2:
+        return 0.0
+    lo, hi = np.percentile(lv, [10, 95])
+    return float(hi - lo)
+
+
+def crest(x: np.ndarray, window: float = 10.0) -> float:
+    """How far the peaks stand over the level (dB): the median over `window`-second stretches (a shorter sound: over
+    all of it). 0 for silence."""
+    x = np.atleast_2d(np.asarray(x, float).T).T
+    n = int(window * SR)
+    out = []
+    for a in range(0, max(1, len(x) - n + 1), n):
+        seg = x[a : a + n]
+        if not len(seg):
+            continue
+        r, p = float(np.sqrt(np.mean(seg**2))), float(np.abs(seg).max())
+        if r > 1e-6:
+            out.append(20 * np.log10(p / r))
+    return float(np.median(out)) if out else 0.0
+
+
 def true_peak(x: np.ndarray) -> float:
     """Highest level between the samples too (four times oversampled)."""
     return float(np.abs(resample_poly(np.asarray(x, float), 4, 1, axis=0)).max()) if len(x) else 0.0

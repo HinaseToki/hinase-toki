@@ -4,6 +4,12 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+### Added
+- `toki song profile mix.wav -o name.json`: a finished mix as numbers (loudness, loudness range, crest, and per
+  octave the middle's level and the width); `hinase_toki.song.profile`. A `band` profile ships.
+- `hinase_toki.song.structure`: a song's bars, sections (intro, verse, chorus, inst, outro) and energy read once.
+- `master.lra` (EBU Tech 3342) and `master.crest`.
+
 ### Changed
 - `toki song compare --ab` plays both versions at the same loudness (the quieter one's), so the louder mix does not
   win for being louder; `--as-mixed` keeps each mix's own level.
