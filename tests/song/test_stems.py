@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from hinase_toki._audio import SR
+from hinase_toki.song import mix as mx
 from hinase_toki.song import spec as sp
 from hinase_toki.song import stems as stm
 from hinase_toki.song._midi import MidiFile
@@ -275,3 +276,61 @@ def test_a_midi_without_guitar_or_bass_gets_the_layer_players(tmp_path):
     assert all(np.abs(stems[k][0]).max() + np.abs(stems[k][1]).max() > 0 for k in info["filled"])
     full = _song(tmp_path, _midi(tmp_path, *BAND))
     assert stm.render(full, full.work, play=_play())[1]["filled"] == []  # nothing missing: nothing filled in
+
+
+# ---------------------------------------------------------------- band.source stems in a run
+def test_stems_are_kept_next_to_the_cover(tmp_path, monkeypatch):
+    from hinase_toki.song import band as bd
+    from hinase_toki.song import master as ms
+
+    s = _song(tmp_path, _midi(tmp_path, *BAND))
+    monkeypatch.setattr(stm, "_soundfont_play", lambda s, work: _play())
+    L, R, info = bd.band(s, s.work, at_least=4 * SR)
+    assert info["source"] == "stems" and set(info["stems"]) == set(stm.STEMS) and len(L) == len(R) >= 4 * SR
+    for name, path in info["stems"].items():
+        assert (s.work / "stems" / f"{name}.wav").is_file() and str(s.work / "stems" / f"{name}.wav") == path
+    stems = info["_stems"]
+    whole = sum(np.asarray(a, float) for a, _ in stems.values())
+    assert np.allclose(L, whole, atol=1e-5)  # the band is its stems
+    kept = ms.read(s.work / "stems" / "keys.wav")
+    assert np.allclose(kept[:, 0], np.clip(stems["keys"][0], -1, 1), atol=1e-3)
+
+
+def test_stems_without_fluidsynth_say_what_is_needed(tmp_path, monkeypatch):
+    from hinase_toki.song import band as bd
+
+    s = _song(tmp_path, _midi(tmp_path, *BAND))
+    monkeypatch.setattr(bd, "fluidsynth", lambda: None)
+    with pytest.raises(SystemExit, match="band.source stems: needs fluidsynth"):
+        bd.band(s, s.work)
+
+
+def test_auto_never_picks_stems(tmp_path, monkeypatch):
+    from hinase_toki.song import band as bd
+
+    midi = _midi(tmp_path, *BAND)
+    (tmp_path / "song.yaml").write_text(
+        f"name: t\nscore: s.txt\ntempo: 120\nmidi: {midi.name}\nmelody_track: 1\n", encoding="utf-8"
+    )
+    s = sp.load(tmp_path / "song.yaml")
+    monkeypatch.setattr(bd, "fluidsynth", lambda: None)
+    monkeypatch.setattr(mx, "band", lambda *a, **k: (np.zeros(SR), np.zeros(SR)))
+    assert bd.band(s, s.work)[2]["source"] == "synth"
+
+
+def test_the_stems_reach_the_profile_mix_and_the_report_has_no_arrays(tmp_path, monkeypatch):
+    import json
+
+    from hinase_toki.song import _run_finish as rf
+    from hinase_toki.song import band as bd
+
+    s = _song(tmp_path, _midi(tmp_path, *BAND))
+    monkeypatch.setattr(stm, "_soundfont_play", lambda s, work: _play())
+    L, R, info = bd.band(s, s.work, at_least=4 * SR)
+    m, stems = rf.mix_settings({**sp.MIX, "profile": "band"}, info, 0.5)
+    assert set(stems) == set(stm.STEMS) and m["_stems"] is stems and m["_beat"] == 0.5 and "_stems" not in info
+    json.dumps(info)
+    L, R, info = bd.band(s, s.work, at_least=4 * SR)
+    plain, _ = rf.mix_settings(dict(sp.MIX), info, 0.5)
+    assert "_stems" not in plain and "_stems" not in info  # the plain mix takes the band whole
+    json.dumps(info)

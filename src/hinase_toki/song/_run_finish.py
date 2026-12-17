@@ -26,6 +26,15 @@ def _run():  # noqa: ANN202 (run, imported when first used: its to_mp3 is the on
 PROFILE_PAN = 0.3  # the harmony's place on the profile path when harmony.pan is not set
 
 
+def mix_settings(m: dict, band_info: dict, beat: float) -> tuple[dict, dict | None]:
+    """(the mix settings for this run, the band's stems): the stems leave band_info (it goes into the report); on
+    the profile path the settings carry them and the beat to the mix."""
+    stems = band_info.pop("_stems", None)
+    if m.get("profile"):
+        m = {**m, "_beat": beat, "_stems": stems}
+    return m, stems
+
+
 def structure(s: sp.Spec, score: Path, L: np.ndarray, R: np.ndarray) -> sx.Structure:
     """The song's structure, read once and kept as cover/structure.json. A MIDI that cannot be read (the band then
     came from elsewhere) is left out: the sections follow the band's level alone."""
@@ -91,9 +100,7 @@ def _mix_and_report(
     where_harmony = (sx.spans(st_song, "chorus") if toward else None) or st_song.loud_spans
     harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR, where_harmony)  # 7a. the harmony under the choruses
     band_info.update(harm_info)
-    stems = band_info.pop("_stems", None)
-    if toward:
-        m = {**m, "_beat": s.beat, "_stems": stems}
+    m, _ = mix_settings(m, band_info, s.beat)
     sides = []
     if harm_wav is not None:
         where, under = float(s.harmony.get("pan") or 0.0), float(s.harmony["db"])

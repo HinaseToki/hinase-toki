@@ -5,6 +5,11 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 ## [Unreleased]
 
 ### Added
+- `band: {source: stems}`: the MIDI band by instrument (`hinase_toki.song.stems`): drums (not on a grid;
+  `band.drum_soundfont` for a kit of their own), a mono bass that gives way to the kick, a guitar on each side (a
+  lone guitar played twice by two players; a distortion guitar rendered clean and driven through an amp and cabinet
+  made here), keys and the rest, kept in `cover/stems/`. A band without a guitar or a bass gets the layer players.
+  With `mix.profile` the drums and the bass are treated on their own. Never picked by `auto`.
 - `mix: {profile: band}` (or a JSON from `toki song profile`): the mix shaped and mastered toward a profile: the
   band as wide per band as the profile and in the middle under 120 Hz, its tone toward the profile's balance (never
   lifted at 1-4 kHz), a bus compressor, a short plate and an eighth-note echo on the voice, a denser master
