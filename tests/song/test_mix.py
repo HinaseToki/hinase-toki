@@ -176,6 +176,66 @@ def test_key_is_found_and_the_third_stays_in_it():
     assert [n.midi for n in down] == [57, 59, 60, 62, 64, 65, 67, 69]
 
 
+def _chords(*chords, seconds=2.0):
+    """A backing that holds each chord (MIDI notes) for `seconds`."""
+    t = np.arange(int(seconds * SR)) / SR
+    return np.concatenate(
+        [sum(0.1 * np.sin(2 * np.pi * 440 * 2 ** ((m - 69) / 12) * t) for m in ch) for ch in chords]
+    ).astype(np.float32)
+
+
+def test_the_fitted_harmony_takes_the_interval_the_band_plays_under_each_note():
+    from hinase_toki.song import band as bd
+
+    beat, C = 0.5, (0, "major")
+    lead = [en.Note("ら", m, 2.0) for m in (76, 72, 79, 72)]  # E C G over C major, then C over F major (1 s each)
+    back = _chords((60, 64, 67), seconds=3.0)
+    back = np.concatenate([back, _chords((65, 69, 72), seconds=1.0)])
+    chroma = bd.chroma(back.astype(float))
+    steps = hm.choose(lead, beat, chroma, in_key=C)
+    assert steps == [-2, -3, -2, -2]  # C under E; G (a fourth) under C, where a third would be A; E under G; A under C
+    line = hm.fitted(lead, beat, chroma, in_key=C)
+    assert [n.midi for n in line] == [72, 67, 76, 69] and line[0].expr["dyn"] == -2
+    assert hm.choose(lead, beat, None, in_key=C) == [-2] * 4  # no band: the third
+    assert hm.choose(lead, beat, bd.chroma(np.zeros(4 * SR)), in_key=C) == [-2] * 4  # a silent one: the same
+    late = hm.choose(lead, beat, bd.chroma(np.concatenate([np.zeros(SR), back]).astype(float)), 1.0, in_key=C)
+    assert late == steps  # the backing's time of the score's start
+    rest = [en.Note("ら", 76, 2.0), en.Note("", None, 1.0), en.Note("AP", None, 1.0), en.Note("ら", 72, 2.0)]
+    assert hm.choose(rest, beat, None, in_key=C) == [-2, None, None, -2]
+
+
+def test_a_line_stays_on_its_interval_where_the_band_does_not_say_otherwise():
+    from hinase_toki.song import band as bd
+
+    lead = [en.Note("ら", m, 2.0) for m in (72, 74, 72)]  # C D C over C major: G under C, then A or G under D
+    chroma = bd.chroma(_chords((60, 64, 67), seconds=3.0).astype(float))
+    assert hm.choose(lead, 0.5, chroma, in_key=(0, "major")) == [-3, -3, -3]  # D keeps the fourth (A is not played)
+
+
+def test_under_gives_a_score_its_second_voice_in_the_sung_out_sections():
+    import hinase_toki as toki
+
+    N = toki.Note
+
+    def line(midi, per_beat):
+        return [N("ら", midi + (i % 3), 1 / per_beat) for i in range(6 * per_beat)] + [N.rest(2)]
+
+    song = toki.Score(line(60, 1) * 3 + line(69, 2) * 3, 120)  # a verse, then a chorus from beat 24
+    second = hm.under(song)
+    assert len(second) == len(song) and second.seconds == song.seconds
+    assert all(n.is_rest for n in second[:21]) and all(
+        n.midi < m.midi for n, m in zip(second[21:], song[21:]) if n.midi
+    )
+    assert second[21].expr["dyn"] == -2 and second[21].lyric == "ら"
+    everywhere = hm.under(toki.Score([N("ら", 64, 1), N.breath(1), N("ら", 67, 1)], 120), in_key=(0, "major"))
+    assert [n.midi for n in everywhere] == [60, None, 64] and everywhere[1].is_rest  # no sections: all through
+    only = hm.under(song, spans=[(0, 8)])
+    assert [n.is_rest for n in only[:8]] == [False] * 6 + [True] * 2 and all(n.is_rest for n in only[8:])
+    back = np.concatenate([np.zeros(SR, np.float32), _chords((60, 64, 67), seconds=30.0)])
+    fitted = hm.under(toki.Score([N("ら", 72, 2), N("ら", 76, 2)], 120), band=back, offset=1.0, in_key=(0, "major"))
+    assert [n.midi for n in fitted] == [67, 72]  # the fourth under C, the third under E
+
+
 def test_harmony_keeps_rests_lyrics_and_softens():
     ns = [en.Note("あ", 64, 1), en.Note("", None, 2), en.Note("い", 67, 1, {"vib": 0.3})]
     out = hm.harmony(ns, 2)
@@ -248,6 +308,9 @@ def test_the_harmony_s_place_is_a_setting_of_the_song(tmp_path):
     f = tmp_path / "song.yaml"
     f.write_text(yaml.safe_dump({"score": "s.txt", "tempo": 120, "harmony": {"pan": 0.25}}), encoding="utf-8")
     assert sp.load(f).harmony["pan"] == 0.25 and sp.HARMONY["pan"] == 0.0
+    assert sp.load(f).harmony["fit"] is True
+    f.write_text(yaml.safe_dump({"score": "s.txt", "tempo": 120, "harmony": {"steps": 2}}), encoding="utf-8")
+    assert sp.load(f).harmony["fit"] is False  # a song that names its interval keeps it
     f.write_text(yaml.safe_dump({"score": "s.txt", "tempo": 120, "harmony": {"pan": 25}}), encoding="utf-8")
     with pytest.raises(ValueError, match="harmony.pan"):
         sp.load(f)

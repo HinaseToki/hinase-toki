@@ -129,10 +129,12 @@ MIX = {
         ["highshelf", 9000, -1.5, 0.7],
     ],
 }
-# a second voice under the lead where the band plays loud (the choruses): `steps` in the key (-2: a third below,
-# warmer than above and never strained), `db` under the lead, sung kept on pitch (center .35, attack .08); `pan`: where
-# it sits (-1 left .. 1 right; 0: in the centre, summed under the lead as ever)
-HARMONY = {"enabled": True, "steps": -2, "db": -8.0, "seed": 7, "pan": 0.0}
+# a second voice under the lead where the band plays loud (the choruses): `db` under the lead, sung kept on pitch
+# (center .35, attack .08); `pan`: where it sits (-1 left .. 1 right; 0: in the centre, summed under the lead as ever).
+# fit: each note a third, a fourth or a sixth below, whichever the band plays most under it (harmony.fitted, 16.0);
+# fit: false (and any song that names `steps` without `fit`): every note `steps` in the key from the lead (-2: a third
+# below, warmer than above and never strained), as before
+HARMONY = {"enabled": True, "steps": -2, "db": -8.0, "seed": 7, "pan": 0.0, "fit": True}
 # how Toki sings (hinase_toki/song/style.py): push = a supported, forward voice; follow = copy the reference vocal's scoops
 # and levels note by note (reference / reference_vocal)
 # a listening test 2026-12-02 (Toki 1.4, 8 songs x 3 seeds): push doubled the misheard letters (CER .32 -> .63; its breath
@@ -298,6 +300,8 @@ def load(path: Path) -> Spec:
         if extra:
             raise ValueError(f"{path}: unknown {key} settings {sorted(extra)}")
         merged[key] = {**base, **(raw.get(key) or {})}
+    if "steps" in (raw.get("harmony") or {}) and "fit" not in raw["harmony"]:
+        merged["harmony"]["fit"] = False  # a song that names its interval keeps it
     retake = (raw.get("takes") or {}).get("retake") or {}
     if set(retake) - set(TAKES["retake"]):  # type: ignore[call-overload]  # moved code: the value is set on this path
         raise ValueError(f"{path}: unknown takes.retake settings {sorted(set(retake) - set(TAKES['retake']))}")  # type: ignore[call-overload]  # moved code: the value is set on this path

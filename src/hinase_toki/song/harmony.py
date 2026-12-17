@@ -2,16 +2,33 @@
 sung a little softer and breathier than the lead. Render it like any score and mix it with --harmony.
 
     python -m hinase_toki.song.harmony score.txt harmony.txt --steps 2      # a third above; -2 below, -5 a sixth below
+
+A harmony that fits the band: a fixed third rubs wherever the chord under it does not hold that note. `fitted`
+chooses for every note a third, a fourth or a sixth below (inside the key) by which of the three pitch classes
+the backing plays most while the note sounds (hinase_toki.song.band.chroma), leaning toward the third and toward
+the interval of the note before, so the line stays a line. `under` does it for a Score:
+
+    from hinase_toki.song import harmony
+    second = harmony.under(score, band=backing, offset=1.2)     # backing: mono at 44.1 kHz; offset as band.offset
+    second = harmony.under(score, spans=[(64, 96)])             # no band: a third below, in these beats only
+
+It sings in `spans` (from beat, to beat) and rests elsewhere; without spans, in the song's sung-out sections
+(hinase_toki.song.feel.sections), or all through a song that has none.
 """
 
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
+from .._audio import SR
 from . import _en as en
+
+BELOW = {-2: "third", -3: "fourth", -5: "sixth"}  # scale steps under the lead, the first preferred
 
 # Krumhansl-Kessler key profiles
 _MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
@@ -53,6 +70,103 @@ def harmony(
         e["br"], e["dyn"] = e.get("br", 0) + 1.5, e.get("dyn", 0) - 2
         out.append(n.copy(midi=m, expr=e))
     return out
+
+
+def choose(
+    notes: list[en.Note],
+    beat: float,
+    chroma: tuple[np.ndarray, np.ndarray] | None = None,
+    offset: float = 0.0,
+    in_key: tuple[int, str] | None = None,
+    prefer: float = 0.15,
+    smooth: float = 0.15,
+) -> list[int | None]:
+    """For each note the scale steps under the lead its harmony takes (-2 a third, -3 a fourth, -5 a sixth; None
+    for a rest or a breath).
+
+    chroma: (frame times s, energy by pitch class) of the backing (band.chroma); offset: the backing's time of the
+    score's 0.  A candidate's fit is the share of the backing's energy on its pitch class while the note sounds;
+    the third counts `prefer` more, the interval of the note before `smooth` more (a rest starts a new line).
+    Where the backing plays none of the three (or there is no backing), the interval of the note before, else
+    the third."""
+    lines = {k: harmony(notes, k, in_key or key(notes), low=0, high=127) for k in BELOW}
+    out: list[int | None] = []
+    t, last = 0.0, None
+    for i, n in enumerate(notes):
+        a, e = t * beat + offset, (t + n.beats) * beat + offset
+        t += n.beats
+        if not n.sung:
+            out.append(None)
+            if n.midi is None and n.lyric == "":
+                last = None
+            continue
+        fits = dict.fromkeys(BELOW, 0.0)
+        if chroma is not None and len(chroma[0]):
+            times, c = chroma
+            w = (times >= a) & (times < e)
+            if not w.any():  # shorter than a frame: the frame nearest its middle
+                w = np.zeros(len(times), bool)
+                w[int(np.argmin(np.abs(times - (a + e) / 2)))] = True
+            for k in BELOW:
+                share = float(c[w, int(lines[k][i].midi) % 12].mean())  # type: ignore[arg-type]
+                fits[k] = share if share >= 0.02 else 0.0  # under a quarter of an even share: not played
+        marks = {k: v * (1 + prefer * (k == -2) + smooth * (k == last)) for k, v in fits.items()}
+        best = max(BELOW, key=lambda k: (marks[k], k == last, k == -2))
+        out.append(best)
+        last = best
+    return out
+
+
+def fitted(
+    notes: list[en.Note],
+    beat: float,
+    chroma: tuple[np.ndarray, np.ndarray] | None = None,
+    offset: float = 0.0,
+    in_key: tuple[int, str] | None = None,
+    low: int = 48,
+    high: int = 84,
+) -> list[en.Note]:
+    """The harmony line with each note's interval chosen by `choose` (softer and breathier than the lead, as
+    `harmony` makes it; a note outside the voice's range moves an octave)."""
+    k = in_key or key(notes)
+    steps = choose(notes, beat, chroma, offset, k)
+    lines = {st: harmony(notes, st, k, low, high) for st in BELOW}
+    return [n if st is None else lines[st][i] for i, (n, st) in enumerate(zip(notes, steps))]
+
+
+def under(
+    score: Any,
+    band: np.ndarray | None = None,
+    *,
+    offset: float = 0.0,
+    spans: Sequence[tuple[float, float]] | None = None,
+    sr: int = SR,
+    in_key: tuple[int, str] | None = None,
+) -> Any:
+    """A second voice under a Score, fitted to the backing (see the module's notes): a Score of the same length,
+    singing in `spans` (from beat, to beat; default: the sung-out sections, or everything) and resting elsewhere.
+
+    band: the backing, mono (sr Hz); offset: its time (s) of the score's 0, as song.yaml band.offset."""
+    from .._audio import resample
+    from ..score import Note
+
+    chroma = None
+    if band is not None and len(band) and float(np.abs(band).max()) > 1e-6:
+        from . import band as bd
+
+        chroma = bd.chroma(np.asarray(band if sr == SR else resample(np.asarray(band, np.float32), sr), float))
+    tempo, notes = score._for_engine()
+    line = fitted(notes, 60 / tempo, chroma, offset, in_key)
+    if spans is None:
+        from . import feel
+
+        spans = [(a, e) for a, e, kind in feel.sections(score) if kind == "out"] or [(0.0, float("inf"))]
+    out, at = [], 0.0
+    for lead, h in zip(score, line):
+        on = lead.midi is not None and lead.lyric not in ("", "AP") and any(a - 1e-6 <= at < e for a, e in spans)
+        out.append(lead.replace(pitch=h.midi, br=h.expr["br"], dyn=h.expr["dyn"]) if on else Note.rest(lead.beats))
+        at += lead.beats
+    return score._with(out)
 
 
 def main():
