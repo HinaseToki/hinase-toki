@@ -45,7 +45,8 @@ Lanes: pitch, dynamics, breathiness, voicing, gender, velocity, expr (`voice.inf
 
 ## Files
 
-`Score.load` / `save`: `.txt`, `.toki.yaml` (a whole project), `.ustx` (OpenUtau), `.mid` (its own words or `lyrics=`).
+`Score.load` / `save`: `.txt`, `.toki.yaml` (a whole project), `.ustx` (OpenUtau), `.mid` (its own words or `lyrics=`),
+`.ust` (UTAU: sample names read as syllables, breaths and stops; `Score.from_ust` for its options).
 `toki render song.ustx -o vocal.wav` sings an OpenUtau project with the recommended settings.
 
 ## OpenUtau
@@ -70,6 +71,8 @@ Tempo maps: `Score(notes, tempo=[(0, 120), (32, 140)])`.
 
 ```bash
 pip install "hinase-toki[song]"
+toki cover song.mid                      # a finished song from the file you have: writes the song folder, runs it
+toki cover main.ust harm.ust:-1:-10 --backing inst.wav --quick
 toki song song.yaml                      # harmony, a band from the MIDI, takes chosen, mixed and mastered
 toki song explain                        # every song.yaml setting and its default
 ```

@@ -81,7 +81,8 @@ def write_wav(path: str | Path, y: Array, sr: int = SR) -> Path:
 
 def midi_to_hz(midi: Any) -> Array:
     """MIDI number(s) -> Hz."""
-    return 440.0 * 2.0 ** ((np.asarray(midi, dtype=float) - 69) / 12.0)
+    hz: Array = 440.0 * np.power(2.0, (np.asarray(midi, dtype=float) - 69) / 12.0)
+    return hz
 
 
 def resample(y: Array, sr: int, target: int = SR) -> Array:

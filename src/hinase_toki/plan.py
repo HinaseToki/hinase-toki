@@ -71,7 +71,8 @@ class PhrasePlan:
     @property
     def f0(self) -> Array:
         """Hz per frame."""
-        return (440 * 2 ** ((self.pitch - 69) / 12)).astype(np.float32)
+        hz: Array = (440 * np.power(2.0, (self.pitch - 69) / 12)).astype(np.float32)
+        return hz
 
     @property
     def seconds(self) -> float:

@@ -9,6 +9,7 @@ from . import harmony_part as hp
 from . import mix as mx
 from . import natural as nt
 from . import spec as sp
+from . import takes as tk
 from ._run_report import listen_here, previous_reports, write_report  # noqa: E402,F401  (moved; the names stay)
 from ._run_steps import _cache, hear, measured, moved_notes, naturalness, next_version  # noqa: E402,F401  (moved; the names stay)
 
@@ -62,7 +63,7 @@ def _mix_and_report(
     """Stages 7 (the mix: band, harmony, voice) and 8 (the report) of build."""
     # 7. mix
     m = s.mix
-    if s.midi is None and s.band["source"] != "audio":
+    if s.midi is None and s.band["source"] not in ("audio", "none"):
         raise SystemExit("mix: the spec has no 'midi' for the band")
     L, R, band_info = bd.band(s, s.work, len(voice))
     fir = np.load(s.file(m["band_eq"])) if m.get("band_eq") else None  # type: ignore[arg-type]  # moved code: the value is set on this path
@@ -78,6 +79,24 @@ def _mix_and_report(
         else:  # under the lead, in the centre with it
             sung_voice = mx.with_harmony(sung_voice, read_wav(harm_wav)[0], under)
         print(f"harmony: {harm_info['harmony_phrases']} phrases, {harm_info['harmony_notes']} notes", flush=True)
+    for i, v in enumerate(s.voices):  # 7b. the other sung parts, each from its own score, beside the lead
+        seed = int(v.get("seed", 21 + i))
+        wav = tk.sing(
+            s.voice,
+            s.folder / v["score"],
+            s.tempo,
+            s.work / "voices",
+            [seed],
+            jobs=1,
+            threads=int(s.takes.get("threads", 5)),
+            tag=f"v{i}_",
+        )[seed]
+        sides.append(mx.Side(read_wav(wav)[0], float(v.get("pan", 0.0)), float(v.get("db", -8.0))))
+        print(
+            f"voice {i + 1}: {v['score']} at {float(v.get('pan', 0.0)):+.2f}, {float(v.get('db', -8.0)):g} dB",
+            flush=True,
+        )
+    band_info["voices"] = len(s.voices)
     st, lowered, clear = mx.mix_clear(sung_voice, L, R, m, fir, sides=sides)
     band_info["lowered_db"] = lowered
     out = s.folder / f"{s.name}_toki_mix_{version}.wav"

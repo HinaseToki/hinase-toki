@@ -170,3 +170,75 @@ def test_romaji_words():
         "hello",
         "か",
     ]
+
+
+def _ust(tmp_path, rows, tempo=120, enc="cp932", name="s.ust"):
+    """rows: [(ticks, pitch, lyric)]."""
+    text = f"[#SETTING]\r\nTempo={tempo}\r\nProjectName=x\r\n"
+    for i, (ticks, pitch, lyric) in enumerate(rows):
+        text += f"[#{i:04d}]\r\nLength={ticks}\r\nLyric={lyric}\r\nNoteNum={pitch}\r\n"
+    (tmp_path / name).write_bytes((text + "[#TRACKEND]\r\n").encode(enc))
+    return tmp_path / name
+
+
+def test_ust_is_read_as_what_its_sample_names_mean(tmp_path):
+    rows = [
+        (480, 60, "R"),
+        (240, 67, "息"),
+        (480, 69, "- ね"),
+        (240, 67, "e あ D4"),
+        (120, 67, "t"),
+        (360, 60, "R"),
+        (480, 65, "ka"),
+        (240, 65, "a R"),
+        (480, 64, "キ"),
+        (30, 64, "く"),
+        (240, 62, "br2 F4"),
+    ]
+    s = toki.Score.load(_ust(tmp_path, rows, tempo=132))
+    assert s.tempo == 132
+    got = [(n.lyric, n.midi, n.beats) for n in s]
+    assert got == [
+        ("", None, 1.0),
+        ("AP", None, 0.5),
+        ("ね", 69, 1.0),
+        ("あっ", 67, 0.75),
+        ("", None, 0.75),
+        ("か", 65, 1.0),
+        ("", None, 0.5),
+        ("き", 64, 0.9375),
+        ("く", 64, 0.125),
+        ("AP", None, 0.5),
+    ]
+
+
+def test_ust_sung_through_and_with_real_breaths(tmp_path):
+    rows = [
+        (480, 60, "あ"),
+        (60, 60, "R"),
+        (480, 62, "い"),
+        (480, 60, "R"),
+        (40, 60, "br1"),
+        (480, 64, "う"),
+        (480, 60, "R"),
+        (480, 60, "R"),
+        (100, 60, "息"),
+        (480, 65, "え"),
+    ]
+    path = _ust(tmp_path, rows, enc="utf-8")
+    plain = [(n.lyric, n.beats) for n in toki.Score.from_ust(path)]
+    assert ("", 0.125) in plain and ("AP", 40 / 480) in plain  # every rest and breath as written
+    got = [(n.lyric, n.beats) for n in toki.Score.from_ust(path, through=0.3, breath=0.25)]
+    assert got == [
+        ("あ", 1.125),
+        ("い", 1.0),
+        ("", 0.8333333333333334),
+        ("AP", 0.25),
+        ("う", 1.0),
+        ("", 1.9583333333333333),
+        ("AP", 0.25),
+        ("え", 1.0),
+    ]
+    with pytest.raises(toki.ScoreError, match="not a UST"):
+        (tmp_path / "x.ust").write_text("hello")
+        toki.Score.load(tmp_path / "x.ust")

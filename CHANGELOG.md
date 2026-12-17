@@ -12,6 +12,19 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   with notes (name, range, how much of it is one voice, its words) and mark the one sung by default. Before, it
   was the first track with notes. Chords in the melody track are sung by their top note, and a note still
   sounding when the next starts ends there.
+- UTAU scores: `Score.load("song.ust")` / `Score.from_ust`. A UST's lyric field holds a voicebank's sample names,
+  and they are read as what they mean: a VCV alias (`a か`) and a pitch suffix (`か D4`) as the syllable, romaji as
+  kana, a breath sample (息, br2) as a breath, a lone t or k as a っ on the syllable before it, a vowel's release
+  (`a R`) as a rest; tempo changes are kept. `through=` sings through a bank-style score's small stops,
+  `breath=` drops or grows breaths too short to be breaths, `shortest=` gives a clipped syllable room.
+- `toki cover`: a finished song from the file you have. `toki cover song.mid`, `toki cover main.ust
+  harm_r.ust:1:-10 harm_l.ust:-1:-10 --backing inst.wav`, `--quick` for a one-take draft. It writes a song folder
+  (scores, band, `song.yaml`) and runs `toki song` on it.
+- `song.yaml`: `voices:` (other sung parts, each a score of its own with a `pan` and a `db` under the lead) and
+  `band: {source: none}` (the voices alone).
+
+### Fixed
+- Type checks pass under mypy 2.5 (three array expressions it reads as untyped).
 
 ## [15.1] - 2026-12-16
 

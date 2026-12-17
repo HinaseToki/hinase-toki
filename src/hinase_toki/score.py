@@ -222,8 +222,8 @@ class Score(Sequence[Note]):
 
     @classmethod
     def load(cls, path: str | Path, *, lyrics: str | None = None, track: int | None = None) -> Score:
-        """Reads a score: ``.txt``, ``.toki.yaml`` (a whole project), ``.ustx`` (OpenUtau), or ``.mid`` (see
-        :meth:`from_midi` for ``lyrics`` and ``track``)."""
+        """Reads a score: ``.txt``, ``.toki.yaml`` (a whole project), ``.ustx`` (OpenUtau), ``.ust`` (UTAU, see
+        :meth:`from_ust`) or ``.mid`` (see :meth:`from_midi` for ``lyrics`` and ``track``)."""
         p = Path(path)
         name = p.name.lower()
         if name.endswith(".toki.yaml") or name.endswith(".toki.yml"):
@@ -234,6 +234,8 @@ class Score(Sequence[Note]):
             from . import _ustx
 
             return _ustx.load(p)
+        if name.endswith(".ust"):
+            return cls.from_ust(p)
         if name.endswith((".mid", ".midi")):
             return cls.from_midi(p, track=track, lyrics=lyrics)
         try:
@@ -257,6 +259,23 @@ class Score(Sequence[Note]):
         from ._score_io import from_midi
 
         out: Score = from_midi(cls, Note, path, track, lyrics)
+        return out
+
+    @classmethod
+    def from_ust(cls, path: str | Path, *, shortest: float = 0.125, through: float = 0.0, breath: float = 0.0) -> Score:
+        """A UTAU score (.ust) as Toki sings it.
+
+        Its lyric field holds a voicebank's sample names; they are read as what they mean: a VCV alias ("a か")
+        and a pitch suffix ("か D4") as the syllable, romaji as kana, a breath sample (息, br2) as a breath, a
+        lone t or k as a っ on the syllable before it, a vowel's release ("a R") as a rest.  Tempo changes are kept.
+
+        Lengths in beats.  shortest: a syllable shorter than this takes the difference from the note before it.
+        through: gaps up to this inside a line are sung through (0: every rest is kept, as a song with cuts
+        wants; about 0.3 for a bank-style score whose small stops would chop Toki's line).  breath: breaths
+        shorter than this grow into the rest before them, or are left out."""
+        from . import _ust
+
+        out: Score = _ust.load(cls, Note, path, shortest=shortest, through=through, breath=breath)
         return out
 
     @staticmethod

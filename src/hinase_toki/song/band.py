@@ -65,7 +65,9 @@ def band(s, work: Path, at_least: int = 0) -> tuple[np.ndarray, np.ndarray, dict
         else:
             src, note = "synth", "FluidSynth or a soundfont not found"
     info = {"source": src}
-    if src == "synth":
+    if src == "none":  # no band: the voices alone
+        L = R = np.zeros(at_least, np.float32)
+    elif src == "synth":
         L, R = mx.band(s.midi, s.melody_track, work / "band.npy")
     elif src == "soundfont":
         sf = soundfont(b["soundfont"])

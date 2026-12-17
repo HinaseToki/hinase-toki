@@ -10,6 +10,7 @@
 
 Song making ([song] extra), each with its own --help:
 
+    toki cover song.mid|main.ust [more parts] [--backing inst.mp3]   a finished song from the file you have
     toki song song.yaml [--listen] [--version v2]     the whole cover pipeline (harmony, band, mix)
     toki song compare|post|check|band-mix|piano-band|explain ...
     toki score midi|ust|melody ...                    scores from MIDI + lyrics, a UST, or a new melody
@@ -32,6 +33,7 @@ from .errors import DownloadError, MissingExtra, ScoreError, TokiError, VoiceNot
 
 EXIT_SCORE, EXIT_VOICE, EXIT_EXTRA = 3, 4, 5
 SONG_HELP = """song making (pip install "hinase-toki[song]"), each with its own --help:
+  toki cover song.mid|main.ust     a finished song from the file you have (writes the song folder, runs it)
   toki song song.yaml              a whole song: takes, harmony, a band from the MIDI, mix and master
   toki song explain                every song.yaml setting and its default
   toki song compare | post | check | band-mix | piano-band
@@ -283,6 +285,8 @@ def _dispatch(argv: list[str]) -> int | None:
         if rest and rest[0] in SONG:
             return _song_tool(SONG[rest[0]], f"toki song {rest[0]}", rest[1:])
         return _song_tool("run", "toki song", rest)
+    if head == "cover":
+        return _song_tool("cover", "toki cover", rest)
     if head == "score" and rest and rest[0] in SCORE:
         return _song_tool(SCORE[rest[0]], f"toki score {rest[0]}", rest[1:])
     if head in TOOLS:

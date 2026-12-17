@@ -135,5 +135,11 @@ def test_what_a_song_lacks_is_said_before_a_take_is_sung(tmp_path, monkeypatch):
         rn.build(s, listen=False)
     assert not sung
     assert sp.load(_song_yaml(tmp_path)).missing() == [
-        "the band needs midi: (with melody_track:) or band: {source: audio, audio: ...}"
+        "the band needs midi: (with melody_track:), band: {source: audio, audio: ...} or band: {source: none}"
     ]
+    alone = sp.load(_song_yaml(tmp_path, band={"source": "none"}))  # the voices alone: nothing is missing
+    assert alone.missing() == []
+    from hinase_toki.song import band as bd
+
+    L, R, info = bd.band(alone, tmp_path, 1000)
+    assert len(L) == len(R) == 1000 and not L.any() and info["source"] == "none"
