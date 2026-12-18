@@ -238,9 +238,17 @@ def sing(
     return mix * gain, done, gain
 
 
-def retake(engine: _voice.Voice, song: Song, phrase: int | None, at: tuple[float, float] | None, seed: int) -> Song:
+def retake(
+    engine: _voice.Voice,
+    song: Song,
+    phrase: int | None,
+    at: tuple[float, float] | None,
+    seed: int,
+    notes: list[_score.Note] | None = None,
+) -> Song:
     """The song with one phrase sung again (phrase), or with the pitch and curves of a stretch predicted again around
-    the rest (at, seconds); every other sample stays, and so does the song's level."""
+    the rest (at, seconds); every other sample stays, and so does the song's level. notes: the whole score again
+    with expression changed (the phrase is sung from them; its phrases must be the song's)."""
     from .voice import Song
 
     if song.plan is None:
@@ -262,7 +270,16 @@ def retake(engine: _voice.Voice, song: Song, phrase: int | None, at: tuple[float
     v = _voice_for(engine, q, plan)
     if at is None:
         beat = 60 / plan.tempo
-        q._plan = v.plan_phrase(target._plan.notes[1:-1], beat, plan.options)
+        mine = target._plan.notes[1:-1]
+        if notes is not None:
+            segs, _ = _score.phrases(notes, beat, plan.options.split, plan.options.max_seconds)
+            same = len(segs) == len(plan.phrases) and all(
+                abs(s * beat - p.start) < 1e-6 and len(ns) == len(p._plan.notes) - 2 for (s, ns), p in zip(segs, plan)
+            )
+            if not same:
+                raise ScoreError("retake: the score's phrases are not the song's (only expression may change)")
+            mine = segs[target.index][1]
+        q._plan = v.plan_phrase(mine, beat, plan.options)
     else:
         n = len(target.pitch)
         t = target.start - _voice.PAD + np.arange(n) * FT

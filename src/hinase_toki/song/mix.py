@@ -8,6 +8,10 @@ points). `presence` lifts the voice around 3.5 kHz (dB) so its words cut through
 voice's tone further ([kind, Hz, dB, q] bands: peak, lowshelf, highshelf). The result is
 brought to a loudness with a true-peak ceiling (hinase_toki.song.master).
 
+`reverb` is the hall on the voice, `band_reverb` the hall on the band (0.18 when not given, as it always was).
+Named mixes (`PRESETS`: sweet, dry, bright, loud; song.yaml `mix: {preset: dry}`) are sets of these settings:
+`mix(vocal, L, R, preset("dry"))`.
+
 The lead is always in the centre. Other voices (`sides`: a harmony, a double) may sit beside it: each a
 :class:`Side` with its place (-1 left .. 1 right), its level under the lead and how far behind it comes in. They
 get the voice's tone and hall, not its compression: their level is set against the lead where both sing.
@@ -25,6 +29,15 @@ from scipy.signal import butter, fftconvolve, sosfilt
 from .._audio import SR, db, envelope
 from . import backing_mix as bm
 from . import master as ms
+from . import spec as _sp
+
+PRESETS = _sp.MIX_PRESETS
+
+
+def preset(name: str, **own: object) -> dict:
+    """Every mix setting for a named mix (see spec.MIX_PRESETS), with `own` on top: what `mix` takes as `s`."""
+    return {**_sp.MIX, **_sp.mix_preset(name), "preset": name, **own}
+
 
 BAND_TONE = [
     ("lowshelf", 80, -1.2, 0.7),
@@ -184,8 +197,9 @@ def mix(
     shape = (BAND_TONE if s.get("band_tone") else []) + [("peak", 2000, -float(s["dip"]), 0.6)]
     L, R = (eq(fftconvolve(x, band_fir, "same") if band_fir is not None else x, shape) for x in (L, R))
     hall = bm.reverb_ir()
-    wet = [fftconvolve(v, h)[:T] * s["reverb"] for h in hall]
-    bl, br = (x + 0.18 * fftconvolve(x, h)[:T] for x, h in zip((L, R), hall))
+    band_hall = float(s.get("band_reverb", 0.18))  # the hall the band shares with the voice
+    wet = [fftconvolve(v, h)[:T] * s["reverb"] if s["reverb"] else np.zeros(T) for h in hall]
+    bl, br = (x + band_hall * fftconvolve(x, h)[:T] if band_hall else x for x, h in zip((L, R), hall))
     rms = lambda x: np.sqrt(np.mean(x[np.abs(x) > 1e-3] ** 2)) if (np.abs(x) > 1e-3).any() else 1.0  # noqa: E731
     k = rms(v) / rms((bl + br) / 2) * s["level"]
     t = np.arange(T) / SR

@@ -98,6 +98,42 @@ def test_the_harmony_sings_only_where_the_band_is_loud(tmp_path):
     assert all(n.midi < m.midi for n, m in zip(line, notes) if n.midi is not None)
 
 
+def test_the_cover_s_harmony_is_fitted_to_the_band_unless_the_song_says_steps(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from hinase_toki.song import spec as sp
+
+    beat = 0.5
+    notes = []
+    for k in range(4):  # four phrases: C then E (a beat each... two beats), a two-beat rest after each
+        notes += [en.Note("あ", 72, 2), en.Note("あ", 76, 2), en.Note("", None, 2)]
+    lead = tmp_path / "lead.txt"
+    en.write_score(lead, notes, 120)
+    t = np.arange(int(6 * beat * SR)) / SR
+    chord = sum(np.sin(2 * np.pi * 440 * 2 ** ((m - 69) / 12) * t) for m in (60, 64, 67))  # C major
+    band = np.concatenate([amp * chord for amp in (0.003, 0.003, 0.1, 0.1)])  # the last two phrases loud
+    sung = {}
+
+    def fake(voice, path, tempo, folder, seeds, **kw):
+        sung["notes"] = en.read_score(path)
+        return {seeds[0]: path}
+
+    monkeypatch.setattr(hp.tk, "sing", fake)
+
+    def spec(**harmony):
+        return SimpleNamespace(
+            harmony={**sp.HARMONY, **harmony}, beat=beat, tempo=120, work=tmp_path, voice=dict(sp.VOICE), takes={}
+        )
+
+    _, info = hp.sing(spec(), lead, band, SR)
+    assert [n.midi for n in sung["notes"]] == [None] * 6 + [67, 72, None] * 2  # the fourth under C, the third under E
+    assert info["harmony_fit"] == {"fourth": 2, "third": 2} and info["harmony_notes"] == 4
+    _, info = hp.sing(spec(fit=False), lead, band, SR)
+    assert [n.midi for n in sung["notes"]] == [None] * 6 + [69, 72, None] * 2 and info["harmony_fit"] is None
+    _, info = hp.sing(spec(fit=False, steps=2), lead, band, SR)
+    assert [n.midi for n in sung["notes"]][6:8] == [76, 79]  # steps keeps its meaning
+
+
 def test_polish_takes_only_a_far_sharper_s_down_and_the_harmony_sits_under_the_lead():
     t = np.arange(2 * SR) / SR
     v = (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)

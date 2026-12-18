@@ -3,7 +3,10 @@
 - sokuon: a small っ the score leaves out (UST lyrics often do: なて for なって) put back on the note before the
   geminate, where the song's lyrics (kana) have it; the voice then sings a short stop there;
 - devoice: a short き/く/し/す/ち/つ/ひ/ふ/ぴ/ぷ before a voiceless onset (k s sh t ch ts h f p), or く before わ,
-  whispered (voi, br): Japanese devoices that i/u (ぼくは bo(k)wa, なくて na(k)te); sung full it sounds foreign;
+  whispered (voi, br): Japanese devoices that i/u (ぼくは bo(k)wa, なくて na(k)te); sung full it sounds foreign.
+  Only below `devoice_top` (a MIDI number, default 72 = C5): a note at or above it stays voiced, because a
+  whispered syllable on a high chorus note is a hole in the line (five covers, 2026-12-17). devoice_top: null
+  whispers at any pitch, as before 16.0;
 - center_long: notes of that many seconds or more kept on pitch (center=.35); centring every note fights the
   glides of fast ones, while long ones sagged;
 - flat_long: notes of that many seconds or more held level (flat=1): long high notes otherwise sank a few
@@ -21,7 +24,8 @@ from typing import Any
 from ._score import Note
 from ._text import AS_SUNG
 
-RULES = ("sokuon", "devoice", "devoice_br", "center_long", "flat_long")
+RULES = ("sokuon", "devoice", "devoice_br", "devoice_top", "center_long", "flat_long")
+DEVOICE_TOP = 72  # C5: notes at or above it are never whispered
 
 DEVOICE = set("きくしすちつひふぴぷ")
 VOICELESS = ("k", "s", "t", "c", "h", "f", "p")
@@ -71,9 +75,10 @@ def devoice(
     longest: float = 0.25,
     voi: float = -30.0,
     br: float = 6.0,
+    top: int | None = DEVOICE_TOP,
 ) -> list[str]:
-    """voi (and br) on the short morae Japanese devoices (see the module doc). read: kana -> phonemes. Returns
-    '<this><next>' for each note marked."""
+    """voi (and br) on the short morae Japanese devoices (see the module doc). read: kana -> phonemes. top: notes
+    at this MIDI number or above stay voiced (None: no limit). Returns '<this><next>' for each note marked."""
     marked = []
     for a, b in zip(notes, notes[1:]):
         if (
@@ -82,6 +87,7 @@ def devoice(
             or a.lyric not in DEVOICE
             or "voi" in a.expr
             or a.beats * beat > longest
+            or (top is not None and a.midi >= top)
             or not b.lyric
             or b.lyric == "AP"
         ):
@@ -120,13 +126,22 @@ def apply(
     settings: Mapping[str, Any],
     lyrics: str | None = None,
 ) -> dict[str, int]:
-    """The rules turned on in settings (sokuon, devoice, center_long, flat_long), in place. read: kana -> phonemes;
-    lyrics: the song's lyrics in kana (sokuon needs them)."""
+    """The rules turned on in settings (sokuon, devoice with devoice_br and devoice_top, center_long, flat_long), in
+    place. read: kana -> phonemes; lyrics: the song's lyrics in kana (sokuon needs them)."""
     info: dict[str, int] = {}
     if settings.get("sokuon") and lyrics:
         info["sokuon"] = len(restore_sokuon(notes, lyrics))
     if settings.get("devoice") is not None:
-        info["devoiced"] = len(devoice(notes, beat, read, voi=settings["devoice"], br=settings.get("devoice_br", 6.0)))
+        info["devoiced"] = len(
+            devoice(
+                notes,
+                beat,
+                read,
+                voi=settings["devoice"],
+                br=settings.get("devoice_br", 6.0),
+                top=settings.get("devoice_top", DEVOICE_TOP),
+            )
+        )
     if settings.get("center_long") is not None or settings.get("flat_long") is not None:
         info["centred"], info["held_level"] = long_notes(
             notes, beat, settings.get("center_long"), settings.get("flat_long")

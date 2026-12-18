@@ -9,9 +9,11 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .._eta import Clock
 from . import _paths as envs
 from . import parts as pt
 from . import spec as sp
@@ -134,11 +136,17 @@ def sing(
             continue
         todo.append((s, wav, note, want))
 
+    clock, done, lock = Clock(), [0], threading.Lock()
+
     def one(item):
         s, wav, note, want = item
         log = folder / f"{tag}{s}.log"
         run(command(voice, score, tempo, wav, s, phrases, pfile, cache=folder / "phrases"), log, threads)
         note.write_text(json.dumps(want, ensure_ascii=False), encoding="utf-8")
+        with lock:
+            done[0] += 1
+            if len(todo) > 1 and done[0] < len(todo) and not os.environ.get("AI_COVER_QUIET"):
+                print("  " + clock.line("take", done[0], len(todo)), flush=True)  # take 1/3, about 40 s left
 
     with ThreadPoolExecutor(max(1, jobs)) as ex:
         list(ex.map(one, todo))

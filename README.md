@@ -88,6 +88,71 @@ lyrics: lyrics.txt        # the song's words in kana (puts back small っ)
 harmony: {pan: 0.25}      # optional: the harmony a little to the right of the lead
 ```
 
+### Singing that corrects itself
+
+```bash
+toki sing song.ust --refine -o vocal.wav --keep-score mended.txt   # sing, measure, mend, keep what helped
+toki check vocal.wav song.ust                                      # what is still wrong, and what cures it
+```
+
+`--refine [ROUNDS]` (`audit.refine(voice, score)`) sings the score, sings the phrases that squeak again with other
+seeds, then writes a detune (`cents`) on notes the kept take still sings off pitch and less breathiness (`br`) on
+rough ones, sings only those phrases again, and keeps a phrase's changes only if its faults went down. It returns
+the take, the mended score and the report. `toki check` no longer calls a note whispered on purpose a fault (it
+counts them), and each faulted note names its cure: `retake` (another seed) or `score` (a detune on the note).
+`toki sing` shows `phrase 5/14, about 40 s left`.
+
+Short き/く/し/す/... before a voiceless consonant are whispered, as Japanese does, but only below C5: on a high
+chorus note the syllable stays voiced. `--devoice-top 76` moves that pitch (`rules={"devoice_top": 76}`,
+`arrange: {devoice_top: 76}`); `--devoice-top 128` (`None`, `null`) whispers at any pitch, as before 16.0.
+
+### A manner of singing
+
+```bash
+toki sing song.ust --feel bright -o vocal.wav      # plain | close | lead | rock | bright | sweet | clear
+```
+
+```python
+from hinase_toki.song import feel
+
+score = feel.shape(score, "sweet")  # bright, sweet, clear: the song's sections are found
+feel.sections(score)  # [(0, 64, "soft"), (64, 96, "out"), ...] in beats
+feel.bake(score).save("score.txt")  # the curves as per-note dyn / br: a .txt carries the manner
+```
+
+`feel.sections` finds the soft and the sung-out parts from the score (lines split at rests; the high, dense blocks
+are the choruses); `arc="auto"` sings the soft parts a little under with a little air and the sung-out parts over
+it with less. The three new manners do that by default; the older ones only when asked.
+
+### Harmony that fits the band, named mixes
+
+```python
+from hinase_toki.song import harmony
+
+second = harmony.under(score, band=backing, offset=1.2)  # a third, a fourth or a sixth below, note by note
+```
+
+Each harmony note takes the interval whose pitch the backing plays most while it sounds, leaning to the third and
+to the interval of the note before. `toki song` does this when the song has a band (`harmony: {fit: true}`, the
+default; `harmony: {steps: -2}` keeps a fixed interval).
+
+```yaml
+mix: {preset: dry}        # sweet (the default) | dry (no hall, no width, words forward) | bright | loud (-10 LUFS)
+```
+
+A preset lies under the song's own `mix:` keys; `band_reverb` is the hall on the band (0.18).
+
+### toki cover
+
+```bash
+toki cover main.ust --backing short.mp3 --offset -1.4 --feel bright --mix dry --no-harmony
+```
+
+`--feel` writes the manner into the score, `--mix` names the mix, `--no-harmony` leaves the second voice out. A
+backing shorter than the score (a short version): only the notes the recording covers are written, and the
+command says how many. It needs the recording's place: `--offset` (negative when the recording starts after the
+score does), or the place it finds itself when that is sure.
+
 Extras: `[listen]` (Whisper hears the takes), `[judge]` (SingMOS naturalness), `[separate]` (Demucs), `[all]`.
 A soundfont band needs FluidSynth and a `.sf2`; reading other audio and MP3 output need ffmpeg.
 

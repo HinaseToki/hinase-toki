@@ -4,11 +4,21 @@
     toki cover song.mid --lyrics words.txt --backing inst.mp3
     toki cover main.ust harm_r.ust:1:-10 harm_l.ust:-1:-10 --backing inst.wav
     toki cover song.ustx --quick                          one take, no retakes: a draft in a fraction of the time
+    toki cover main.ust --backing short.mp3 --feel bright --mix dry --no-harmony
 
 The first file is the lead (.mid, .ust, .ustx, .txt, .toki.yaml).  The files after it are other sung parts, each
 `file[:pan[:dB under the lead]]` (pan -1 left .. 1 right).  What it does is write a song folder (the scores as
 Toki sings them, the band's MIDI or recording, a song.yaml that says all of it) and run `toki song` on it: the
 same takes, retakes, harmony, band, mix and report, and the folder is yours to edit and run again.
+
+--feel writes a manner of singing into the score (hinase_toki.song.feel: the song's soft and sung-out sections are
+found, the level and air follow them); --mix names a mix (sweet, dry, bright, loud); --no-harmony leaves the second
+voice out.
+
+A backing shorter than the score (a short version of the song): when the recording ends before the score does,
+only the notes it covers are written, and the command says so.  That needs to know where the recording sits:
+--offset (the recording's time of the score's start; negative when the recording starts after it), or the place
+found by lining it up with the sung notes when that is sure (confidence 4 or more).
 
 --through and --breath are for UST files (see Score.from_ust): gaps up to --through beats inside a line are sung
 through; breaths shorter than --breath beats grow or go.
@@ -58,6 +68,47 @@ def one_tempo(score: Score) -> tuple[Score, float]:
     return Score(out, first), first
 
 
+def recording_span(
+    backing: Path, score: Score, tempo: float, offset: float | None
+) -> tuple[float | None, float, dict[str, Any]] | None:
+    """(offset, the recording's length s, how it was found) for a backing under a score: the offset given, or
+    found by band.align_score when that is sure (confidence 4 or more; else None).  None when the file cannot be
+    read here (the run will say)."""
+    from .._audio import SR
+    from . import band as bd
+
+    try:
+        left, right = bd.stereo(backing)
+    except Exception:  # not audio this machine can read (no ffmpeg, a broken file)
+        return None
+    seconds = len(left) / SR
+    if offset is not None:
+        return float(offset), seconds, {"by": "given"}
+    sung, at = [], 0.0
+    for n in score:
+        if n.midi is not None and n.lyric not in ("", "AP"):
+            sung.append((score.time_at(at), score.time_at(at + n.beats) - score.time_at(at), int(n.midi)))
+        at += n.beats
+    got = bd.align_score(sung, (left + right) / 2, tempo)
+    return (float(got["offset"]) if got["confidence"] >= 4 else None), seconds, got
+
+
+def cut_to(score: Score, end: float, over: float = 0.25) -> tuple[Score, int]:
+    """The score up to `end` seconds: the notes that end by then (a note may run `over` s past it), nothing after
+    the first that does not, no rest or breath left at the end.  Returns it and how many sung notes went."""
+    keep: list[Note] = []
+    beat = 0.0
+    for n in score:
+        if score.time_at(beat + n.beats) > end + over and n.midi is not None:
+            break
+        keep.append(n)
+        beat += n.beats
+    while keep and keep[-1].midi is None:
+        keep.pop()
+    sung = lambda ns: sum(n.midi is not None and n.lyric not in ("", "AP") for n in ns)  # noqa: E731
+    return score._with(keep), sung(score) - sung(keep)
+
+
 def band_track(midi: Path, track: int) -> int | None:
     """The melody's track as `toki song` numbers the file's tracks (a file with every instrument on one track is
     split by channel there): the same number when both count the same tracks, else None."""
@@ -81,8 +132,16 @@ def prepare(
     breath: float = 0.0,
     quick: bool = False,
     loudness: float | None = None,
+    feel: str | None = None,
+    mix: str | None = None,
+    harmony: bool = True,
 ) -> Path:
-    """Writes the song folder `out` and returns its song.yaml."""
+    """Writes the song folder `out` and returns its song.yaml.  feel: a manner written into the score (the
+    automatic arc, baked on the notes); mix: a named mix; harmony=False: no second voice.  A backing that ends
+    before the score does: only the notes it covers are written (see the module's notes)."""
+    from . import spec as sp
+
+    sp.mix_preset(mix)  # an unknown name: said before anything is written
     out.mkdir(parents=True, exist_ok=True)
     words = lyrics.read_text(encoding="utf-8") if lyrics else None
     is_midi = lead.suffix.lower() in (".mid", ".midi")
@@ -90,14 +149,45 @@ def prepare(
         info = Score.midi_tracks(lead)
         track = max(info, key=lambda t: (t["score"], -t["index"]))["index"] if info else None
     score, tempo = one_tempo(load(lead, lyrics=words, track=track, through=through, breath=breath))
+    if backing and backing.suffix.lower() not in AUDIO:
+        raise ValueError(f"{backing}: the backing is a recording ({', '.join(AUDIO)})")
+    end = None  # the score's time where a shorter recording ends
+    span = recording_span(backing, score, tempo, offset) if backing else None
+    if span is not None:
+        found, seconds, how = span
+        last, at = 0.0, 0.0  # where the last sung note ends
+        for n in score:
+            at += n.beats
+            if n.midi is not None and n.lyric not in ("", "AP"):
+                last = score.time_at(at)
+        if found is not None and seconds - found < last - 0.25:
+            end = seconds - found
+            whole = sum(n.midi is not None and n.lyric not in ("", "AP") for n in score)
+            score, gone = cut_to(score, end)
+            offset = found  # what the score was cut by is what the run places the recording by
+            print(
+                f"the recording ends {end:.1f} s into the score ({last:.1f} s long; offset {found:g} s, "
+                f"{'given' if how.get('by') == 'given' else 'found, confidence ' + str(how.get('confidence'))}): "
+                f"{whole - gone} of {whole} notes written, the {gone} after it left out",
+                flush=True,
+            )
+        elif found is None and seconds + 5.0 < last:
+            print(
+                f"the recording ({seconds:.0f} s) is shorter than the score ({last:.0f} s) and does not line up with "
+                f"it surely (confidence {how.get('confidence')}): give --offset (the recording's time of the "
+                "score's start) and only the notes it covers are written",
+                flush=True,
+            )
+    if feel:
+        from . import feel as fl
+
+        score = fl.bake(fl.shape(score, feel, arc="auto"))
     score.save(out / "score.txt")
     spec: dict[str, Any] = {"name": out.name, "score": "score.txt", "tempo": round(tempo, 6)}
     if lyrics:
         shutil.copyfile(lyrics, out / "lyrics.txt")
         spec["lyrics"] = "lyrics.txt"
     if backing:
-        if backing.suffix.lower() not in AUDIO:
-            raise ValueError(f"{backing}: the backing is a recording ({', '.join(AUDIO)})")
         shutil.copyfile(backing, out / f"backing{backing.suffix.lower()}")
         spec["band"] = {"source": "audio", "audio": f"backing{backing.suffix.lower()}"}
         if offset is not None:
@@ -111,13 +201,20 @@ def prepare(
     parts = []
     for i, (path, pan, db) in enumerate(voices or []):
         part, _ = one_tempo(load(path, lyrics=None, through=through, breath=0.0 if not breath else 1e9))
+        if end is not None:
+            part, _ = cut_to(part, end)
         part.save(out / f"voice{i + 1}.txt")
         parts.append({"score": f"voice{i + 1}.txt", "pan": pan, "db": db})
     if parts:
         spec["voices"] = parts
         spec["harmony"] = {"enabled": False}  # the song brings its own harmonies
-    if loudness is not None:
-        spec["mix"] = {"loudness": float(loudness)}
+    if not harmony:
+        spec["harmony"] = {"enabled": False}
+    if mix is not None or loudness is not None:
+        spec["mix"] = {
+            **({"preset": mix} if mix else {}),
+            **({"loudness": float(loudness)} if loudness is not None else {}),
+        }
     for src in [lead, *(p for p, _, _ in voices or [])]:  # what the score's author asks of those who use it
         for readme in sorted(src.parent.glob("*.txt")):
             if src.suffix.lower() == ".ust" and any(
@@ -160,10 +257,21 @@ def main() -> None:
     ap.add_argument("--lyrics", type=Path, help="the words in kana or Korean spelling (a .mid: one syllable a note)")
     ap.add_argument("--track", type=int, help="a .mid's melody track (default: the likeliest, see toki tracks)")
     ap.add_argument("--backing", type=Path, help="a recording to sing over (set in time with the voice)")
-    ap.add_argument("--offset", type=float, help="the recording's time (s) of the score's start (default: found)")
+    ap.add_argument(
+        "--offset",
+        type=float,
+        help="the recording's time (s) of the score's start; negative: it starts later (default: found)",
+    )
     ap.add_argument("--through", type=float, default=0.0, help="a UST: gaps up to this many beats are sung through")
     ap.add_argument("--breath", type=float, default=0.0, help="a UST: breaths shorter than this many beats grow or go")
     ap.add_argument("--loudness", type=float, help="the mix's loudness in LUFS (default -15; -14 streaming, -10 loud)")
+    ap.add_argument(
+        "--feel",
+        choices=("plain", "close", "lead", "rock", "bright", "sweet", "clear"),
+        help="a manner of singing written into the score, its sections found",
+    )
+    ap.add_argument("--mix", choices=("sweet", "dry", "bright", "loud"), help="a named mix (default: sweet)")
+    ap.add_argument("--no-harmony", action="store_true", help="no second voice under the choruses")
     ap.add_argument("--quick", action="store_true", help="one take, no retakes: a draft")
     ap.add_argument("--no-run", action="store_true", help="write the song folder and stop")
     a = ap.parse_args()
@@ -173,7 +281,7 @@ def main() -> None:
     out = a.out or a.lead.with_name(a.lead.stem + "_cover")
     spec = prepare(
         a.lead, out, voices=a.voices, lyrics=a.lyrics, track=a.track, backing=a.backing, offset=a.offset, through=a.through,
-        breath=a.breath, quick=a.quick, loudness=a.loudness,
+        breath=a.breath, quick=a.quick, loudness=a.loudness, feel=a.feel, mix=a.mix, harmony=not a.no_harmony,
     )  # fmt: skip
     print(f"song folder: {out} (edit {spec.name} and run `toki song {spec}` to make it again)", flush=True)
     terms = sorted(out.glob("terms_*"))
