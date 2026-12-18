@@ -4,6 +4,10 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [16.0.1] - 2026-12-18
+
+Fixes found reviewing 16.0; nothing else changed. The voice is Toki 1.5.
+
 ### Fixed
 - A MIDI file's texts decide their encoding together: Korean lyrics in CP949 were read as Shift-JIS one event at a
   time and came out as half-width katakana (`text_encoding`; `meta_text(text, encoding)`).
