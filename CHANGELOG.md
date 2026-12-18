@@ -4,7 +4,9 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
-16.0: singing that corrects itself, manners with the song's sections found, a harmony fitted to the band, named
+## [16.0] - 2026-12-18
+
+Singing that corrects itself, manners with the song's sections found, a harmony fitted to the band, named
 mixes, and a `toki cover` that takes a short backing. The voice is Toki 1.5, as before; nothing here needs a new
 model. One default changed (devoicing, below); the public API is otherwise as it was.
 
@@ -52,6 +54,8 @@ model. One default changed (devoicing, below); the public API is otherwise as it
   length); `toki song` / `toki cover` print `take 2/3, about 50 s left` while whole takes are sung.
 
 ## [15.2] - 2026-12-17
+
+Not published on its own: 15.2 was never tagged, and everything in it ships in 16.0.
 
 A MIDI or a UST straight to a song: scores read from what you have, one command to a finished mix, a take
 checked against its score (workshop v15.2). The voice is Toki 1.5, as in 15.1. No break of the public API; a MIDI
