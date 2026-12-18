@@ -109,8 +109,8 @@ SUB_KINDS = ("fry", "growl", "scream")  # their sub-harmonics read as the octave
 
 
 def _under(off: float) -> bool:
-    """A pitch offset (semitones) that is the note read an octave, a twelfth or two octaves under itself."""
-    return bool(np.isfinite(off)) and any(abs(off + k) <= 0.7 for k in (12.0, 19.0, 24.0))
+    """A pitch offset (semitones) that is the note read an octave or more under itself."""
+    return bool(np.isfinite(off)) and off <= -11.3
 
 
 def roughened(score: Score) -> list[tuple[float, str]]:
@@ -185,10 +185,11 @@ def _measure(
     def misread(s: dict[str, Any]) -> bool:
         """A squeak inside a note made rough: a growl, fry or scream's own sub-harmonics, or (any kind) the tracker
         reading the note an octave or more under itself through the noise."""
-        for a, e, midi, under in meant:
-            if a - 0.05 <= s["at"] < e + 0.05:
-                return under or (s["pitch"] is not None and _under(s["pitch"] - midi))
-        return False
+        return any(
+            under or (s["pitch"] is not None and _under(s["pitch"] - midi))
+            for a, e, midi, under in meant
+            if a - 0.05 <= s["at"] < e + 0.05
+        )
 
     for s in found:  # a short "octave" on a note at A5 or above is the tracker reading a lower partial
         high = s["note"] is not None and int(s["note"].split()[-1]) >= 81
@@ -219,8 +220,14 @@ def _measure(
             rows[k, 4] = max(rows[k, 4], 10.0)
             if sort in ("fry", "scream"):  # pulses and noise where a tone was: nothing of it is measured as a note
                 rows[k] = (0.0, 0.0, 1.0, 0.0, 10.0)
-            elif rows[k, 2] >= 0.4 and (sort in SUB_KINDS or _under(rows[k, 1])):  # read under the note: no fault
+            elif rows[k, 2] >= 0.4 and sort in SUB_KINDS:  # its pitch is read under the note: no fault
                 rows[k, 0], rows[k, 1] = 0.0, 0.0
+            elif rows[k, 2] >= 0.4:  # through the noise the tracker reads some frames octaves under: folded back
+                n = sung[k]
+                w = (t >= n.start + 0.2 * n.dur) & (t < n.start + 0.9 * n.dur) & np.isfinite(m)
+                if w.sum() > 3:
+                    fold = float(np.median((m[w] - n.midi + 6.0) % 12.0 - 6.0))
+                    rows[k, 0], rows[k, 1] = abs(fold), fold
 
     def why(r: np.ndarray) -> str:
         return " ".join(
