@@ -18,8 +18,9 @@ report counts them (`whispered`).  Each faulted note says what cures it: `retake
 squeak: another seed) or `score` (voiced but off pitch: when other seeds sing it off too, a detune on the note).
 
 A note made rough on purpose (`rough` 0.1 or more on the note, or under the score's roughness curve) is not
-reported as rough, and what the pitch tracker reads as a squeak inside a growl, a fry or a scream (their
-sub-harmonics sound an octave under the note) is listed as `doubtful`.  The report counts them (`roughened`).
+reported as rough.  Inside such a note the pitch tracker is not to be trusted: what it reads as a squeak inside a
+growl, a fry or a scream (their sub-harmonics sound an octave under the note), or an octave or more under any
+rough note (its noise hides the period), is listed as `doubtful`.  The report counts the notes (`roughened`).
 
 `mend` sings the phrases with trouble again with other seeds and keeps the best of each.  `refine` is the whole
 loop: sing, mend, then for the notes still off pitch a detune (`cents`) and for the rough ones less breathiness
@@ -107,6 +108,11 @@ ROUGH_ON_PURPOSE = 0.1  # a note this rough or more is meant to be
 SUB_KINDS = ("fry", "growl", "scream")  # their sub-harmonics read as the octave under the note
 
 
+def _under(off: float) -> bool:
+    """A pitch offset (semitones) that is the note read an octave, a twelfth or two octaves under itself."""
+    return bool(np.isfinite(off)) and any(abs(off + k) <= 0.7 for k in (12.0, 19.0, 24.0))
+
+
 def roughened(score: Score) -> list[tuple[float, str]]:
     """For each sung note of the score, how rough it is meant to be (0..1: its `rough`, or the roughness curve at
     its middle) and the kind."""
@@ -170,16 +176,25 @@ def _measure(
     squeaks: list[dict[str, Any]] = []
     doubtful: list[dict[str, Any]] = []
     rough = roughened(score)
-    subs = [  # where a growl, a fry or a scream sounds under the note
-        (n.start, n.start + n.dur)
+    meant = [  # the notes made rough on purpose: (start, end, midi, whether its kind sounds under the note)
+        (n.start, n.start + n.dur, n.midi, sort in SUB_KINDS)
         for n, (amt, sort) in zip(sung, rough)
-        if amt >= ROUGH_ON_PURPOSE and sort in SUB_KINDS
+        if amt >= ROUGH_ON_PURPOSE
     ]
+
+    def misread(s: dict[str, Any]) -> bool:
+        """A squeak inside a note made rough: a growl, fry or scream's own sub-harmonics, or (any kind) the tracker
+        reading the note an octave or more under itself through the noise."""
+        for a, e, midi, under in meant:
+            if a - 0.05 <= s["at"] < e + 0.05:
+                return under or (s["pitch"] is not None and _under(s["pitch"] - midi))
+        return False
+
     for s in found:  # a short "octave" on a note at A5 or above is the tracker reading a lower partial
         high = s["note"] is not None and int(s["note"].split()[-1]) >= 81
         if high and s["len"] <= 0.12 and s["pitch"] is not None and s["pitch"] < 70:
             doubtful.append(s)
-        elif any(a - 0.05 <= s["at"] < e + 0.05 for a, e in subs):
+        elif misread(s):
             doubtful.append(s)
         else:
             squeaks.append({**s, "cure": "retake"})
@@ -202,7 +217,9 @@ def _measure(
     for k, (amt, sort) in enumerate(rough[: len(rows)]):
         if amt >= ROUGH_ON_PURPOSE:  # rough because it was asked to be
             rows[k, 4] = max(rows[k, 4], 10.0)
-            if sort in SUB_KINDS and rows[k, 2] >= 0.4:  # and its pitch is read under the note: not a fault either
+            if sort in ("fry", "scream"):  # pulses and noise where a tone was: nothing of it is measured as a note
+                rows[k] = (0.0, 0.0, 1.0, 0.0, 10.0)
+            elif rows[k, 2] >= 0.4 and (sort in SUB_KINDS or _under(rows[k, 1])):  # read under the note: no fault
                 rows[k, 0], rows[k, 1] = 0.0, 0.0
 
     def why(r: np.ndarray) -> str:

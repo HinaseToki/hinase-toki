@@ -4,6 +4,75 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+To be 17.0. **A score is now performed by default**: `toki sing`, `toki cover`, `toki song` and `Voice.sing` /
+`Voice.plan` run a performance engine before they sing, and a take of the same score no longer comes out as it
+did in 16.0. Nothing is trained; the voice is Toki 1.5.
+
+**To get the sound of 16.0 and before:** `toki sing ... --feel plain`, `toki cover ... --feel plain`, `feel: plain`
+in `song.yaml`, `voice.sing(score, feel="plain")`, or `toki.load("latest", feel="plain")` for a voice that never
+performs. `plain` is exactly the old path: the same samples.
+
+### Changed
+- **The default sound.** With nothing asked for, the engine reads the song, picks a manner (conservatively: `lead`
+  at strength 0.7 unless the song is plainly slow or fast, and `plain` for a score that carries its own
+  expression: curves, or expression on a fifth of its notes) and prints one line saying what it chose. Existing
+  `.ust`, `.mid`, `.txt`, `.toki.yaml` and `song.yaml` files run without edits.
+- `--feel NAME` (`toki sing`, `toki cover`) is the performance engine: the names of 16.0 (`close`, `lead`, `rock`,
+  `bright`, `sweet`, `clear`) keep working and now also get timing, entries, releases, per-note vibrato and the
+  rest. `toki cover --feel` no longer bakes the manner into `score.txt`; it writes `feel: NAME` into `song.yaml`
+  and the run performs the score. `feel.shape` itself is unchanged.
+- `toki sing --breaths` / `--cut` still place the breaths; they no longer imply `--feel plain`.
+- `audit.refine` returns the performed score (sing it again and the same take comes out), sings with the engine
+  unless `feel="plain"`, and its report has `softened` and `feel`.
+- `Voice.render` returns `Song.reused`; `hinase_toki.plan.sing` returns a fourth value (the phrases taken from the
+  cache).
+- `feel.sections` lives in `hinase_toki.perform` (the base install needs it); `feel.sections` is the same function.
+- The shared `voice` fixture of the test suite, the goldens (`tests/test_golden.py`, `tests/golden/toki.json` has
+  no feel: its voice is loaded as before and the scores are sung with `feel="plain"` by the fixture) and the tests
+  that pin what the voice alone sings run under `plain`, on purpose. `tests/test_perform.py` and the `performer`
+  fixture sing with the engine.
+
+### Added
+- **The performance engine** (`hinase_toki.perform`, numpy only, in the base install). Seven elements, each 0..1:
+  `timing` (notes that follow a note start up to 35 ms off the grid, strong beats late, a line's last note
+  early), `entry` (scoops into a line's first note and after leaps, a small overshoot), `release` (a line's last
+  note falls and fades), `vibrato` (late, growing, each held note's depth and rate its own), `dynamics` (a plan
+  for the song on top of `sections`: verses held back, choruses sung out, the last one most; each line toward its
+  top; the beat stressed; a louder note less breathy, more voiced and, where the voice has the control, its
+  formants a little up), `breath` (how much of the breath before a line is heard: quiet by default) and `rough`
+  (below). A repeated line is not sung identically; the same score, feel and seed always are.
+- Three levels, each over the one under it, none needed. 0: nothing given. 1: `--feel NAME` or `--feel NAME:0.5`
+  (strength 0..1), with the new manners `husky` and `shout`. 2: `--set ELEMENT=VALUE`, the song's sections (found
+  by the engine, movable), single notes, and in a score `rough=`, `rough_type=` beside `vib=`, `dyn=`, `scoop=`.
+- **The feel file.** `toki sing ... --explain` writes `OUT.feel.yaml`: the manner and the elements at the top,
+  then the sections, then every note the engine shaped. `--feel OUT.feel.yaml` sings it. A line a person changed
+  is used as written (over the engine and over `--refine`), a line left alone follows the top of the file, a line
+  taken out is the engine's again. `perform.Feel`, `perform.perform(score, feel)`, `Performance.save`.
+- **Rough voices** (`hinase_toki._rough`), made after singing from the sung audio and the pitch it was sung at:
+  the vowels are split into harmonics and noise, and `breathy`, `hoarse` (jitter and shimmer), `fry`, `growl`
+  (30-80 Hz modulation, sub-harmonics), `shout` (the harmonics alone saturated, brighter, the formants up) and
+  `scream` (an approximation) are made from the parts. Consonants, breaths and rests are untouched. `rough=0..1`
+  and `rough_type=NAME` on a note, per section and per song in a feel, a `roughness` curve. The engine places it
+  where singers do (a line's top note, a high note reached by a leap), very lightly by default.
+- `Voice.sing`, `plan`, `retake` and `toki.load` take `feel=`; `Voice.perform(score, feel)` performs without
+  singing; `plan.performance` / `song.plan.performance` say what was decided. `openutau.bake(..., feel=)`
+  (default `"plain"`: a bake is the voice alone, and a rough voice cannot be baked).
+- `toki sing --follow VOCAL.wav`: a person's recording of the song followed for its scoops and levels.
+- Only what changed is sung again: `Voice.render(plan, cache=FOLDER)` keeps each phrase by everything that
+  decides its sound and takes a phrase planned the same from there (`song.reused`). `toki sing` does it by itself
+  (`$TOKI_HOME/phrases`, the newest 600; a voice whose graphs take their noise as an input) and says how many
+  phrases it kept.
+- `audit` knows a note rough on purpose (not a fault; counted as `roughened`), and what the tracker reads an
+  octave under a growl, fry or scream is `doubtful`. `refine(..., feel=)` softens the engine's own scoop, fall or
+  vibrato on a note that is off pitch before it writes a detune, and never changes what a person wrote.
+- `song.yaml`: `feel:` (a name, `name:strength`, a file, the file's keys, `plain`); each run writes
+  `cover/feel.yaml`.
+- `hinase_toki.song.human`: jitter, shimmer, harmonics-to-noise ratio, modulation and sub-harmonics of a stretch
+  (`roughness`); entries, vibrato, level spread and note starts of a take (`manner`); what a performance moved
+  (`timing`); the distance from the ranges a person's singing falls in (`distance`), with the sources.
+  `tools/perform_report.py` sings a score in every manner and every rough kind and prints them.
+- [docs/performance.md](docs/performance.md): the manual for the fine controls.
+
 ## [16.0] - 2026-12-18
 
 Singing that corrects itself, manners with the song's sections found, a harmony fitted to the band, named

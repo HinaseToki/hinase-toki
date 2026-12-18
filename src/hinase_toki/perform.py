@@ -21,7 +21,7 @@ Three levels, each over the one under it, none needed:
 
 The elements:
   timing    notes that follow a note start a little off the grid: strong beats late, a line's last note early,
-            every note by its own few ms (at 1: up to 35 ms, never more than an eighth of the shorter note)
+            every note by its own few ms (never more than 35 ms, nor than an eighth of the shorter note)
   entry     scoops from below into a line's first note and after a leap up; a small overshoot after a leap down
   release   a line's last note lets go: a small fall and a fade
   vibrato   on held notes: late, growing, each note's depth and rate its own
@@ -70,7 +70,7 @@ SCALED = ("entry", "vibrato", "dynamics", "rough")  # what a section's `scale` h
 NOTE_KEYS = ("late", "scoop", "fall", "fade", "vib", "dyn", "rough", "rough_type")  # a note's line in a feel file
 # a section's share of the manner: verses held back, choruses sung out, the last one most
 SCALE = {"soft": 0.75, "mid": 0.9, "out": 1.0, "last": 1.15}
-LEVEL = {"soft": -1.6, "mid": -0.4, "out": 1.0, "last": 1.6}  # dB at dynamics 1, around the manner's own level
+LEVEL = {"soft": -3.0, "mid": -1.0, "out": 1.5, "last": 2.5}  # dB at dynamics 1, around the manner's own level
 
 # each element at strength 1, the kind of rough voice, how much of `rough` every note gets (the rest goes to the
 # placed notes only), the manner's level and air (dB), its vibrato rate (Hz) and the length a note is held from (s).
@@ -102,11 +102,11 @@ MANNERS: dict[str, dict[str, Any]] = {
         level=0.0, air=-0.8, rate=5.0, held=0.55,
     ),
     "husky": dict(
-        timing=0.4, entry=0.5, release=0.6, vibrato=0.35, dynamics=0.5, breath=0.3, rough=0.5, rough_type="breathy",
-        spread=0.7, level=-0.3, air=0.6, rate=5.0, held=0.55,
+        timing=0.4, entry=0.5, release=0.6, vibrato=0.35, dynamics=0.5, breath=0.3, rough=0.8, rough_type="breathy",
+        spread=0.8, level=-0.3, air=0.6, rate=5.0, held=0.55,
     ),
     "shout": dict(
-        timing=0.5, entry=0.6, release=0.4, vibrato=0.45, dynamics=0.9, breath=0.2, rough=0.6, rough_type="shout",
+        timing=0.5, entry=0.6, release=0.4, vibrato=0.45, dynamics=0.9, breath=0.2, rough=0.8, rough_type="shout",
         spread=0.6, level=1.0, air=-0.6, rate=5.4, held=0.55,
     ),
 }  # fmt: skip
@@ -267,9 +267,10 @@ class Feel:
                 kind = _kind(value.strip())
                 continue
             try:
-                elements[name] = _element(name, float(value))
+                number = float(value)
             except ValueError:
                 raise ScoreError(f"--set {name}: a number 0..1, not {value!r}") from None
+            elements[name] = _element(name, number)
         return Feel(
             self.manner, self.strength, elements, kind, self.sections, self.notes, self.seed, self.follow, self.base
         )
@@ -719,9 +720,9 @@ class _Engine:
             return new
         air = float(self.m.get("air", 0.0)) * self.strength
         air += {"soft": 0.4, "out": -0.4}.get(s["kind"], 0.0) * d if many else 0.0
-        br = round(air - 0.4 * arc, 1)
-        voi = round(float(np.clip(0.25 * arc, -1.5, 1.5)), 1)
-        gen = round(float(np.clip(0.02 * arc, -0.06, 0.06)), 3)
+        br = round(air - 0.25 * arc, 1)
+        voi = round(float(np.clip(0.15 * arc, -1.0, 1.0)), 1)
+        gen = round(float(np.clip(0.012 * arc, -0.06, 0.06)), 3)
         if br and "br" not in own:
             new["br"] = br
         if voi and d and "voi" not in own:
@@ -813,6 +814,7 @@ class _Line:
         self.a, self.e = when[ln[0]], when[ln[-1] + 1]
         self.top = max(ln, key=lambda i: (int(rows[i].midi), when[i + 1] - when[i]))  # type: ignore[arg-type]
         self.after = _rest_after(rows, when, ln[-1])
+        self.before = _rest_before(rows, when, ln[0])
 
     def at(self, k: int) -> tuple[int, float, float, int]:
         """(row, beat, seconds, the leap into it in semitones) of the line's k-th note."""
@@ -840,12 +842,11 @@ class _Line:
         if not k or not t:
             return {}
         on, strong = self.beat(k)
-        late = t * (
-            (14.0 if strong else 6.0 if on else 0.0) + 12.0 * self.u(k, "late") - (10.0 if i == self.ln[-1] else 0.0)
-        )
+        ahead = 16.0 if i == self.ln[-1] else 0.0  # a line's last note comes early
+        late = t * ((30.0 if strong else 12.0 if on else 0.0) + 30.0 * self.u(k, "late") - ahead)
         room = min(35.0, 1000 * 0.12 * min(dur, self.eng.when[i] - self.eng.when[i - 1]))
         late = float(np.clip(late, -room, room))
-        return {"late": int(round(late))} if abs(late) >= 3 else {}
+        return {"late": int(late)} if abs(late) >= 3 else {}  # whole ms, never past the room
 
     def entry(self, k: int) -> dict[str, Any]:
         _, beat, dur, leap = self.at(k)
@@ -854,14 +855,15 @@ class _Line:
             return {}
         size = 0.8 + 0.3 * self.u(k, "scoop")
         scoop = 0.0
-        if (k == 0 and dur >= 0.25 and self.u(k, "first") < 0.2 + 0.6 * e) or (
+        fresh = k == 0 and self.before >= 0.2  # a line after a real pause, not a piece between tiny rests
+        if (fresh and dur >= 0.25 and self.u(k, "first") < 0.2 + 0.6 * e) or (
             leap >= 3 and self.u(k, "leap") < 0.4 + 0.6 * e
         ):
-            scoop = e * min(1.2, 0.5 + 0.08 * max(leap, 0)) * size  # from below
+            scoop = e * min(2.0, 1.0 + 0.15 * max(leap, 0)) * size  # from below
         elif leap <= -4 and self.u(k, "leap") < 0.5 * e:
-            scoop = e * 0.3 * size  # past the note, then up to it
+            scoop = e * 0.5 * size  # past the note, then up to it
         elif leap >= 7 and dur >= 0.3 and self.u(k, "over") < 0.5 * e:
-            scoop = -e * 0.25 * size  # over the note, then down
+            scoop = -e * 0.4 * size  # over the note, then down
         return {"scoop": round(scoop, 2)} if abs(scoop) >= 0.05 else {}
 
     def release(self, k: int) -> dict[str, Any]:
@@ -880,7 +882,7 @@ class _Line:
             return {}
         if not v:  # a person asked for none: the voice's own late vibrato is left out too
             return {"vib": 0.0} if "vibrato" in eng.want.elements or "vibrato" in eng.part(beat) else {}
-        depth = round(v * 0.32 * (1.0 + 0.15 * self.u(k, "depth")) * (1 + 0.3 * min(1.0, dur - held)), 2)
+        depth = round(v * 0.5 * (1.0 + 0.15 * self.u(k, "depth")) * (1 + 0.3 * min(1.0, dur - held)), 2)
         return {"vib": depth} if depth >= 0.03 else {}
 
     def dyn(self, k: int) -> dict[str, Any]:
@@ -889,11 +891,11 @@ class _Line:
         d = self.eng.amount("dynamics", beat)
         if not d:
             return {}
-        dyn = 1.6 * (self.mids[k] - self.lo) / (self.hi - self.lo) if self.hi > self.lo else 0.0
+        dyn = 3.0 * (self.mids[k] - self.lo) / (self.hi - self.lo) if self.hi > self.lo else 0.0
         if len(self.ln) >= 3:
-            dyn += 0.6 * float(np.sin(np.pi * (self.eng.when[i] + dur / 2 - self.a) / max(self.e - self.a, 1e-9)))
+            dyn += 1.0 * float(np.sin(np.pi * (self.eng.when[i] + dur / 2 - self.a) / max(self.e - self.a, 1e-9)))
         on, strong = self.beat(k)
-        dyn += 0.9 if strong else 0.4 if on else -0.5 if dur < 0.2 else 0.0
+        dyn += 1.5 if strong else 0.7 if on else -0.8 if dur < 0.2 else 0.0
         return {"dyn": round(d * dyn, 1)} if abs(round(d * dyn, 1)) >= 0.1 else {}
 
     def rough(self, k: int) -> dict[str, Any]:
@@ -908,7 +910,7 @@ class _Line:
         if mine == "fry":
             placed = i in (self.ln[0], self.ln[-1]) and dur >= 0.25
         else:
-            peak = i == self.top and (self.hi > self.lo or len(self.ln) == 1)
+            peak = i == self.top and (self.hi > self.lo or (len(self.ln) == 1 and dur >= 0.5))
             placed = dur >= 0.25 and (peak or (leap >= 5 and self.mids[k] >= self.high))
         rough = round(g * ((0.85 + 0.15 * self.u(k, "rough")) if placed else spread), 2)
         if rough < 0.02:
@@ -923,6 +925,15 @@ def _rest_after(rows: list[Note], when: list[float], i: int) -> float:
         out += when[j + 1] - when[j]
         j += 1
     return out if j < len(rows) else 10.0
+
+
+def _rest_before(rows: list[Note], when: list[float], i: int) -> float:
+    """Seconds of rest and breath before row i (a long one at the score's start)."""
+    out, j = 0.0, i - 1
+    while j >= 0 and not _sung(rows[j]):
+        out += when[j + 1] - when[j]
+        j -= 1
+    return out if j >= 0 else 10.0
 
 
 def _breaths(

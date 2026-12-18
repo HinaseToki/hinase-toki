@@ -4,16 +4,18 @@
     toki cover song.mid --lyrics words.txt --backing inst.mp3
     toki cover main.ust harm_r.ust:1:-10 harm_l.ust:-1:-10 --backing inst.wav
     toki cover song.ustx --quick                          one take, no retakes: a draft in a fraction of the time
-    toki cover main.ust --backing short.mp3 --feel bright --mix dry --no-harmony
+    toki cover main.ust --backing short.mp3 --feel bright:0.8 --mix dry --no-harmony
 
 The first file is the lead (.mid, .ust, .ustx, .txt, .toki.yaml).  The files after it are other sung parts, each
 `file[:pan[:dB under the lead]]` (pan -1 left .. 1 right).  What it does is write a song folder (the scores as
 Toki sings them, the band's MIDI or recording, a song.yaml that says all of it) and run `toki song` on it: the
 same takes, retakes, harmony, band, mix and report, and the folder is yours to edit and run again.
 
---feel writes a manner of singing into the score (hinase_toki.song.feel: the song's soft and sung-out sections are
-found, the level and air follow them); --mix names a mix (sweet, dry, bright, loud); --no-harmony leaves the second
-voice out.
+The song is performed (hinase_toki.perform: timing, entries, releases, vibrato, dynamics, a rough voice where
+singers put one), in a manner chosen from the song.  --feel names the manner (close, lead, rock, bright, sweet,
+clear, husky, shout, with a strength: husky:0.6), a .feel.yaml file with every detail, or plain: the voice alone, as
+before 17.0.  It is written into song.yaml (feel: ...), and each run writes the choices it made to cover/feel.yaml.
+--mix names a mix (sweet, dry, bright, loud); --no-harmony leaves the second voice out.
 
 A backing shorter than the score (a short version of the song): when the recording ends before the score does,
 only the notes it covers are written, and the command says so.  That needs to know where the recording sits:
@@ -136,12 +138,15 @@ def prepare(
     mix: str | None = None,
     harmony: bool = True,
 ) -> Path:
-    """Writes the song folder `out` and returns its song.yaml.  feel: a manner written into the score (the
-    automatic arc, baked on the notes); mix: a named mix; harmony=False: no second voice.  A backing that ends
-    before the score does: only the notes it covers are written (see the module's notes)."""
+    """Writes the song folder `out` and returns its song.yaml.  feel: how it is performed, written into song.yaml
+    (a manner, "manner:strength", a .feel.yaml file, "plain"; None: chosen from the song when it is run); mix: a
+    named mix; harmony=False: no second voice.  A backing that ends before the score does: only the notes it
+    covers are written (see the module's notes)."""
+    from .. import perform as pf
     from . import spec as sp
 
     sp.mix_preset(mix)  # an unknown name: said before anything is written
+    pf.Feel.parse(feel)
     out.mkdir(parents=True, exist_ok=True)
     words = lyrics.read_text(encoding="utf-8") if lyrics else None
     is_midi = lead.suffix.lower() in (".mid", ".midi")
@@ -178,12 +183,13 @@ def prepare(
                 "score's start) and only the notes it covers are written",
                 flush=True,
             )
-    if feel:
-        from . import feel as fl
-
-        score = fl.bake(fl.shape(score, feel, arc="auto"))
     score.save(out / "score.txt")
     spec: dict[str, Any] = {"name": out.name, "score": "score.txt", "tempo": round(tempo, 6)}
+    if feel and str(feel).lower().endswith((".yaml", ".yml")):
+        shutil.copyfile(feel, out / "feel.yaml")
+        spec["feel"] = "feel.yaml"
+    elif feel:
+        spec["feel"] = feel
     if lyrics:
         shutil.copyfile(lyrics, out / "lyrics.txt")
         spec["lyrics"] = "lyrics.txt"
@@ -267,8 +273,9 @@ def main() -> None:
     ap.add_argument("--loudness", type=float, help="the mix's loudness in LUFS (default -15; -14 streaming, -10 loud)")
     ap.add_argument(
         "--feel",
-        choices=("plain", "close", "lead", "rock", "bright", "sweet", "clear"),
-        help="a manner of singing written into the score, its sections found",
+        metavar="NAME[:STRENGTH]",
+        help="how it is performed: a manner (close, lead, rock, bright, sweet, clear, husky, shout) with a strength "
+        "0..1, a .feel.yaml file, or plain (the voice alone); default: chosen from the song",
     )
     ap.add_argument("--mix", choices=("sweet", "dry", "bright", "loud"), help="a named mix (default: sweet)")
     ap.add_argument("--no-harmony", action="store_true", help="no second voice under the choruses")

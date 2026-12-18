@@ -88,7 +88,7 @@ def hnr(x: np.ndarray, sr: int, f0: float) -> float:
         r = np.correlate(seg, seg, "full")[win - 1 :]
         if r[0] <= 1e-12:
             continue
-        r = r / r[0] / (ww / ww[0])
+        r = r[: win // 2] / r[0] / (ww[: win // 2] / ww[0])  # the half where the window still overlaps itself
         lo, hi = int(0.85 * period), min(int(1.15 * period) + 2, win // 2)
         peak = float(np.clip(r[lo:hi].max(), 1e-6, 1 - 1e-6))
         out.append(10 * np.log10(peak / (1 - peak)))
@@ -184,8 +184,8 @@ def onsets(audio: np.ndarray, score: Score, sr: int = SR, tr: Any = None) -> dic
 
 
 def manner(audio: np.ndarray, score: Score, sr: int = SR) -> dict[str, Any]:
-    """The take's traits against its score: `entries` (the share of notes that start 0.2 semitones or more under
-    themselves, and by how much), `vibrato` (on notes of 0.5 s or more: the share that have one, its rate Hz, its
+    """The take's traits against its score: `entries` (the share of notes that come in 0.2 semitones or more under
+    themselves over their first 50 ms, and by how much), `vibrato` (on notes of 0.5 s or more: the share that have one, its rate Hz, its
     extent in cents, how late it starts), `dynamics` (the spread of the notes' levels, dB) and `onsets`."""
     y = np.asarray(audio, np.float32)
     tr = jd.track(y, sr)
@@ -198,7 +198,7 @@ def manner(audio: np.ndarray, score: Score, sr: int = SR) -> dict[str, Any]:
             continue
         levels.append(float(np.percentile(db[ok], 75)))
         steady = float(np.median(m[ok & (t >= a + 0.3 * (e - a))])) if (ok & (t >= a + 0.3 * (e - a))).any() else midi
-        head = ok & (t < a + min(0.12, 0.3 * (e - a)))
+        head = ok & (t < a + min(0.05, 0.3 * (e - a)))  # where the voice comes in
         if head.any():
             scoops.append(steady - float(np.median(m[head])))
         if e - a < 0.5:
@@ -208,7 +208,9 @@ def manner(audio: np.ndarray, score: Score, sr: int = SR) -> dict[str, Any]:
         k = max(3, int(0.3 / (tt[1] - tt[0])) | 1)
         slow = np.convolve(np.pad(x, k // 2, mode="edge"), np.ones(k) / k, "valid")[: len(x)]
         wob = x - slow
-        spec = np.abs(np.fft.rfft(wob * np.hanning(len(wob)), 4096))
+        late = wob[int(0.4 * len(wob)) :]  # where a vibrato is, once it has begun
+        late = late - np.polyval(np.polyfit(np.arange(len(late)), late, 1), np.arange(len(late)))  # less a fall
+        spec = np.abs(np.fft.rfft(late * np.hanning(len(late)), 4096))
         f = np.fft.rfftfreq(4096, tt[1] - tt[0])
         band = (f >= 3.5) & (f <= 8.5)
         peak = int(np.argmax(spec * band))
@@ -217,7 +219,7 @@ def manner(audio: np.ndarray, score: Score, sr: int = SR) -> dict[str, Any]:
             continue
         rates.append(float(f[peak]))
         extents.append(extent)
-        big = np.flatnonzero(np.abs(wob) > 0.5 * extent / 100)
+        big = np.flatnonzero((np.abs(wob) > 0.5 * extent / 100) & (tt >= a + 0.12))  # past the way into the note
         delays.append(float(tt[big[0]] - a) if len(big) else 0.0)
     sc = np.array(scoops)
     return {

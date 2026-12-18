@@ -26,6 +26,37 @@ with the file's own words, or with yours (`--lyrics words.txt`); a file with no 
 Score file: one note per line, `lyric NOTE beats [key=value ...]`, rests `- 0 beats`, optional `tempo: 120`.
 Lyrics are hiragana, katakana or Korean spelling of Japanese.
 
+## Sung like a person
+
+Since 17.0 a score is performed, not only sung: notes a few milliseconds off the grid, scoops into some of them,
+phrase ends that let go, a vibrato of its own on each held note, a plan for the whole song (verses held back, the
+last chorus sung out most), quiet breaths, and a rough voice where singers put one. Nothing is trained: the voice
+is Toki 1.5. **You do nothing to get it**, and one line says what was chosen:
+
+```bash
+toki sing song.ust -o vocal.wav
+# feel: lead at 0.7 (chosen from the song: 128 bpm, notes of 0.31 s, A3-D5; 5 sections, 2 sung out, ...)
+toki sing song.ust -o vocal.wav --feel husky          # a manner: close lead rock bright sweet clear husky shout
+toki sing song.ust -o vocal.wav --feel shout:0.5      # and how strongly, 0..1
+toki sing song.ust -o vocal.wav --feel plain          # the voice alone: the sound before 17.0
+```
+
+Every detail is yours when you want it, and none of it is needed:
+
+```bash
+toki sing song.ust -o vocal.wav --set vibrato=0.3 --set rough=0     # one of seven elements, 0..1
+toki sing song.ust -o vocal.wav --explain                           # writes vocal.feel.yaml: every choice made
+toki sing song.ust -o vocal.wav --feel vocal.feel.yaml              # edit a line, sing again: your line wins
+```
+
+The feel file lists the manner and the elements (timing, entry, release, vibrato, dynamics, breath, rough), then
+the song's sections, then each note that was shaped. A line you change is used as written, a line you leave
+follows the top of the file, a line you take out is the engine's again; only the phrases an edit changed are
+sung again. In a score, `rough=0.6 rough_type=growl` on a note makes it rough (breathy, hoarse, fry, growl,
+shout, scream: made from the sung vowel, the consonants untouched; scream is an approximation), and a note's own
+expression is never replaced. In Python: `voice.sing(score, feel="husky:0.5")`, `feel="plain"`,
+`toki.load("latest", feel="plain")`. **[docs/performance.md](docs/performance.md)** is the manual.
+
 ## Editing
 
 ```python
@@ -41,7 +72,8 @@ song = voice.render(plan)
 song = voice.retake(song, phrase=3, seed=11)  # or at=(32.0, 34.5): only that stretch predicted again
 ```
 
-Lanes: pitch, dynamics, breathiness, voicing, gender, velocity, expr (`voice.info.controls` lists what a voice takes).
+Lanes: pitch, dynamics, breathiness, voicing, gender, velocity, expr, roughness (`voice.info.controls` lists what a
+voice takes).
 
 ## Files
 
@@ -109,11 +141,10 @@ Short き/く/し/す/... before a voiceless consonant are whispered, as Japanes
 chorus note the syllable stays voiced. `--devoice-top 76` moves that pitch (`rules={"devoice_top": 76}`,
 `arrange: {devoice_top: 76}`); `--devoice-top 128` (`None`, `null`) whispers at any pitch, as before 16.0.
 
-### A manner of singing
+### A manner written into the score
 
-```bash
-toki sing song.ust --feel bright -o vocal.wav      # plain | close | lead | rock | bright | sweet | clear
-```
+`--feel` is the performance engine now (above). The function that writes a manner's level, air and vibrato into
+a score as curves is still there, unchanged, for scores made by hand:
 
 ```python
 from hinase_toki.song import feel
@@ -123,9 +154,7 @@ feel.sections(score)  # [(0, 64, "soft"), (64, 96, "out"), ...] in beats
 feel.bake(score).save("score.txt")  # the curves as per-note dyn / br: a .txt carries the manner
 ```
 
-`feel.sections` finds the soft and the sung-out parts from the score (lines split at rests; the high, dense blocks
-are the choruses); `arc="auto"` sings the soft parts a little under with a little air and the sung-out parts over
-it with less. The three new manners do that by default; the older ones only when asked.
+A score shaped this way carries its own expression, so the engine sings it as written.
 
 ### Harmony that fits the band, named mixes
 
@@ -151,7 +180,9 @@ A preset lies under the song's own `mix:` keys; `band_reverb` is the hall on the
 toki cover main.ust --backing short.mp3 --offset -1.4 --feel bright --mix dry --no-harmony
 ```
 
-`--feel` writes the manner into the score, `--mix` names the mix, `--no-harmony` leaves the second voice out. A
+The song is performed like `toki sing` performs one: `--feel` names the manner (default: chosen from the song;
+`--feel plain`: the voice alone) and is kept in `song.yaml` as `feel: ...`; each run writes its choices to
+`cover/feel.yaml`. `--mix` names the mix, `--no-harmony` leaves the second voice out. A
 backing shorter than the score (a short version): only the notes the recording covers are written, and the
 command says how many. It needs the recording's place: `--offset` (negative when the recording starts after the
 score does), or the place it finds itself when that is sure.

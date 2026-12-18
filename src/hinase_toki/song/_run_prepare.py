@@ -1,4 +1,4 @@
-"""A cover's score made ready before any take: tidied, styled, the score rules, arranged (stages 0-1)."""
+"""A cover's score made ready before any take: tidied, performed, styled, the score rules, arranged (stages 0-1)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,37 @@ def _style(s: sp.Spec, score: Path, beat: float) -> dict | None:
     ref = rf.vocal(s) if s.style.get("follow") else None
     info = sy.apply(notes, beat, ref, bool(s.style.get("push")), fit_min=float(s.style.get("follow_fit") or 0))
     return {**info, "notes": notes}
+
+
+def _perform(s: sp.Spec, score: Path) -> Path:
+    """The score as the performance engine sings it (hinase_toki.perform), written next to the takes with the
+    choices it made (cover/feel.yaml); the score itself when the song is sung plain."""
+    from .. import perform as pf
+    from ..score import Score
+    from . import feel as fl
+
+    written = Score.load(score)
+    written.tempo = float(s.tempo)
+    done = pf.perform(written, s.feel)
+    if done.plain:
+        if done.chosen:
+            print(done.line, flush=True)
+        return score
+    notes = list(done.score)
+    if s.style.get("follow") and (s.reference or s.reference_vocal):  # a person's scoops are copied in the next
+        for i, got in done.touched.items():  # step: the engine's guesses make room for them
+            if "scoop" in got and "scoop" not in done.pinned.get(i, set()):
+                notes[i] = notes[i].replace(scoop=None)
+    out = s.work / "score_0f.txt"
+    fl.bake(done.score._with(notes)).save(out)  # a .txt holds no curves: the fades as the notes' own level
+    done.save(s.work / "feel.yaml")
+    print(done.line.split("; --feel plain")[0], flush=True)
+    print(
+        f"  every choice is in {s.work / 'feel.yaml'}: copy it, change it and name it in song.yaml (feel: FILE); "
+        "feel: plain sings the voice alone",
+        flush=True,
+    )
+    return out
 
 
 def _parts(s: sp.Spec) -> dict:
@@ -48,6 +79,8 @@ def prepare_scores(s: sp.Spec, beat: float) -> tuple[Path, Path, dict | None, di
             f"{len(tidied['short'])} still short",
             flush=True,
         )
+    # 0a. the performance (hinase_toki/perform.py): timing, entries, releases, vibrato, dynamics, rough voice
+    score0 = _perform(s, score0)
     # 0b. style (hinase_toki/song/style.py): the push, and the reference vocal's scoops and levels
     styled = _style(s, score0, beat)
     if styled:
