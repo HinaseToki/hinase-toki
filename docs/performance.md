@@ -191,20 +191,21 @@ the scores are `.txt` files, which hold no curves: the fades become the notes' o
 import hinase_toki as toki
 from hinase_toki import perform
 
-voice = toki.load("latest")                    # toki.load("latest", feel="plain"): this voice never performs
-song = voice.sing(score)                       # performed; song.plan.performance says what was decided
+voice = toki.load("latest")  # toki.load("latest", feel="plain"): this voice never performs
+song = voice.sing(score)  # performed; song.plan.performance says what was decided
 song = voice.sing(score, feel="husky:0.5")
-song = voice.sing(score, feel="plain")         # the voice alone
-song = voice.sing(score, feel=perform.Feel("lead", elements={"vibrato": 0.3, "rough": 0},
-                                           notes=[{"beat": 12, "scoop": 0.5}]))
+song = voice.sing(score, feel="plain")  # the voice alone
+song = voice.sing(
+    score, feel=perform.Feel("lead", elements={"vibrato": 0.3, "rough": 0}, notes=[{"beat": 12, "scoop": 0.5}])
+)
 
-done = voice.perform(score, "rock")            # nothing sung yet
+done = voice.perform(score, "rock")  # nothing sung yet
 done.score, done.line, done.sections, done.notes
 done.save("vocal.feel.yaml")
 song = voice.sing(score, feel="vocal.feel.yaml")
 
 plan = voice.plan(score, feel="lead")
-song = voice.render(plan, cache="phrases/")    # song.reused: phrases taken from the cache
+song = voice.render(plan, cache="phrases/")  # song.reused: phrases taken from the cache
 ```
 
 ## What it costs

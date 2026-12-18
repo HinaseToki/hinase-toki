@@ -691,11 +691,12 @@ class _Engine:
         if new.get("rough") or ("rough_type" not in own and n.expr.get("rough")):  # the kind the song is sung in
             new["rough_type"] = _rough.code(str(got.get("rough_type", s.get("rough_type", self.kind))))
         if new.get("vib"):
-            length = (0.5 + 0.1 * _draw(self.seed, i, "share")) * dur
+            late = min(0.45, 0.35 * dur) * (1.0 + 0.2 * _draw(self.seed, i, "share"))  # 0.15-0.6 s in, as people do
+            length = dur - late
             shape = {
                 "vib_rate": round(float(self.m.get("rate", 5.2)) + 0.35 * _draw(self.seed, i, "rate"), 2),
-                "vib_delay": round(dur - length, 3),
-                "vib_in": round(0.45 * length, 3),
+                "vib_delay": round(late, 3),
+                "vib_in": round(0.4 * length, 3),
                 "vib_out": round(0.1 * length, 3),
             }
             new.update({k: v for k, v in shape.items() if k not in own})
@@ -815,6 +816,7 @@ class _Line:
         self.top = max(ln, key=lambda i: (int(rows[i].midi), when[i + 1] - when[i]))  # type: ignore[arg-type]
         self.after = _rest_after(rows, when, ln[-1])
         self.before = _rest_before(rows, when, ln[0])
+        self.mean: float | None = None  # the line's mean share of the dynamics, once asked for
 
     def at(self, k: int) -> tuple[int, float, float, int]:
         """(row, beat, seconds, the leap into it in semitones) of the line's k-th note."""
@@ -885,18 +887,27 @@ class _Line:
         depth = round(v * 0.5 * (1.0 + 0.15 * self.u(k, "depth")) * (1 + 0.3 * min(1.0, dur - held)), 2)
         return {"vib": depth} if depth >= 0.03 else {}
 
-    def dyn(self, k: int) -> dict[str, Any]:
-        """dynamics: toward the line's top, over its middle, the beat stressed."""
-        i, beat, dur, _ = self.at(k)
-        d = self.eng.amount("dynamics", beat)
-        if not d:
-            return {}
+    def arc(self, k: int) -> float:
+        """A note's share of its line (dB at dynamics 1): toward the line's top, over its middle, the beat
+        stressed."""
+        i, _, dur, _ = self.at(k)
         dyn = 3.0 * (self.mids[k] - self.lo) / (self.hi - self.lo) if self.hi > self.lo else 0.0
         if len(self.ln) >= 3:
             dyn += 1.0 * float(np.sin(np.pi * (self.eng.when[i] + dur / 2 - self.a) / max(self.e - self.a, 1e-9)))
         on, strong = self.beat(k)
-        dyn += 1.5 if strong else 0.7 if on else -0.8 if dur < 0.2 else 0.0
-        return {"dyn": round(d * dyn, 1)} if abs(round(d * dyn, 1)) >= 0.1 else {}
+        return dyn + (1.5 if strong else 0.7 if on else -0.8 if dur < 0.2 else 0.0)
+
+    def dyn(self, k: int) -> dict[str, Any]:
+        """dynamics: the note's share of its line, around the line's own mean (the line as a whole is as loud as
+        its part of the song says)."""
+        d = self.eng.amount("dynamics", self.eng.starts[self.ln[k]])
+        if not d:
+            return {}
+        if self.mean is None:
+            spans = [self.at(j)[2] for j in range(len(self.ln))]
+            self.mean = float(np.average([self.arc(j) for j in range(len(self.ln))], weights=spans))
+        dyn = round(d * (self.arc(k) - self.mean), 1)
+        return {"dyn": dyn} if abs(dyn) >= 0.1 else {}
 
     def rough(self, k: int) -> dict[str, Any]:
         """rough: where singers put it (a line's top note, a high note reached by a leap; fry at a line's ends)."""
