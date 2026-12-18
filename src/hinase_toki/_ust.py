@@ -18,6 +18,7 @@ _SUFFIX = re.compile(r"\s*[A-G]#?\d$")
 _BREATH = re.compile(r"^(息|ブレス|breath|br\d*|AP)$", re.IGNORECASE)
 _STOP = {"t", "k", "x", "'", "っ", "ッ", "cl", "q"}
 _REST = {"", "R", "r", "-", "pau", "sil", "SP"}
+HOLD = "+"  # what syllable() gives for a note that only carries the syllable before it into the next consonant
 
 
 def syllable(raw: str) -> str:
@@ -27,9 +28,13 @@ def syllable(raw: str) -> str:
     from ._text import kata_to_hira
 
     ly = _SUFFIX.sub("", raw.strip())
-    ly = ly.split()[-1] if ly.split() else ""  # "a か" (a VCV alias) is か; "a R" (a vowel's release) is a rest
+    parts = ly.split()
+    ly = parts[-1] if parts else ""  # "a か" (a VCV alias) is か; "a R" (a vowel's release) is a rest
     if _BREATH.match(ly):
         return "AP"
+    lone = ly.isascii() and ly.isalpha() and not set(ly.lower()) & set("aiueo")
+    if len(parts) > 1 and lone and ly not in _STOP and ly not in _REST:
+        return HOLD  # "a s", "a n" (a CVVC bank's vowel-to-consonant sample): the syllable before it goes on
     if ly in _REST:
         return ""
     if ly in _STOP:
@@ -66,6 +71,12 @@ def read(path: str | Path) -> tuple[list[tuple[int, int, int, str]], list[tuple[
         except (KeyError, ValueError):
             raise ScoreError(f"{path}: note #{tag} has no length or pitch") from None
         ly = syllable(kv.get("Lyric", ""))
+        if ly == HOLD:
+            if notes and notes[-1][0] + notes[-1][1] == now and notes[-1][3] != "AP":
+                s0, n0, p0, l0 = notes[-1]
+                notes[-1] = (s0, n0 + length, p0, l0)
+            now += length
+            continue
         if ly == "っ" and notes and notes[-1][0] + notes[-1][1] == now and notes[-1][3] != "AP":
             s0, n0, p0, l0 = notes[-1]  # the stop belongs to the syllable before it (あ + t -> あっ)
             notes[-1] = (s0, n0 + length, p0, l0 if l0.endswith("っ") else l0 + "っ")

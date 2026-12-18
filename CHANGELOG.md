@@ -4,6 +4,24 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+### Fixed
+- A MIDI file's texts decide their encoding together: Korean lyrics in CP949 were read as Shift-JIS one event at a
+  time and came out as half-width katakana (`text_encoding`; `meta_text(text, encoding)`).
+- A MIDI whose words are on a track of their own (a karaoke file's Words track, lyric or KAR text events) is sung
+  with them, not on la; a one-track file's drums (channel 10) are no longer sung with the tune.
+- A CVVC UST's vowel-to-consonant notes ("a s", "a n") hold the syllable before them instead of becoming a lyric
+  "s" or a ん that is not in the song.
+- `band.align_score` searches offsets from -30 s (it stopped at -5 s: a recording that starts well after the
+  score's start was never found), says it found nothing (offset 0, confidence 0) when the recording covers too
+  little of the score, and `band.chroma` takes audio shorter than one frame.
+- `toki cover --feel plain|close|lead|rock` is the manner `toki sing --feel` sings: only bright, sweet and clear
+  find the song's sections.
+- `toki check --tempo`: a take sung with `toki sing --tempo` is measured at that tempo.
+- `audit.refine` writes the seed mend kept for a phrase into the returned score's `phrase_seeds` (and the report's
+  `refine.phrase_seeds`), so the score sings the take again. A `.txt` score holds no phrase seeds: keep it as
+  `.toki.yaml`.
+- `song.yaml` `voices`: a `pan` or `db` that is not a number is said when the file is read, not after the takes.
+
 ## [16.0] - 2026-12-18
 
 Singing that corrects itself, manners with the song's sections found, a harmony fitted to the band, named
