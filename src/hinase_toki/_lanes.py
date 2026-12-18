@@ -9,7 +9,7 @@ import numpy as np
 
 from ._audio import Array
 
-LANES = ("pitch", "dynamics", "breathiness", "voicing", "gender", "velocity", "expr")
+LANES = ("pitch", "dynamics", "breathiness", "voicing", "gender", "velocity", "expr", "roughness")
 MODES = ("add", "scale", "replace")
 INTERPS = ("linear", "step", "smooth")
 

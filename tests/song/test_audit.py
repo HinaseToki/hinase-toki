@@ -113,7 +113,7 @@ def _sharp_voice(tmp_path, sharp=0.6):
                 return [f["pitch"] + sharp]
             return super().run(_, f)
 
-    return Voice(make_voice_dir(tmp_path / "voice"), _session=Sharp)
+    return Voice(make_voice_dir(tmp_path / "voice"), feel="plain", _session=Sharp)  # refine on the voice alone
 
 
 def _two_lines():

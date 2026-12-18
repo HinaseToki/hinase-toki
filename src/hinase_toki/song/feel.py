@@ -42,6 +42,7 @@ from typing import Any
 
 import numpy as np
 
+from .. import perform as _perform
 from ..score import Curve, Note, Score
 
 # level dB, air dB, lean toward a line's top (dB), push on the beat (dB), vibrato (depth semitones, share of the
@@ -197,74 +198,7 @@ def _sung(n: Note) -> bool:
     return n.midi is not None and n.lyric not in ("", "AP")
 
 
-def sections(score: Score, *, gap: float = 0.25, least: float = 8.0) -> list[tuple[float, float, str]]:
-    """The song's parts as (from beat, to beat, "soft" | "mid" | "out"), found from the score alone.
-
-    Lines are the sung notes between rests (or breaths) of `gap` s or more.  Each line is marked by how high it
-    lies and how dense it is (notes a second) against the song's median line; the mark is averaged with the lines
-    around it (6 s each way), and a stretch well over is sung out (a chorus: high and dense), well under is soft.
-    A stretch shorter than `least` s (or a fifth of the song, if that is less) joins its neighbours.  The parts cover the score from beat 0 to its end; a
-    song whose lines are all alike is one "mid" part."""
-    lines: list[dict[str, float]] = []
-    beat, rest, cur = 0.0, 1e9, None
-    for n in score:
-        a, e = score.time_at(beat), score.time_at(beat + n.beats)
-        if _sung(n):
-            if cur is None or rest >= gap:
-                cur = {"beat": beat, "a": a, "e": e, "n": 0.0, "sung": 0.0, "high": 0.0}
-                lines.append(cur)
-            cur["e"], cur["n"], cur["sung"] = e, cur["n"] + 1, cur["sung"] + (e - a)
-            cur["high"] += (e - a) * float(n.midi)  # type: ignore[arg-type]
-            rest = 0.0
-        else:
-            rest += e - a
-        beat += n.beats
-    total = beat
-    if not lines:
-        return [(0.0, total, "mid")] if total else []
-    high = np.array([ln["high"] / max(ln["sung"], 1e-9) for ln in lines])
-    dense = np.array([ln["n"] / max(ln["e"] - ln["a"], 0.25) for ln in lines])
-    mark = (high - np.median(high)) / max(2.0, float(high.std())) + 0.5 * (dense - np.median(dense)) / max(
-        0.5, float(dense.std())
-    )
-    mid = np.array([(ln["a"] + ln["e"]) / 2 for ln in lines])
-    span = np.array([ln["e"] - ln["a"] for ln in lines])
-    near = np.abs(mid[:, None] - mid[None, :]) <= 6.0
-    smooth = (near * span[None, :] * mark[None, :]).sum(1) / (near * span[None, :]).sum(1)
-    kinds = ["out" if v >= 0.4 else "soft" if v <= -0.4 else "mid" for v in smooth]
-    runs: list[list[Any]] = []  # [kind, first line, last line]
-    for i, k in enumerate(kinds):
-        if runs and runs[-1][0] == k:
-            runs[-1][2] = i
-        else:
-            runs.append([k, i, i])
-    least = min(least, 0.2 * (lines[-1]["e"] - lines[0]["a"]))  # a short score has short parts
-    while len(runs) > 1:  # a stretch too short to be a part of the song joins what is around it
-        seconds = [lines[r[2]]["e"] - lines[r[1]]["a"] for r in runs]
-        j = int(np.argmin(seconds))
-        if seconds[j] >= least:
-            break
-        before, after = (runs[j - 1] if j else None), (runs[j + 1] if j + 1 < len(runs) else None)
-        if before is not None and after is not None and before[0] == after[0]:
-            before[2] = after[2]
-            del runs[j : j + 2]
-        elif before is not None and (after is None or runs[j][0] != "mid" or before[0] == "mid"):
-            before[2] = runs[j][2]
-            del runs[j]
-        else:
-            after[1] = runs[j][1]  # type: ignore[index]
-            del runs[j]
-        merged: list[list[Any]] = []
-        for r in runs:
-            if merged and merged[-1][0] == r[0]:
-                merged[-1][2] = r[2]
-            else:
-                merged.append(r)
-        runs = merged
-    if len(runs) == 1:  # nothing stands out against anything: one part, sung as the manner says
-        runs[0][0] = "mid"
-    starts = [0.0] + [lines[r[1]]["beat"] for r in runs[1:]] + [total]
-    return [(float(a), float(e), str(r[0])) for r, a, e in zip(runs, starts, starts[1:])]
+sections = _perform.sections  # the song's parts, found from the score (hinase_toki.perform.sections)
 
 
 def arc(score: Score, manner: str = "lead") -> list[Section]:

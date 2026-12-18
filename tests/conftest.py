@@ -19,6 +19,15 @@ def voice_dir(tmp_path):
 
 @pytest.fixture
 def voice(voice_dir):
+    """The voice alone (feel="plain"): what these tests pin is the engine under the performance, as it sang before
+    17.0. `performer` sings with the performance engine, as a voice does by default."""
+    from hinase_toki.voice import Voice
+
+    return Voice(voice_dir, feel="plain", _session=StandIn)
+
+
+@pytest.fixture
+def performer(voice_dir):
     from hinase_toki.voice import Voice
 
     return Voice(voice_dir, _session=StandIn)

@@ -193,7 +193,9 @@ def test_the_pitch_holds_at_note_edges_that_are_off_openutau_s_grid(tmp_path):
                 ]
             return got
 
-    voice = Voice(make_voice_dir(tmp_path / "v"), _session=Glide)
+    voice = Voice(
+        make_voice_dir(tmp_path / "v"), feel="plain", _session=Glide
+    )  # the voice alone: the pitch that is baked
     beats = [0.61, 0.83, 1.17, 0.39, 1.4]  # at 97 bpm none of these ends on a multiple of 5 ticks
     notes = [toki.Note("ら", p, b) for p, b in zip(("A4", "D5", "F4", "C5", "G4"), beats)]
     score = toki.Score(notes, tempo=97)
