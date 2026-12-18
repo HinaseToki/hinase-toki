@@ -4,7 +4,54 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+16.0: singing that corrects itself, manners with the song's sections found, a harmony fitted to the band, named
+mixes, and a `toki cover` that takes a short backing. The voice is Toki 1.5, as before; nothing here needs a new
+model. One default changed (devoicing, below); the public API is otherwise as it was.
+
+### Changed
+- **Devoicing knows pitch.** The devoice rule whispers a short き/く/し/す/ち/つ/ひ/ふ/ぴ/ぷ before a voiceless
+  onset only below `devoice_top`, a MIDI number, default 72 (C5): a note at or above it stays voiced. Before, it
+  whispered at any pitch, and on high chorus notes that left holes in the line. Takes of scores with such notes
+  come out different from 15.2. The old behaviour: `rules={"devoice_top": None}` (`Voice.sing`, `plan`,
+  `apply_rules`), `toki sing --devoice-top 128`, `arrange: {devoice_top: null}` in `song.yaml`, `"devoice_top":
+  null` in a voice's `toki.json` rules, `rules.devoice(..., top=None)`.
+- The cover's harmony is fitted to the band by default (`harmony: {fit: true}`, see below). A `song.yaml` that
+  names `harmony.steps` without `fit` keeps its fixed interval; `harmony: {fit: false}` is the 15.2 behaviour.
+- `toki song compare --ab` plays both versions at the same loudness (the quieter one's), so the louder mix does not
+  win for being louder; `--as-mixed` keeps each mix's own level.
+
 ### Added
+- `toki check` / `audit.audit` know what was meant. A note whispered on purpose (by the devoice rule, or its own
+  `voi`) is no longer reported as unvoiced, quiet, rough or off: `audit(audio, score, plan=song.plan)` takes them
+  from the song's plan, without a plan the rule is applied to the score (`devoice=False`, `toki check
+  --no-devoice`: the take was sung with the rule off; `devoice_top=`, `--devoice-top`). The report counts them
+  (`whispered`), and each faulted note has its place in the score (`index`) and its cure: `retake` (rough,
+  unvoiced, quiet, a squeak) or `score` (voiced but off pitch: a detune on the note). `audit.whispered(score)`.
+- `audit.refine(voice, score, rounds=2)` and `toki sing --refine [ROUNDS]`: sing, mend the phrases that squeak
+  with other seeds, then write a detune on notes still off pitch in the kept take (`cents`, -75 % of the measured
+  offset, within +-110) and less breathiness on rough ones (`br`), sing only those phrases again, and keep a
+  phrase's changes only if its faults went down. Returns the audio, the mended score and the report.
+  `--keep-score FILE` writes the mended score.
+- `Voice.retake(song, phrase=3, score=changed)`: a phrase sung again from the score with expression changed (a
+  detune, a breathiness), with its own seed; every other sample stays.
+- `feel`: the manners `bright`, `sweet` and `clear`; `feel.sections(score)` finds the song's soft and sung-out
+  parts from the score, `feel.arc(score, manner)` / `feel.shape(..., arc="auto")` build the arc from them (the new
+  manners by default, the old ones as before); `feel.bake(score)` writes the dynamics and breathiness curves as
+  per-note `dyn` / `br`, so a `.txt` score carries the manner. `toki sing --feel bright|sweet|clear`.
+- `harmony.under(score, band=..., offset=..., spans=...)`, `harmony.fitted`, `harmony.choose`: a second voice
+  that takes, note by note, a third, a fourth or a sixth below inside the key, whichever the backing plays most
+  while the note sounds, leaning to the third and to the interval of the note before. `under` sings in the
+  sung-out sections unless `spans` says otherwise. The report's `band.harmony_fit` counts the intervals chosen.
+- Mix presets: `mix: {preset: sweet | dry | bright | loud}` in `song.yaml`, laid under the song's own keys
+  (`mix.PRESETS`, `mix.preset(name)`; an unknown name is an error that names the choices). `mix.band_reverb`: the
+  hall on the band, 0.18 as it always was. `dry` has no hall and no added width, the words forward and the box at
+  350 Hz out; `bright` has presence, an open top and little hall; `loud` is -10 LUFS with the band up.
+- `toki cover --feel MANNER --mix PRESET --no-harmony`, and a backing shorter than the score: when the recording
+  ends before the score does (`--offset` given, or found by `band.align_score` with confidence 4 or more), only
+  the notes the recording covers are written (the other parts with them) and the command says so. A recording
+  that starts after the score's 0 (a negative offset) is placed as it should be.
+- Progress with the time left: `toki sing` prints `phrase 5/14, about 40 s left` (phrases weighted by their
+  length); `toki song` / `toki cover` print `take 2/3, about 50 s left` while whole takes are sung.
 - `band: {source: stems}`: the MIDI band by instrument (`hinase_toki.song.stems`): drums (not on a grid;
   `band.drum_soundfont` for a kit of their own), a mono bass that gives way to the kick, a guitar on each side (a
   lone guitar played twice by two players; a distortion guitar rendered clean and driven through an amp and cabinet
@@ -21,10 +68,6 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   octave the middle's level and the width); `hinase_toki.song.profile`. A `band` profile ships.
 - `hinase_toki.song.structure`: a song's bars, sections (intro, verse, chorus, inst, outro) and energy read once.
 - `master.lra` (EBU Tech 3342) and `master.crest`.
-
-### Changed
-- `toki song compare --ab` plays both versions at the same loudness (the quieter one's), so the louder mix does not
-  win for being louder; `--as-mixed` keeps each mix's own level.
 
 ## [15.2] - 2026-12-17
 

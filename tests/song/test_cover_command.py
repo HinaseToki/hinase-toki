@@ -1,6 +1,7 @@
 """toki cover: the song folder written from the file you have."""
 
 import mido
+import numpy as np
 import pytest
 import yaml
 
@@ -76,3 +77,101 @@ def test_voice_argument():
     assert cv.voice_arg("harm.ust") == (cv.Path("harm.ust"), 0.0, -8.0)
     assert cv.voice_arg("harm.ust:-1") == (cv.Path("harm.ust"), -1.0, -8.0)
     assert cv.voice_arg("C:/songs/harm.ust:0.5:-10") == (cv.Path("C:/songs/harm.ust"), 0.5, -10.0)
+
+
+def _tune(n=64, seed=5):
+    """A score of n one-beat notes at 120 (0.5 s each) and its tune as a recording."""
+    import numpy as np
+
+    from hinase_toki._audio import SR
+
+    rng = np.random.default_rng(seed)
+    pitches = [int(p) for p in rng.choice([60, 62, 64, 65, 67, 69, 71, 72], n)]
+    score = toki.Score([toki.Note("ら", p, 1) for p in pitches], 120)
+    t = np.arange(int(0.5 * SR)) / SR
+    audio = np.concatenate([0.3 * np.sin(2 * np.pi * 440 * 2 ** ((p - 69) / 12) * t) for p in pitches])
+    return score, audio.astype(np.float32)
+
+
+def test_a_backing_shorter_than_the_score_cuts_the_score_to_what_it_covers(tmp_path, capsys):
+    from hinase_toki._audio import SR, write_wav
+
+    score, audio = _tune()
+    score.save(tmp_path / "lead.txt")
+    harm = toki.Score([toki.Note("ら", 60, 4)] * 16, 120)
+    harm.save(tmp_path / "harm.txt")
+    # the short version: from three beats into the score (1.5 s) to 16.5 s
+    write_wav(tmp_path / "short.wav", audio[int(1.5 * SR) : int(16.5 * SR)])
+    path = cv.prepare(
+        tmp_path / "lead.txt", tmp_path / "given", backing=tmp_path / "short.wav", offset=-1.5,
+        voices=[(tmp_path / "harm.txt", 0.0, -8.0)],
+    )  # fmt: skip
+    said = capsys.readouterr().out
+    written = toki.Score.load(tmp_path / "given" / "score.txt")
+    assert len(written) == 33 and written.seconds == 16.5  # the notes that end by 16.5 s (+ a quarter second)
+    assert "33 of 64 notes written" in said and "offset -1.5 s, given" in said
+    assert toki.Score.load(tmp_path / "given" / "voice1.txt").seconds == 16.0  # the other parts with it
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["band"]["offset"] == -1.5
+    found = cv.prepare(tmp_path / "lead.txt", tmp_path / "found", backing=tmp_path / "short.wav")
+    said = capsys.readouterr().out
+    off = yaml.safe_load(found.read_text(encoding="utf-8"))["band"]["offset"]
+    assert off == pytest.approx(-1.5, abs=0.03) and "found, confidence" in said  # lined up with the sung notes
+    assert len(toki.Score.load(tmp_path / "found" / "score.txt")) == 33
+    # a recording as long as the score: nothing cut, nothing said, the offset left to the run
+    write_wav(tmp_path / "full.wav", audio)
+    whole = cv.prepare(tmp_path / "lead.txt", tmp_path / "whole", backing=tmp_path / "full.wav")
+    assert len(toki.Score.load(tmp_path / "whole" / "score.txt")) == 64 and capsys.readouterr().out == ""
+    assert "offset" not in yaml.safe_load(whole.read_text(encoding="utf-8"))["band"]
+    # shorter, and nothing to line it up by: said, not cut
+    write_wav(tmp_path / "hum.wav", (0.1 * np.sin(np.arange(10 * SR) * 0.02)).astype(np.float32))
+    cv.prepare(tmp_path / "lead.txt", tmp_path / "hum", backing=tmp_path / "hum.wav")
+    assert "give --offset" in capsys.readouterr().out and len(toki.Score.load(tmp_path / "hum" / "score.txt")) == 64
+
+
+def test_cut_to_drops_what_starts_after_and_leaves_no_rest_at_the_end():
+    N = toki.Note
+    s = toki.Score([N("あ", 60, 2), N.rest(1), N.breath(1), N("い", 62, 2), N("う", 64, 2)], 120)
+    cut, gone = cv.cut_to(s, 2.0)
+    assert [n.lyric for n in cut] == ["あ"] and gone == 2
+    assert cv.cut_to(s, 3.1)[1] == 1 and len(cv.cut_to(s, 3.1)[0]) == 4  # い ends at 3.0 s
+    assert cv.cut_to(s, 2.8)[1] == 1  # a quarter second past the end is still covered
+    assert cv.cut_to(s, 99.0) == (s, 0)
+
+
+def test_feel_mix_and_no_harmony_are_written_into_the_song_folder(tmp_path):
+    from hinase_toki.song import feel as fl
+
+    def line(midi, per_beat):
+        return [toki.Note("ら", midi + (i % 3), 1 / per_beat) for i in range(6 * per_beat)] + [toki.Note.rest(2)]
+
+    toki.Score(line(60, 1) * 3 + line(69, 2) * 3, 120).save(tmp_path / "lead.txt")
+    path = cv.prepare(tmp_path / "lead.txt", tmp_path / "out", feel="sweet", mix="dry", harmony=False, loudness=-14)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert raw["mix"] == {"preset": "dry", "loudness": -14.0} and raw["harmony"] == {"enabled": False}
+    s = sp.load(path)
+    assert s.mix["reverb"] == 0.0 and s.mix["loudness"] == -14.0
+    written = toki.Score.load(tmp_path / "out" / "score.txt")
+    want = fl.bake(fl.shape(toki.Score.load(tmp_path / "lead.txt"), "sweet", arc="auto"))
+    assert list(written) == list(want) and written[0].expr["dyn"] < written[30].expr.get("dyn", 0.0)
+    with pytest.raises(ValueError, match="sweet, dry, bright, loud"):
+        cv.prepare(tmp_path / "lead.txt", tmp_path / "bad", mix="wet")
+    assert not (tmp_path / "bad").exists()
+
+
+def test_a_recording_that_starts_after_the_score_is_placed_by_a_negative_offset(tmp_path):
+    from types import SimpleNamespace
+
+    from hinase_toki._audio import SR, write_wav
+    from hinase_toki.song import band as bd
+
+    write_wav(tmp_path / "inst.wav", np.full(2 * SR, 0.5, np.float32))
+
+    def placed(offset):
+        s = SimpleNamespace(band={**sp.BAND, "source": "audio", "audio": tmp_path / "inst.wav", "offset": offset})
+        return bd.band(s, tmp_path, at_least=4 * SR)
+
+    L, R, info = placed(-1.5)  # the recording's start is 1.5 s into the score
+    assert info["offset"] == -1.5 and len(L) == 4 * SR
+    assert np.abs(L[: int(1.45 * SR)]).max() < 1e-3 and abs(L[int(1.6 * SR)]) > 0.3 and abs(L[int(3.6 * SR)]) < 1e-3
+    L, _, _ = placed(0.5)  # the score starts half a second into the recording
+    assert abs(L[0]) > 0.3 and abs(L[int(1.4 * SR)]) > 0.3 and abs(L[int(1.6 * SR)]) < 1e-3

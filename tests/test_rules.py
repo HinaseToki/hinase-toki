@@ -50,6 +50,21 @@ def test_a_short_devoiced_mora_is_whispered_and_a_long_or_voiced_one_is_not():
     assert "voi" not in notes[6].expr and "voi" not in notes[8].expr
 
 
+def test_a_high_note_is_never_whispered_and_the_top_can_be_moved_or_taken_away():
+    def line(midi):
+        return [en.Note("な", midi, 0.5), en.Note("く", midi, 0.5), en.Note("て", midi, 0.5)]
+
+    assert sr.devoice(line(71), 0.5, read) == ["くて"]  # B4: under the top
+    high = line(72)  # C5 and above stay voiced
+    assert sr.devoice(high, 0.5, read) == [] and high[1].expr == {}
+    assert sr.devoice(line(76), 0.5, read, top=77) == ["くて"]
+    assert sr.devoice(line(84), 0.5, read, top=None) == ["くて"]  # as before 16.0: at any pitch
+    notes = line(74)
+    assert sr.apply(notes, 0.5, read, {"devoice": -30.0}) == {"devoiced": 0}
+    assert sr.apply(notes, 0.5, read, {"devoice": -30.0, "devoice_top": None}) == {"devoiced": 1}
+    assert sr.apply(line(74), 0.5, read, {"devoice": -30.0, "devoice_top": 80}) == {"devoiced": 1}
+
+
 def test_long_notes_get_center_and_flat_and_keep_their_own_marks():
     notes = [en.Note("あ", 69, 0.5), en.Note("あ", 69, 1), en.Note("あ", 69, 4, {"center": 0.0}), en.Note("", None, 4)]
     assert sr.long_notes(notes, 0.5) == (1, 1)
@@ -77,3 +92,16 @@ def test_rules_never_move_or_retime_a_note(rows):
     before = [(n.midi, n.beats) for n in notes]
     sr.apply(notes, 0.5, read, {"sokuon": True, "devoice": -30.0, "center_long": 0.4, "flat_long": 1.0}, "なってかって")
     assert [(n.midi, n.beats) for n in notes] == before
+
+
+def test_the_golden_scores_keep_the_devoicing_they_were_sung_with():
+    """tests/golden/*.sha256 are takes of the workshop's engine, which whispered at any pitch: the golden voice
+    says so (devoice_top: null), and score b has such a note at C5 (く before へ)."""
+    import json
+    from pathlib import Path
+
+    golden = Path(__file__).parent / "golden"
+    settings = json.loads((golden / "toki.json").read_text(encoding="utf-8"))["rules"]
+    assert "devoice_top" in settings and settings["devoice_top"] is None
+    notes = [en.Note("く", 72, 0.5), en.Note("へ", 74, 2)]
+    assert sr.apply(notes, 60 / 160, lambda t: {"く": ["k", "u"], "へ": ["h", "e"]}[t], settings)["devoiced"] == 1
