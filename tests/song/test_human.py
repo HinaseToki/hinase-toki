@@ -70,3 +70,26 @@ def test_timing_measures_what_the_performance_moved():
     assert got["p95_ms"] <= 35.0 and got["p5_ms"] >= -35.0
     with pytest.raises(ValueError, match="sung notes"):
         human.timing(score, toki.Score(line, 120))
+
+
+def test_following_a_recording_copies_its_scoops_and_refuses_one_that_does_not_line_up(tmp_path):
+    from hinase_toki._audio import write_wav
+
+    score = toki.Score([N("あ", 64, 2), N("い", 67, 2), N("う", 62, 2), N("え", 65, 2)], 120)  # one second each
+    t = np.arange(SR) / SR
+    scooped = 67.0 - 1.5 * np.clip(1 - t / 0.12, 0, 1)  # the person comes into い from a tone and a half under
+    sung = np.concatenate([np.full(SR, 64.0), scooped, np.full(SR, 62.0), np.full(SR, 65.0)])
+    level = np.concatenate([np.full(SR, 0.5), np.full(SR, 1.0), np.full(SR, 0.5), np.full(SR, 0.5)])
+    write_wav(tmp_path / "person.wav", _tone(sung, level), SR)
+    alone = perform.perform(score, perform.Feel("lead", elements={"entry": 0.0}))
+    done = perform.perform(score, perform.Feel("lead", elements={"entry": 0.0}, follow=str(tmp_path / "person.wav")))
+    assert "scoop" not in alone.score[1].expr and done.score[1].expr["scoop"] > 0.5  # hers, where the engine had none
+    assert all("scoop" not in n.expr for i, n in enumerate(done.score) if i != 1)
+    assert done.score[1].expr["dyn"] > alone.score[1].expr.get("dyn", 0.0)  # and she sang it louder
+    assert "following person.wav" in done.line and not done.plain
+    mine = toki.Score([n.replace(scoop=0.1) if i == 1 else n for i, n in enumerate(score)], 120)
+    kept = perform.perform(mine, perform.Feel("lead", follow=str(tmp_path / "person.wav")))
+    assert kept.score[1].expr["scoop"] == 0.1  # what is written in the score stays
+    write_wav(tmp_path / "other.wav", _tone(np.full(4 * SR, 71.0)), SR)  # another song
+    with pytest.raises(toki.ScoreError, match="does not line up"):
+        perform.perform(score, perform.Feel("lead", follow=str(tmp_path / "other.wav")))
