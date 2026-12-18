@@ -21,6 +21,9 @@ song/spec.py: Spec.search: Public object was removed
 song/spec.py: Spec.workers: Public object was removed
 song/state.py: <module>: Public object was removed
 
+# 16.0.1
+song/band.py: align_score(earliest): Parameter default was changed: -5.0 -> -30.0
+
 # 17.0: a score is performed by default (hinase_toki.perform). Not a break of a signature but of what comes out:
 # the same score sings differently. The old sound: feel="plain" (Voice.sing, plan, load), `--feel plain`,
 # `feel: plain` in song.yaml. See the CHANGELOG. `toki cover --feel` writes `feel:` into song.yaml instead of

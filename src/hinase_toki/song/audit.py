@@ -481,6 +481,8 @@ def refine(
                 back.append(p + 1)
         history.append({"round": r, "kept": kept, "taken_back": back})
     out = score._with(notes)
+    kept_seeds = {p.index: p.seed for p in song.plan.phrases if p.seed != song.seed}
+    out.phrase_seeds.update(kept_seeds)  # a phrase mend kept with another seed: sung with it again
     changed = [
         {"index": i, "note": f"{n.lyric} {n.midi}", **{k: n.expr[k] for k in ("cents", "br") if k in n.expr}}
         for i, (n, o) in enumerate(zip(notes, score))
@@ -502,6 +504,7 @@ def refine(
         "changed": changed,
         "softened": eased,
         "seed": song.seed,
+        "phrase_seeds": {str(k): v for k, v in kept_seeds.items()},
         "phrases": len(starts),
         "feel": done.line if done is not None else None,
     }
@@ -522,11 +525,17 @@ def main() -> None:
     ap.add_argument(
         "--devoice-top", type=int, default=DEVOICE_TOP, metavar="MIDI", help="the rule's top as it was sung (72)"
     )
+    ap.add_argument(
+        "--tempo", type=float, help="the tempo the take was sung at (toki sing --tempo), if not the score's"
+    )
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     words = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
     is_midi = a.score.suffix.lower() in (".mid", ".midi")
     score = Score.load(a.score, lyrics=words, track=a.track) if is_midi else Score.load(a.score)
+    if a.tempo:  # sung at this tempo: measured at it
+        score = score._with(list(score))
+        score.tempo = a.tempo
     audio, sr = read_wav(a.vocal)
     rep = audit(audio, score, sr, devoice=not a.no_devoice, devoice_top=a.devoice_top)
     if a.json:

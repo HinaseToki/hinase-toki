@@ -432,6 +432,9 @@ def load(path: Path) -> Spec:
     for v in voices:
         if set(v) - {"score", "pan", "db", "seed"}:
             raise ValueError(f"{path}: unknown voices settings {sorted(set(v) - {'score', 'pan', 'db', 'seed'})}")
+        for k in ("pan", "db"):
+            if isinstance(v.get(k, 0.0), bool) or not isinstance(v.get(k, 0.0), (int, float)):
+                raise ValueError(f"{path}: voices {k} is a number, not {v[k]!r}")
         if not -1.0 <= float(v.get("pan", 0.0)) <= 1.0:
             raise ValueError(f"{path}: voices pan is -1 (left) .. 1 (right), not {v['pan']!r}")
     merged["voices"] = [dict(v) for v in voices]

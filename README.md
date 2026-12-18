@@ -174,6 +174,33 @@ mix: {preset: dry}        # sweet (the default) | dry (no hall, no width, words 
 
 A preset lies under the song's own `mix:` keys; `band_reverb` is the hall on the band (0.18).
 
+### A mix toward a profile, the band by instrument
+
+```bash
+toki song profile reference.wav -o rock.json     # a finished mix you like, as numbers (nothing of the recording)
+toki song compare song.yaml v1 v2 --ab 8         # two versions side by side; a blind A/B at the same loudness
+```
+
+```yaml
+mix: {profile: rock.json}     # or `band`, the profile that ships; profile_loudness: -12 (LUFS, -10 at most)
+band: {source: stems}         # with a MIDI, FluidSynth and a soundfont; drum_soundfont: kit.sf2 for the drums
+```
+
+A profile holds a mix's loudness, loudness range and crest, and per octave how much of it there is and how wide
+it sits. With `mix.profile` the band is made as wide in each band as the profile and kept in the middle under
+120 Hz, its tone moved toward the profile's balance (never lifted at 1-4 kHz, where the words are), and held
+together by a slow compressor; the voice gets a short plate and an eighth-note echo instead of the hall, and the
+master is denser. On this path `mix.reverb`, `wide`, `loudness` and `band_tone` are not used, and a harmony
+without a `pan` sits a little to the side.
+
+`band.source: stems` renders the MIDI by instrument into `cover/stems/`: drums that are not on a grid, a bass in
+the middle that gives way to the kick, the guitar that carries the song played twice (one player on each side), a
+distortion guitar rendered clean and driven through an amp and cabinet made here, keys, and the rest. A band
+without a guitar or a bass gets one. `auto` never picks it.
+
+Both are off unless asked for: without them a song is mixed as before. Every cover keeps its structure
+(`cover/structure.json`: bars and sections) and its report says, row by row, how far the mix is from the profile.
+
 ### toki cover
 
 ```bash
