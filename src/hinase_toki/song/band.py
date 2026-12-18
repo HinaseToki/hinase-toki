@@ -266,6 +266,7 @@ def chroma(
 ) -> tuple[np.ndarray, np.ndarray]:
     """(frame times s, each frame's energy by pitch class, summing to 1) of a recording."""
     win = np.hanning(size)
+    y = np.pad(np.asarray(y, float), (0, max(0, size - len(y))))  # shorter than one frame: one frame of it
     frames = np.array([np.abs(np.fft.rfft(win * y[i : i + size])) ** 2 for i in range(0, max(1, len(y) - size), hop)])
     f = np.fft.rfftfreq(size, 1 / SR)
     ok = (f > low) & (f < high)
@@ -275,7 +276,7 @@ def chroma(
 
 
 def align_score(
-    notes: list[tuple[float, float, int]], rec: np.ndarray, tempo: float, earliest: float = -5.0, latest: float = 30.0
+    notes: list[tuple[float, float, int]], rec: np.ndarray, tempo: float, earliest: float = -30.0, latest: float = 30.0
 ) -> dict:
     """Where a recording lines up with a sung score that has no MIDI beside it.
 
@@ -306,6 +307,8 @@ def align_score(
 
     cands = np.arange(np.ceil(earliest / (beat / 2)), np.floor(latest / (beat / 2)) + 1) * beat / 2  # half beats
     fits = np.asarray([fit(float(off)) for off in cands])
+    if not len(fits) or float(np.max(fits)) <= 0.0:  # the recording covers too little of the score anywhere: not found
+        return {"offset": 0.0, "confidence": 0.0, "by": "score", "fit": 0.0}
     best = int(np.argmax(fits))
     fine = np.arange(-beat / 4, beat / 4 + 1e-9, 0.01) + cands[best]  # then to 10 ms around the best half beat
     exact = float(fine[int(np.argmax([fit(float(off)) for off in fine]))])

@@ -181,7 +181,7 @@ def prepare(
     if feel:
         from . import feel as fl
 
-        score = fl.bake(fl.shape(score, feel, arc="auto"))
+        score = fl.bake(fl.shape(score, feel))  # bright, sweet, clear find the sections; the others are as in toki sing
     score.save(out / "score.txt")
     spec: dict[str, Any] = {"name": out.name, "score": "score.txt", "tempo": round(tempo, 6)}
     if lyrics:

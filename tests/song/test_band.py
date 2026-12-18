@@ -110,3 +110,15 @@ def test_a_recording_is_lined_up_with_the_sung_notes_when_there_is_no_midi():
     assert abs(got["offset"] - 2.34) <= 0.03 and got["confidence"] >= 4 and got["by"] == "score"
     blind = bd.align_score(notes, 0.1 * rng.normal(0, 1, int(40 * bd.SR)), 120.0)
     assert blind["confidence"] < 4  # nothing of her tune in it: a guess, and it says so
+
+
+def test_a_recording_that_covers_too_little_is_not_found_and_a_short_one_has_a_chroma():
+    import numpy as np
+
+    from hinase_toki._audio import SR
+    from hinase_toki.song import band as bd
+
+    sung = [(i * 0.5, 0.5, 60 + i % 7) for i in range(400)]
+    got = bd.align_score(sung, np.random.default_rng(0).normal(0, 0.1, SR * 20), 120.0)
+    assert got["offset"] == 0.0 and got["confidence"] == 0.0
+    assert bd.chroma(np.zeros(4000))[1].shape == (1, 12)

@@ -8,19 +8,85 @@ from typing import Any
 from .errors import ScoreError
 
 
-def meta_text(text: str) -> str:
+def _clean_japanese(text: str) -> bool:
+    """Whether text read as Shift-JIS looks like Japanese: no half-width katakana and nothing outside ASCII, kana,
+    kanji and full-width forms (CP949 Hangul read as Shift-JIS is mostly half-width katakana)."""
+    for c in text:
+        o = ord(c)
+        if o < 0x80 or 0x3000 <= o <= 0x30FF or 0x4E00 <= o <= 0x9FFF or 0xFF01 <= o <= 0xFF60 or 0xFFE0 <= o <= 0xFFEE:
+            continue
+        return False
+    return True
+
+
+def text_encoding(texts: list[str]) -> str | None:
+    """The encoding of a MIDI file's meta texts, decided once for the file (a single Hangul syllable in CP949 is
+    often valid Shift-JIS too, so one event cannot tell): utf-8 if every text is, else Shift-JIS if every text
+    reads as clean Japanese, else CP949 if every text is, else Shift-JIS; None: leave them as they are."""
+    raws = []
+    for t in texts:
+        try:
+            raws.append(t.encode("latin-1"))
+        except UnicodeEncodeError:
+            return None
+
+    def reads(enc: str) -> list[str] | None:
+        try:
+            return [r.decode(enc) for r in raws]
+        except UnicodeDecodeError:
+            return None
+
+    if reads("utf-8") is not None:
+        return "utf-8"
+    jp, ko = reads("cp932"), reads("cp949")
+    if jp is not None and all(_clean_japanese(t) for t in jp):
+        return "cp932"
+    if ko is not None:
+        return "cp949"
+    return "cp932" if jp is not None else None
+
+
+def meta_text(text: str, encoding: str | None = None) -> str:
     """A MIDI meta event's text as it was meant: the file holds bytes (UTF-8, or Shift-JIS and CP949 in older
-    Japanese and Korean files) and the reader hands them over as Latin-1."""
+    Japanese and Korean files) and the reader hands them over as Latin-1. encoding: the file's (text_encoding of
+    all its texts); without it this one text decides."""
     try:
         raw = text.encode("latin-1")
     except UnicodeEncodeError:
         return text
-    for enc in ("utf-8", "cp932", "cp949"):
+    for enc in (encoding or text_encoding([text]), "utf-8", "cp932", "cp949"):
+        if enc is None:
+            continue
         try:
             return raw.decode(enc)
         except UnicodeDecodeError:
             continue
     return text
+
+
+def _file_encoding(mid: Any) -> str | None:
+    kinds = ("lyrics", "text", "track_name")
+    return text_encoding(
+        [str(m.name if m.type == "track_name" else m.text) for tr in mid.tracks for m in tr if m.type in kinds]
+    )
+
+
+def _words(mid: Any, enc: str | None) -> list[tuple[int, str]]:
+    """The words of tracks that hold words but no notes (a karaoke file's Words track beside its Melody): lyric
+    events, or a KAR file's text events (its @ headers left out), as (tick, text) in time order."""
+    out: list[tuple[int, str]] = []
+    for tr in mid.tracks:
+        if any(m.type == "note_on" and m.velocity for m in tr):
+            continue
+        tick, lyr, txt = 0, [], []
+        for m in tr:
+            tick += m.time
+            if m.type == "lyrics" and str(m.text).strip():
+                lyr.append((tick, meta_text(str(m.text), enc)))
+            elif m.type == "text" and str(m.text).strip() and not str(m.text).startswith("@"):
+                txt.append((tick, meta_text(str(m.text), enc)))
+        out += lyr or (txt if tick > 0 and any(t > 0 for t, _ in txt) else [])
+    return sorted(out, key=lambda w: w[0])
 
 
 def midi_tracks(path: str | Path) -> list[dict[str, Any]]:
@@ -36,19 +102,23 @@ def midi_tracks(path: str | Path) -> list[dict[str, Any]]:
     except (OSError, ValueError, EOFError) as e:
         raise ScoreError(f"{path}: not a MIDI file ({e})") from None
     out: list[dict[str, Any]] = []
+    enc = _file_encoding(mid)
     for i, tr in enumerate(mid.tracks):
-        tick, on, notes, name, words, drums = 0, {}, [], "", 0, False
+        tick, on, notes, name, words = 0, {}, [], "", 0
+        mixed = _mixed(tr)  # drums and other instruments on one track (a type-0 file): the drums are not the tune
         for m in tr:
             tick += m.time
             if m.type == "track_name":
-                name = meta_text(str(m.name)).strip()
+                name = meta_text(str(m.name), enc).strip()
             elif m.type == "lyrics" and str(m.text).strip():
                 words += 1
+            elif mixed and m.type in ("note_on", "note_off") and m.channel == 9:
+                continue
             elif m.type == "note_on" and m.velocity:
                 on[m.note] = tick
-                drums = drums or m.channel == 9
             elif m.type in ("note_off", "note_on") and m.note in on:
                 notes.append((on.pop(m.note), tick, m.note))
+        drums = not mixed and any(m.type == "note_on" and m.velocity and m.channel == 9 for m in tr)
         if not notes:
             continue
         notes.sort()
@@ -83,7 +153,33 @@ def midi_tracks(path: str | Path) -> list[dict[str, Any]]:
                 "score": round(score, 3),
             }
         )
+    apart = len(_words(mid, enc))  # words on a track of their own belong to whichever track is sung
+    if apart and not any(t["words"] for t in out):
+        for t in out:
+            t["words"] = apart
     return out
+
+
+def _mixed(tr: Any) -> bool:
+    """Whether a track holds drums (channel 10) and notes of other channels too."""
+    chans = {m.channel for m in tr if m.type == "note_on" and m.velocity}
+    return 9 in chans and len(chans) > 1
+
+
+def _track(tr: Any, enc: str | None) -> tuple[list[tuple[int, int, int]], list[tuple[int, str]]]:
+    """A track's notes (start, end, pitch in ticks) and its own lyric events (tick, text)."""
+    tick, on, notes, words, mixed = 0, {}, [], [], _mixed(tr)
+    for m in tr:
+        tick += m.time
+        if m.type == "lyrics":
+            words.append((tick, meta_text(str(m.text), enc)))
+        elif mixed and m.type in ("note_on", "note_off") and m.channel == 9:
+            continue  # a type-0 file's drums are not the tune
+        elif m.type == "note_on" and m.velocity:
+            on[m.note] = tick
+        elif m.type in ("note_off", "note_on") and m.note in on:
+            notes.append((on.pop(m.note), tick, m.note))
+    return notes, words
 
 
 def from_midi(cls: Any, Note: Any, path: str | Path, track: int | None, lyrics: str | None) -> Any:
@@ -101,8 +197,7 @@ def from_midi(cls: Any, Note: Any, path: str | Path, track: int | None, lyrics: 
         raise ScoreError(f"{path}: track {track} has no notes (tracks with notes: {[t['index'] for t in info]})")
     mid = mido.MidiFile(str(path))
     tr = mid.tracks[track]
-    tpb, tick, on, notes_t = mid.ticks_per_beat, 0, {}, []
-    words: list[tuple[int, str]] = []
+    tpb = mid.ticks_per_beat
     tempos: list[tuple[float, float]] = []
     for tr2 in mid.tracks:
         t2 = 0
@@ -110,15 +205,11 @@ def from_midi(cls: Any, Note: Any, path: str | Path, track: int | None, lyrics: 
             t2 += m.time
             if m.type == "set_tempo":
                 tempos.append((t2 / tpb, mido.tempo2bpm(m.tempo)))
-    for m in tr:
-        tick += m.time
-        if m.type == "lyrics":
-            words.append((tick, meta_text(str(m.text))))
-        elif m.type == "note_on" and m.velocity:
-            on[m.note] = tick
-        elif m.type in ("note_off", "note_on") and m.note in on:
-            notes_t.append((on.pop(m.note), tick, m.note))
+    enc = _file_encoding(mid)
+    notes_t, words = _track(tr, enc)
     notes_t = one_voice(notes_t)
+    if not any(w.strip() for _, w in words):
+        words = _words(mid, enc)  # the words on a track of their own
     if lyrics is not None:
         syl = syllables(hangul_to_kana(lyrics))
         given = [syl[i] if i < len(syl) else "ー" for i in range(len(notes_t))]
