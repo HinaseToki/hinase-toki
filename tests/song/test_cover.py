@@ -350,10 +350,23 @@ def test_whole_cover_with_stand_in_takes(tmp_path, monkeypatch):
     assert (s.work / "score_0.txt").exists() and r["tidy"] == {"legato": 0, "borrowed": 0, "short": []}
     with wave.open(str(tmp_path / "t_toki_mix_v1.wav")) as w:
         assert w.getnchannels() == 2
+    # the song's structure is kept, and the report says how far the mix is from the band profile
+    assert (s.work / "structure.json").is_file() and r["sections"] and r["sections"][0][1] == 0
+    assert r["profile"]["against"] == "band" and {x["what"] for x in r["profile"]["rows"]} >= {"lufs", "side 1000 Hz"}
+    assert "against profile `band`" in rep and "| lufs |" in rep
     assert rn.next_version(tmp_path, "t") == "v2"
     r2 = rn.build(s, listen=False)
     assert "before" in (s.work / "report_v2.md").read_text(encoding="utf-8") or r2["notes"] == r["notes"]
     assert json.loads((s.work / "report_v2.json").read_text(encoding="utf-8"))["version"] == "v2"
+    # the same song toward a profile: denser and at the profile path's loudness, the report against that profile
+    s.mix.update(profile="band")
+    r3 = rn.build(s, listen=False)
+    from hinase_toki.song import master as ms
+
+    st3 = ms.read(tmp_path / "t_toki_mix_v3.wav")
+    assert ms.lufs(st3) == pytest.approx(-12.0, abs=0.5) and np.isfinite(st3).all()
+    assert r3["profile"]["against"] == "band" and r3["phrases"] == r["phrases"]
+    json.dumps(r3)  # nothing in the report that cannot be written
 
 
 # ---------------------------------------------------------------- no leaking hiss, no clicks, rough notes count more
@@ -736,7 +749,7 @@ def test_two_versions_side_by_side_and_a_blind_ab_of_their_phrases(tmp_path):
     assert "| rough notes | 9 | 4 | B |" in t and "| clarity (STOI) | 0.9 | 0.9 |  |" in t
     assert cp.phrases_to_hear(a, b, 2) == [0, 1]
     tone_a, tone_b = np.full((8 * SR, 2), 0.1), np.full((8 * SR, 2), 0.3)
-    wav, key = cp.ab(s, a, b, 3, audio=lambda r: tone_a if r["version"] == "v1" else tone_b)
+    wav, key = cp.ab(s, a, b, 3, audio=lambda r: tone_a if r["version"] == "v1" else tone_b, match=False)
     k = json.loads(key.read_text(encoding="utf-8"))
     assert [p["at"] for p in k] == ["0:00.5", "0:03.0", "0:05.5"] and {p["first"] for p in k} <= {"v1", "v2"}
     with wave.open(str(wav)) as w:

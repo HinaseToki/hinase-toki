@@ -13,7 +13,7 @@ Song making ([song] extra), each with its own --help:
 
     toki cover song.mid|main.ust [more parts] [--backing inst.mp3]   a finished song from the file you have
     toki song song.yaml [--listen] [--version v2]     the whole cover pipeline (harmony, band, mix)
-    toki song compare|post|check|band-mix|piano-band|explain ...
+    toki song compare|post|check|band-mix|piano-band|profile|explain ...
     toki score midi|ust|melody ...                    scores from MIDI + lyrics, a UST, or a new melody
     toki harmony | mix | master | sing-exact ...
 
@@ -38,7 +38,7 @@ SONG_HELP = """song making (pip install "hinase-toki[song]"), each with its own 
   toki check vocal.wav score.ust   a take measured against its score: squeaks, sound in rests, breaths sung as notes
   toki song song.yaml              a whole song: takes, harmony, a band from the MIDI, mix and master
   toki song explain                every song.yaml setting and its default
-  toki song compare | post | check | band-mix | piano-band
+  toki song compare | post | check | band-mix | piano-band | profile
   toki score midi | ust | melody   a score from a MIDI and lyrics, from a UST, or a new melody
   toki harmony | mix | master | sing-exact
 
@@ -314,6 +314,7 @@ SONG = {  # toki song <name> -> module (each module's main reads sys.argv)
     "post": "post",
     "check": "measure",
     "band-mix": "band_mix",
+    "profile": "profile",
     "piano-band": "piano_band",
 }
 SCORE = {"midi": "midi_cover", "ust": "ust_score", "melody": "auto_melody"}

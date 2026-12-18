@@ -167,6 +167,15 @@ def voice_chain(v: np.ndarray) -> np.ndarray:
     return v / max(1e-9, float(np.abs(v).max()))
 
 
+def voice_tone(x: np.ndarray, s: dict) -> np.ndarray:
+    """The voice's tone in the mix (s: the mix settings)."""
+    if s.get("presence"):  # the voice's consonants and edge forward (dB around 3.5 kHz)
+        x = eq(x, [("peak", 3500, float(s["presence"]), 0.8)])
+    if s.get("voice_eq"):  # the voice's own tone: [kind, Hz, dB, q] bands
+        x = eq(x, [(k, float(f), float(g), float(q)) for k, f, g, q in s["voice_eq"]])
+    return x
+
+
 def mix(
     vocal: np.ndarray,
     L: np.ndarray,
@@ -177,21 +186,17 @@ def mix(
 ) -> np.ndarray:
     """The lead (centre), the voices beside it (`sides`) and the band, mixed and mastered. Without sides the lead
     alone is the voice, as ever."""
+    if s.get("profile"):  # toward a profile (hinase_toki/song/mix_profile.py); "_stems", "_beat": set by the run
+        from . import mix_profile
+
+        return mix_profile.mix(vocal, L, R, s, sides, s.get("_stems"), s.get("_beat"), band_fir)
     T = len(L)
     v = voice_chain(np.pad(vocal, (0, max(0, T - len(vocal))))[:T])
     beside_it = [(beside(v, p.audio, p.db, p.delay), p.pan) for p in sides or ()]  # against the lead before its tone
-
-    def tone(x: np.ndarray) -> np.ndarray:
-        if s.get("presence"):  # the voice's consonants and edge forward (dB around 3.5 kHz)
-            x = eq(x, [("peak", 3500, float(s["presence"]), 0.8)])
-        if s.get("voice_eq"):  # the voice's own tone: [kind, Hz, dB, q] bands
-            x = eq(x, [(k, float(f), float(g), float(q)) for k, f, g, q in s["voice_eq"]])
-        return x
-
-    v = tone(v)
+    v = voice_tone(v, s)
     vl, vr = v, v  # the lead: the centre, untouched
     for part, where in beside_it:
-        part = tone(part)
+        part = voice_tone(part, s)
         left, right = pan(part, where)
         vl, vr, v = vl + left, vr + right, v + part  # v: every voice together (the hall, the level, the ducking)
     shape = (BAND_TONE if s.get("band_tone") else []) + [("peak", 2000, -float(s["dip"]), 0.6)]
@@ -276,12 +281,13 @@ def even_phrases(v: np.ndarray, gap: float = 0.25, most: float = 3.0) -> np.ndar
     return (v * uniform_filter1d(g, size=int(0.03 * SR))).astype(np.float32)
 
 
-def polish(v: np.ndarray) -> np.ndarray:
+def polish(v: np.ndarray, even: bool = True) -> np.ndarray:
     """Only s/sh far sharper than the voice's usual ones, only a shrill edge far above its usual tone, phrase levels
-    evened (s/sh peaks 5 dB down in a test song, clarity unchanged)."""
+    evened (s/sh peaks 5 dB down in a test song, clarity unchanged). even=False: the levels left to the voice's
+    chain (the profile mix: levelled twice, not three times)."""
     v, _ = tame(v, 5000, 10000, over=15, most=5)
     v, _ = tame(v, 2500, 4500, over=10, most=3)
-    return even_phrases(v)
+    return even_phrases(v) if even else v
 
 
 def with_harmony(lead: np.ndarray, harm: np.ndarray, db: float = -8.0, delay: float = 0.012) -> np.ndarray:

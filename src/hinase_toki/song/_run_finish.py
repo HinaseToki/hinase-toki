@@ -1,13 +1,17 @@
 """A cover's last stages: the mix (band, harmony, voice) and the report."""
 
 from __future__ import annotations
+from pathlib import Path
 import numpy as np
 from .._audio import SR, read_wav
+from . import _en as en
 from . import judge as jd
 from . import band as bd
 from . import harmony_part as hp
 from . import mix as mx
 from . import natural as nt
+from . import profile as pf
+from . import structure as sx
 from . import spec as sp
 from . import takes as tk
 from ._run_report import listen_here, previous_reports, write_report  # noqa: E402,F401  (moved; the names stay)
@@ -18,6 +22,48 @@ def _run():  # noqa: ANN202 (run, imported when first used: its to_mp3 is the on
     from . import run
 
     return run
+
+
+PROFILE_PAN = 0.3  # the harmony's place on the profile path when harmony.pan is not set
+
+
+def mix_settings(m: dict, band_info: dict, beat: float) -> tuple[dict, dict | None]:
+    """(the mix settings for this run, the band's stems): the stems leave band_info (it goes into the report); on
+    the profile path the settings carry them and the beat to the mix."""
+    stems = band_info.pop("_stems", None)
+    if m.get("profile"):
+        m = {**m, "_beat": beat, "_stems": stems}
+    return m, stems
+
+
+def structure(s: sp.Spec, score: Path, L: np.ndarray, R: np.ndarray) -> sx.Structure:
+    """The song's structure, read once and kept as cover/structure.json. A MIDI that cannot be read (the band then
+    came from elsewhere) is left out: the sections follow the band's level alone. This runs after every take is
+    sung, so no fault in it stops the cover: at worst the structure is only where the band is loud, as before."""
+    notes = en.read_score(score)
+    try:
+        try:
+            st = sx.read(notes, s.beat, L, R, s.midi, s.melody_track, s.beats_per_bar)
+        except Exception:  # noqa: BLE001  (whatever a MIDI can do to its reader)
+            if s.midi is None:
+                raise
+            st = sx.read(notes, s.beat, L, R, None, None, s.beats_per_bar)
+        sx.save(st, s.work / "structure.json")
+    except Exception as e:  # noqa: BLE001
+        print(f"structure: not read ({type(e).__name__}: {e}); the harmony follows the band's level", flush=True)
+        st = sx.Structure(s.beat, s.beats_per_bar, [], [], sx.loud_spans(notes, s.beat, (L + R) / 2, SR), [], [])
+    return st
+
+
+def against_profile(st: np.ndarray, name: str | None) -> dict | None:
+    """How far the finished mix is from its profile (the report's table); None if that cannot be worked out: the
+    mix is made by then, and a report without the table is better than no report."""
+    against = str(name or "band")
+    try:
+        return {"against": against, "rows": pf.compare(pf.measure(st), pf.load(against))}
+    except Exception as e:  # noqa: BLE001
+        print(f"profile: not compared ({type(e).__name__}: {e})", flush=True)
+        return None
 
 
 def _mix_and_report(
@@ -67,12 +113,18 @@ def _mix_and_report(
         raise SystemExit("mix: the spec has no 'midi' for the band")
     L, R, band_info = bd.band(s, s.work, len(voice))
     fir = np.load(s.file(m["band_eq"])) if m.get("band_eq") else None  # type: ignore[arg-type]  # moved code: the value is set on this path
-    sung_voice = mx.polish(voice) if m.get("tame") else voice
-    harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR)  # 7a. the harmony under the choruses
+    toward = bool(m.get("profile"))  # the mix toward a profile (mix_profile.py)
+    sung_voice = mx.polish(voice, even=not toward) if m.get("tame") else voice
+    st_song = structure(s, score0, L, R)
+    where_harmony = (sx.spans(st_song, "chorus") if toward else None) or st_song.loud_spans
+    harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR, where_harmony)  # 7a. the harmony under the choruses
     band_info.update(harm_info)
+    m, _ = mix_settings(m, band_info, s.beat)
     sides = []
     if harm_wav is not None:
         where, under = float(s.harmony.get("pan") or 0.0), float(s.harmony["db"])
+        if toward and not where:
+            where = PROFILE_PAN
         if where:  # beside the lead (harmony.pan): a voice of its own in the stereo picture
             sides.append(mx.Side(read_wav(harm_wav)[0], where, under))
             band_info["harmony_pan"] = where
@@ -104,6 +156,7 @@ def _mix_and_report(
 
     write_stereo(out, st)
     mix_file = _run().to_mp3(out)
+    profile = against_profile(st, m.get("profile"))
     # 8. report
     tr2 = jd.track(voice, SR)
     phrase_pick = [sorted({pick[j] for j in range(len(pick)) if P.owner[j] == p}) for p in range(len(spans))]
@@ -147,6 +200,8 @@ def _mix_and_report(
         "naturalness_note": nat_note,
         "listen_note": listen_note,
         "band": band_info,
+        "profile": profile,
+        "sections": [[x.kind, x.start, x.end] for x in st_song.sections],
         "rules": rules,
         "post": post_info and {k: post_info[k] for k in ("before", "after")},
         "listen_here": listen_here(final_rows, P, spans, pick, misheard, final_mos, kept - set(fixed)),

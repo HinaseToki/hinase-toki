@@ -19,6 +19,8 @@ model. One default changed (devoicing, below); the public API is otherwise as it
   null` in a voice's `toki.json` rules, `rules.devoice(..., top=None)`.
 - The cover's harmony is fitted to the band by default (`harmony: {fit: true}`, see below). A `song.yaml` that
   names `harmony.steps` without `fit` keeps its fixed interval; `harmony: {fit: false}` is the 15.2 behaviour.
+- `toki song compare --ab` plays both versions at the same loudness (the quieter one's), so the louder mix does not
+  win for being louder; `--as-mixed` keeps each mix's own level.
 
 ### Added
 - `toki check` / `audit.audit` know what was meant. A note whispered on purpose (by the devoice rule, or its own
@@ -52,6 +54,22 @@ model. One default changed (devoicing, below); the public API is otherwise as it
   that starts after the score's 0 (a negative offset) is placed as it should be.
 - Progress with the time left: `toki sing` prints `phrase 5/14, about 40 s left` (phrases weighted by their
   length); `toki song` / `toki cover` print `take 2/3, about 50 s left` while whole takes are sung.
+- `band: {source: stems}`: the MIDI band by instrument (`hinase_toki.song.stems`): drums (not on a grid;
+  `band.drum_soundfont` for a kit of their own), a mono bass that gives way to the kick, a guitar on each side (a
+  lone guitar played twice by two players; a distortion guitar rendered clean and driven through an amp and cabinet
+  made here), keys and the rest, kept in `cover/stems/`. A band without a guitar or a bass gets the layer players.
+  With `mix.profile` the drums and the bass are treated on their own. Never picked by `auto`.
+- `mix: {profile: band}` (or a JSON from `toki song profile`): the mix shaped and mastered toward a profile: the
+  band as wide per band as the profile and in the middle under 120 Hz, its tone toward the profile's balance (never
+  lifted at 1-4 kHz), a bus compressor, a short plate and an eighth-note echo on the voice, a denser master
+  (`master.master_dense`: -12 LUFS, `mix.profile_loudness`, -10 at most), the harmony beside the lead in the
+  choruses. Off by default: the plain mix is unchanged.
+- Every cover keeps its structure (`cover/structure.json`) and its report says how far the mix is from the `band`
+  profile (or the one in `mix.profile`), row by row.
+- `toki song profile mix.wav -o name.json`: a finished mix as numbers (loudness, loudness range, crest, and per
+  octave the middle's level and the width); `hinase_toki.song.profile`. A `band` profile ships.
+- `hinase_toki.song.structure`: a song's bars, sections (intro, verse, chorus, inst, outro) and energy read once.
+- `master.lra` (EBU Tech 3342) and `master.crest`.
 
 ## [15.2] - 2026-12-17
 

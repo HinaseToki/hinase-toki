@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import minimum_filter1d, uniform_filter1d
-from scipy.signal import lfilter, resample_poly
+from scipy.signal import fftconvolve, firwin, lfilter, resample_poly
 
 from .._audio import SR
 
@@ -49,6 +49,45 @@ def lufs(x: np.ndarray) -> float:
         return float("-inf")
     z = z[db(z) > db(z.mean()) - 10]
     return float(db(z.mean()))
+
+
+def lra(x: np.ndarray) -> float:
+    """Loudness range (EBU Tech 3342): the spread of three-second loudness, 10th to 95th percentile, silence and
+    what lies 20 LU under the rest left out. 0 for what is too short or silent."""
+    x = np.atleast_2d(np.asarray(x, float).T).T
+    n, hop = int(3.0 * SR), int(1.0 * SR)
+    if len(x) < n:
+        return 0.0
+    y = _k_weight(x) ** 2
+    c = np.vstack([np.zeros((1, y.shape[1])), np.cumsum(y, axis=0)])
+    starts = np.arange(0, len(y) - n + 1, hop)
+    z = ((c[starts + n] - c[starts]) / n).sum(axis=1)
+    lv = -0.691 + 10 * np.log10(np.maximum(z, 1e-20))
+    lv = lv[lv > -70]
+    if not len(lv):
+        return 0.0
+    mean = -0.691 + 10 * np.log10(np.mean(10 ** ((lv + 0.691) / 10)))
+    lv = lv[lv > mean - 20]
+    if len(lv) < 2:
+        return 0.0
+    lo, hi = np.percentile(lv, [10, 95])
+    return float(hi - lo)
+
+
+def crest(x: np.ndarray, window: float = 10.0) -> float:
+    """How far the peaks stand over the level (dB): the median over `window`-second stretches (a shorter sound: over
+    all of it). 0 for silence."""
+    x = np.atleast_2d(np.asarray(x, float).T).T
+    n = int(window * SR)
+    out = []
+    for a in range(0, max(1, len(x) - n + 1), n):
+        seg = x[a : a + n]
+        if not len(seg):
+            continue
+        r, p = float(np.sqrt(np.mean(seg**2))), float(np.abs(seg).max())
+        if r > 1e-6:
+            out.append(20 * np.log10(p / r))
+    return float(np.median(out)) if out else 0.0
 
 
 def true_peak(x: np.ndarray) -> float:
@@ -90,6 +129,102 @@ def master(x: np.ndarray, target: float = -14.0, ceiling: float = -1.0) -> np.nd
             break
         x = x * 10 ** ((target - loud) / 20)
         y = limit(x, top)
+    return y
+
+
+TAPS = 4095  # the splits' filters
+
+
+def split(x: np.ndarray, edges: tuple[float, ...]) -> list[np.ndarray]:
+    """x ([n] or [n, 2]) in bands that sum back to x exactly, none of them late (odd linear-phase low-passes,
+    centred)."""
+    out, rest = [], np.asarray(x, float)
+    for hz in edges:
+        h = firwin(TAPS, hz, fs=SR)
+        low = fftconvolve(rest, h[:, None] if rest.ndim == 2 else h, "same")
+        out.append(low)
+        rest = rest - low
+    return [*out, rest]
+
+
+def _gain_follow(level_db: np.ndarray, threshold: float, ratio: float, attack: float, release: float, block: int):
+    """The gain (dB, <= 0) per block of a feed-forward compressor: down quickly, back slowly."""
+    want = -np.maximum(level_db - threshold, 0.0) * (1 - 1 / ratio)
+    att, rel = np.exp(-block / (attack * SR)), np.exp(-block / (release * SR))
+    out, g = np.empty_like(want), 0.0
+    for i, w in enumerate(want):
+        g = att * g + (1 - att) * w if w < g else rel * g + (1 - rel) * w
+        out[i] = g
+    return out
+
+
+def compress(
+    x: np.ndarray, threshold: float, ratio: float, attack: float = 0.03, release: float = 0.25, look: float = 0.005
+) -> np.ndarray:
+    """What stands over `threshold` (dBFS, of a 10 ms level; the louder channel) brought down by `ratio`; both
+    channels by the same gain, no make-up; the gain moves `look` seconds ahead of the sound, so a short attack
+    catches a hit's front. [n] or [n, 2]."""
+    x = np.asarray(x, float)
+    if not len(x):
+        return x
+    block = 64
+    power = (x**2).max(axis=1) if x.ndim == 2 else x**2
+    level = np.sqrt(np.maximum(uniform_filter1d(power, size=int(0.01 * SR), mode="nearest"), 0.0))  # never under 0
+    n = -(-len(x) // block)
+    peak = np.pad(level, (0, n * block - len(level))).reshape(n, block).max(axis=1)
+    g = _gain_follow(20 * np.log10(peak + 1e-9), threshold, ratio, attack, release, block)
+    ahead = int(round(look * SR / block))
+    if ahead:
+        g = np.concatenate([g[ahead:], np.full(min(ahead, len(g)), g[-1])])[: len(g)]
+    gain = 10 ** (np.repeat(g, block)[: len(x)] / 20)
+    gain = uniform_filter1d(gain, size=block, mode="nearest")  # no steps between blocks
+    return x * (gain[:, None] if x.ndim == 2 else gain)
+
+
+def multiband(
+    x: np.ndarray, splits: tuple[float, float] = (200.0, 3000.0), over: float = -6.0, ratio: float = 1.6
+) -> np.ndarray:
+    """Three bands (split at `splits` Hz), each held together on its own: what stands above its band's own
+    level by more than `over` dB comes down by `ratio` (slowly: 30 ms down, 250 ms back). The loud parts of a song
+    come toward the quiet ones, and a loud bass does not pull the rest down with it."""
+    x = np.asarray(x, float)
+    if not len(x):
+        return x
+    out = np.zeros_like(x)
+    for band in split(x, splits):
+        level = float(np.sqrt(np.mean(band**2)))
+        if level < 1e-7:
+            out += band
+            continue
+        out += compress(band, 20 * np.log10(level) + over, ratio)
+    return out
+
+
+def soft_clip(x: np.ndarray, knee_db: float = -2.0) -> np.ndarray:
+    """As it is under the knee, bent above it (tanh), never past full scale: the limiter after it has less to do."""
+    x = np.asarray(x, float)
+    k = 10 ** (knee_db / 20)
+    a = np.abs(x)
+    return np.where(a <= k, x, np.sign(x) * (k + (1 - k) * np.tanh((a - k) / (1 - k))))
+
+
+def master_dense(
+    x: np.ndarray, target: float = -12.0, ceiling: float = -1.0, lra_want: float | None = None
+) -> np.ndarray:
+    """master(), with the mix made denser first: multiband(), the level brought to `target`, a soft clip, then the
+    limiter. With `lra_want`, a mix whose loudness range still stands more than 1 LU over it is held harder once."""
+    x = np.asarray(x, float)
+    if not np.isfinite(lufs(x)):
+        return x
+
+    def once(ratio: float) -> np.ndarray:
+        y = multiband(x, ratio=ratio)
+        y = soft_clip(y * 10 ** ((target - lufs(y)) / 20))
+        return master(y, target, ceiling)
+
+    y = once(1.6)
+    if lra_want is not None and lra(y) > lra_want + 1.0:
+        y = once(3.0)
     return y
 
 

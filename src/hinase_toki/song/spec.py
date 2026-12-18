@@ -8,7 +8,7 @@ Hugging Face voice ("latest", "toki-1.5").
     melody_track: 12
     voice: {timbre: latest, vowel_share: 0.46, floor: 3, steps: 40}
     takes: {seeds: [1, 2, 3], again: [11, 12, 13], retake: {rounds: 2, seeds: 4, over: 0.6}}
-    band: {source: auto}            # auto | synth | soundfont | audio | none; audio: inst.wav (separate: true for a full song)
+    band: {source: auto}            # auto | synth | soundfont | audio | stems | none; audio: inst.wav (separate: true for a full song)
     voices:                         # other sung parts, each a score of its own (a UST's harmonies), beside the lead
       - {score: harm_l.txt, pan: -1, db: -10}
     tidy: {legato: 0.06, borrow: 0.04}   # step 0 (hinase_toki/song/tidy.py); tidy: false sings the score as written
@@ -131,7 +131,15 @@ MIX = {
         ["peak", 3000, 1.0, 0.9],
         ["highshelf", 9000, -1.5, 0.7],
     ],
+    # toward a profile (hinase_toki/song/profile.py; mix_profile.py): `profile` a name (band) or a JSON written by
+    # `toki song profile`; None: the plain mix. On that path: `profile_loudness` (LUFS, -10 at most), the voice's
+    # `plate` send and an eighth-note `echo` (dB; None: none), the harmony beside the lead in the choruses
+    "profile": None,
+    "profile_loudness": -12.0,
+    "plate": 0.12,
+    "echo": -18.0,
 }
+PROFILE_LOUDEST = -10.0  # LUFS: mix.profile_loudness over this is refused
 # named mixes (mix.preset): settings laid over the defaults and under the song's own mix keys.
 #   sweet   the defaults: a warm voice in a hall the band shares
 #   dry     no hall on voice or band, no added width, the words forward (presence 3.5), the box at 350 Hz out: a
@@ -182,7 +190,14 @@ STYLE = {"push": False, "follow": True, "follow_fit": 0.7}
 # on: the takes are written down (Whisper) and that counts in the choice; here: in this process ([listen]),
 # else by the host's hooks.hear_remote
 LISTEN = {"enabled": False, "here": True, "user": None, "model": "large-v3-turbo"}
-BAND = {"source": "auto", "soundfont": None, "audio": None, "separate": False, "offset": "auto"}
+BAND = {
+    "source": "auto",
+    "soundfont": None,
+    "audio": None,
+    "separate": False,
+    "offset": "auto",
+    "drum_soundfont": None,  # source stems: a kit of their own for the drums
+}
 JUDGE = {"naturalness": "auto", "model": "singmos_pro"}
 TIDY = {"legato": 0.06, "borrow": 0.04}
 SONG_RUN = ("search", "workers", "budget_minutes")  # settings of the removed `toki song run`: read past, with a word
@@ -243,14 +258,26 @@ class Spec:
         ]
         named += [("reference", self.reference), ("reference_vocal", self.reference_vocal)]
         named += [("band.soundfont", self.band.get("soundfont")), ("mix.band_eq", self.file(self.mix.get("band_eq")))]
+        named += [("band.drum_soundfont", self.band.get("drum_soundfont"))]
         for key, f in named:
             if f and not Path(f).is_file():
                 out.append(f"{key}: no file {f}")
+        if self.mix.get("profile"):
+            from . import profile as pf
+
+            try:
+                pf.load(self.mix["profile"])
+            except FileNotFoundError:
+                out.append(f"mix.profile: no file {pf.path_of(self.mix['profile'])}")
+            except ValueError as e:
+                out.append(f"mix.profile: {e}")
         for i, v in enumerate(self.voices):
             f = self.file(v.get("score")) if isinstance(v, dict) else None
             if f is None or not f.is_file():
                 out.append(f"voices[{i}]: no score file {f}")
-        if self.midi is None and self.band["source"] not in ("audio", "none"):
+        if self.midi is None and self.band["source"] == "stems":
+            out.append("band.source stems needs midi: (with melody_track:): the band is rendered from it by instrument")
+        elif self.midi is None and self.band["source"] not in ("audio", "none"):
             out.append(
                 "the band needs midi: (with melody_track:), band: {source: audio, audio: ...} or band: {source: none}"
             )
@@ -373,8 +400,26 @@ def load(path: Path) -> Spec:
         if not merged["takes"]["again"]:
             raise ValueError(f"{path}: takes.probe needs takes.again (the probe takes are never chosen)")
         merged["takes"]["probe"] = {"seeds": list(probe["seeds"]), "steps": int(probe["steps"])}
-    if merged["band"]["source"] not in ("auto", "synth", "soundfont", "audio", "none"):
-        raise ValueError(f"{path}: band.source is one of auto, synth, soundfont, audio, none")
+    prof = merged["mix"]["profile"]
+    if prof is not None:
+        if not isinstance(prof, str) or not prof:
+            raise ValueError(f"{path}: mix.profile is a name (band) or a file written by `toki song profile`")
+        if Path(prof).suffix == ".json":
+            merged["mix"]["profile"] = str(rel(prof))
+        try:
+            loud = float(merged["mix"]["profile_loudness"])
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"{path}: mix.profile_loudness is LUFS (-12), not {merged['mix']['profile_loudness']!r}"
+            ) from None
+        if loud > PROFILE_LOUDEST:
+            raise ValueError(
+                f"{path}: mix.profile_loudness {loud:g} is over {PROFILE_LOUDEST:g} LUFS: louder than that distorts, and "
+                "streaming turns it down again"
+            )
+        merged["mix"]["profile_loudness"] = loud
+    if merged["band"]["source"] not in ("auto", "synth", "soundfont", "audio", "stems", "none"):
+        raise ValueError(f"{path}: band.source is one of auto, synth, soundfont, audio, stems, none")
     voices = raw.get("voices") or []
     if not isinstance(voices, list) or not all(isinstance(v, dict) and v.get("score") for v in voices):
         raise ValueError(
@@ -390,8 +435,9 @@ def load(path: Path) -> Spec:
         raise ValueError(f"{path}: band.source audio needs band.audio (a file)")
     if merged["band"]["audio"]:
         merged["band"]["audio"] = rel(merged["band"]["audio"])
-    if merged["band"]["soundfont"]:
-        merged["band"]["soundfont"] = rel(merged["band"]["soundfont"])
+    for key in ("soundfont", "drum_soundfont"):
+        if merged["band"][key]:
+            merged["band"][key] = rel(merged["band"][key])
     tidy = raw.get("tidy", {})
     if tidy is True:  # tidy: true is the defaults
         tidy = {}

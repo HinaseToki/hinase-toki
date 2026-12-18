@@ -76,6 +76,7 @@ toki cover main.ust harm.ust:-1:-10 --backing inst.wav --quick
 toki check vocal.wav score.ust           # the take against its score: squeaks, sound in rests, breaths sung as notes
 toki song song.yaml                      # harmony, a band from the MIDI, takes chosen, mixed and mastered
 toki song explain                        # every song.yaml setting and its default
+toki song profile mix.wav -o rock.json   # a mix you like as numbers (loudness, range, balance and width by octave)
 ```
 
 ```yaml
@@ -86,6 +87,8 @@ midi: song.mid
 melody_track: 1
 lyrics: lyrics.txt        # the song's words in kana (puts back small っ)
 harmony: {pan: 0.25}      # optional: the harmony a little to the right of the lead
+mix: {profile: band}      # optional: mixed and mastered toward a profile (denser, wider; `toki song profile`)
+band: {source: stems}     # optional: the MIDI band by instrument (two guitar players, an amp, a looser drummer)
 ```
 
 ### Singing that corrects itself

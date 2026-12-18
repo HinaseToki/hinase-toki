@@ -5,6 +5,8 @@
 - audio      a recording (band.audio): an instrumental, or with band.separate the whole song with its voice
              taken out (Demucs htdemucs, two stems); placed on the score by band.offset seconds (the recording's
              time of the score's 0), or found by lining its onsets up with the MIDI's (offset: auto)
+- stems      the MIDI by instrument (hinase_toki/song/stems.py): drums, bass, two guitars, keys, the rest, each
+             rendered by the soundfont on its own and kept in cover/stems/; the profile mix treats them one by one
 - synth      backing_mix's own sounds (no soundfont), as before
 - auto       audio if band.audio is set, else soundfont where FluidSynth and a soundfont are found, else synth
 
@@ -75,6 +77,9 @@ def band(s, work: Path, at_least: int = 0) -> tuple[np.ndarray, np.ndarray, dict
             raise SystemExit("band.source soundfont: needs fluidsynth on the PATH and a soundfont (band.soundfont)")
         L, R = render_soundfont(s.midi, s.melody_track, sf, work)
         info["soundfont"] = sf.name
+    elif src == "stems":
+        L, R, extra = from_stems(s, work, at_least)
+        info.update(extra)
     else:
         L, R, extra = recording(s, Path(b["audio"]), work)
         info.update(extra)
@@ -82,6 +87,25 @@ def band(s, work: Path, at_least: int = 0) -> tuple[np.ndarray, np.ndarray, dict
         info["note"] = note
     n = max(len(L), at_least)
     return np.pad(L, (0, n - len(L))), np.pad(R, (0, n - len(R))), info
+
+
+# ---------------------------------------------------------------- stems
+def from_stems(s, work: Path, at_least: int = 0) -> tuple[np.ndarray, np.ndarray, dict]:
+    """The band as the sum of its stems, each kept as cover/stems/<name>.wav; info["_stems"] holds them for the mix
+    (taken out again before the report is written)."""
+    from . import stems as stm
+    from .master import write
+
+    parts, info = stm.render(s, work, at_least)
+    kept = {}
+    for name, (left, right) in parts.items():
+        f = work / "stems" / f"{name}.wav"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        write(f, np.stack([left, right], 1))
+        kept[name] = str(f)
+    L = np.sum([a for a, _ in parts.values()], axis=0).astype(np.float32)
+    R = np.sum([b for _, b in parts.values()], axis=0).astype(np.float32)
+    return L, R, {"stems": kept, "stem_tracks": info["tracks"], "filled": info["filled"], "_stems": parts}
 
 
 # ---------------------------------------------------------------- soundfont

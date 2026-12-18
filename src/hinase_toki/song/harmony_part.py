@@ -12,24 +12,10 @@ from pathlib import Path
 
 import numpy as np
 
-from .._audio import db, loud_threshold
 from . import _en as en
 from . import harmony as hm
 from . import takes as tk
-
-
-def loud_spans(notes: list[en.Note], beat: float, band: np.ndarray, sr: int) -> list[tuple[float, float]]:
-    """The phrases (engine.phrases, seconds) where the band is loudest (core.audio.loud_threshold over the phrases'
-    band levels)."""
-    segs, _ = en.phrases(notes, beat)
-    spans = [(s * beat, (s + sum(n.beats for n in ns)) * beat) for s, ns in segs]
-    lv = []
-    for a, b in spans:
-        lv.append(db(band[int(a * sr) : int(b * sr)]))
-    th = loud_threshold(lv)
-    if th is None:  # no louder part to speak of: no harmony
-        return []
-    return [sp for sp, l in zip(spans, lv) if l >= th]
+from .structure import loud_spans  # noqa: F401  (moved; the name stays)
 
 
 def score(
@@ -58,13 +44,17 @@ def _starts(notes: list[en.Note], beat: float) -> list[float]:
     return out
 
 
-def sing(s, lead_score: Path, band: np.ndarray, sr: int) -> tuple[Path | None, dict]:
-    """(the harmony take, info) for a spec; None when harmony is off or the song has no loud part."""
+def sing(
+    s, lead_score: Path, band: np.ndarray, sr: int, spans: list[tuple[float, float]] | None = None
+) -> tuple[Path | None, dict]:
+    """(the harmony take, info) for a spec; None when harmony is off or the song has no loud part. `spans`: where
+    it sings (seconds; a phrase that starts inside one), as the song's structure has it; None: found here."""
     h = s.harmony
     if not h.get("enabled"):
         return None, {"harmony": "off"}
     notes = en.read_score(lead_score)
-    spans = loud_spans(notes, s.beat, band, sr)
+    if spans is None:
+        spans = loud_spans(notes, s.beat, band, sr)
     if not spans:
         return None, {"harmony": "no loud part"}
     fit = bool(h.get("fit")) and float(np.abs(band).max()) > 1e-6
