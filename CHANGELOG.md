@@ -72,6 +72,25 @@ performs. `plain` is exactly the old path: the same samples.
   (`timing`); the distance from the ranges a person's singing falls in (`distance`), with the sources.
   `tools/perform_report.py` sings a score in every manner and every rough kind and prints them.
 - [docs/performance.md](docs/performance.md): the manual for the fine controls.
+
+### Measured (Toki 1.5, CPU, a 17 s score of four lines, one seed; `python tools/perform_report.py`)
+Nothing below was checked by ear, and every constant of the engine and of the rough voices is a first guess set
+against these measures.
+- `toki check` on every take, in every manner: all notes within a third of a semitone, no faults, no squeaks.
+- Note starts moved (standard deviation): 4.8 ms by default (`lead` at 0.7), 7.1 ms `lead`, 9.0 ms `rock`.
+  Notes scooped into: 7 % plain, 13 % by default, 17-20 % `sweet`, `rock`, `husky`. Vibrato on held notes: 19
+  cents plain, 24 by default, 32 `lead`, 39 `rock`, starting 0.36-0.50 s into the note.
+- Held notes, plain: jitter 0.47 %, shimmer 2.6 %, harmonics-to-noise 19.9 dB. `husky`: 1.1 %, 6.3 %, 14.2 dB.
+  `rock` (a growl on the top notes): 2.0 %, 5.9 %, 17.2 dB. Each kind at 1.0 on every note: `breathy` 1.9 %,
+  9.6 %, 10.5 dB; `hoarse` 3.0 %, 11.3 %, 9.8 dB; `growl` 6.8 dB with sub-harmonics 23 dB up; `shout` 18.8 dB
+  (harmonics, not noise); `scream` 0.9 dB. Intelligibility left against the plain take (STOI, a proxy): 0.90
+  breathy, 0.83 hoarse, 0.80 shout, 0.76 growl and fry, 0.58 scream.
+- Render time: plain 21.4-21.9 s, default 21.9-22.3 s (about 2 % more), `husky` and `shout` 22.0-22.6 s. Deciding
+  the performance: 5 ms. The rough voice of a whole `husky` take: 0.47 s.
+- Not measured: singing by people (the ranges in `hinase_toki.song.human` are from the literature), and whether
+  the words are still heard (no recognizer was run). This voice sings a line's high notes quieter than its low
+  ones, so the lean toward a line's top mostly evens the line: the spread of note levels hardly grew (2.8 dB
+  plain, 2.8-3.7 dB performed).
 ## [16.0.1] - 2026-12-18
 
 Fixes found reviewing 16.0; nothing else changed. The voice is Toki 1.5.
