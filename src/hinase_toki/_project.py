@@ -92,7 +92,7 @@ def save(score: Score, path: Path) -> None:
             row.append(extra)
         notes.append(row)
     tempo: Any = score.tempo if not isinstance(score.tempo, list) else [list(x) for x in score.tempo]
-    out: dict[str, Any] = {"tempo": tempo, **score.meta, "notes": notes}
+    out: dict[str, Any] = {"tempo": tempo, **{k: v for k, v in score.meta.items() if k in META}, "notes": notes}
     if score.curves:
         out["curves"] = {
             k: {"points": [list(p) for p in c.points], "unit": c.unit, "mode": c.mode, "interp": c.interp}
