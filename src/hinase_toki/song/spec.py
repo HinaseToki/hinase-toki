@@ -120,6 +120,7 @@ MIX = {
     "band_tone": False,
     "quiet": [],
     "band_reverb": 0.18,
+    "reverb_duck": 6.0,  # dB the voice's hall steps back while she sings (0: off)
     "preset": None,
     "loudness": -15.0,
     "ceiling": -1.0,

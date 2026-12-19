@@ -6,6 +6,15 @@
   leaks         sound in a rest (no note, no breath) within 30 dB of the singing, for 40 ms or longer
   sung breaths  breaths that came out as notes (voiced for more than 40 % of their length)
   notes         per note (hinase_toki.song.judge): off pitch, unvoiced, too quiet, rough
+  diction       the words (hinase_toki.song.diction): per kind of consonant its length, its burst or noise and the
+                dip in its closure against the vowel after it, a vowel sung again on the next note, one clarity
+                score 0..1; and `cuts`: onsets and releases chopped out of or into silence (a gate shut on a note)
+  dynamics      how even the take is: the spread of the notes' levels, the sung-out parts over the soft ones, and,
+                for a score that says how loud each note is meant (`dyn`: a performed score), how closely the take
+                follows it and how much brighter a louder note is
+
+`toki check vocal.wav score --chain` also puts the take through the mix's voice chain (mix.polish, mix.voice_chain)
+and says what is left of the words and the dynamics after it.
 
 A squeak on a single very high note is often the pitch tracker, not the voice (it reads a strong lower partial as
 the pitch): those are listed as `doubtful` and never retaken.  Nothing here hears whether the take is beautiful.
@@ -16,6 +25,9 @@ hinase_toki.rules, under its `devoice_top`) or a note with its own `voi`.  With 
 is applied to the score (`devoice=False`, `toki check --no-devoice`: the take was sung with the rule off).  The
 report counts them (`whispered`).  Each faulted note says what cures it: `retake` (rough, unvoiced, too quiet, a
 squeak: another seed) or `score` (voiced but off pitch: when other seeds sing it off too, a detune on the note).
+
+A note sung soft on purpose (its `dyn`, the dynamics curve over it: a performed score) is not too quiet: its level
+is read against what was asked of it.
 
 A note made rough on purpose (`rough` 0.1 or more on the note, or under the score's roughness curve) is not
 reported as rough.  Inside such a note the pitch tracker is not to be trusted: what it reads as a squeak inside a
@@ -44,6 +56,7 @@ import numpy as np
 from .. import rules as _rules
 from .._audio import SR
 from ..score import Note, Score
+from . import diction as dc
 from . import judge as jd
 
 DEVOICE_TOP = _rules.DEVOICE_TOP
@@ -215,6 +228,10 @@ def _measure(
                 }
             )
     rows = jd.analyse(y, sr, sung, (t, m, _, db))
+    asked = dc.asked_levels(score)  # a note asked to be soft is not too quiet for being so
+    if len(rows) and any(asked.values()):
+        usual = float(np.percentile(list(asked.values()), 70))
+        rows[:, 3] -= np.minimum(0.0, np.array([asked.get(i, usual) for i in index[: len(rows)]]) - usual)
     for k, (amt, sort) in enumerate(rough[: len(rows)]):
         if amt >= ROUGH_ON_PURPOSE:  # rough because it was asked to be
             rows[k, 4] = max(rows[k, 4], 10.0)
@@ -278,7 +295,16 @@ def audit(
     """The take measured against its score (see the module's notes). plan: the song's plan (`song.plan`), which
     knows the notes that were whispered; without it the devoice rule is applied to the score (devoice=False: the
     take was sung with the rule off; devoice_top: the rule's top, a MIDI number or None)."""
-    return _measure(audio, score, sr, whispered(score, plan, devoice=devoice, devoice_top=devoice_top))[0]
+    rep = _measure(audio, score, sr, whispered(score, plan, devoice=devoice, devoice_top=devoice_top))[0]
+    return _words(rep, audio, score, sr, plan)
+
+
+def _words(rep: dict[str, Any], audio: np.ndarray, score: Score, sr: int, plan: Any = None) -> dict[str, Any]:
+    """The report with the take's diction and dynamics (hinase_toki.song.diction)."""
+    y = np.asarray(audio, np.float32)
+    rep["diction"] = dc.diction(y, score, sr, plan=plan)
+    rep["dynamics"] = dc.evenness(y, score, sr)
+    return rep
 
 
 def troubles(
@@ -508,6 +534,7 @@ def refine(
         "phrases": len(starts),
         "feel": done.line if done is not None else None,
     }
+    _words(rep, song.audio, out if not sing.get("tempo") else timed._with(notes), sr, song.plan)
     return Refined(np.asarray(song.audio, np.float32), out, rep)
 
 
@@ -528,6 +555,9 @@ def main() -> None:
     ap.add_argument(
         "--tempo", type=float, help="the tempo the take was sung at (toki sing --tempo), if not the score's"
     )
+    ap.add_argument(
+        "--chain", action="store_true", help="also after the mix's voice chain: what it leaves of words and dynamics"
+    )
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     words = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
@@ -538,6 +568,12 @@ def main() -> None:
         score.tempo = a.tempo
     audio, sr = read_wav(a.vocal)
     rep = audit(audio, score, sr, devoice=not a.no_devoice, devoice_top=a.devoice_top)
+    if a.chain:
+        from . import mix as mx
+
+        mixed = mx.voice_chain(mx.polish(np.asarray(audio, np.float32)))
+        rep["chain"] = dc.compare(audio, mixed, score, sr)
+        rep["chain"].pop("before")
     if a.json:
         print(json.dumps(rep, ensure_ascii=False))
         return
@@ -555,6 +591,20 @@ def main() -> None:
         print(f"{title}: {len(rep[key])}")
         for x in rep[key][:40]:
             print("   ", {k: v for k, v in x.items() if v is not None})
+    for line in dc.lines(rep["diction"], rep["dynamics"]):
+        print(line)
+    if a.chain:
+        after, kept = rep["chain"]["after"], rep["chain"]["kept"]
+        print("after the mix's voice chain:")
+        for line in dc.lines(after["diction"], after["evenness"]):
+            print("   ", line)
+        share = lambda x: "-" if x is None else f"{100 * x:.0f} %"  # noqa: E731
+        print(
+            f"    kept: {share(kept['note_sd'])} of the notes' spread, {share(kept['contrast'])} of the sections' "
+            f"contrast; clarity {-kept['clarity_lost']:+.3f}"
+            if kept["clarity_lost"] is not None
+            else f"    kept: {share(kept['note_sd'])} of the notes' spread"
+        )
 
 
 if __name__ == "__main__":
