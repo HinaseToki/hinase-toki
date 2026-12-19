@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from . import _rough
+from . import _finish, _rough
 from ._audio import FT, Array
 from ._curves import (
     clamp_durations,
@@ -278,6 +278,8 @@ class Voice:
         """The expensive part: the acoustic graph and the vocoder on a plan."""
         mel, f0, dyn = self.acoustic(plan, o)
         wav = self.vocode(mel, f0)
+        if _finish.wanted(plan.notes):  # each note's level, tone and consonants, before its dyn
+            wav = _finish.apply(wav, plan.ph, plan.durs, plan.ph_note, plan.notes)
         gain = dynamics_gain(dyn[0])[: len(wav)]
         wav = wav * np.pad(gain, (0, len(wav) - len(gain)), constant_values=1.0)
         rough = self.roughness(plan)

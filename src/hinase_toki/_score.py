@@ -36,6 +36,11 @@ EXPRESSION = (
     # since 17.0: a rough voice on the note's vowels (0..1) and its kind (hinase_toki._rough.TYPES, as a number)
     "rough",
     "rough_type",
+    # since 17.0: made from the sung audio (hinase_toki._finish): the note's level brought to its phrase's (0..1),
+    # its tone brighter or darker (dB), its first consonant articulated (0..1)
+    "fit",
+    "tilt",
+    "art",
 )
 LISTS = ("ph", "ph_len")  # a note's own phonemes, and their lengths (s; empty: the model's)
 
