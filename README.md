@@ -29,9 +29,10 @@ Lyrics are hiragana, katakana or Korean spelling of Japanese.
 ## Sung like a person
 
 Since 17.0 a score is performed, not only sung: notes a few milliseconds off the grid, scoops into some of them,
-phrase ends that let go, a vibrato of its own on each held note, a plan for the whole song (verses held back, the
-last chorus sung out most), quiet breaths, and a rough voice where singers put one. Nothing is trained: the voice
-is Toki 1.5. **You do nothing to get it**, and one line says what was chosen:
+phrase ends that let go, a vibrato of its own on each held note, a plan for the whole song (verses held well
+under the choruses, the last one sung out most), strong and weak notes inside each line, a louder note brighter,
+nasals, flaps and repeated vowels articulated so that fast words stay apart, quiet breaths, and a rough voice
+where singers put one. Nothing is trained: the voice is Toki 1.5. **You do nothing to get it**, and one line says what was chosen:
 
 ```bash
 toki sing song.ust -o vocal.wav
@@ -44,13 +45,13 @@ toki sing song.ust -o vocal.wav --feel plain          # the voice alone: the sou
 Every detail is yours when you want it, and none of it is needed:
 
 ```bash
-toki sing song.ust -o vocal.wav --set vibrato=0.3 --set rough=0     # one of seven elements, 0..1
+toki sing song.ust -o vocal.wav --set vibrato=0.3 --set rough=0     # one of eight elements, 0..1
 toki sing song.ust -o vocal.wav --explain                           # writes vocal.feel.yaml: every choice made
 toki sing song.ust -o vocal.wav --feel vocal.feel.yaml              # edit a line, sing again: your line wins
 ```
 
-The feel file lists the manner and the elements (timing, entry, release, vibrato, dynamics, breath, rough), then
-the song's sections, then each note that was shaped. A line you change is used as written, a line you leave
+The feel file lists the manner and the elements (timing, entry, release, vibrato, dynamics, breath, rough,
+diction), then the song's sections, then each note that was shaped. A line you change is used as written, a line you leave
 follows the top of the file, a line you take out is the engine's again; only the phrases an edit changed are
 sung again. In a score, `rough=0.6 rough_type=growl` on a note makes it rough (breathy, hoarse, fry, growl,
 shout, scream: made from the sung vowel, the consonants untouched; scream is an approximation), and a note's own
@@ -105,7 +106,8 @@ Tempo maps: `Score(notes, tempo=[(0, 120), (32, 140)])`.
 pip install "hinase-toki[song]"
 toki cover song.mid                      # a finished song from the file you have: writes the song folder, runs it
 toki cover main.ust harm.ust:-1:-10 --backing inst.wav --quick
-toki check vocal.wav score.ust           # the take against its score: squeaks, sound in rests, breaths sung as notes
+toki check vocal.wav score.ust           # the take against its score: squeaks, sound in rests, breaths sung as notes,
+                                         # how clear each kind of consonant is, how even the levels are
 toki song song.yaml                      # harmony, a band from the MIDI, takes chosen, mixed and mastered
 toki song explain                        # every song.yaml setting and its default
 toki song profile mix.wav -o rock.json   # a mix you like as numbers (loudness, range, balance and width by octave)

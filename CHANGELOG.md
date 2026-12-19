@@ -26,6 +26,15 @@ performs. `plain` is exactly the old path: the same samples.
   unless `feel="plain"`, and its report has `softened` and `feel`.
 - `Voice.render` returns `Song.reused`; `hinase_toki.plan.sing` returns a fourth value (the phrases taken from the
   cache).
+- **The mix keeps the dynamics.** `mix.polish`, `mix.voice_chain`, `backing_mix.vocal_chain` and so `mix.mix` level
+  and compress the voice around what the singing means instead of toward one level: around `intent` (dB per
+  sample, `mix.intent(performed_score, samples)`; `s["intent"]` for `mix.mix`) or, with nothing given, the voice's
+  own slow level (`backing_mix.ride`). The voice's compression is 2:1 (3:1 before). On the song above the chain
+  of 16.0 left 45 % of the notes' spread and none of the verse-chorus difference; now 91 % and 92 % (93 % and
+  94 % with the score's intent), at a cost of 0.03 of clarity. The voice's hall steps back 6 dB under the words
+  (`reverb_duck`, `mix: {reverb_duck: 0}` for the hall as it was): a closure of k or t, 28 dB deep as sung, was
+  filled to 16 dB by the hall at 0.15 and is 19 dB with it ducked. Loudness and ceiling are as they were; the
+  default mix's fingerprint (`tests/song/golden/mix_default.json`) was written again.
 - `feel.sections` lives in `hinase_toki.perform` (the base install needs it); `feel.sections` is the same function.
 - The shared `voice` fixture of the test suite, the goldens (`tests/test_golden.py`, `tests/golden/toki.json` has
   no feel: its voice is loaded as before and the scores are sung with `feel="plain"` by the fixture) and the tests
@@ -33,14 +42,43 @@ performs. `plain` is exactly the old path: the same samples.
   fixture sing with the engine.
 
 ### Added
-- **The performance engine** (`hinase_toki.perform`, numpy only, in the base install). Seven elements, each 0..1:
+- **Dynamics that are heard, and diction** (after a listener's note on a cover: "the pronunciation is a bit
+  blurred, and there is no strong and weak in the sound"). Measured on Toki 1.5 before: a note's level wanders 2 dB
+  by itself, so the engine's small dynamics were not sung (asked against sung level: r 0.04 over a 546-note song at
+  185 bpm; the soft part 1.6 dB under the sung-out one); `dyn` is only a gain (the same spectrum at -6 and +6 dB);
+  an unvoiced stop is clear as sung (closure 28 dB under the vowel), but a nasal dips 1.7 dB, a flap 2.8 dB, a
+  vowel sung again 1.1 dB.
+  - `dynamics` now builds the song downward from the voice's own level (its peaks lie 2 dB under full scale:
+    `dyn=+6` on every note gave +1.8 dB, the rest was the ceiling): soft parts up to 11 dB under the last chorus,
+    each part growing, each line toward its top and over its middle, its end falling away, the beat stressed, a
+    held note swelling and decaying. Short notes repeating one pitch stay within 3 dB of each other.
+  - Three note expressions made from the sung audio and the phonemes' times (`hinase_toki._finish`, numpy only):
+    `fit` (0..1: the note's level brought to its phrase's usual level before `dyn`), `tilt` (dB: the voice above
+    1.5 kHz up or down: a louder note is brighter) and `art` (0..1: a nasal, a flap, a voiced stop or a repeated
+    vowel brought toward the dip of clear speech, at most 6 dB, eased; never a gate). The engine writes them; a
+    phrase without them is the same samples as before.
+  - A new element, `diction` (0..1, `--set diction=1`, `elements: {diction: ...}` in a feel, any section): `art`
+    on every note, short notes most, and on notes of a quarter second or less the vowel's share of the note (`vs`).
+    The manners carry it (`clear` 1.0, `bright` 0.8, `lead` 0.7, ...); `plain` has none.
+  - The same song sung again (the manner chosen by the engine, bright at 0.7; no refine): the notes' levels spread
+    3.3 dB (2.1 before), the sung-out part 8.8 dB over the soft one (1.6), asked against sung r 0.90 (0.04), 0.24 dB
+    brighter per dB louder at one pitch (-0.25); nasals dip 4.4 dB (1.7), flaps 5.1 (2.8), repeated vowels 3.0
+    (1.1), s and sh 58 ms long (81); clarity score 0.84 (0.68). Notes within a third of a semitone 98.7 % (98.4 %),
+    rough notes 0 (7), no clipped sample, no cut onset or release. Not measured: whether it sounds better; nobody
+    listened. Vowels under 60 ms stayed at 42: they are on notes of 81 ms whose consonant is already at its floor.
+- `hinase_toki.song.diction`: `diction` (per kind of consonant: length, burst or noise, the closure's dip against
+  the vowel after it; a clarity score; `cuts`: onsets and releases chopped out of silence), `evenness` (the spread
+  of the notes' levels, sections, asked against sung, brightness per dB), `compare` (two takes of one score).
+  `toki check` prints both and has `--chain` (the take again after the mix's voice chain); `audit.audit` and
+  `audit.refine` report them as `diction` and `dynamics`.
+- **The performance engine** (`hinase_toki.perform`, numpy only, in the base install). Eight elements, each 0..1:
   `timing` (notes that follow a note start up to 35 ms off the grid, strong beats late, a line's last note
   early), `entry` (scoops into a line's first note and after leaps, a small overshoot), `release` (a line's last
   note falls and fades), `vibrato` (late, growing, each held note's depth and rate its own), `dynamics` (a plan
   for the song on top of `sections`: verses held back, choruses sung out, the last one most; each line toward its
   top; the beat stressed; a louder note less breathy, more voiced and, where the voice has the control, its
-  formants a little up), `breath` (how much of the breath before a line is heard: quiet by default) and `rough`
-  (below). A repeated line is not sung identically; the same score, feel and seed always are.
+  formants a little up; see the entry above), `breath` (how much of the breath before a line is heard: quiet by
+  default), `rough` (below) and `diction` (above). A repeated line is not sung identically; the same score, feel and seed always are.
 - Three levels, each over the one under it, none needed. 0: nothing given. 1: `--feel NAME` or `--feel NAME:0.5`
   (strength 0..1), with the new manners `husky` and `shout`. 2: `--set ELEMENT=VALUE`, the song's sections (found
   by the engine, movable), single notes, and in a score `rough=`, `rough_type=` beside `vib=`, `dyn=`, `scoop=`.
