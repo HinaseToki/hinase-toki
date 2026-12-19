@@ -119,7 +119,7 @@ def ride(x: np.ndarray, window: float = 4.0, most: float = 12.0) -> np.ndarray:
         return np.zeros(len(x))
     e = np.sqrt(np.mean(np.asarray(x[: n * B], np.float64).reshape(n, B) ** 2, 1)) + 1e-9
     idx = np.flatnonzero(e > 0.03 * float(np.max(e)))
-    if len(idx) < 3:
+    if len(idx) < 3 or float(np.max(e)) < 1e-7:  # silence has no level to ride (and no rounding left of one)
         return np.zeros(len(x))
     level = 20 * np.log10(e[idx])
     slow = median_filter(level, size=max(3, int(window / 0.05)) | 1, mode="nearest") - np.median(level)
