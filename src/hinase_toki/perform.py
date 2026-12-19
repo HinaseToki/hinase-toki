@@ -25,13 +25,18 @@ The elements:
   entry     scoops from below into a line's first note and after a leap up; a small overshoot after a leap down
   release   a line's last note lets go: a small fall and a fade
   vibrato   on held notes: late, growing, each note's depth and rate its own
-  dynamics  the song's plan (soft parts under, sung-out parts over, the last one most), each line toward its
-            top, the beat stressed; a louder note is also less breathy and more voiced (and, where the voice has
-            the control, its formants a little up)
+  dynamics  the song's plan (the sung-out parts where the voice is, the last one most, the soft parts well under
+            them, each part growing), each line toward its top and over its middle, its end falling away, the
+            beat stressed, a held note swelling and decaying; a louder note is also brighter, less breathy and
+            more voiced, and each note's level is brought to what was decided (hinase_toki._finish: the voice's
+            own level wanders more than a small dynamic is wide)
   breath    how much of the breath before a line is heard: 0 none, 0.5 as the voice breathes by itself, 1 more;
             longer before a long line.  The one element the strength does not scale.
   rough     a rough voice (hinase_toki._rough) on a line's top notes and on high notes reached by a leap; in the
             manners husky and shout on every note
+  diction   the words: a nasal, a flap, a voiced stop and a vowel sung again on the next note get the dip in
+            level they have when spoken clearly (hinase_toki._finish), short notes most; on notes of a quarter
+            second or less the vowel keeps more of the note against a long consonant after it
 
 What a person wrote always stays: a note's own expression in the score is never replaced, and a value in a feel
 file is used as written.  Everything drawn at random is drawn from (seed, the note's place), so the same score
@@ -64,50 +69,64 @@ __all__ = [
     "sections",
 ]
 
-ELEMENTS = ("timing", "entry", "release", "vibrato", "dynamics", "breath", "rough")
+ELEMENTS = ("timing", "entry", "release", "vibrato", "dynamics", "breath", "rough", "diction")
 AUTO_STRENGTH = 0.7  # how strongly a manner the engine chose by itself is sung
 SCALED = ("entry", "vibrato", "dynamics", "rough")  # what a section's `scale` holds back or lets out
 NOTE_KEYS = ("late", "scoop", "fall", "fade", "vib", "dyn", "rough", "rough_type")  # a note's line in a feel file
 # a section's share of the manner: verses held back, choruses sung out, the last one most
 SCALE = {"soft": 0.75, "mid": 0.9, "out": 1.0, "last": 1.15}
-LEVEL = {"soft": -3.0, "mid": -1.0, "out": 1.5, "last": 2.5}  # dB at dynamics 1, around the manner's own level
+# dB at dynamics 1, under the manner's own level: the song's loudest part is where the voice is, the rest under it
+# (the voice's own peaks lie 2 dB under full scale: there is no room over it, see `Voice.render`'s ceiling)
+LEVEL = {"soft": -16.0, "mid": -9.0, "out": -2.0, "last": 0.0}
+PLAN_MOST = 0.7  # the song's plan grows with dynamics up to here: past it only the lines' own shapes grow
+RISE = 2.0  # dB a part of the song grows by from its start to its end, at dynamics 1
+ARC_MOST = 6.0  # dB a note is asked over or under its line at most (eased toward it, not cut)
+RUN, RUN_MOST = 0.25, 3.0  # notes this short (s) repeating one pitch stay within this many dB of each other
+TILT = 0.35  # dB brighter (darker) per dB a note is over (under) the song's middle level
+FIT = 1.5  # a note's fit (how far its level is brought to what dyn says) per unit of dynamics, up to FIT_MOST
+FIT_MOST = 0.7
+SWELL_FROM = 0.45  # a note this long (s) swells and decays inside itself
+FAST, SLOW = 0.2, 0.5  # a note this short (s) is articulated in full, one this long 0.6 of it
 
-# each element at strength 1, the kind of rough voice, how much of `rough` every note gets (the rest goes to the
-# placed notes only), the manner's level and air (dB), its vibrato rate (Hz) and the length a note is held from (s).
+# each element at strength 1 (breath is not scaled), the kind of rough voice, how much of `rough` every note gets
+# (the rest goes to the placed notes only), the manner's level and air (dB), its vibrato rate (Hz) and the length a
+# note is held from (s).
 # The numbers are first guesses set against measures (hinase_toki.song.human), not chosen by ear.
 MANNERS: dict[str, dict[str, Any]] = {
-    "plain": dict(timing=0, entry=0, release=0, vibrato=0, dynamics=0, breath=0.5, rough=0, rough_type="hoarse"),
+    "plain": dict(
+        timing=0, entry=0, release=0, vibrato=0, dynamics=0, breath=0.5, rough=0, rough_type="hoarse", diction=0,
+    ),
     "close": dict(
-        timing=0.3, entry=0.3, release=0.5, vibrato=0.1, dynamics=0.4, breath=0.3, rough=0, rough_type="breathy",
-        level=-1.0, air=0.5, rate=5.0, held=0.6,
+        timing=0.3, entry=0.3, release=0.5, vibrato=0.1, dynamics=0.45, breath=0.3, rough=0, rough_type="breathy",
+        diction=0.5, level=-1.0, air=0.5, rate=5.0, held=0.6,
     ),
     "lead": dict(
-        timing=0.4, entry=0.4, release=0.4, vibrato=0.45, dynamics=0.5, breath=0.15, rough=0.06, rough_type="hoarse",
-        level=0.0, air=0.0, rate=5.0, held=0.55,
+        timing=0.4, entry=0.4, release=0.4, vibrato=0.45, dynamics=0.8, breath=0.15, rough=0.06, rough_type="hoarse",
+        diction=0.7, level=0.0, air=0.0, rate=5.0, held=0.55,
     ),
     "rock": dict(
-        timing=0.5, entry=0.6, release=0.5, vibrato=0.6, dynamics=0.8, breath=0.2, rough=0.3, rough_type="growl",
-        spread=0.15, level=0.6, air=-0.2, rate=5.3, held=0.55,
+        timing=0.5, entry=0.6, release=0.5, vibrato=0.6, dynamics=1, breath=0.2, rough=0.3, rough_type="growl",
+        diction=0.7, spread=0.15, level=0.6, air=-0.2, rate=5.3, held=0.55,
     ),
     "bright": dict(
-        timing=0.4, entry=0.4, release=0.3, vibrato=0.4, dynamics=0.6, breath=0.15, rough=0.05, rough_type="hoarse",
-        level=0.3, air=-0.5, rate=5.6, held=0.55,
+        timing=0.4, entry=0.4, release=0.3, vibrato=0.4, dynamics=0.9, breath=0.15, rough=0.05, rough_type="hoarse",
+        diction=0.8, level=0.3, air=-0.5, rate=5.6, held=0.55,
     ),
     "sweet": dict(
-        timing=0.4, entry=0.5, release=0.6, vibrato=0.35, dynamics=0.5, breath=0.25, rough=0, rough_type="breathy",
-        level=-0.5, air=0.3, rate=4.8, held=0.6,
+        timing=0.4, entry=0.5, release=0.6, vibrato=0.35, dynamics=0.7, breath=0.25, rough=0, rough_type="breathy",
+        diction=0.6, level=-0.5, air=0.3, rate=4.8, held=0.6,
     ),
     "clear": dict(
-        timing=0.15, entry=0.1, release=0.2, vibrato=0, dynamics=0.3, breath=0, rough=0, rough_type="hoarse",
-        level=0.0, air=-0.8, rate=5.0, held=0.55,
+        timing=0.15, entry=0.1, release=0.2, vibrato=0, dynamics=0.4, breath=0, rough=0, rough_type="hoarse",
+        diction=1, level=0.0, air=-0.8, rate=5.0, held=0.55,
     ),
     "husky": dict(
-        timing=0.4, entry=0.5, release=0.6, vibrato=0.35, dynamics=0.5, breath=0.3, rough=0.8, rough_type="breathy",
-        spread=0.8, level=-0.3, air=0.6, rate=5.0, held=0.55,
+        timing=0.4, entry=0.5, release=0.6, vibrato=0.35, dynamics=0.6, breath=0.3, rough=0.8, rough_type="breathy",
+        diction=0.5, spread=0.8, level=-0.3, air=0.6, rate=5.0, held=0.55,
     ),
     "shout": dict(
-        timing=0.5, entry=0.6, release=0.4, vibrato=0.45, dynamics=0.9, breath=0.2, rough=0.8, rough_type="shout",
-        spread=0.6, level=1.0, air=-0.6, rate=5.4, held=0.55,
+        timing=0.5, entry=0.6, release=0.4, vibrato=0.45, dynamics=1, breath=0.2, rough=0.8, rough_type="shout",
+        diction=0.6, spread=0.6, level=1.0, air=-0.6, rate=5.4, held=0.55,
     ),
 }  # fmt: skip
 
@@ -522,6 +541,17 @@ def _add(score: Score, lane: str, points: list[tuple[float, float]]) -> None:
     )
 
 
+def _sum(shapes: list[list[tuple[float, float]]]) -> list[tuple[float, float]]:
+    """Shapes (each its own points, 0 outside them) added up into one list of points."""
+    if not shapes:
+        return []
+    times = np.array(sorted({round(t, 4) for sh in shapes for t, _ in sh}))
+    total = np.zeros(len(times))
+    for sh in shapes:
+        total += np.interp(times, [t for t, _ in sh], [v for _, v in sh], left=0.0, right=0.0)
+    return [(float(t), round(float(v), 2)) for t, v in zip(times, total)]
+
+
 def perform(
     score: Score,
     feel: str | Feel | Mapping[str, Any] | Path | None = None,
@@ -603,6 +633,7 @@ class _Engine:
         self.parts: list[dict[str, Any]] = []
         self.lines: list[list[int]] = []
         self.pins: dict[float, dict[str, Any]] = {}
+        self.middle = 0.0
 
     # ---- the song's parts
     def find_parts(self) -> None:
@@ -619,9 +650,13 @@ class _Engine:
             rank = "last" if s["kind"] == "out" and len(outs) > 1 and i == outs[-1] else s["kind"]
             s.setdefault("scale", 1.0 if alone else SCALE[rank])
             dyn = float(s.get("dynamics", self.elements["dynamics"]))
-            level = float(m.get("level", 0.0)) * self.strength + (0.0 if alone else LEVEL[rank] * dyn)
+            level = float(m.get("level", 0.0)) * self.strength + (0.0 if alone else LEVEL[rank] * min(dyn, PLAN_MOST))
             s.setdefault("level", round(level, 1))
         self.parts = parts
+        # the level a note's tone is told from: brighter over it, darker under it
+        self.middle = float(m.get("level", 0.0)) * self.strength + (
+            0.0 if alone else LEVEL["mid"] * min(self.elements["dynamics"], PLAN_MOST)
+        )
 
     def part(self, beat: float) -> dict[str, Any]:
         for s in self.parts:
@@ -702,21 +737,32 @@ class _Engine:
             new.update({k: v for k, v in shape.items() if k not in own})
         if "dyn" not in own:
             new.update(self.level(i, float(got.get("dyn", 0.0)), own))
+        new.update({k: v for k, v in self.words(i, own).items() if k not in asked})
         for key, value in asked.items():  # any other note expression a person wrote in the file
             if key not in NOTE_KEYS:
                 new[key] = float(value)
         return new
 
     def level(self, i: int, arc: float, own: set[str]) -> dict[str, float]:
-        """A note's level (its part's, rising, and its own share of the line) and the timbre that goes with it:
-        louder is less breathy, more voiced, the formants a little up."""
+        """A note's level (its part's, growing, and its own share of the line) and what goes with it: how far the
+        sung level is brought to it (fit), and the timbre: louder is brighter (tilt), less breathy, more voiced,
+        the formants a little up."""
         beat, dur = self.starts[i], self.when[i + 1] - self.when[i]
         s, d, many = self.part(beat), self.amount("dynamics", beat), len(self.parts) > 1
-        rise = 0.4 * d * (beat - s["from"]) / max(s["to"] - s["from"], 1e-9) if many else 0.0
+        rise = RISE * d * (beat - s["from"]) / max(s["to"] - s["from"], 1e-9) if many else 0.0
         new: dict[str, float] = {}
-        dyn = round(float(s["level"]) + rise + arc, 1)
+        level = float(s["level"]) + rise + arc
+        dyn = round(level, 1)
         if dyn:
             new["dyn"] = dyn
+        over = level - self.middle  # how far over the song's middle level
+        if d:
+            fit = round(min(FIT_MOST, FIT * d), 2)
+            tilt = round(float(np.clip(TILT * over, -4.0, 4.0)), 1)
+            if fit and "fit" not in own:
+                new["fit"] = fit
+            if tilt and "tilt" not in own:
+                new["tilt"] = tilt
         if dur <= 0.25:  # a short note is the devoice rule's to whisper: its voicing and air are left to it
             return new
         air = float(self.m.get("air", 0.0)) * self.strength
@@ -731,6 +777,32 @@ class _Engine:
         if gen and d and "gen" not in own and self.controls is not None and "gen" in self.controls:
             new["gen"] = gen
         return new
+
+    def words(self, i: int, own: set[str]) -> dict[str, float]:
+        """diction on a note: how much its first consonant is articulated (short notes most), and on a short note
+        the share of it the vowel keeps."""
+        beat, dur = self.starts[i], self.when[i + 1] - self.when[i]
+        q = self.amount("diction", beat)
+        if not q:
+            return {}
+        new: dict[str, float] = {}
+        art = round(q * (0.6 + 0.4 * float(np.clip((SLOW - dur) / (SLOW - FAST), 0.0, 1.0))), 2)
+        if art >= 0.05 and "art" not in own:
+            new["art"] = art
+        if dur <= 0.25 and "vs" not in own:
+            new["vs"] = round(0.5 + 0.2 * q, 2)
+        return new
+
+    def swell(self, i: int, last: bool) -> list[tuple[float, float]]:
+        """Points (s, dB) of a held note's own shape: it starts under its level, swells past it and decays (a
+        line's last note is left to its release)."""
+        a, e = self.when[i], self.when[i + 1]
+        d = self.amount("dynamics", self.starts[i])
+        if not d or e - a < SWELL_FROM or "dyn" in self.rows[i].expr:
+            return []
+        size = d * min(1.0, (e - a) / 0.9)
+        pts = [(a - 0.03, 0.0), (a + 0.01, -1.5 * size), (a + 0.4 * (e - a), 1.5 * size)]
+        return pts + ([(e - 0.31, 0.0)] if last and e - a > 0.6 else [(e - 0.01, -2.5 * size), (e + 0.03, 0.0)])
 
     def run(self) -> Performance:
         rows, starts, when, want = self.rows, self.starts, self.when, self.want
@@ -778,6 +850,9 @@ class _Engine:
                 out_rows[i] = out_rows[i].replace(beats=out_rows[i].beats - by)
         out = self.score._with(out_rows)
         points = _breaths(rows, when, self.lines, self.amount, starts)
+        ends = {ln[-1] for ln in self.lines}
+        swells = [self.swell(i, i in ends) for ln in self.lines for i in ln]
+        _add(out, "dynamics", _sum([s for s in swells if s]))
         _add(out, "dynamics", sorted(dict(fades).items()))
         _add(out, "dynamics", sorted(dict(points).items()))
         listed = [
@@ -797,7 +872,7 @@ class _Engine:
             self.manner, self.strength, dict(want.elements), want.rough_type, want.sections, want.notes, self.seed,
             want.follow,
         )  # fmt: skip
-        plain = not touched and not points and not fades
+        plain = not touched and not points and not fades and not any(swells)
         return Performance(
             out, self.manner, self.strength, self.chosen, self.elements, self.kind, shown, listed, self.seed, pinned,
             touched, plain, said,
@@ -816,7 +891,7 @@ class _Line:
         self.top = max(ln, key=lambda i: (int(rows[i].midi), when[i + 1] - when[i]))  # type: ignore[arg-type]
         self.after = _rest_after(rows, when, ln[-1])
         self.before = _rest_before(rows, when, ln[0])
-        self.mean: float | None = None  # the line's mean share of the dynamics, once asked for
+        self.shares: list[float] | None = None  # each note's share of the dynamics, once asked for
 
     def at(self, k: int) -> tuple[int, float, float, int]:
         """(row, beat, seconds, the leap into it in semitones) of the line's k-th note."""
@@ -889,24 +964,39 @@ class _Line:
 
     def arc(self, k: int) -> float:
         """A note's share of its line (dB at dynamics 1): toward the line's top, over its middle, the beat
-        stressed."""
+        stressed, the line's end falling away."""
         i, _, dur, _ = self.at(k)
-        dyn = 3.0 * (self.mids[k] - self.lo) / (self.hi - self.lo) if self.hi > self.lo else 0.0
+        dyn = 10.0 * (self.mids[k] - self.lo) / max(self.hi - self.lo, 7)  # a narrow line has a narrow arc
         if len(self.ln) >= 3:
-            dyn += 1.0 * float(np.sin(np.pi * (self.eng.when[i] + dur / 2 - self.a) / max(self.e - self.a, 1e-9)))
+            dyn += 5.0 * float(np.sin(np.pi * (self.eng.when[i] + dur / 2 - self.a) / max(self.e - self.a, 1e-9)))
+        if len(self.ln) >= 4:
+            dyn -= {len(self.ln) - 1: 5.0, len(self.ln) - 2: 2.0}.get(k, 0.0)
         on, strong = self.beat(k)
-        return dyn + (1.5 if strong else 0.7 if on else -0.8 if dur < 0.2 else 0.0)
+        return dyn + (5.0 if strong else 2.0 if on else -3.0 if dur < 0.2 else -1.25)
 
     def dyn(self, k: int) -> dict[str, Any]:
         """dynamics: the note's share of its line, around the line's own mean (the line as a whole is as loud as
-        its part of the song says)."""
-        d = self.eng.amount("dynamics", self.eng.starts[self.ln[k]])
-        if not d:
-            return {}
-        if self.mean is None:
-            spans = [self.at(j)[2] for j in range(len(self.ln))]
-            self.mean = float(np.average([self.arc(j) for j in range(len(self.ln))], weights=spans))
-        dyn = round(d * (self.arc(k) - self.mean), 1)
+        its part of the song says), never far from it (ARC_MOST); short notes repeating one pitch are kept close
+        to each other (RUN_MOST): no note of such a run is pushed far from the next."""
+        if self.shares is None:
+            n = len(self.ln)
+            spans = [self.at(j)[2] for j in range(n)]
+            arcs = [self.arc(j) for j in range(n)]
+            mean = float(np.average(arcs, weights=spans))
+            amount = [self.eng.amount("dynamics", self.eng.starts[i]) for i in self.ln]
+            out = [ARC_MOST * float(np.tanh(d * (a - mean) / ARC_MOST)) for d, a in zip(amount, arcs)]
+            j = 0
+            while j < n:
+                e = j + 1
+                while e < n and self.mids[e] == self.mids[j] and spans[e] <= RUN and spans[j] <= RUN:
+                    e += 1
+                wide = max(out[j:e]) - min(out[j:e])
+                if e - j >= 3 and wide > RUN_MOST:
+                    mid = float(np.mean(out[j:e]))
+                    out[j:e] = [mid + (v - mid) * RUN_MOST / wide for v in out[j:e]]
+                j = e
+            self.shares = [round(v, 1) for v in out]
+        dyn = self.shares[k]
         return {"dyn": dyn} if abs(dyn) >= 0.1 else {}
 
     def rough(self, k: int) -> dict[str, Any]:
