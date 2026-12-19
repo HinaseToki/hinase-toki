@@ -294,3 +294,12 @@ def test_a_note_asked_to_be_soft_is_not_faulted_as_too_quiet():
     assert rep["notes"]["quiet"] == 0 and rep["bad_notes"] == []
     notes[2] = notes[2].replace(dyn=-2.0)  # asked a little under, sung far under: still a fault
     assert au.audit(y, toki.Score(notes, 240))["notes"]["quiet"] == 1
+
+
+def test_refine_reports_the_words_and_the_levels_of_the_take_it_kept(performer):
+    line = [N(ly, 60 + i % 5, 0.5) for i, ly in enumerate("かならとあくわてなすぼあらか")]
+    got = au.refine(performer, toki.Score([*line, N.rest(2), *line], 120), feel="lead", seeds=())
+    rep = got.report
+    assert rep["diction"]["timed"] == "plan" and rep["diction"]["consonants"] > 10
+    assert rep["dynamics"]["follows"] > 0.9 and rep["dynamics"]["asked_sd"] > 1.0  # against the performed score
+    assert all("fit" in n.expr and "art" in n.expr for n in got.score if n.midi is not None)
