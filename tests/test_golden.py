@@ -26,7 +26,8 @@ def voice(tmp_path_factory):
     for sub in ("acoustic", "variance", "vocoder"):
         (folder / sub).symlink_to(Path(MODEL, sub).resolve())
     (folder / "toki.json").write_text((GOLDEN / "toki.json").read_text(encoding="utf-8"), encoding="utf-8")
-    return toki.load(folder, providers=["CPUExecutionProvider"])
+    # feel="plain": the goldens pin the voice alone, as the workshop engine sang it (the default performs since 17.0)
+    return toki.load(folder, providers=["CPUExecutionProvider"], feel="plain")
 
 
 @pytest.mark.parametrize("name", sorted(p.stem for p in GOLDEN.glob("*.txt")))

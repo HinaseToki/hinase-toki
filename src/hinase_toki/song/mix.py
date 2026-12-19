@@ -9,6 +9,14 @@ voice's tone further ([kind, Hz, dB, q] bands: peak, lowshelf, highshelf). The r
 brought to a loudness with a true-peak ceiling (hinase_toki.song.master).
 
 `reverb` is the hall on the voice, `band_reverb` the hall on the band (0.18 when not given, as it always was).
+`reverb_duck` (dB, 6 when not given; 0: off) turns the voice's hall down while she sings and lets it back in the
+pauses: the hall otherwise fills the closures of k and t (28 dB under the vowel as sung, 16 dB with the hall at
+0.15, 19 dB with it ducked; hinase_toki.song.diction).
+
+The voice's levelling and compression (2:1) work around what the singing means, not toward one level: `intent`
+(dB per sample, `mix.intent(score, samples)` from the score as it was performed) in the settings, or, without it,
+the voice's own slow level (`backing_mix.ride`).  A soft verse stays under its chorus; what is evened is what was
+not meant.
 Named mixes (`PRESETS`: sweet, dry, bright, loud; song.yaml `mix: {preset: dry}`) are sets of these settings:
 `mix(vocal, L, R, preset("dry"))`.
 
@@ -161,9 +169,36 @@ def beside(front: np.ndarray, part: np.ndarray, db: float = -8.0, delay: float =
     return out
 
 
-def voice_chain(v: np.ndarray) -> np.ndarray:
+def intent(score, samples: int, offset: float = 0.0) -> np.ndarray:
+    """dB per sample: how loud the score means each moment to be, around its usual level: each note's `dyn` with
+    the dynamics curve at its middle (hinase_toki.song.diction.asked_levels), held to the next note and eased over
+    0.1 s, within +-15.  For a score as it was performed (`song.plan.performance.score`, what `audit.refine`
+    returns): given to `polish`, `voice_chain` and `mix` (`s["intent"]`), their levelling and compression even
+    out only what was not meant.  offset: where the score's 0 is in the audio (s)."""
+    from scipy.ndimage import uniform_filter1d
+
+    from . import diction
+
+    asked = diction.asked_levels(score)
+    out = np.zeros(samples)
+    if not asked or not any(asked.values()):
+        return out
+    rows, beat = [], 0.0
+    for i, n in enumerate(score):
+        if i in asked:
+            rows.append((score.time_at(beat) + offset, asked[i]))
+        beat += n.beats
+    level = np.array([v for _, v in rows])
+    level = np.clip(level - np.median(level), -15.0, 15.0)
+    at = np.clip(np.searchsorted([t for t, _ in rows], np.arange(samples) / SR, side="right") - 1, 0, len(rows) - 1)
+    return uniform_filter1d(level[at], size=int(0.1 * SR), mode="nearest")
+
+
+def voice_chain(v: np.ndarray, intent: np.ndarray | None = None) -> np.ndarray:
+    """The lead's chain: no rumble, de-essed, levelled and compressed 2:1 around what the singing means (intent:
+    dB per sample, see `intent`; None: the voice's own slow level, `backing_mix.ride`), at full scale."""
     v = sosfilt(butter(2, 90, "high", fs=SR, output="sos"), v).astype(np.float32)
-    v = bm.compress(bm.level(bm.de_ess(v))).astype(float)
+    v = bm.riding(v, lambda x: bm.compress(bm.level(bm.de_ess(x)), ratio=bm.VOICE_RATIO), intent)
     return v / max(1e-9, float(np.abs(v).max()))
 
 
@@ -191,7 +226,7 @@ def mix(
 
         return mix_profile.mix(vocal, L, R, s, sides, s.get("_stems"), s.get("_beat"), band_fir)
     T = len(L)
-    v = voice_chain(np.pad(vocal, (0, max(0, T - len(vocal))))[:T])
+    v = voice_chain(np.pad(vocal, (0, max(0, T - len(vocal))))[:T], s.get("intent"))
     beside_it = [(beside(v, p.audio, p.db, p.delay), p.pan) for p in sides or ()]  # against the lead before its tone
     v = voice_tone(v, s)
     vl, vr = v, v  # the lead: the centre, untouched
@@ -204,6 +239,9 @@ def mix(
     hall = bm.reverb_ir()
     band_hall = float(s.get("band_reverb", 0.18))  # the hall the band shares with the voice
     wet = [fftconvolve(v, h)[:T] * s["reverb"] if s["reverb"] else np.zeros(T) for h in hall]
+    if s["reverb"] and s.get("reverb_duck", 6.0):  # the hall steps back under the words and returns in the pauses
+        under = bm.ducking(v.astype(np.float32), float(s.get("reverb_duck", 6.0)))
+        wet = [w * under for w in wet]
     bl, br = (x + band_hall * fftconvolve(x, h)[:T] if band_hall else x for x, h in zip((L, R), hall))
     rms = lambda x: np.sqrt(np.mean(x[np.abs(x) > 1e-3] ** 2)) if (np.abs(x) > 1e-3).any() else 1.0  # noqa: E731
     k = rms(v) / rms((bl + br) / 2) * s["level"]
@@ -231,7 +269,7 @@ def mix_clear(
     was lowered and the clarity."""
     from . import judge as jd
 
-    clean = voice_chain(np.pad(vocal, (0, max(0, len(L) - len(vocal))))[: len(L)])
+    clean = voice_chain(np.pad(vocal, (0, max(0, len(L) - len(vocal))))[: len(L)], s.get("intent"))
     st = mix(vocal, L, R, s, band_fir, sides)
     c = jd.clarity(clean, st.mean(1), SR)
     target, low = s.get("clarity"), float(s.get("band_floor", -6.0))
@@ -281,13 +319,14 @@ def even_phrases(v: np.ndarray, gap: float = 0.25, most: float = 3.0) -> np.ndar
     return (v * uniform_filter1d(g, size=int(0.03 * SR))).astype(np.float32)
 
 
-def polish(v: np.ndarray, even: bool = True) -> np.ndarray:
+def polish(v: np.ndarray, even: bool = True, intent: np.ndarray | None = None) -> np.ndarray:
     """Only s/sh far sharper than the voice's usual ones, only a shrill edge far above its usual tone, phrase levels
     evened (s/sh peaks 5 dB down in a test song, clarity unchanged). even=False: the levels left to the voice's
-    chain (the profile mix: levelled twice, not three times)."""
+    chain (the profile mix: levelled twice, not three times). The levels are evened around what the singing means
+    (intent: dB per sample, see `intent`; None: the voice's own slow level): a soft verse stays under its chorus."""
     v, _ = tame(v, 5000, 10000, over=15, most=5)
     v, _ = tame(v, 2500, 4500, over=10, most=3)
-    return even_phrases(v) if even else v
+    return bm.riding(v, even_phrases, intent).astype(np.float32) if even else v
 
 
 def with_harmony(lead: np.ndarray, harm: np.ndarray, db: float = -8.0, delay: float = 0.012) -> np.ndarray:

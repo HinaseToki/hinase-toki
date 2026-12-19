@@ -139,8 +139,6 @@ def test_cut_to_drops_what_starts_after_and_leaves_no_rest_at_the_end():
 
 
 def test_feel_mix_and_no_harmony_are_written_into_the_song_folder(tmp_path):
-    from hinase_toki.song import feel as fl
-
     def line(midi, per_beat):
         return [toki.Note("ら", midi + (i % 3), 1 / per_beat) for i in range(6 * per_beat)] + [toki.Note.rest(2)]
 
@@ -150,9 +148,19 @@ def test_feel_mix_and_no_harmony_are_written_into_the_song_folder(tmp_path):
     assert raw["mix"] == {"preset": "dry", "loudness": -14.0} and raw["harmony"] == {"enabled": False}
     s = sp.load(path)
     assert s.mix["reverb"] == 0.0 and s.mix["loudness"] == -14.0
+    # since 17.0 the manner is a setting of the song (performed when it is run), not baked into its score
+    assert raw["feel"] == "sweet" and s.feel == "sweet"
     written = toki.Score.load(tmp_path / "out" / "score.txt")
-    want = fl.bake(fl.shape(toki.Score.load(tmp_path / "lead.txt"), "sweet", arc="auto"))
-    assert list(written) == list(want) and written[0].expr["dyn"] < written[30].expr.get("dyn", 0.0)
+    assert list(written) == list(toki.Score.load(tmp_path / "lead.txt"))
+    (tmp_path / "out" / "cover").mkdir()
+    from hinase_toki.song import _run_prepare as rp
+
+    sung = toki.Score.load(rp._perform(s, s.score))  # what the takes sing: the first line under the last
+    assert sung[0].expr["dyn"] < sung[30].expr.get("dyn", 0.0) and (tmp_path / "out" / "cover" / "feel.yaml").exists()
+    plain = cv.prepare(tmp_path / "lead.txt", tmp_path / "plain", feel="plain")
+    assert rp._perform(sp.load(plain), sp.load(plain).score) == sp.load(plain).score  # the voice alone: as written
+    with pytest.raises(toki.ScoreError, match="one of plain, close"):
+        cv.prepare(tmp_path / "lead.txt", tmp_path / "worse", feel="loudly")
     with pytest.raises(ValueError, match="sweet, dry, bright, loud"):
         cv.prepare(tmp_path / "lead.txt", tmp_path / "bad", mix="wet")
     assert not (tmp_path / "bad").exists()

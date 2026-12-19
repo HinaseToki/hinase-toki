@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import _rough
 from ._audio import FT, midi_to_note, note_to_midi
 from .errors import ScoreError
 
@@ -32,6 +33,14 @@ EXPRESSION = (
     "vib_in",
     "vib_out",
     "port",
+    # since 17.0: a rough voice on the note's vowels (0..1) and its kind (hinase_toki._rough.TYPES, as a number)
+    "rough",
+    "rough_type",
+    # since 17.0: made from the sung audio (hinase_toki._finish): the note's level brought to its phrase's (0..1),
+    # its tone brighter or darker (dB), its first consonant articulated (0..1)
+    "fit",
+    "tilt",
+    "art",
 )
 LISTS = ("ph", "ph_len")  # a note's own phonemes, and their lengths (s; empty: the model's)
 
@@ -79,6 +88,11 @@ def read_score(path: Path) -> list[Note]:
                 ph = [x for x in v.split(",") if x]
             elif k == "ph_len":
                 ph_len = [float(x) if x else None for x in v.split(",")]
+            elif k == "rough_type":  # written by name: rough_type=growl
+                try:
+                    expr[k] = _rough.code(float(v) if v.replace(".", "", 1).isdigit() else v)
+                except ValueError as e:
+                    raise ScoreError(f"line {i}: {e}") from None
             elif k in EXPRESSION:
                 expr[k] = float(v)
             else:
@@ -92,7 +106,7 @@ def read_score(path: Path) -> list[Note]:
 def write_score(path: Path, notes: list[Note], tempo: float | None = None) -> None:
     lines = [f"tempo: {tempo:g}"] if tempo else []
     for n in notes:
-        kv = "".join(f" {k}={v:g}" for k, v in n.expr.items())
+        kv = "".join(f" {k}={_rough.name(v) if k == 'rough_type' else format(v, 'g')}" for k, v in n.expr.items())
         if n.phonemes:
             kv += " ph=" + ",".join(n.phonemes)
         if n.ph_len:

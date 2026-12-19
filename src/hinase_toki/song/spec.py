@@ -14,6 +14,8 @@ Hugging Face voice ("latest", "toki-1.5").
     tidy: {legato: 0.06, borrow: 0.04}   # step 0 (hinase_toki/song/tidy.py); tidy: false sings the score as written
     mix: {level: 0.9, reverb: 0.10, dip: 3, wide: 2.5, band_eq: band_eq.npy, band_tone: true, quiet: [[20, 0], [23, -1.6], [52, -1.6], [57, 0]]}
     mix: {preset: dry, loudness: -14}   # a named mix (sweet | dry | bright | loud) under the song's own settings
+    feel: husky:0.6                 # how it is performed (hinase_toki.perform): a manner, a manner and a strength, a
+                                    # .feel.yaml file or its settings; plain: the voice alone; left out: chosen from the song
     listen: {enabled: false}        # Whisper hears every take (here: in this process, [listen])
     judge: {naturalness: auto}      # SingMOS where torch and s3prl are installed ([judge]); off elsewhere
 
@@ -118,6 +120,7 @@ MIX = {
     "band_tone": False,
     "quiet": [],
     "band_reverb": 0.18,
+    "reverb_duck": 6.0,  # dB the voice's hall steps back while she sings (0: off)
     "preset": None,
     "loudness": -15.0,
     "ceiling": -1.0,
@@ -235,6 +238,7 @@ class Spec:
     parts: list = field(default_factory=list)  # settings for parts of the song (hinase_toki/song/parts.py)
     voices: list = field(default_factory=list)  # other sung parts: [{score, pan (-1..1), db (under the lead), seed}]
     beats_per_bar: float = 4.0  # what `bars:` in parts counts
+    feel: Any = None  # how it is performed (hinase_toki.perform); None: chosen from the song, "plain": as written
 
     @property
     def work(self) -> Path:
@@ -332,6 +336,7 @@ def load(path: Path) -> Spec:
         "style",
         "harmony",
         "voices",
+        "feel",
     }
     if unknown:
         raise ValueError(f"{path}: unknown settings {sorted(unknown)}")
@@ -471,6 +476,16 @@ def load(path: Path) -> Spec:
     for p in parts:
         en.phrase_options(en.Options(), p.get("set") or {})  # unknown settings: an error here
     merged["parts"] = parts
+    feel = raw.get("feel")
+    if isinstance(feel, str) and feel.lower().endswith((".yaml", ".yml")):
+        feel = rel(feel)  # a feel file next to the song
+    try:
+        from .. import perform as pf
+
+        pf.Feel.parse(feel)  # an unknown manner or element: said here, before anything is sung
+    except ValueError as e:
+        raise ValueError(f"{path}: feel: {e}") from None
+    merged["feel"] = feel
     try:
         tempo = float(raw["tempo"])
     except (TypeError, ValueError):

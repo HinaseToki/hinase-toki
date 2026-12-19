@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from . import _finish, _rough
 from ._audio import FT, Array
 from ._curves import (
     clamp_durations,
@@ -37,7 +38,7 @@ from ._session import (  # noqa: F401
     _set_seed,
     ort_sessions,
 )
-from ._text import VOWELS, kana_phonemes, last_vowel, read_dictionary
+from ._text import SUNG, VOWELS, kana_phonemes, last_vowel, read_dictionary
 from ._types import Options, Phrase, Plan  # noqa: F401
 from .errors import LyricError
 
@@ -277,11 +278,47 @@ class Voice:
         """The expensive part: the acoustic graph and the vocoder on a plan."""
         mel, f0, dyn = self.acoustic(plan, o)
         wav = self.vocode(mel, f0)
+        if _finish.wanted(plan.notes):  # each note's level, tone and consonants, before its dyn
+            wav = _finish.apply(wav, plan.ph, plan.durs, plan.ph_note, plan.notes)
         gain = dynamics_gain(dyn[0])[: len(wav)]
         wav = wav * np.pad(gain, (0, len(wav) - len(gain)), constant_values=1.0)
+        rough = self.roughness(plan)
+        if rough:  # after the level, before the gate: the vowels made rough, nothing else touched
+            wav = _rough.apply(wav, f0[0], rough, seed=self.rough_seed()).astype(np.float32)
         return Phrase(
             0.0, gate(wav, plan.ph, plan.durs, o.gate_soft) if o.gate else wav, plan.ph, plan.durs, plan.pitch[0]
         )
+
+    def rough_seed(self) -> int:
+        """What a phrase's rough voice draws from: (seed, phrase), as its noise does."""
+        return (self.seed if self.seed is not None else 0) * 100003 + self.phrase
+
+    def roughness(self, plan: Plan) -> dict[str, Array]:
+        """How rough each frame of a plan is sung, by kind (hinase_toki._rough.TYPES): the notes' `rough` on their
+        vowels, each with its own `rough_type`, under the song's roughness lane. Empty: nothing is rough."""
+        lane = self.lanes.get("roughness")
+        if lane is None and not any(n.expr.get("rough") for n in plan.notes):
+            return {}
+        ph, durs, ph_note, notes = plan.ph, plan.durs, plan.ph_note, plan.notes
+        n = int(sum(durs))
+        amount = phoneme_curve(ph, durs, ph_note, notes, "rough", True)[None]
+        if lane is not None:
+            sung = np.concatenate([np.full(d, float(p in SUNG), np.float32) for p, d in zip(ph, durs)])
+            amount = apply_lane(amount, lane, frame_times(self.t0, n, FT)) * sung
+        amount = np.clip(amount[0], 0.0, 1.0)
+        if not amount.any():
+            return {}
+        default = _rough.code(_rough.DEFAULT)
+        kind = np.concatenate([np.full(d, notes[k].expr.get("rough_type", default)) for d, k in zip(durs, ph_note)])
+        out = {name: np.where(kind == i + 1, amount, 0.0) for i, name in enumerate(_rough.TYPES)}
+        if out["fry"].any():  # at the notes' starts and ends
+            spans, pos = [], 0
+            for p, d in zip(ph, durs):
+                if p in SUNG:
+                    spans.append((pos, d))
+                pos += d
+            out["fry"] = _rough.fry_edges(out["fry"], spans)
+        return out
 
     def vocode(self, mel: Array, f0: Array) -> Array:
         """The waveform of a mel spectrogram and its f0 [1, n] (Hz)."""

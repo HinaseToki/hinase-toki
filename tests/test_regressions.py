@@ -195,3 +195,13 @@ def test_help_names_the_song_commands(capsys):
         cli.main(["--help"])
     text = capsys.readouterr().out
     assert "toki song explain" in text and "toki score midi" in text and "exit codes" in text
+
+
+def test_a_score_from_an_openutau_project_saves_as_a_project_that_loads(tmp_path):
+    # what a .ustx load keeps for baking back (its track) is no key of a .toki.yaml: save leaves it out
+    score = toki.Score([toki.Note("か", "A4", 1)], tempo=120)
+    score.meta["openutau_track"] = {"singer": "x"}
+    score.meta["seed"] = 3
+    score.save(tmp_path / "p.toki.yaml")
+    back = toki.Score.load(tmp_path / "p.toki.yaml")
+    assert back.meta == {"seed": 3} and len(list(back)) == 1
