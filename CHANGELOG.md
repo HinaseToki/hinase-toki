@@ -4,6 +4,33 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [17.1] - 2026-12-21
+
+**A new default voice: `latest` is Toki 1.6** (`toki-1.6`, internal `jaten1x`, Hugging Face tag `v16.0`; workshop
+v16.0). **A take of the same score differs from 17.0**, with the same feel and seed, because the voice differs.
+Nothing else in the engine changed. Toki 1.6 needs the engine of 17.0 (its tension predictor).
+
+**To stay on Toki 1.5:** `toki.load("toki-1.5")`, `--voice toki-1.5` (`toki sing`, `toki render`, `toki bake`),
+`voice: toki-1.5` in a `.toki.yaml`, `voice: {timbre: toki-1.5}` in `song.yaml`. A project that names its voice
+keeps it.
+
+### Changed
+- `hub.LATEST` is `toki-1.6`. Against Toki 1.5 it takes a tension curve and carries a tension predictor
+  (`tension/`, `"tension": {"folder": "tension", "bias": 1.9}` in `toki.json`), so the performance engine moves
+  tension with the dynamics (`ten`, docs/performance.md). Measured on the evaluation scores against Toki 1.5:
+  notes more than 50 cents off .018 (.026), faults per 100 notes 2.84 (4.77), the recognizer's error rate the same
+  within the method's noise, the pitch held up to D#6/E6 where Toki 1.5 fails at C6. The r after く starts
+  slightly shallower; the change in tone colour with the dynamics is small. Nothing was judged by ear. The
+  download is ~575 MB (~490 MB).
+- The song settings (`hinase_toki.song.spec.VOICE`: `vowel_br`, `floor`, ...) were tuned on Toki 1.5 and are kept
+  as they were.
+- **OpenUtau stays on Toki 1.5**: Toki 1.6 ships no OpenUtau voicebank. `hub.VOICEBANK` (`toki-1.5`) names the
+  newest voice that has one; a written `.ustx` names its voicebank, `HinaseToki_1.5`, as in 17.0, and `toki bake`
+  with a voice newer than that writes `HinaseToki_1.5` as the singer (not a `HinaseToki_1.6` OpenUtau cannot find)
+  and says so in the project's comment. A baked Toki 1.6 project is sung in OpenUtau in Toki 1.5's timbre and
+  without tension; bake with `--voice toki-1.5` for the voice OpenUtau sings with.
+- README, help and docs name the default voice; docs/voices.md compares the two and says how to keep Toki 1.5.
+
 ## [17.0] - 2026-12-21
 
 **A score is now performed by default**: `toki sing`, `toki cover`, `toki song` and `Voice.sing` /

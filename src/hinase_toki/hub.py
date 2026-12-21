@@ -8,10 +8,13 @@ from pathlib import Path
 
 from .errors import DownloadError, VoiceNotFound
 
-__all__ = ["LATEST", "cache_dir", "fetch", "fetch_files", "repo_id"]
+__all__ = ["LATEST", "VOICEBANK", "cache_dir", "fetch", "fetch_files", "repo_id"]
 
 ORG = "HinaseToki"
-LATEST = "toki-1.5"  # the voice this package version sings with by default
+LATEST = "toki-1.6"  # the voice this package version sings with by default
+# The newest voice that ships an OpenUtau voicebank (openutau/HinaseToki_1.5.zip). Toki 1.6 has none: a .ustx
+# written or baked for a newer voice names this one's voicebank, the singer OpenUtau users actually have.
+VOICEBANK = "toki-1.5"
 FILES = ["toki.json", "acoustic/*", "variance/*", "vocoder/*", "tension/*"]  # not openutau/ or samples/
 
 

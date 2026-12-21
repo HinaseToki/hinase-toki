@@ -1,6 +1,6 @@
 """The settings of one cover (song.yaml next to its files). Paths are relative to the yaml's folder;
 the voice (`voice.timbre`) is an export folder, a name a host registered (hinase_toki.song._paths.MODELS) or a
-Hugging Face voice ("latest", "toki-1.5").
+Hugging Face voice ("latest", "toki-1.6", "toki-1.5").
 
     score: score.txt                # lyric NOTE beats (toki score midi lines ... --exact)
     tempo: 171
@@ -40,7 +40,7 @@ import yaml
 from . import _paths as paths
 from . import hooks
 
-# the voice: one export ("latest": Toki 1.5). Two-export recipes (singing, pitch_from, blend, fast) were removed (2026-12-03)
+# the voice: one export ("latest": Toki 1.6 since 17.1; the values below were tuned on Toki 1.5). Two-export recipes (singing, pitch_from, blend, fast) were removed (2026-12-03)
 # hold 0: a note before a rest does not fall into it, floor 2: vowels stay within 2 dB of the phrase (2026-12-01;
 # were 0.5 and 3). vowel_br -3: vowels
 # less breathy (local eval 2026-11-30, 1 seed: CER .359 -> .334, faults/100 3.73 -> 2.87; -8 dB: CER .455)

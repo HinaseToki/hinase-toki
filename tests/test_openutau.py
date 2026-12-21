@@ -280,3 +280,28 @@ def test_a_phoneme_moved_by_hand_in_openutau_stays_moved_when_baked(voice, tmp_p
     other = yaml.safe_load((tmp_path / "c.ustx").read_text(encoding="utf-8"))["voice_parts"][0]
     off = lambda p: next((o.get("offset", 0) for o in p["notes"][-1]["phoneme_overrides"] if o["index"] == 0), 0)  # noqa: E731
     assert off(part) - off(other) == 25
+
+
+@pytest.mark.parametrize(
+    "name, singer",
+    [("toki-1.6", "HinaseToki_1.5"), ("toki-1.5", "HinaseToki_1.5"), ("toki-1.4", "HinaseToki_1.4"), ("x", None)],
+)
+def test_a_voice_without_a_voicebank_is_baked_for_the_newest_voicebank(voice_dir, tmp_path, name, singer):
+    """Toki 1.6 ships no OpenUtau voicebank (no openutau/ on Hugging Face): its baked project names Toki 1.5's,
+    the newest there is, never a HinaseToki_1.6 OpenUtau cannot find. Older voices keep their own."""
+    import json
+
+    from fakes import StandIn
+    from hinase_toki import hub
+    from hinase_toki.voice import Voice
+
+    raw = json.loads((voice_dir / "toki.json").read_text(encoding="utf-8"))
+    (voice_dir / "toki.json").write_text(json.dumps({**raw, "name": name}), encoding="utf-8")
+    score = toki.Score([toki.Note("か", "A4", 1), toki.Note("ら", "B4", 2)], tempo=100)
+    report = openutau.bake(Voice(voice_dir, feel="plain", _session=StandIn), score, tmp_path / "b.ustx", rules=False)
+    track = yaml.safe_load((tmp_path / "b.ustx").read_text(encoding="utf-8"))["tracks"][0]
+    want = singer or _ustx.SINGER
+    assert track["singer"] == report["singer"] == want
+    assert _ustx.SINGER == "HinaseToki_" + hub.VOICEBANK.split("-", 1)[1] == "HinaseToki_1.5"
+    comment = yaml.safe_load((tmp_path / "b.ustx").read_text(encoding="utf-8"))["voice_parts"][0]["comment"]
+    assert ("has no OpenUtau voicebank" in comment) == (name == "toki-1.6")
