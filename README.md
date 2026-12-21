@@ -108,6 +108,7 @@ toki cover song.mid                      # a finished song from the file you hav
 toki cover main.ust harm.ust:-1:-10 --backing inst.wav --quick
 toki check vocal.wav score.ust           # the take against its score: squeaks, sound in rests, breaths sung as notes,
                                          # how clear each kind of consonant is, how even the levels are
+toki check vocal.wav score.ust --ear     # also a speech recogniser's letters wrong and the worst lines ([listen])
 toki song song.yaml                      # harmony, a band from the MIDI, takes chosen, mixed and mastered
 toki song explain                        # every song.yaml setting and its default
 toki song profile mix.wav -o rock.json   # a mix you like as numbers (loudness, range, balance and width by octave)
@@ -216,7 +217,8 @@ backing shorter than the score (a short version): only the notes the recording c
 command says how many. It needs the recording's place: `--offset` (negative when the recording starts after the
 score does), or the place it finds itself when that is sure.
 
-Extras: `[listen]` (Whisper hears the takes), `[judge]` (SingMOS naturalness), `[separate]` (Demucs), `[all]`.
+Extras: `[listen]` (Whisper hears the takes, and `toki check --ear`), `[judge]` (SingMOS naturalness), `[separate]`
+(Demucs), `[all]`.
 A soundfont band needs FluidSynth and a `.sf2`; reading other audio and MP3 output need ffmpeg.
 
 ## License

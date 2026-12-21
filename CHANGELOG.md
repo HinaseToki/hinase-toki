@@ -25,6 +25,18 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   `perform.TENSION`, `TENSION_MOST` and the new `TENSION_UNDER` otherwise). A voice without tension (Toki 1.5) sings
   the same samples as before. Not checked by ear.
 
+### Added
+- **`toki check --ear`: are the words understood?** A speech recogniser (faster-whisper, `medium` unless another
+  model is named; `pip install "hinase-toki[listen]"`, which now also brings pykakasi) writes down each line of the
+  take, and the letters it gets wrong are counted against the score's lyrics as they sound (hiragana, particles as
+  sung), as the voice's own evaluation counts them: the CER of the take and the worst lines with their times
+  (`hinase_toki.song.ear`; any function from 16 kHz audio to text can stand in for the recogniser). Nothing
+  changes without `--ear`. Measured on three evaluation scores sung by Toki 1.5 and 1.6 (4 CPU cores): medium
+  takes about as long as the take, small 0.4 of that, large-v3-turbo 1.3; CER 0.40, 0.23, 0.32 (1.5) and 0.60,
+  0.36, 0.57 (1.6) with medium, and the same take moved by up to 0.3 between small, medium and large-v3-turbo (small
+  looped on a word, large-v3-turbo wrote words never sung). A rough guide to compare takes of one song, not a
+  listener.
+
 ## [17.0] - 2026-12-21
 
 **A score is now performed by default**: `toki sing`, `toki cover`, `toki song` and `Voice.sing` /

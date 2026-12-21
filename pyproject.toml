@@ -37,7 +37,7 @@ dependencies = [
 [project.optional-dependencies]
 ja = ["pykakasi>=2.2"]
 song = ["scipy>=1.10"]
-listen = ["scipy>=1.10", "faster-whisper>=1.0"]
+listen = ["scipy>=1.10", "faster-whisper>=1.0", "pykakasi>=2.2"]
 judge = ["scipy>=1.10", "torch>=2.1", "s3prl>=0.4"]
 separate = ["scipy>=1.10", "demucs>=4.0"]
 export = ["onnx>=1.15"]

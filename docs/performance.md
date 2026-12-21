@@ -328,5 +328,13 @@ its length, its burst or noise and the dip of its closure against the vowel afte
 of the notes' levels, the sung-out parts against the soft ones, and for a performed score how closely the take
 follows the level asked of each note and how much brighter a louder note is. `toki check vocal.wav score --chain`
 measures the take again after the mix's voice chain and says what is left.
+`toki check vocal.wav score --ear` also has a speech recogniser write the words down, line by line, and counts
+the letters it gets wrong against the lyrics (CER, compared as the words sound: hiragana, particles as sung),
+with the worst lines and their times (`hinase_toki.song.ear`; faster-whisper `medium` on the CPU unless another
+model is named, `--ear small`; needs `pip install "hinase-toki[listen]"`). It is a recogniser trained on speech,
+not a listener. On three short evaluation scores (eval_mix, eval_fast, eval_sokuon) it took about as long as
+the take on four cores (medium; small 0.4 of that, large-v3-turbo 1.3), and the same take's CER moved by up to
+0.3 from one model to another; small looped on a word, large-v3-turbo wrote words that were never sung. Compare
+takes of one song heard by one model, and read the worst lines as places to listen to, not as a verdict.
 `python tools/perform_report.py` sings a short score in every manner and every kind of rough voice and prints
 those numbers with `toki check`'s findings. Nothing in it hears whether a take is beautiful.
