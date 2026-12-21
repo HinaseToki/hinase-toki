@@ -168,7 +168,7 @@ def _perform(a: argparse.Namespace, voice: Any, score: Any) -> tuple[Any, Path |
     """The performance (hinase_toki.perform) and the feel file --explain wrote; one line says what was chosen."""
     from . import perform
 
-    feel = perform.Feel.parse(a.feel).with_set(a.set)
+    feel = perform.Feel.parse(a.feel if a.feel is not None else score.meta.get("feel")).with_set(a.set)
     if a.follow:
         feel.follow = str(a.follow)
     done = voice.perform(score, feel, seed=a.seed)
@@ -289,6 +289,7 @@ def _render(a: argparse.Namespace) -> int:
         raise ScoreError(f"{a.project}: options: {e}") from None
     song = voice.sing(
         score,
+        feel=meta.get("feel"),
         lyrics=meta.get("lyrics"),
         rules=rules,
         options=opts,

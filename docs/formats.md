@@ -1,0 +1,80 @@
+# Score files
+
+`Score.load` reads and `Score.save` writes a score by its file name. Only a `.toki.yaml` keeps everything; the
+others keep what their format has a place for, and this page says what that is.
+
+| File | Read | Written | Keeps |
+|---|---|---|---|
+| `.toki.yaml` | yes | yes | everything: notes with every expression, phonemes and their lengths, the tempo map, curves, phrase seeds, and how to sing it (voice, seed, feel, options, rules, lyrics, time signatures, the OpenUtau singer and moved phonemes of a project it came from) |
+| `.txt` | yes | yes | notes with every expression, phonemes and their lengths, the tempo map |
+| `.ustx` (OpenUtau) | yes | yes | notes, the dictionary's lyrics, phonemes, vibrato, the tempo map, time signatures, curves (below) |
+| `.ust` (UTAU) | yes | yes | notes, rests, breaths, the tempo map, and a note's dyn, vel, vibrato, scoop, fall, port, gen and br (below) |
+| `.mid` | yes | no | read: one track's melody and its words (`Score.from_midi`) |
+
+`Score.save` raises a `ScoreError` for `.mid`, `.midi`, `.wav`, `.flac`, `.mp3` and `.ogg` instead of writing a
+text score into them: `voice.sing(score).save("vocal.wav")` sings a score into audio.
+
+A `.toki.yaml` can name how it is sung:
+
+```yaml
+voice: toki-1.6
+seed: 1
+feel: lead:0.7        # toki render and toki sing perform it so (a manner, plain, or a .feel.yaml); --feel wins
+```
+
+## UTAU (.ust)
+
+```python
+score.save("song.ust")  # warns of what a UST has no place for
+back = toki.Score.from_ust("song.ust", expression=True)  # the note fields below read back
+```
+
+Written as UTAU reads it: 480 ticks a beat, Shift-JIS (cp932), or UTF-8 with `Charset=UTF-8` in `[#VERSION]` when
+a lyric has no Shift-JIS spelling (Korean), CRLF line ends, `Mode2=True`. A tempo change goes on the note where it
+happens; a note a tempo change falls inside is split, and its second piece is `+` (held), which is read back as
+one note. A breath is written `AP`, a rest `R`. A note's expression:
+
+| Toki | UST field | Conversion |
+|---|---|---|
+| `dyn` (dB) | `Intensity` | 100 x 10^(dyn / 20), 0..200 (so up to +6 dB) |
+| `vel` | `Velocity` | 100 + 100 x log2(vel), 0..200 (OpenUtau's VELC) |
+| `vib`, `vib_rate`, `vib_delay`, `vib_in`, `vib_out` | `VBR` | length: the share of the note from `vib_delay` on (%); cycle: 1000 / `vib_rate` ms; depth: `vib` x 100 cents; fade in and out: `vib_in`, `vib_out` as % of the vibrato. Toki's own defaults (0.35 s in, 0.12 s out, 5.3 Hz) where a note leaves them out |
+| `scoop` (semitones) | `PBS`, `PBW`, `PBY` | the first pitch point at -scoop x 10 (tenths of a semitone), back to the note over 160 ms (or half the note) |
+| `fall` (semitones) | `PBW`, `PBY` | the last pitch point, -fall x 10, over the note's last 200 ms (or half the note) |
+| `port` (s) | `PBS`, `PBW` | a first point with no height (`PBS=0`: it starts on the note before), reached after port x 1000 ms |
+| `gen` | `Flags` g | -gen x 100 x 5 / 12, -100..100 (OpenUtau's GENC) |
+| `br` (dB) | `Flags` B | 50 + br / 0.24, 0..100 (50 is as sung) |
+
+Values are whole numbers in UTAU, so a round trip comes back rounded: dyn to about 0.1 dB near 0 dB (within 1 dB
+down to -26 dB), vel to about 0.7 %, br to 0.24 dB, gen to 0.024, the vibrato's timing to 1 % of the note. A
+value beyond a field's range is clipped, and `save` says so. A note with both a scoop and a port keeps the scoop.
+
+Not written, and named in the warning: the other expression (`ten`, `voi`, `rough`, `rough_type`, `cents`,
+`high`, `center`, `vs`, `flat`, `expr`, `fit`, `tilt`, `art`), phonemes and their lengths, curves, phrase seeds.
+A rest at the very end of a score is written but not read back (a UST's notes end where its last sung note does).
+
+Reading (`Score.load`, `Score.from_ust`): a UST's lyric field holds a voicebank's sample names, and they are read
+as what they mean (`Score.from_ust` lists them). The note fields above are read only with `expression=True`: a UST
+made for a UTAU voicebank carries that bank's own vibrato and bends, and Toki's performance leaves a note's
+expression alone, so reading them by default would change how every UST sings. Pitch points written by another
+tool are read as near as they come: a first point with a height is a scoop, one without is a port, a last point
+off the note is a fall. A file is read as UTF-8 first, then Shift-JIS, then Korean (cp949), so a UTF-8 UST of
+`らららら` is read as written.
+
+## OpenUtau (.ustx)
+
+| OpenUtau | Toki lane | Conversion (as OpenUtau's DiffSinger renderer reads them) |
+|---|---|---|
+| PITD | pitch | cents, added to the model's pitch |
+| DYN | dynamics | value / 10 dB |
+| BREC | breathiness | value x 0.12 dB (100 is 12 dB) |
+| VOIC | voicing | (value - 100) x 0.12 dB |
+| GENC | gender | -value x 12 / 5 / 100 (100 is 12 semitones down; the voice's range is 5) |
+| VELC | velocity | 2^((value - 100) / 100), scaling |
+
+A curve is written in the mode its OpenUtau curve has: `add` (velocity: `scale`). A pitch curve that replaces the
+pitch (`mode="replace"`, MIDI note numbers) is written as PITD cents from the note sung at each point (in a rest,
+the note before it) and comes back as an `add` curve in cents. Any other mode (a `scale` pitch curve, a `replace`
+dynamics curve, an `add` velocity curve) raises a `ScoreError` rather than writing a curve that means something
+else; a `.toki.yaml` keeps it. Expr and roughness curves have no OpenUtau curve and are left out. `toki bake`
+writes the engine's own decisions into a project instead (README, OpenUtau).

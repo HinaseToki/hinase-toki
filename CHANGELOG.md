@@ -4,6 +4,25 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+### Added
+- `Score.save("song.ust")` writes a UTAU score: cp932 (UTF-8 with `Charset=UTF-8` when a lyric needs it), 480
+  ticks a beat, tempo changes, and a note's dyn, vel, vibrato, scoop/fall/port and gen/br as Intensity, Velocity,
+  VBR, PBS/PBW/PBY and the g and B flags. It warns of what a UST has no place for.
+  `Score.from_ust(path, expression=True)` reads those fields back (off by default: a voicebank's UST keeps
+  singing as before). docs/formats.md says what every score file keeps.
+- A `.toki.yaml` keeps `feel` (`toki render` and `toki sing` perform it so; `--feel` wins) and what an OpenUtau
+  project it came from says (`openutau_track`, `openutau_offsets`).
+
+### Fixed
+- `Score.save` raises on `.mid`, `.midi`, `.wav`, `.flac`, `.mp3` and `.ogg` instead of writing a text score
+  into them.
+- `.ustx`: a pitch curve that replaces the pitch (MIDI) is written as cents from the notes; it came back as
+  +60 cents for a C4. A curve in a mode its OpenUtau curve has no place for raises instead of being written as
+  if it were one.
+- `toki score ust` and `toki song piano-band` read a UST through `Score.from_ust`: a UTF-8 UST's lyrics were
+  read as Shift-JIS mojibake, and VCV aliases and romaji are now read as their kana. A UST lyric `+` holds the
+  note before it.
+
 ## [17.1] - 2026-12-21
 
 **A new default voice: `latest` is Toki 1.6** (`toki-1.6`, internal `jaten1x`, Hugging Face tag `v16.0`; workshop

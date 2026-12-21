@@ -29,7 +29,6 @@ from typing import Any
 import argparse
 import collections
 import difflib
-import re
 from pathlib import Path
 
 import numpy as np
@@ -44,20 +43,15 @@ RESTS = {"R", "r", "br", ""}  # a MIDI's form keeps every syllable, ら too
 
 
 def read_ust(path: Path) -> list[tuple[float, str, float, int]]:
-    """(start beat, lyric, beats, MIDI) of every event, rests included (Shift-JIS or UTF-8)."""
-    raw = path.read_bytes()
-    try:
-        txt = raw.decode("shift_jis")
-    except UnicodeDecodeError:
-        txt = raw.decode("utf-8", errors="replace")
+    """(start beat, lyric, beats, MIDI) of every event, rests included ("R", MIDI 60), as Score.from_ust reads the
+    file (UTF-8 or Shift-JIS; a VCV alias or romaji as its kana, a breath as "br"; no length changed)."""
+    from ..score import Score
+
     out, t = [], 0.0
-    for blk in re.split(r"\n(?=\[#)", txt.replace("\r\n", "\n")):
-        if not re.match(r"\[#\d+\]", blk):
-            continue
-        kv = dict(line.split("=", 1) for line in blk.splitlines()[1:] if "=" in line)
-        n = int(kv.get("Length", 0)) / TICKS
-        out.append((t, kv.get("Lyric", "R"), n, int(kv.get("NoteNum", 60))))
-        t += n
+    for n in Score.from_ust(path, shortest=0.0):
+        lyric = "R" if n.is_rest else "br" if n.lyric == "AP" else n.lyric
+        out.append((t, lyric, n.beats, n.midi if n.midi is not None else 60))
+        t += n.beats
     return out
 
 

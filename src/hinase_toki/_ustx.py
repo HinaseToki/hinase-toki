@@ -10,7 +10,7 @@ the tempo map, time signatures, and these curves:
     DYN       dynamics      value / 10 dB
     BREC      breathiness   value x 0.12 dB (100 is 12 dB)
     VOIC      voicing       (value - 100) x 0.12 dB
-    GENC      gender        -value x 5 / 12 / 100 (100 is 12 semitones down; the voice's range is 5)
+    GENC      gender        -value x 12 / 5 / 100 (100 is 12 semitones down; the voice's range is 5)
     VELC      velocity      2 ^ ((value - 100) / 100), scaling
 
 Written: one track, one part, the same mapping back. The track sings with the newest OpenUtau voicebank (Toki 1.5's)
@@ -18,7 +18,9 @@ Written: one track, one part, the same mapping back. The track sings with the ne
 Lyrics the voicebank's dictionary has no entry for (っ, ー, two morae on one note) are written as the phonemes Toki
 sings them with (`k a cl`), the way OpenUtau's DiffSinger phonemizer takes them, and read back as phonemes.
 A round trip keeps notes, the dictionary's lyrics, phonemes, the tempo map and
-`add`/linear curves; `scale`/`replace` curves and phrase seeds have no place in a .ustx (.toki.yaml keeps them).
+`add`/linear curves (velocity: `scale`). A pitch curve that replaces the pitch (MIDI) is written as PITD cents
+from the notes and comes back as an `add` curve; any other mode OpenUtau's curve has no place for is an error.
+Phrase seeds have no place in a .ustx (.toki.yaml keeps them).
 PITD bends OpenUtau's own base pitch, not Toki's, so the same values do not sound the same in both.
 """
 
@@ -262,6 +264,39 @@ def _ticks_at(score: Score, seconds: float) -> int:
     return round((b0 + (seconds - t) * bpm / 60) * RESOLUTION)
 
 
+_BACK = {spec[0]: (abbr, spec) for abbr, spec in LANES.items()}  # Toki lane -> its OpenUtau curve
+
+
+def _sung_at(score: Score) -> Callable[[float], float]:
+    """The pitch (MIDI) of the note sung at a time; in a rest, the note before it (or, before any, the first)."""
+    starts: list[float] = []
+    pitches: list[float] = []
+    beat = 0.0
+    for n in score:
+        if n.midi is not None:
+            starts.append(score.time_at(beat))
+            pitches.append(float(n.midi))
+        beat += n.beats
+    if not pitches:
+        raise ScoreError("a pitch curve that replaces the pitch needs a sung note to be written as PITD")
+    return lambda t: pitches[max(bisect.bisect_right(starts, t) - 1, 0)]
+
+
+def _as_written(score: Score, lane: str, c: Curve) -> list[tuple[float, float]]:
+    """A curve's points in the mode its OpenUtau curve takes: a pitch curve that replaces the pitch (MIDI) becomes
+    cents from the notes (PITD); any other mode an OpenUtau curve has no place for is an error, not a wrong curve."""
+    mode = _BACK[lane][1][2]
+    if c.mode == mode:
+        return list(c.points)
+    if lane == "pitch" and c.mode == "replace":
+        sung = _sung_at(score)
+        return [(t, (v - sung(t)) * 100) for t, v in c.points]
+    raise ScoreError(
+        f"curve {lane!r} ({c.mode}): {_BACK[lane][0].upper()} in a .ustx can only {mode} "
+        f"(save a .toki.yaml to keep it, or turn it into a {mode} curve)"
+    )
+
+
 def save(score: Score, path: Path) -> None:
     notes, pos, prev = [], 0, "a"
     for n in score:
@@ -306,15 +341,14 @@ def save(score: Score, path: Path) -> None:
             notes.append(note)
         pos += dur
     curves = []
-    back = {lane: (abbr, spec) for abbr, spec in LANES.items() for lane in [spec[0]]}
     for lane, c in score.curves.items():
-        if lane not in back:
+        if lane not in _BACK:
             continue
-        abbr, (_, _, _, _, from_toki) = back[lane]
+        abbr, (_, _, _, _, from_toki) = _BACK[lane]
         curves.append(
             {
                 "xs": [_ticks_at(score, t) for t, _ in c.points],
-                "ys": [round(float(from_toki(v)), 3) for _, v in c.points],
+                "ys": [round(float(from_toki(v)), 3) for _, v in _as_written(score, lane, c)],
                 "abbr": abbr,
             }
         )

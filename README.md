@@ -85,8 +85,10 @@ voice takes).
 
 ## Files
 
-`Score.load` / `save`: `.txt`, `.toki.yaml` (a whole project), `.ustx` (OpenUtau), `.mid` (its own words or `lyrics=`),
-`.ust` (UTAU: sample names read as syllables, breaths and stops; `Score.from_ust` for its options).
+`Score.load` / `save`: `.txt`, `.toki.yaml` (a whole project), `.ustx` (OpenUtau), `.ust` (UTAU: sample names read
+as syllables, breaths and stops; `Score.from_ust` for its options), `.mid` (read only: its own words or `lyrics=`).
+Only a `.toki.yaml` keeps everything; [docs/formats.md](docs/formats.md) says what each format keeps, and how a
+note's dynamics, velocity, vibrato, scoops and falls go into a `.ust` and come back.
 `toki render song.ustx -o vocal.wav` sings an OpenUtau project with the recommended settings.
 
 ## OpenUtau
