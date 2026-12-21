@@ -289,6 +289,26 @@ went on brightening the contrast (12.6 dB at 15 under) without any of these meas
 what the voice learned that only listening could say it is still the voice; it was not tried by ear. Scaling the
 predictor's own contour (x0.5, x1.5) changed nothing measurable.
 
+Whether the words are still understood was measured with `toki check --ear`'s method (a recogniser, not a
+listener) on eval_mix, eval_fast and eval_sokuon, 2 seeds each; the mean CER (lower is better; the two seeds'
+means in brackets):
+
+| | medium | large-v3-turbo |
+| --- | --- | --- |
+| Toki 1.5, plain | 0.29 (0.35, 0.23) | 0.34 (0.45, 0.23) |
+| Toki 1.5, performed | 0.29 (0.32, 0.26) | 0.35 (0.37, 0.34) |
+| Toki 1.6, plain (the predictor's tension and the bias only) | 0.35 (0.41, 0.29) | 0.32 (0.36, 0.28) |
+| Toki 1.6, performed, no tension written | 0.48 (0.53, 0.44) | 0.44 (0.52, 0.36) |
+| Toki 1.6, performed, 17.0's mapping | 0.48 (0.51, 0.44) | 0.46 (0.56, 0.36) |
+| Toki 1.6, performed, this mapping | 0.44 (0.49, 0.40) | 0.43 (0.52, 0.34) |
+| Toki 1.6, performed, only the soft side (6 under) | 0.42 (0.46, 0.38) | 0.42 (0.48, 0.36) |
+| Toki 1.6, performed, only the loud side (4 over) | 0.50 (0.55, 0.44) | 0.47 (0.55, 0.38) |
+
+The mapping costs nothing (the same performance with no tension at all is as bad or worse), and the soft side is
+not where words are lost. What costs Toki 1.6 its words is the rest of the performance: sung plain it is as well
+understood as Toki 1.5, performed it loses about 0.1, on both recognisers and both seeds, while Toki 1.5 sings
+the same performed scores without loss. Which element does it has not been found yet.
+
 ### In the mix
 
 A mix that levels the voice toward one loudness takes the dynamics out again (the chain of 16.0 left 45 % of

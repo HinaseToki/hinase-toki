@@ -23,7 +23,11 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   faulted notes and clipping as good or better; see docs/performance.md for the sweep. A voice may set its own
   mapping in `toki.json` (`"tension": {..., "per_db": 4, "over": 4, "under": 6}`, each key optional; the constants
   `perform.TENSION`, `TENSION_MOST` and the new `TENSION_UNDER` otherwise). A voice without tension (Toki 1.5) sings
-  the same samples as before. Not checked by ear.
+  the same samples as before. Not checked by ear. Heard by a recogniser (`toki check --ear`'s method; eval_mix,
+  eval_fast, eval_sokuon, 2 seeds; CER with medium / large-v3-turbo), the mapping costs no intelligibility: Toki 1.6
+  performed with it 0.44 / 0.43, with 17.0's 0.48 / 0.46, with no tension at all 0.48 / 0.44. **Performing itself
+  does cost Toki 1.6** (not Toki 1.5): sung plain 0.35 / 0.32, against Toki 1.5 plain 0.29 / 0.34 and performed
+  0.29 / 0.35. Which element of the performance does it is not yet known (docs/performance.md).
 
 - **`toki song` and `toki cover` perform for the song's voice, as `toki sing` does.** Until now they performed
   the score without asking the voice what it takes, so no note got `ten` (tension) or `gen`; now a voice that takes
@@ -39,7 +43,7 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   (`hinase_toki.song.ear`; any function from 16 kHz audio to text can stand in for the recogniser). Nothing
   changes without `--ear`. Measured on three evaluation scores sung by Toki 1.5 and 1.6 (4 CPU cores): medium
   takes about as long as the take, small 0.4 of that, large-v3-turbo 1.3; CER 0.40, 0.23, 0.32 (1.5) and 0.60,
-  0.36, 0.57 (1.6) with medium, and the same take moved by up to 0.3 between small, medium and large-v3-turbo (small
+  0.36, 0.57 (1.6, performed: see above for why 1.6 came out worse) with medium, and the same take moved by up to 0.3 between small, medium and large-v3-turbo (small
   looped on a word, large-v3-turbo wrote words never sung). A rough guide to compare takes of one song, not a
   listener.
 
