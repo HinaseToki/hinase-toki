@@ -5,19 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>토키 스튜디오</title>
 <script src="coi-serviceworker.js"></script>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <nav id="menubar" aria-label="메뉴"></nav>
 
 <header id="topbar">
+  <button class="chip opener" id="open" data-icon="open" title="불러오기: ustx, ust, mid, toki.yaml, txt (Ctrl+O). 파일을 화면에 끌어다 놓아도 됩니다.">불러오기</button>
+  <span class="sep"></span>
   <button class="chip" id="timesig" title="박자">4/4</button>
   <button class="chip" id="bpm" title="템포 (눌러서 바꾸기)">120 BPM</button>
   <span class="sep"></span>
-  <button class="icon" id="toStart" title="처음으로 (Home)" aria-label="처음으로">⏮</button>
-  <button class="icon" id="play" title="재생 / 일시정지 (Space)" aria-label="재생">▶</button>
-  <button class="icon" id="stop" title="정지" aria-label="정지">■</button>
-  <button class="chip" id="render" title="바뀐 구절을 다시 부릅니다">부르기</button>
+  <button class="icon" id="toStart" data-icon="start" title="처음으로 (Home)" aria-label="처음으로"></button>
+  <button class="icon" id="play" data-icon="play" title="재생 / 일시정지 (Space)" aria-label="재생"></button>
+  <button class="icon" id="stop" data-icon="stop" title="정지" aria-label="정지"></button>
+  <button class="chip accent" id="render" data-icon="sing" title="바뀐 구절을 다시 부릅니다">부르기</button>
   <span class="sep"></span>
   <output id="clock">00:00.000</output>
   <span class="grow"></span>
@@ -28,7 +30,7 @@
   <div id="trackHead">
     <div class="row"><strong id="trackName">Track1</strong><span class="grow"></span>
       <button class="tiny" id="mute" title="음소거" aria-pressed="false">M</button></div>
-    <div class="row"><button class="chip wide" id="singer" title="가수">Hinase Toki</button></div>
+    <div class="row"><button class="singer" id="singer" title="가수 정보"><span class="avatar" aria-hidden="true">ト</span><span><b>Hinase Toki</b><small>DiffSinger · 일본어</small></span></button></div>
     <div class="row"><label class="muted" for="feel">창법</label>
       <select id="feel">
         <option value="">자동</option><option value="plain">plain (목소리 그대로)</option><option>close</option><option>lead</option>
@@ -40,10 +42,10 @@
 </section>
 
 <div id="tools" role="toolbar" aria-label="편집 도구">
-  <button class="tool" data-tool="select" title="선택 (1)">선택</button>
-  <button class="tool" data-tool="pen" title="펜 (2): 드래그로 음표 그리기, 오른쪽 클릭으로 지우기">펜</button>
-  <button class="tool" data-tool="eraser" title="지우개 (3)">지우개</button>
-  <button class="tool" data-tool="knife" title="칼 (4): 음표 자르기">칼</button>
+  <button class="tool" data-tool="select" data-icon="select" title="선택 (1): 클릭·드래그로 고르고 옮기기">선택<kbd>1</kbd></button>
+  <button class="tool" data-tool="pen" data-icon="pen" title="펜 (2): 드래그로 음표 그리기, 오른쪽 클릭으로 지우기">펜<kbd>2</kbd></button>
+  <button class="tool" data-tool="eraser" data-icon="eraser" title="지우개 (3)">지우개<kbd>3</kbd></button>
+  <button class="tool" data-tool="knife" data-icon="knife" title="칼 (4): 음표 자르기">칼<kbd>4</kbd></button>
   <span class="sep"></span>
   <label class="muted" for="snap">스냅</label>
   <select id="snap">
@@ -71,11 +73,12 @@
   <canvas id="expr"></canvas>
 </section>
 
-<footer id="status"><span id="statusText">준비</span><span class="grow"></span><span id="feelLine" class="muted"></span></footer>
+<footer id="status"><span id="progress" hidden><i></i></span><span id="statusText">준비</span><span class="grow"></span><span id="feelLine" class="muted"></span></footer>
 
 <dialog id="dlg"><form method="dialog"><h2 id="dlgTitle"></h2><div id="dlgBody"></div>
   <menu><button value="cancel">취소</button><button value="ok" id="dlgOk">확인</button></menu></form></dialog>
 <input type="file" id="file" hidden accept=".ustx,.ust,.mid,.midi,.yaml,.txt">
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=4"></script>
+<div id="dropHint" aria-hidden="true"><div>여기에 놓으면 불러옵니다<small>ustx · ust · mid · toki.yaml · txt</small></div></div>
 </body>
 </html>

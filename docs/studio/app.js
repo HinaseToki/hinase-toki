@@ -2,6 +2,18 @@
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
+// ---------------------------------------------------------------- icons (drawn here, not taken from any other program)
+const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  play: svg('<path d="M8 5.5v13l10.5-6.5z" class="fill"/>'), pause: svg('<path d="M8 5h3v14H8zM13 5h3v14h-3z" class="fill"/>'),
+  stop: svg('<path d="M7 7h10v10H7z" class="fill"/>'), start: svg('<path d="M6.5 5.5v13"/><path d="M18 5.5v13L9 12z" class="fill"/>'),
+  select: svg('<path d="M6 3.5l11.5 9.2-5.2.6 3 6.2-2.4 1.1-3-6.3L6 18z"/>'), pen: svg('<path d="M4 20l1.2-4.6L16.6 4l3.4 3.4L8.6 18.8zM14.5 6.1l3.4 3.4"/>'),
+  eraser: svg('<path d="M9 19.5h11M4.5 14.8l9.6-9.6 5.2 5.2-8.9 8.9H8.2z"/><path d="M9.2 10.1l5.2 5.2"/>'), knife: svg('<path d="M4 20L20 4c1.4 3.6.3 7.1-3.2 9.4L10 18z"/>'),
+  open: svg('<path d="M3.5 7.5V18a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5V9.5A1.5 1.5 0 0 0 19 8h-7l-2-2.5H5A1.5 1.5 0 0 0 3.5 7z"/><path d="M12 11v5.5M9.5 14l2.5 2.5 2.5-2.5"/>'),
+  sing: svg('<path d="M9 18V6l11-2v12"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>'),
+};
+document.querySelectorAll("[data-icon]").forEach((b) => b.insertAdjacentHTML("afterbegin", ICON[b.dataset.icon]));
+
 // ---------------------------------------------------------------- geometry and state
 const KEYS = 64, RULER = 22, KEY_H = 18, TOP = 96, BOTTOM = 36; // tones shown: C2 (36) .. C7 (96)
 const STEP = 0.125; // beats between two samples of an expression curve
@@ -28,6 +40,17 @@ const beatsOf = (s) => (s * proj.tempo) / 60;
 const noteAt = (beat, tone) => proj.notes.find((n) => n.tone === tone && beat >= n.start && beat < n.start + n.len);
 const byTime = () => [...proj.notes].sort((a, b) => a.start - b.start);
 
+function progress(f) { // null hides the bar, a number in 0..1 fills it, true runs it without an end
+  const bar = $("progress"); bar.hidden = f === null; bar.classList.toggle("busy", f === true);
+  if (typeof f === "number") bar.firstElementChild.style.width = Math.round(f * 100) + "%";
+}
+function feelText(line) {
+  if (!line) return "";
+  const m = /^feel: (\w+)(?: at ([\d.]+))?/.exec(line), names = { plain: "목소리 그대로", close: "가깝게", lead: "리드", rock: "록", bright: "밝게", sweet: "달콤하게", clear: "맑게", husky: "허스키", shout: "외치듯" };
+  if (!m) return line;
+  const how = /carries its own expression/.test(line) ? "악보에 적힌 표현대로" : /chosen from the song/.test(line) ? "곡에 맞춰 자동 선택" : "직접 고름";
+  return `창법: ${names[m[1]] || m[1]}${m[2] ? " " + m[2] : ""} · ${how}`;
+}
 function status(text, bad = false) { $("statusText").textContent = text; $("statusText").classList.toggle("bad", bad); }
 function snapshot() { return JSON.stringify({ tempo: proj.tempo, notes: proj.notes, curves: proj.curves }); }
 function restore(text) { Object.assign(proj, JSON.parse(text)); selected = new Set(); changed(false); }
@@ -54,10 +77,10 @@ function startEngine() {
   worker = new Worker(`engine.mjs?backend=${backend}&threads=${threads}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
   worker.onmessage = (e) => {
     const m = e.data;
-    if (m.type === "status") { $("engineState").textContent = m.text; if (busy) status(m.text); }
-    else if (m.type === "progress") status(`부르는 중: 구절 ${m.done}/${m.total}`);
+    if (m.type === "status") { $("engineState").textContent = m.text; if (busy) status(m.text); else if (!engineReady) progress(true); }
+    else if (m.type === "progress") { status(`부르는 중: 구절 ${m.done}/${m.total}`); progress(m.done / m.total); }
     else if (m.type === "ready") {
-      engineReady = true;
+      engineReady = true; if (!busy) progress(null);
       engineLabel = `${m.info.name} · ${m.backend === "webgpu" ? "WebGPU" : "CPU " + m.threads + "스레드"}`;
       $("engineState").textContent = engineLabel;
       if (!busy) status("준비됐습니다. 재생(Space)을 누르면 부릅니다. 처음에는 목소리 약 470 MB를 받습니다.");
@@ -101,10 +124,10 @@ async function render() {
   if (busy) return false;
   if (!engineReady) { status("엔진이 아직 준비 중입니다. 잠시 뒤에 다시 눌러 주세요."); return false; }
   if (!proj.notes.length) { status("음표가 없습니다. 펜(2)으로 음표를 그려 주세요."); return false; }
-  busy = true; status("부르는 중: 준비");
+  busy = true; status("부르는 중: 준비"); progress(true);
   const t = performance.now();
   const m = await call({ cmd: "sing", project: engineProject() });
-  busy = false; $("engineState").textContent = engineLabel;
+  busy = false; $("engineState").textContent = engineLabel; progress(null);
   if (m.error) {
     badNote = m.note || null;
     status(badNote ? `가사를 읽을 수 없는 음표가 있습니다(빨간색). 가나나 한글 발음으로 적어 주세요. (${m.error})` : `부르지 못했습니다: ${m.error}`, true);
@@ -114,7 +137,7 @@ async function render() {
   buffer.copyToChannel(m.audio, 0);
   sung = { buffer, phrases: m.report.phrases, line: m.report.line, pcm: m.audio };
   dirty = false;
-  $("feelLine").textContent = m.report.line;
+  $("feelLine").textContent = feelText(m.report.line); $("feelLine").title = m.report.line;
   status(`불렀습니다: ${buffer.duration.toFixed(1)}초 분량, ${((performance.now() - t) / 1000).toFixed(1)}초 걸림` + (m.report.reused ? `, 구절 ${m.report.reused}개는 다시 쓰기` : ""));
   draw(); return true;
 }
@@ -127,13 +150,13 @@ async function play() {
   source.onended = () => { if (playing && source && ctx.currentTime - startedAt >= sung.buffer.duration - secs(startedBeat) - 0.05) stop(); };
   source.start(0, Math.max(0, from));
   playing = true; startedAt = ctx.currentTime; startedBeat = beatsOf(Math.max(0, from));
-  $("play").textContent = "⏸"; tick();
+  $("play").innerHTML = ICON.pause; $("play").setAttribute("aria-label", "일시정지"); tick();
 }
 function pause() {
   wantPlay = false;
   if (!playing) return;
   playing = false; try { source.stop(); } catch (e) { /* ended */ }
-  $("play").textContent = "▶"; draw();
+  $("play").innerHTML = ICON.play; $("play").setAttribute("aria-label", "재생"); draw();
 }
 function stop() { pause(); playhead = 0; $("rollWrap").scrollLeft = 0; draw(); }
 function tick() {
@@ -160,36 +183,50 @@ const xOf = (beat) => KEYS + beat * ppb - $("rollWrap").scrollLeft;
 const yOf = (tone) => RULER + (TOP - tone) * KEY_H - $("rollWrap").scrollTop;
 const isBlack = (tone) => [1, 3, 6, 8, 10].includes(((tone % 12) + 12) % 12);
 
+const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const toneName = (t) => NAMES[((t % 12) + 12) % 12] + (Math.floor(t / 12) - 1);
+let hoverTone = null, hoverExpr = null;
+
 function drawGrid(g, w, top, bottom) { // beat and bar lines shared by the three time-aligned canvases
   const first = Math.floor(($("rollWrap").scrollLeft) / ppb), last = Math.ceil(($("rollWrap").scrollLeft + w) / ppb);
   const sub = ppb >= 60 ? snapStep() : ppb >= 24 ? 1 : 4;
-  for (let b = first; b <= last; b += sub) {
+  for (let b = Math.floor(first / sub) * sub; b <= last; b += sub) {
     const x = Math.round(xOf(b)) + 0.5; if (x < KEYS) continue;
     const bar = Math.abs(b / 4 - Math.round(b / 4)) < 1e-6, beat = Math.abs(b - Math.round(b)) < 1e-6;
-    g.strokeStyle = bar ? css("--line") : css("--line2"); g.globalAlpha = bar ? 1 : beat ? 0.9 : 0.5;
+    g.strokeStyle = bar ? css("--bar") : css("--line2"); g.globalAlpha = bar || beat ? 1 : 0.45;
     g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke();
   }
   g.globalAlpha = 1;
 }
 function drawRoll() {
   const [g, w, h] = fit($("roll")), wrap = $("rollWrap");
-  g.clearRect(0, 0, w, h); g.font = "12px system-ui, sans-serif"; g.textBaseline = "middle";
+  g.clearRect(0, 0, w, h); g.textBaseline = "middle";
   for (let tone = TOP; tone >= BOTTOM; tone--) { // rows
     const y = yOf(tone); if (y + KEY_H < RULER || y > h) continue;
-    g.fillStyle = isBlack(tone) ? css("--black-row") : css("--white-row"); g.fillRect(KEYS, y, w - KEYS, KEY_H);
+    g.fillStyle = tone === hoverTone ? css("--hover-row") : isBlack(tone) ? css("--black-row") : css("--white-row");
+    g.fillRect(KEYS, y, w - KEYS, KEY_H);
     if (tone % 12 === 0 || tone % 12 === 5) { g.strokeStyle = css("--line2"); g.beginPath(); g.moveTo(KEYS, y + KEY_H + 0.5); g.lineTo(w, y + KEY_H + 0.5); g.stroke(); }
   }
   drawGrid(g, w, RULER, h);
+  g.font = "500 12px system-ui, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif";
   for (const n of proj.notes) { // notes
     const x = xOf(n.start), y = yOf(n.tone), nw = n.len * ppb;
     if (x + nw < KEYS || x > w || y + KEY_H < RULER || y > h) continue;
-    g.fillStyle = n.id === badNote ? css("--bad") : selected.has(n.id) ? css("--noteSel") : css("--note");
-    g.beginPath(); g.roundRect(x + 0.5, y + 1, Math.max(3, nw - 1), KEY_H - 2, 3); g.fill();
-    g.save(); g.beginPath(); g.rect(Math.max(x, KEYS), y, nw - 2, KEY_H); g.clip();
-    g.fillStyle = "#fff"; g.fillText(n.lyric, x + 5, y + KEY_H / 2 + 0.5); g.restore();
+    const sel = selected.has(n.id), bad = n.id === badNote;
+    g.fillStyle = bad ? css("--bad") : sel ? css("--noteSel") : css("--note");
+    g.beginPath(); g.roundRect(x + 0.5, y + 1.5, Math.max(3, nw - 1.5), KEY_H - 3, 4); g.fill();
+    g.strokeStyle = bad ? css("--bad") : sel ? css("--noteSelEdge") : css("--noteEdge"); g.stroke();
+    if (nw > 14) { g.fillStyle = "#ffffff55"; g.fillRect(x + nw - 4, y + 5, 1.5, KEY_H - 10); } // the edge that lengthens
+    g.save(); g.beginPath(); g.rect(Math.max(x, KEYS), y, nw - 6, KEY_H); g.clip();
+    g.fillStyle = sel ? css("--noteSelText") : css("--noteText"); g.fillText(n.lyric, x + 6, y + KEY_H / 2 + 0.5); g.restore();
+  }
+  if (!proj.notes.length) {
+    g.fillStyle = css("--muted"); g.font = "14px system-ui, sans-serif"; g.textAlign = "center";
+    g.fillText("펜(2)으로 드래그해서 음표를 그리고, 더블클릭해 가사를 적으세요. 파일 메뉴에서 MIDI·UST·USTX도 열 수 있습니다.", KEYS + (w - KEYS) / 2, RULER + (h - RULER) / 2);
+    g.textAlign = "left";
   }
   if ($("showPitch").checked && sung && !dirty) { // the pitch the engine sang
-    g.strokeStyle = css("--pitch"); g.lineWidth = 1.5; g.beginPath();
+    g.strokeStyle = css("--pitch"); g.lineWidth = 1.6; g.lineJoin = "round"; g.beginPath();
     for (const p of sung.phrases) {
       const skip = Math.round(0.28 / (p.ft * 2)); let pen = false;
       for (let i = skip; i < p.pitch.length - skip; i++) {
@@ -200,66 +237,117 @@ function drawRoll() {
     }
     g.stroke(); g.lineWidth = 1;
   }
-  if (drag && drag.kind === "marquee") { g.strokeStyle = css("--accent2"); g.setLineDash([4, 3]); g.strokeRect(drag.x0 + 0.5, drag.y0 + 0.5, drag.x1 - drag.x0, drag.y1 - drag.y0); g.setLineDash([]); }
-  g.fillStyle = css("--panel"); g.fillRect(0, 0, w, RULER); // ruler
-  g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(0, RULER + 0.5); g.lineTo(w, RULER + 0.5); g.stroke();
-  g.fillStyle = css("--muted"); g.font = "11px system-ui, sans-serif";
-  const every = ppb * 4 >= 50 ? 1 : ppb * 4 >= 25 ? 2 : 4;
-  for (let bar = Math.floor(wrap.scrollLeft / ppb / 4); bar * 4 * ppb < wrap.scrollLeft + w; bar++) {
-    const x = xOf(bar * 4); if (x < KEYS || bar % every) continue;
-    g.fillText(String(bar + 1), x + 4, RULER / 2); g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(x + 0.5, 4); g.lineTo(x + 0.5, RULER); g.stroke();
+  if (drag && drag.kind === "marquee") {
+    g.fillStyle = css("--accent"); g.globalAlpha = 0.12; g.fillRect(drag.x0, drag.y0, drag.x1 - drag.x0, drag.y1 - drag.y0); g.globalAlpha = 1;
+    g.strokeStyle = css("--accent2"); g.setLineDash([4, 3]); g.strokeRect(drag.x0 + 0.5, drag.y0 + 0.5, drag.x1 - drag.x0, drag.y1 - drag.y0); g.setLineDash([]);
   }
+  g.fillStyle = css("--panel"); g.fillRect(0, 0, w, RULER); // ruler: bars numbered, beats ticked
+  g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(0, RULER + 0.5); g.lineTo(w, RULER + 0.5); g.stroke();
+  g.font = "11px system-ui, sans-serif"; g.fillStyle = css("--muted");
+  const every = ppb * 4 >= 50 ? 1 : ppb * 4 >= 25 ? 2 : 4;
+  for (let b = Math.floor(wrap.scrollLeft / ppb); b * ppb < wrap.scrollLeft + w; b++) {
+    const x = Math.round(xOf(b)) + 0.5; if (x < KEYS) continue;
+    const bar = b % 4 === 0;
+    if (!bar && ppb < 24) continue;
+    g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(x, bar ? 3 : RULER - 6); g.lineTo(x, RULER); g.stroke();
+    if (bar && (b / 4) % every === 0) g.fillText(String(b / 4 + 1), x + 4, RULER / 2 - 1);
+  }
+  g.font = "10px system-ui, sans-serif";
   for (let tone = TOP; tone >= BOTTOM; tone--) { // keyboard
     const y = yOf(tone); if (y + KEY_H < RULER || y > h) continue;
-    g.fillStyle = isBlack(tone) ? "#2b2d31" : "#f3f4f6"; g.fillRect(0, y, KEYS, KEY_H);
-    g.strokeStyle = "#9aa0a8"; g.strokeRect(0.5, y + 0.5, KEYS - 1, KEY_H);
-    if (tone % 12 === 0) { g.fillStyle = "#3a3f47"; g.fillText("C" + (tone / 12 - 1), KEYS - 26, y + KEY_H / 2); }
+    const black = isBlack(tone);
+    g.fillStyle = tone === hoverTone ? css("--accent2") : black ? css("--key-black") : css("--key-white");
+    g.fillRect(0, y, KEYS, KEY_H);
+    g.strokeStyle = css("--key-edge"); g.beginPath(); g.moveTo(0, y + KEY_H + 0.5); g.lineTo(KEYS, y + KEY_H + 0.5); g.stroke();
+    if (tone % 12 === 0 || tone === hoverTone) { g.fillStyle = tone === hoverTone ? "#fff" : css("--key-label"); g.fillText(toneName(tone), KEYS - 30, y + KEY_H / 2); }
   }
+  g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(KEYS - 0.5, RULER); g.lineTo(KEYS - 0.5, h); g.stroke();
   g.fillStyle = css("--panel"); g.fillRect(0, 0, KEYS, RULER);
-  const px = Math.round(xOf(playhead)) + 0.5; // playhead
-  if (px >= KEYS) { g.strokeStyle = css("--accent2"); g.beginPath(); g.moveTo(px, 0); g.lineTo(px, h); g.stroke(); }
+  const px = Math.round(xOf(playhead)) + 0.5; // playhead, with its handle on the ruler
+  if (px >= KEYS) {
+    g.strokeStyle = css("--playhead"); g.beginPath(); g.moveTo(px, RULER); g.lineTo(px, h); g.stroke();
+    g.fillStyle = css("--playhead"); g.beginPath(); g.moveTo(px - 6, RULER - 9); g.lineTo(px + 6, RULER - 9); g.lineTo(px, RULER); g.closePath(); g.fill();
+  }
 }
 function drawPhonemes() {
   if (!$("showPhonemes").checked) return;
   const [g, w, h] = fit($("phonemes"));
-  g.clearRect(0, 0, w, h); g.font = "11px ui-monospace, Menlo, Consolas, monospace"; g.textBaseline = "middle";
-  g.fillStyle = css("--muted"); g.fillText("음소", 8, h / 2);
-  if (!sung || dirty) { g.fillText(sung ? "다시 부르면 음소가 갱신됩니다" : "부르고 나면 음소와 길이가 여기에 보입니다", KEYS + 8, h / 2); return; }
-  for (const p of sung.phrases) for (const [name, t, d] of p.phonemes) {
-    if (name === "SP") continue;
-    const x = xOf(beatsOf(t)), pw = beatsOf(d) * ppb; if (x + pw < KEYS || x > w) continue;
-    g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(Math.round(x) + 0.5, 3); g.lineTo(Math.round(x) + 0.5, h - 3); g.stroke();
-    g.fillStyle = name === "AP" ? css("--muted") : css("--text");
-    if (pw > 9 && x + 3 > KEYS) g.fillText(name === "AP" ? "숨" : name, x + 3, h / 2);
+  g.clearRect(0, 0, w, h); g.textBaseline = "middle";
+  g.save(); g.translate(0, 0); drawGrid(g, w, 0, h); g.restore();
+  g.font = "11px ui-monospace, Menlo, Consolas, monospace";
+  if (!sung || dirty) {
+    g.fillStyle = css("--muted"); g.font = "11px system-ui, sans-serif";
+    g.fillText(sung ? "음표가 바뀌었습니다. 다시 부르면 음소가 갱신됩니다." : "부르고 나면 엔진이 정한 음소와 길이가 여기에 보입니다.", KEYS + 8, h / 2);
+  } else {
+    let k = 0;
+    for (const p of sung.phrases) for (const [name, t, d] of p.phonemes) {
+      if (name === "SP") continue;
+      const x = xOf(beatsOf(t)), pw = beatsOf(d) * ppb; k++;
+      if (x + pw < KEYS || x > w) continue;
+      const vowel = /^[aiueoN]$/.test(name), breath = name === "AP";
+      g.fillStyle = breath ? css("--ph-breath") : vowel ? css("--ph-vowel") : css("--ph-cons");
+      g.beginPath(); g.roundRect(x + 0.5, 4, Math.max(1, pw - 1), h - 8, 3); g.fill();
+      g.fillStyle = breath ? css("--muted") : css("--text");
+      if (pw > 10 && x + 3 > KEYS) { g.save(); g.beginPath(); g.rect(x, 0, pw - 2, h); g.clip(); g.fillText(breath ? "숨" : name, x + 4, h / 2 + 0.5); g.restore(); }
+    }
   }
-  g.fillStyle = css("--panel"); g.fillRect(0, 0, KEYS, h); g.fillStyle = css("--muted"); g.fillText("음소", 8, h / 2);
+  g.fillStyle = css("--panel"); g.fillRect(0, 0, KEYS, h);
+  g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(KEYS - 0.5, 0); g.lineTo(KEYS - 0.5, h); g.stroke();
+  g.fillStyle = css("--muted"); g.font = "11px system-ui, sans-serif"; g.fillText("음소", 10, h / 2);
 }
 function drawExpr() {
   if (!$("showExpr").checked) return;
   const [g, w, h] = fit($("expr")), L = LANES.find((l) => l.id === lane), map = proj.curves[lane] || {};
-  const off = $("rollWrap").scrollLeft, x0 = (b) => b * ppb - off, yv = (v) => 6 + (1 - (v - L.min) / (L.max - L.min)) * (h - 12);
+  const off = $("rollWrap").scrollLeft, x0 = (b) => b * ppb - off, yv = (v) => 8 + (1 - (v - L.min) / (L.max - L.min)) * (h - 16);
   g.clearRect(0, 0, w, h);
   g.save(); g.translate(-KEYS, 0); drawGrid(g, w + KEYS, 0, h); g.restore();
-  g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(0, Math.round(yv(0)) + 0.5); g.lineTo(w, Math.round(yv(0)) + 0.5); g.stroke();
-  g.fillStyle = css("--accent"); g.globalAlpha = 0.55;
-  const a = Math.floor(off / ppb / STEP), b = Math.ceil((off + w) / ppb / STEP);
+  g.strokeStyle = css("--bar"); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(0, Math.round(yv(0)) + 0.5); g.lineTo(w, Math.round(yv(0)) + 0.5); g.stroke(); g.setLineDash([]);
+  const a = Math.max(0, Math.floor(off / ppb / STEP)), b = Math.ceil((off + w) / ppb / STEP);
+  g.fillStyle = css("--accent"); g.globalAlpha = 0.35; // the drawn curve, filled from zero, with its line on top
   for (let i = a; i <= b; i++) if (map[i] !== undefined) {
-    const y = yv(map[i]), z = yv(0); g.fillRect(x0(i * STEP), Math.min(y, z), Math.max(1, STEP * ppb), Math.max(1, Math.abs(y - z)));
+    const y = yv(map[i]), z = yv(0); g.fillRect(x0(i * STEP), Math.min(y, z), STEP * ppb + 0.5, Math.max(1, Math.abs(y - z)));
   }
-  g.globalAlpha = 1; g.fillStyle = css("--muted"); g.font = "11px system-ui, sans-serif"; g.textBaseline = "top";
-  g.fillText(`${L.name}  ·  드래그로 그리기, 오른쪽 드래그로 지우기`, 8, 5);
-  const px = Math.round(x0(playhead)) + 0.5; g.strokeStyle = css("--accent2"); g.beginPath(); g.moveTo(px, 0); g.lineTo(px, h); g.stroke();
+  g.globalAlpha = 1; g.strokeStyle = css("--accent2"); g.lineWidth = 1.6; g.beginPath();
+  let pen = false;
+  for (let i = a; i <= b; i++) {
+    if (map[i] === undefined) { pen = false; continue; }
+    const y = yv(map[i]);
+    if (pen) g.lineTo(x0(i * STEP), y); else { g.moveTo(x0(i * STEP), y); pen = true; }
+    g.lineTo(x0((i + 1) * STEP), y);
+  }
+  g.stroke(); g.lineWidth = 1;
+  g.font = "10px system-ui, sans-serif"; g.fillStyle = css("--muted"); g.textBaseline = "middle"; g.textAlign = "right";
+  g.fillText(String(L.max), w - 6, yv(L.max)); g.fillText("0", w - 6, yv(0) - 7); g.fillText(String(L.min), w - 6, yv(L.min));
+  g.textAlign = "left"; g.textBaseline = "top"; g.font = "11px system-ui, sans-serif";
+  g.fillText(`${L.name} · 드래그: 그리기 · 오른쪽 드래그: 지우기`, 8, 6);
+  if (hoverExpr) {
+    const v = map[hoverExpr.i];
+    g.fillStyle = css("--text"); g.textAlign = "left";
+    g.fillText(`${(hoverExpr.i * STEP / 4 + 1).toFixed(2)}마디 · ${v === undefined ? "곡선 없음" : (+v.toFixed(2)) + ""}`, Math.min(w - 150, x0(hoverExpr.i * STEP) + 8), h - 18);
+  }
+  const px = Math.round(x0(playhead)) + 0.5; g.strokeStyle = css("--playhead"); g.beginPath(); g.moveTo(px, 0); g.lineTo(px, h); g.stroke();
 }
-function drawOverview() {
-  const [g, w, h] = fit($("overview")), total = songBeats(), wrap = $("rollWrap");
+function drawOverview() { // the track lane: one part holding the whole song, like a part in a DAW's arrangement view
+  const [g, w, h] = fit($("overview")), total = songBeats(), wrap = $("rollWrap"), sx = (b) => (b / total) * w;
   g.clearRect(0, 0, w, h); g.fillStyle = css("--white-row"); g.fillRect(0, 0, w, h);
-  const end = Math.max(4, ...proj.notes.map((n) => n.start + n.len));
-  g.fillStyle = css("--accent"); g.globalAlpha = 0.22; g.beginPath(); g.roundRect(0, 8, (end / total) * w, h - 16, 4); g.fill(); g.globalAlpha = 1;
+  g.font = "10px system-ui, sans-serif"; g.textBaseline = "middle"; g.fillStyle = css("--panel"); g.fillRect(0, 0, w, 16);
+  const barStep = Math.max(1, Math.ceil(total / 4 / (w / 48)));
+  for (let bar = 0; bar * 4 < total; bar += barStep) {
+    const x = Math.round(sx(bar * 4)) + 0.5;
+    g.strokeStyle = css("--line2"); g.beginPath(); g.moveTo(x, 16); g.lineTo(x, h); g.stroke();
+    g.fillStyle = css("--muted"); g.fillText(String(bar + 1), x + 3, 8);
+  }
+  g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(0, 16.5); g.lineTo(w, 16.5); g.stroke();
+  const end = Math.max(4, ...proj.notes.map((n) => n.start + n.len)), pw = Math.max(40, sx(Math.ceil(end / 4) * 4));
+  g.fillStyle = css("--part"); g.beginPath(); g.roundRect(1, 21, pw - 2, h - 25, 5); g.fill();
+  g.strokeStyle = css("--note"); g.stroke();
+  g.fillStyle = css("--note"); g.beginPath(); g.roundRect(1, 21, pw - 2, 15, [5, 5, 0, 0]); g.fill();
+  g.fillStyle = "#fff"; g.font = "600 10px system-ui, sans-serif"; g.fillText("Toki", 7, 29);
   const tones = proj.notes.map((n) => n.tone), lo = Math.min(60, ...tones) - 2, hi = Math.max(72, ...tones) + 2;
   g.fillStyle = css("--text");
-  for (const n of proj.notes) g.fillRect((n.start / total) * w, 12 + (1 - (n.tone - lo) / (hi - lo)) * (h - 28), Math.max(1.5, (n.len / total) * w), 3);
-  g.strokeStyle = css("--muted"); g.strokeRect((wrap.scrollLeft / ppb / total) * w + 0.5, 2.5, ((wrap.clientWidth - KEYS) / ppb / total) * w, h - 5);
-  g.strokeStyle = css("--accent2"); g.beginPath(); g.moveTo((playhead / total) * w, 0); g.lineTo((playhead / total) * w, h); g.stroke();
+  for (const n of proj.notes) g.fillRect(sx(n.start), 40 + (1 - (n.tone - lo) / (hi - lo)) * (h - 50), Math.max(1.5, sx(n.len)), 2.5);
+  g.strokeStyle = css("--accent2"); g.globalAlpha = 0.9; g.strokeRect(sx(wrap.scrollLeft / ppb) + 0.5, 17.5, sx((wrap.clientWidth - KEYS) / ppb), h - 18); g.globalAlpha = 1;
+  g.strokeStyle = css("--playhead"); g.beginPath(); g.moveTo(Math.round(sx(playhead)) + 0.5, 0); g.lineTo(Math.round(sx(playhead)) + 0.5, h); g.stroke();
 }
 function draw() {
   drawRoll(); drawPhonemes(); drawExpr(); drawOverview();
@@ -316,6 +404,8 @@ $("roll").addEventListener("pointerdown", (e) => {
 $("roll").addEventListener("pointermove", (e) => {
   const p = at(e);
   if (!drag) {
+    const tone = p.y >= RULER && p.tone <= TOP && p.tone >= BOTTOM ? p.tone : null;
+    if (tone !== hoverTone) { hoverTone = tone; draw(); }
     const hit = p.x >= KEYS && p.y >= RULER ? noteAt(p.beat, p.tone) : null;
     $("roll").style.cursor = hit && (hit.start + hit.len - p.beat) * ppb < 7 ? "ew-resize" : tool === "pen" ? "crosshair" : "default";
     return;
@@ -346,6 +436,7 @@ $("roll").addEventListener("pointermove", (e) => {
   }
 });
 $("roll").addEventListener("pointerup", () => { drag = null; draw(); });
+$("roll").addEventListener("pointerleave", () => { if (hoverTone !== null) { hoverTone = null; draw(); } });
 $("roll").addEventListener("dblclick", (e) => { const p = at(e), hit = p.x >= KEYS && p.y >= RULER && noteAt(p.beat, p.tone); if (hit) editLyric(hit); });
 $("rollWrap").addEventListener("scroll", () => { placeLyric(); draw(); });
 $("rollWrap").addEventListener("wheel", (e) => {
@@ -407,7 +498,8 @@ function exprPaint(p, erase) {
 }
 $("expr").addEventListener("contextmenu", (e) => e.preventDefault());
 $("expr").addEventListener("pointerdown", (e) => { $("expr").setPointerCapture(e.pointerId); remember(); exprDrag = { erase: e.button === 2, last: null }; exprPaint(exprAt(e), exprDrag.erase); });
-$("expr").addEventListener("pointermove", (e) => { if (exprDrag) exprPaint(exprAt(e), exprDrag.erase); });
+$("expr").addEventListener("pointermove", (e) => { hoverExpr = exprAt(e); if (exprDrag) exprPaint(hoverExpr, exprDrag.erase); else drawExpr(); });
+$("expr").addEventListener("pointerleave", () => { hoverExpr = null; drawExpr(); });
 $("expr").addEventListener("pointerup", () => { exprDrag = null; });
 $("overview").addEventListener("pointerdown", (e) => {
   const r = $("overview").getBoundingClientRect(), beat = ((e.clientX - r.left) / r.width) * songBeats();
@@ -511,22 +603,34 @@ async function exportProject(ext) {
   if (m.error) return status(`저장하지 못했습니다: ${m.error}`, true);
   download("toki." + ext, m.bytes, "application/octet-stream");
 }
-$("file").addEventListener("change", async () => {
-  const f = $("file").files[0]; $("file").value = ""; if (!f) return;
-  if (!engineReady) return status("엔진이 준비된 뒤에 파일을 열 수 있습니다.");
-  status(`여는 중: ${f.name}`);
+const OPENABLE = /\.(ustx|ust|mid|midi|ya?ml|txt)$/i;
+async function openFile(f) { // the engine reads the file with its own loaders; a file chosen early waits for it
+  if (!f) return;
+  if (!OPENABLE.test(f.name)) return status(`열 수 없는 파일입니다: ${f.name} (ustx, ust, mid, toki.yaml, txt만 열 수 있습니다)`, true);
+  if (!worker) return status("이 브라우저에서는 엔진을 쓸 수 없어 파일을 열 수 없습니다. 최신 Chrome이나 Edge에서 열어 주세요.", true);
+  status(engineReady ? `여는 중: ${f.name}` : `엔진 준비가 끝나면 엽니다: ${f.name}`); progress(true);
   const bytes = new Uint8Array(await f.arrayBuffer()), m = await call({ cmd: "load", name: f.name, bytes }, [bytes.buffer]);
-  if (m.error) return status(`열지 못했습니다: ${m.error}`, true);
-  remember(); proj.tempo = m.project.tempo; proj.notes = m.project.notes.map((n) => ({ ...n, id: nextId++ })); proj.curves = {};
+  progress(null);
+  if (m.error) return status(`열지 못했습니다: ${f.name} (${m.error})`, true);
+  if (!m.project.notes.length) return status(`${f.name}에서 부를 음표를 찾지 못했습니다.`, true);
+  remember(); pause(); proj.tempo = m.project.tempo; proj.notes = m.project.notes.map((n) => ({ ...n, id: nextId++ })); proj.curves = {};
   for (const [id, pts] of Object.entries(m.project.curves || {})) { const map = (proj.curves[id] = {}); for (const [b, v] of pts) map[Math.round(b / STEP)] = v; }
-  selected = new Set(); playhead = 0; changed(); $("rollWrap").scrollLeft = 0;
+  selected = new Set(); playhead = 0; sung = null; changed(); $("rollWrap").scrollLeft = 0;
   const first = byTime()[0]; if (first) $("rollWrap").scrollTop = Math.max(0, (TOP - first.tone - 8) * KEY_H);
-  status(`열었습니다: ${f.name} (음표 ${proj.notes.length}개)`);
-});
+  $("trackName").textContent = f.name.replace(/\.[^.]+$/, "");
+  status(`열었습니다: ${f.name} (음표 ${proj.notes.length}개, ${+proj.tempo.toFixed(2)} BPM). 되돌리기(Ctrl+Z)로 이전 상태로 돌아갈 수 있습니다.`);
+}
+$("file").addEventListener("change", () => { const f = $("file").files[0]; $("file").value = ""; openFile(f); });
+$("open").onclick = () => $("file").click();
+let dragDepth = 0; // a file dragged over the window: the whole editor is the drop target
+window.addEventListener("dragenter", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); dragDepth++; document.body.classList.add("dropping"); } });
+window.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dropping"); } });
+window.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; document.body.classList.remove("dropping"); openFile(e.dataTransfer.files[0]); });
 
 // ---------------------------------------------------------------- menus, toolbar, keys
 const MENUS = [
-  ["파일", [["새로 만들기", "Ctrl+Alt+N", () => newProject(false)], ["예제 불러오기", "", () => newProject(true)], ["열기… (ustx, ust, mid, toki.yaml, txt)", "Ctrl+O", () => $("file").click()], null,
+  ["파일", [["새로 만들기", "Ctrl+Alt+N", () => newProject(false)], ["예제 불러오기", "", () => newProject(true)], ["불러오기… (ustx, ust, mid, toki.yaml, txt)", "Ctrl+O", () => $("file").click()], null,
     ["프로젝트 저장 (.toki.yaml)", "Ctrl+S", () => exportProject("toki.yaml")], ["오디오 내보내기 (.wav)", "", exportWav], ["OpenUtau 프로젝트로 내보내기 (.ustx)", "", () => exportProject("ustx")]]],
   ["편집", [["되돌리기", "Ctrl+Z", doUndo], ["다시 하기", "Ctrl+Y", doRedo], null, ["복사", "Ctrl+C", copy], ["붙여넣기", "Ctrl+V", paste], ["삭제", "Delete", deleteSelected], ["모두 선택", "Ctrl+A", selectAll], null, ["가사 편집…", "Ctrl+L", lyricsDialog]]],
   ["일괄 편집", [["그리드에 맞추기", "", quantize], ["겹친 음표 고치기", "", fixOverlap], ["한 옥타브 위로", "Ctrl+↑", () => transpose(12)], ["한 옥타브 아래로", "Ctrl+↓", () => transpose(-12)], null, ["이 표현 곡선 지우기", "", clearCurve]]],
