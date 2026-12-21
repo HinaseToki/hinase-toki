@@ -13,7 +13,7 @@ from .errors import NotAVoice, TokiError
 
 # ---------------------------------------------------------------- the exported voice
 Session = Any
-NOISE_GRAPHS = {"pitch": 1, "variance": 2, "acoustic": 3}  # graphs that draw noise, and their part of its key
+NOISE_GRAPHS = {"pitch": 1, "variance": 2, "acoustic": 3, "ten": 4}  # graphs that draw noise, and their part of its key
 
 
 def _noise_shape(session: Session, feeds: dict[str, Array], kind: str) -> tuple[int, ...] | None:

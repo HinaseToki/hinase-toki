@@ -42,6 +42,12 @@ performs. `plain` is exactly the old path: the same samples.
   fixture sing with the engine.
 
 ### Added
+- **A tension predictor in a voice.** `toki.json` may declare `"tension": {"folder": ..., "bias": ...}`: a second
+  variance model that predicts tension, run after the voice's own on the same lengths and pitch; its curve (plus
+  `bias`, logit) is what the acoustic model is given as tension, with each note's `ten` on top. On a voice that
+  takes tension the performance engine writes `ten` from the level each note is asked (0.65 logit per dB over or
+  under the song's middle level, times `dynamics`, within ±3.2). A voice without the entry (Toki 1.5) runs no
+  second model and is unchanged. `hub` also fetches a voice's `tension/` folder. See docs/performance.md.
 - **Dynamics that are heard, and diction** (after a listener's note on a cover: "the pronunciation is a bit
   blurred, and there is no strong and weak in the sound"). Measured on Toki 1.5 before: a note's level wanders 2 dB
   by itself, so the engine's small dynamics were not sung (asked against sung level: r 0.04 over a 546-note song at

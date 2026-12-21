@@ -76,4 +76,7 @@ def repredict(v: Voice, plan: Plan, o: Options, pitch: Array | None, curves: Arr
         )
         for k, arr in zip(kinds, got_c):
             new_curves[k][0, curves] = arr[0, curves]
+        if v.ten_dir is not None:  # the tension predictor's part, around the tension kept
+            got_t = v.tension(plan.ph, plan.durs, new_pitch, o, plan.curves["tension"], curves)
+            new_curves["tension"][0, curves] = got_t[0, curves]
     return replace(plan, pitch=new_pitch, curves=new_curves, raw_pitch=raw)

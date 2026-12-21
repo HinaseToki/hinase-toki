@@ -255,6 +255,26 @@ The loudest part of the song is sung where the voice is and everything else unde
 louder, the rest was the ceiling turning the song down). If a stressed note still passes the ceiling the whole
 take is turned down by that much, as ever; nothing is clipped.
 
+### Tension, on a voice that takes it
+
+A voice whose acoustic model takes a tension curve (`use_tension_embed`) gets that curve from its own tension
+predictor: a second variance model, declared in `toki.json`
+
+```json
+"tension": {"folder": "tension", "bias": 1.9}
+```
+
+and run after the voice's variance model on the same phoneme lengths and pitch. `bias` (logit) is added to all
+it predicts, so that the voice sung plain is as bright as the voice it replaces (measured, not heard: on a 28 s
+test score the balance of 2-5 kHz against 0.1-1 kHz). A voice without a `"tension"` entry, Toki 1.5 among them,
+runs no second model and sings the same samples as before.
+
+On such a voice the engine also writes `ten` on each note it gives a level to: 0.65 logit per dB the note is
+asked over or under the song's middle level, times `dynamics` (none at `dynamics=0`), at most 3.2 either way
+(about 1.5 of the voice's standard deviation of tension). Louder asked is more tense, softer less. A note's `ten`
+moves over 8 frames at its edges. The constants are `TENSION` and `TENSION_MOST` in `hinase_toki/perform.py`.
+`tilt` and the rest are written as before; a note that has its own `ten` keeps it.
+
 ### In the mix
 
 A mix that levels the voice toward one loudness takes the dynamics out again (the chain of 16.0 left 45 % of

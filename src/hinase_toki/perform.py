@@ -83,6 +83,10 @@ RISE = 2.0  # dB a part of the song grows by from its start to its end, at dynam
 ARC_MOST = 6.0  # dB a note is asked over or under its line at most (eased toward it, not cut)
 RUN, RUN_MOST = 0.25, 3.0  # notes this short (s) repeating one pitch stay within this many dB of each other
 TILT = 0.35  # dB brighter (darker) per dB a note is over (under) the song's middle level
+# a voice that takes tension (logit): this much per dB a note is over (under) the song's middle level, at dynamics
+# 1, at most TENSION_MOST either way (about 1.5 sd of the voice's own tension: a soft part's -4.9 dB at dynamics 1
+# reaches it, as does the last chorus)
+TENSION, TENSION_MOST = 0.65, 3.2
 FIT = 1.5  # a note's fit (how far its level is brought to what dyn says) per unit of dynamics, up to FIT_MOST
 FIT_MOST = 0.7
 SWELL_FROM = 0.45  # a note this long (s) swells and decays inside itself
@@ -745,8 +749,8 @@ class _Engine:
 
     def level(self, i: int, arc: float, own: set[str]) -> dict[str, float]:
         """A note's level (its part's, growing, and its own share of the line) and what goes with it: how far the
-        sung level is brought to it (fit), and the timbre: louder is brighter (tilt), less breathy, more voiced,
-        the formants a little up."""
+        sung level is brought to it (fit), and the timbre: louder is brighter (tilt), more tense (ten, a voice that
+        takes it), less breathy, more voiced, the formants a little up."""
         beat, dur = self.starts[i], self.when[i + 1] - self.when[i]
         s, d, many = self.part(beat), self.amount("dynamics", beat), len(self.parts) > 1
         rise = RISE * d * (beat - s["from"]) / max(s["to"] - s["from"], 1e-9) if many else 0.0
@@ -763,6 +767,11 @@ class _Engine:
                 new["fit"] = fit
             if tilt and "tilt" not in own:
                 new["tilt"] = tilt
+        strain = float(s.get("dynamics", self.elements["dynamics"]))  # louder is also more tense, softer less
+        if strain and self.controls is not None and "ten" in self.controls and "ten" not in own:
+            ten = round(float(np.clip(TENSION * strain * over, -TENSION_MOST, TENSION_MOST)), 1)
+            if ten:
+                new["ten"] = ten
         if dur <= 0.25:  # a short note is the devoice rule's to whisper: its voicing and air are left to it
             return new
         air = float(self.m.get("air", 0.0)) * self.strength

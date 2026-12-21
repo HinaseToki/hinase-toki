@@ -40,10 +40,11 @@ from ._session import (  # noqa: F401
 )
 from ._text import SUNG, VOWELS, kana_phonemes, last_vowel, read_dictionary
 from ._types import Options, Phrase, Plan  # noqa: F401
-from .errors import LyricError
+from .errors import LyricError, NotAVoice
 
 log = logging.getLogger("hinase_toki")
 PAD = 0.3  # silence around each phrase in its own pass
+TEN_RAMP = 8  # frames a note's own tension moves over at its edges (wider than the other curves': no step heard)
 
 
 class Voice:
@@ -71,7 +72,16 @@ class Voice:
         self._told: set[str] = set()
         self.dict = read_dictionary(ac / "dictionary-ja.txt")
         meta = self.dir / "toki.json"
-        self.noise_inputs = bool(meta.exists() and json.loads(meta.read_text(encoding="utf-8")).get("noise_inputs"))
+        raw = json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {}
+        self.noise_inputs = bool(raw.get("noise_inputs"))
+        # a second variance model that predicts tension (toki.json "tension": {"folder": ..., "bias": logit}), run
+        # after the voice's own on the same lengths and pitch; the bias is added to all it predicts
+        ten = raw.get("tension") or {}
+        self.ten_dir: Path | None = self.dir / ten["folder"] if ten else None
+        self.ten_bias = float(ten.get("bias", 0.0))
+        known = sorted(self.ten_dir.glob("*.phonemes.json")) if self.ten_dir is not None else []
+        if known and json.loads(known[0].read_text(encoding="utf-8")) != self.ids:
+            raise NotAVoice(f"{self.ten_dir}: its phonemes are not the acoustic model's")
         self.phrase = 0  # the phrase being sung (render sets it): part of the noise's key
         self.lanes: dict[str, Lane] = {}  # curves over the song (Score.curves), by lane
         self.t0 = 0.0  # where the phrase's first frame is in the song (s); render sets it
@@ -79,6 +89,9 @@ class Voice:
     def _session(self, kind: str) -> Session:
         if kind not in self._sessions:
             where = {"acoustic": ("acoustic", "*.onnx"), "vocoder": ("vocoder", "*.onnx")}
+            if self.ten_dir is not None:
+                folder = str(self.ten_dir.relative_to(self.dir))
+                where |= {"ten_linguistic": (folder, "*.linguistic.onnx"), "ten": (folder, "*.variance.onnx")}
             folder, pattern = where.get(kind, ("", f"*.{kind}.onnx"))
             if self.seed is not None:  # the seed is process-wide: a voice made after this
                 _set_seed(self.seed)  # one must not hand its seed to these graphs
@@ -221,7 +234,36 @@ class Voice:
                 ),
             )
         )
+        if self.ten_dir is not None:
+            curves["tension"] = self.tension(ph, durs, pitch, o)
         return Plan(notes, nf, ph, durs, ph_note, words, pitch, curves, raw_pitch, raw_durs)
+
+    def tension(
+        self,
+        ph: list[str],
+        durs: list[int],
+        pitch: Array,
+        o: Options,
+        keep: Array | None = None,
+        redo: Array | None = None,
+    ) -> Array:
+        """The tension predictor's curve [1, n] plus the voice's bias. keep / redo: a curve already sung (bias
+        included) and the frames [n] to predict again around it (None: all of it)."""
+        tokens, ph_dur, n = np.array([[self.ids[x] for x in ph]], np.int64), np.array([durs], np.int64), sum(durs)
+        enc = self.run("ten_linguistic", {"tokens": tokens, "ph_dur": ph_dur})[0]
+        was = np.zeros((1, n), np.float32) if keep is None else (keep - self.ten_bias).astype(np.float32)
+        got = self.run(
+            "ten",
+            {
+                "encoder_out": enc,
+                "ph_dur": ph_dur,
+                "pitch": pitch.astype(np.float32),
+                "tension": was,
+                "retake": (np.ones((1, n, 1), bool) if redo is None else redo[None, :, None].astype(bool)),
+                "steps": np.array(o.vsteps, np.int64),
+            },
+        )[0]
+        return (got + self.ten_bias).astype(np.float32)
 
     def shape(self, pitch: Array, base: Array, notes: list[Note], nf: list[int], o: Options) -> Array:
         """The pitch model's line [1, n] as it is sung: notes kept on pitch, held level, vibrato, each note's own
@@ -374,7 +416,8 @@ class Voice:
         if self.flags.get("use_energy_embed"):
             extra["energy"] = curves["energy"].astype(np.float32)
         if self.flags.get("use_tension_embed"):
-            extra["tension"] = (curves["tension"] + curve("ten")).astype(np.float32)
+            ten = phoneme_curve(ph, durs, ph_note, notes, "ten", ramp=TEN_RAMP)[None]
+            extra["tension"] = (curves["tension"] + ten).astype(np.float32)
         for key, flag in (("gen", "use_key_shift_embed"), ("ten", "use_tension_embed")):
             if not self.flags.get(flag) and key not in self._told and any(n.expr.get(key) for n in notes):
                 self._told.add(key)

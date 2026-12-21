@@ -12,7 +12,7 @@ __all__ = ["LATEST", "cache_dir", "fetch", "fetch_files", "repo_id"]
 
 ORG = "HinaseToki"
 LATEST = "toki-1.5"  # the voice this package version sings with by default
-FILES = ["toki.json", "acoustic/*", "variance/*", "vocoder/*"]  # not openutau/ or samples/
+FILES = ["toki.json", "acoustic/*", "variance/*", "vocoder/*", "tension/*"]  # not openutau/ or samples/
 
 
 def cache_dir() -> Path:
