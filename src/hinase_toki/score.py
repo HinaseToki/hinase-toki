@@ -11,7 +11,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from . import _lanes, _score
+from . import _lanes, _rough, _score
 from ._audio import midi_to_note, note_to_midi
 from .errors import ScoreError
 
@@ -66,6 +66,11 @@ class Note:
         object.__setattr__(self, "beats", float(beats))
         if ph_len is not None and phonemes is None and not lyric:
             raise ScoreError(f"note {lyric!r}: ph_len on a rest")
+        if "rough_type" in expr:  # a kind of rough voice: its name ("growl") or its number
+            try:
+                expr["rough_type"] = _rough.code(expr["rough_type"])
+            except ValueError as e:
+                raise ScoreError(f"note {lyric!r}: {e}") from None
         object.__setattr__(self, "_expr", MappingProxyType({k: float(v) for k, v in expr.items()}))
         object.__setattr__(self, "phonemes", tuple(phonemes) if phonemes else None)
         object.__setattr__(self, "ph_len", tuple(ph_len) if ph_len else None)
@@ -154,9 +159,9 @@ class Curve:
     """A lane of automation over the whole song: points (seconds, value), how to join them, how to apply them.
 
     unit: ``"cents"`` (pitch, mode add), ``"midi"`` (pitch, mode replace), ``"dB"`` (dynamics, breathiness,
-    voicing), or ``""`` (gender -1..1, velocity, expr). mode: ``add`` to what the voice sings, ``scale`` it (pitch:
-    the movement around the notes), or ``replace`` it. interp: ``linear``, ``step`` or ``smooth``. Before the first
-    point the curve does nothing; after the last it holds the last value.
+    voicing), or ``""`` (gender -1..1, velocity, expr; roughness 0..1, on the vowels). mode: ``add`` to what the
+    voice sings, ``scale`` it (pitch: the movement around the notes), or ``replace`` it. interp: ``linear``,
+    ``step`` or ``smooth``. Before the first point the curve does nothing; after the last it holds the last value.
 
     >>> Curve([(12.0, 0), (12.4, 80), (12.8, 0)], unit="cents").mode
     'add'
@@ -217,7 +222,7 @@ class Score(Sequence[Note]):
         self.meta: dict[str, Any] = {}  # what a project file says besides the notes (voice, seed, options, ...)
         self.curves: dict[
             str, Curve
-        ] = {}  # lane -> Curve: pitch, dynamics, breathiness, voicing, gender, velocity, expr
+        ] = {}  # lane -> Curve: pitch, dynamics, breathiness, voicing, gender, velocity, expr, roughness
         self.phrase_seeds: dict[int, int] = {}  # phrase (0, 1, ...) -> its own seed
 
     @classmethod

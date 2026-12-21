@@ -143,3 +143,43 @@ def test_what_a_song_lacks_is_said_before_a_take_is_sung(tmp_path, monkeypatch):
 
     L, R, info = bd.band(alone, tmp_path, 1000)
     assert len(L) == len(R) == 1000 and not L.any() and info["source"] == "none"
+
+
+# ---------------------------------------------------------------- the performance engine adds no faults (17.0)
+def _cases():
+    import hinase_toki as toki
+
+    N = toki.Note
+    sag = [N("あ", 60, 1), *[N("と", 67, 0.5) for _ in range(8)], N("あ", 67, 2), N.rest(2)]  # short notes on one pitch
+    quick = [N("と", 60 + (i * 5) % 12, 0.25) for i in range(16)] + [N.rest(1)]  # very short notes, leaping
+    cut = []
+    for i in range(12):  # a line cut by many tiny rests
+        cut += [N("ら", 62 + i % 4, 0.8), N.rest(0.2)]
+    song = [N("か", 60, 1), N("ら", 62, 1), N("と", 64, 0.5), N("あ", 65, 0.5), N("わ", 72, 3), N.rest(2)]
+    return {
+        "same pitch, short, repeated": toki.Score(sag * 2, 150),
+        "very short notes": toki.Score(quick * 2, 120),
+        "a line cut by tiny rests": toki.Score(cut, 120),
+        "a line with a leap and a held note": toki.Score(song * 3, 120),
+    }
+
+
+@pytest.mark.parametrize("manner", [None, "lead", "sweet", "rock", "husky", "shout"])
+def test_the_performance_engine_adds_no_faults_to_a_take(performer, manner):
+    """`toki check` on the performed take against the plain one, with a voice that sings what it is told: no
+    squeak, no note a semitone off, no more faulted notes, and where the engine made a note rough it is counted
+    as meant, not as a fault."""
+    from hinase_toki.song import audit
+
+    for name, score in _cases().items():
+        plain = performer.sing(score, feel="plain", rules=False)
+        was = audit.audit(plain.audio, score, plan=plain.plan)
+        song = performer.sing(score, feel=manner, rules=False)
+        done = song.plan.performance
+        now = audit.audit(song.audio, done.score, plan=song.plan)
+        where = (name, manner)
+        assert now["squeaks"] == [] and now["sung_breaths"] == [], where
+        assert now["notes"]["over_semitone"] == 0, where
+        assert len(now["bad_notes"]) <= len(was["bad_notes"]), (where, now["bad_notes"])
+        assert now["notes"]["within_third"] >= was["notes"]["within_third"] - 0.02, where
+        assert len(now["leaks"]) <= len(was["leaks"]), where

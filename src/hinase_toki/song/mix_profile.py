@@ -61,7 +61,7 @@ def mix(
     """The lead (centre), the voices beside it and the band, mixed and mastered toward s['profile']. [n, 2]."""
     want = pf.load(s["profile"])
     T = len(L)
-    v = mx.voice_chain(_fit(vocal, T))
+    v = mx.voice_chain(_fit(vocal, T), s.get("intent"))
     beside_it = [(mx.beside(v, p.audio, p.db, p.delay), p.pan) for p in sides or ()]
     v = mx.voice_tone(v, s)
     vl, vr = v, v

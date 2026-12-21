@@ -103,7 +103,7 @@ def test_a_note_whispered_on_purpose_is_not_a_fault_and_each_fault_names_its_cur
     assert au.whispered(own, devoice=False) == [True, False]  # a note's own voi is always meant
 
 
-def _sharp_voice(tmp_path, sharp=0.6):
+def _sharp_voice(tmp_path, sharp=0.6, feel="plain"):
     from fakes import StandIn, make_voice_dir
     from hinase_toki.voice import Voice
 
@@ -113,7 +113,7 @@ def _sharp_voice(tmp_path, sharp=0.6):
                 return [f["pitch"] + sharp]
             return super().run(_, f)
 
-    return Voice(make_voice_dir(tmp_path / "voice"), _session=Sharp)
+    return Voice(make_voice_dir(tmp_path / "voice"), feel=feel, _session=Sharp)  # by default the voice alone
 
 
 def _two_lines():
@@ -180,3 +180,49 @@ def test_a_retake_from_a_changed_score_sings_only_that_phrase_and_refuses_other_
         voice.retake(song, phrase=1, score=toki.Score(notes[:3], 120))
     with pytest.raises(toki.ScoreError, match="score="):
         voice.retake(song, at=(0.1, 0.3), score=score)
+
+
+def test_a_note_rough_on_purpose_is_no_fault_and_its_octave_misreadings_are_doubtful():
+    N = toki.Note
+    score = toki.Score([N("あ", 69, 2), N.rest(1), N("い", 72, 2, rough=0.8, rough_type="growl")], 120)
+    rng = np.random.default_rng(0)
+    noisy = _tone(72, 1) + 0.25 * rng.standard_normal(SR).astype(np.float32) * np.abs(_tone(72, 1)).max()
+    y = np.concatenate([_tone(69, 1), np.zeros(SR // 2, np.float32), noisy])
+    _put(y, 1.9, _tone(60, 0.3))  # an octave under い: the growl's own sub-harmonic, as the tracker reads it
+    rep = au.audit(y, score)
+    assert rep["roughened"] == 1 and rep["squeaks"] == [] and rep["bad_notes"] == []
+    assert [round(s["at"], 1) for s in rep["doubtful"]] == [1.9]
+    plain = toki.Score([N("あ", 69, 2), N.rest(1), N("い", 72, 2)], 120)
+    assert len(au.audit(y, plain)["squeaks"]) == 1 and au.audit(y, plain)["roughened"] == 0  # not asked for: a fault
+    hoarse = toki.Score([N("あ", 69, 2), N.rest(1), N("い", 72, 2, rough=0.8)], 120)  # no sub-harmonics of its own
+    assert au.audit(y, hoarse)["squeaks"] == []  # yet an octave under through the noise is the tracker, not her
+    clean = np.concatenate([_tone(69, 1), np.zeros(SR // 2, np.float32), _tone(72, 1)])
+    _put(clean, 1.9, _tone(77, 0.3))  # a fourth up: no misreading, a squeak whatever the note was asked to be
+    assert len(au.audit(clean, hoarse)["squeaks"]) == 1
+    curved = toki.Score([N("あ", 69, 2), N.rest(1), N("い", 72, 2)], 120)
+    curved.curves["roughness"] = toki.Curve([(1.4, 0.6)])
+    assert au.roughened(curved) == [(0.0, "hoarse"), (0.6, "hoarse")] and au.audit(y, curved)["roughened"] == 1
+
+
+def test_refine_softens_what_the_engine_shaped_before_it_detunes_and_leaves_what_a_person_wrote(tmp_path):
+    voice = _sharp_voice(tmp_path, feel=None)  # performs, as a voice does
+    audio, mended, rep = au.refine(voice, _two_lines(), rounds=3, seeds=(), feel="lead", seed=3)
+    r = rep["refine"]
+    assert "lead" in r["feel"] and r["after"]["within_third"] == 1.0
+    assert mended != _two_lines() and any("dyn" in n.expr for n in mended)  # the performed score, mended
+    again = voice.sing(mended, seed=3)  # it carries its own expression: sung as written, the kept take
+    assert again.plan.performance.plain and np.allclose(again.audio[: len(audio)], audio, atol=1e-4)
+    # a person's cents on one note: that note is never detuned, the others are
+    notes = list(_two_lines())
+    notes[0] = notes[0].replace(cents=5)
+    _, kept, rep2 = au.refine(voice, toki.Score(notes, 120), rounds=2, seeds=(), feel="lead", seed=3)
+    assert kept[0].expr["cents"] == 5 and all(kept[i].expr["cents"] < -30 for i in (1, 2))
+    # the engine's own scoop on an off note is taken back before a detune is tried; a person's scoop stays
+    mine = {"feel": "lead", "elements": {"entry": 1.0}, "notes": [{"beat": 3.8, "scoop": 0.7}]}
+    before = voice.perform(_two_lines(), mine, seed=3).score
+    engine = [i for i, n in enumerate(before) if n.expr.get("scoop") and i != 4]
+    assert engine and before[4].expr["scoop"] == 0.7
+    _, eased, rep3 = au.refine(voice, _two_lines(), rounds=1, seeds=(), feel=mine, seed=3)
+    assert {s["index"] for s in rep3["refine"]["softened"]} == set(engine)
+    assert all("scoop" not in eased[i].expr and "cents" not in eased[i].expr for i in engine)
+    assert eased[4].expr["scoop"] == 0.7 and "cents" in eased[4].expr  # hers: kept, and the note detuned instead

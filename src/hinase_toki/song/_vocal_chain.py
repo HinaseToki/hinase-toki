@@ -5,6 +5,9 @@ import numpy as np
 from .._audio import SR, load
 
 
+VOICE_RATIO = 2.0  # the voice's compression in the chains (3:1 until 17.0: it halved what the singing meant)
+
+
 def _bk():  # noqa: ANN202 (the module this was moved from, imported when first used: no import cycle)
     from . import backing_mix
 
@@ -104,6 +107,38 @@ def level(x: np.ndarray, window: float = 2.0, limit_db: float = 3.0) -> np.ndarr
     return (x * gain).astype("float32")
 
 
+def ride(x: np.ndarray, window: float = 4.0, most: float = 12.0) -> np.ndarray:
+    """dB per sample: the level the voice holds from line to line, around its usual level (the median of 50 ms
+    blocks over `window` s of singing, eased, within +-`most`).  A soft verse reads under 0, a chorus sung out over
+    it.  What is meant when the score's own word is not at hand (see `riding`)."""
+    from scipy.ndimage import median_filter, uniform_filter1d
+
+    B = int(0.05 * SR)
+    n = len(x) // B
+    if not n:
+        return np.zeros(len(x))
+    e = np.sqrt(np.mean(np.asarray(x[: n * B], np.float64).reshape(n, B) ** 2, 1)) + 1e-9
+    idx = np.flatnonzero(e > 0.03 * float(np.max(e)))
+    if len(idx) < 3 or float(np.max(e)) < 1e-7:  # silence has no level to ride (and no rounding left of one)
+        return np.zeros(len(x))
+    level = 20 * np.log10(e[idx])
+    slow = median_filter(level, size=max(3, int(window / 0.05)) | 1, mode="nearest") - np.median(level)
+    at = np.interp(np.arange(n), idx, np.clip(slow, -most, most))
+    at = uniform_filter1d(at, size=max(1, int(0.5 / 0.05)), mode="nearest")
+    out: np.ndarray = np.interp(np.arange(len(x)), (np.arange(n) + 0.5) * B, at)
+    return out
+
+
+def riding(x: np.ndarray, work, intent: np.ndarray | None = None) -> np.ndarray:  # noqa: ANN001
+    """`work` (levelling, compression) done on the voice with its meant dynamics taken out, and those put back:
+    what was not meant is evened, what was meant stays.  intent: dB per sample (hinase_toki.song.mix.intent, from
+    the score); None: the voice's own slow level (`ride`)."""
+    r = ride(x) if intent is None else np.pad(np.asarray(intent, float), (0, max(0, len(x) - len(intent))))[: len(x)]
+    g = 10 ** (r / 20)
+    out: np.ndarray = np.asarray(work((x / g).astype(np.float32)), float) * g
+    return out
+
+
 def ducking(voc: np.ndarray, depth_db: float = 2.5) -> np.ndarray:
     """Backing gain: down by up to `depth_db` while the voice is loud (20 ms down, 250 ms back up)."""
     B = 256
@@ -130,5 +165,5 @@ def vocal_chain(voc: np.ndarray) -> np.ndarray:
     from scipy.signal import butter, sosfilt
 
     voc = sosfilt(butter(2, 90, "high", fs=SR, output="sos"), voc).astype(np.float32)  # no rumble
-    voc = compress(level(de_ess(voc)))
+    voc = riding(voc, lambda x: compress(level(de_ess(x)), ratio=VOICE_RATIO)).astype(np.float32)
     return voc / max(1e-6, float(np.abs(voc).max()))

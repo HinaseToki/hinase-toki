@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 
 from . import _voice
+from . import perform as _perform
 from . import plan as _plan
 from . import rules as _rules
 from ._audio import SR, Array, write_wav
@@ -26,6 +27,7 @@ __all__ = ["DEFAULT_SEED", "Song", "Voice", "VoiceInfo", "load"]
 DEFAULT_SEED = 1
 Progress = Callable[[int, int], None]
 RuleSwitch = bool | Mapping[str, Any]
+FeelLike = str | Path | Mapping[str, Any] | _perform.Feel | None
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ class Song:
     seed: int
     plan: Plan | None = None  # what was sung, for Voice.retake
     gain: float = 1.0  # how far the song was turned down to stay under the ceiling
+    reused: int = 0  # phrases taken from render's cache instead of being sung
 
     @property
     def seconds(self) -> float:
@@ -101,6 +104,12 @@ def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
         "dynamics",
         "breathiness",
         "voicing",
+        "rough",
+        "rough_type",
+        "roughness",
+        "fit",
+        "tilt",
+        "art",
     }
     if flags.get("use_key_shift_embed"):
         have |= {"gen", "gender"}
@@ -123,9 +132,11 @@ class Voice:
         seed: int | None = None,
         providers: Sequence[str] | None = None,
         threads: int | None = None,
+        feel: FeelLike = None,
         _session: _voice.SessionFactory | None = None,
     ) -> None:
         self.folder = Path(folder)
+        self.feel: FeelLike = feel  # how this voice sings when :meth:`sing` is given no feel (None: chosen per song)
         self._engine = _voice.Voice(self.folder, _session or _voice.ort_sessions(providers, threads))
         self._lock = threading.Lock()
         self.seed = seed
@@ -221,17 +232,21 @@ class Voice:
         rules: RuleSwitch = True,
         options: SingOptions | None = None,
         seed: int | None = None,
+        feel: FeelLike = None,
         _experimental: Mapping[str, Any] | None = None,
     ) -> Plan:
         """The cheap part of singing: phoneme lengths, pitch and voice curves per phrase, to look at and edit
-        before :meth:`render` sings them (same arguments as :meth:`sing`)."""
+        before :meth:`render` sings them (same arguments as :meth:`sing`). ``plan.performance`` says what the
+        performance engine decided."""
         if score.tempo is None and not tempo:
             raise ScoreError("no tempo: give Score(tempo=...) or sing(tempo=...)")
-        beat_tempo, notes = score._for_engine(tempo)
         if not any(n.midi is not None and n.lyric not in ("", "AP") for n in score):
             raise ScoreError("the score has no notes to sing")
         self._check_lyrics(score)
         self._check_controls(score)
+        done = self.perform(score, feel, tempo=tempo, seed=seed)
+        score = done.score
+        beat_tempo, notes = score._for_engine(tempo)
         _rules.apply(notes, 60 / beat_tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
         opts = (options or SingOptions()).resolve(self.info.defaults, _experimental)
         use = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
@@ -242,7 +257,20 @@ class Voice:
             )
         lanes = {k: c._lane() for k, c in score.curves.items()}
         with self._lock:
-            return _plan.make(self._engine, notes, beat_tempo, opts, use, dict(score.phrase_seeds), lanes)
+            made = _plan.make(self._engine, notes, beat_tempo, opts, use, dict(score.phrase_seeds), lanes)
+        made.performance = done
+        return made
+
+    def perform(
+        self, score: Score, feel: FeelLike = None, *, tempo: float | None = None, seed: int | None = None
+    ) -> _perform.Performance:
+        """The score as this voice will sing it (``.score``) and what the performance engine decided
+        (:mod:`hinase_toki.perform`): what :meth:`sing` does first. feel: as :meth:`sing` takes it."""
+        if tempo and score.tempo != float(tempo):  # sung at this tempo: its seconds are counted at it
+            score = score._with(list(score))
+            score.tempo = float(tempo)
+        use = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
+        return _perform.perform(score, feel if feel is not None else self.feel, seed=use, controls=self.info.controls)
 
     def replan(
         self, plan: Plan, *, keep: str | None = "pitch", seed: int | None = None, phrases: Sequence[int] | None = None
@@ -253,13 +281,20 @@ class Voice:
         with self._lock:
             return _plan.replan(self._engine, plan, keep, seed, set(phrases) if phrases is not None else None)
 
-    def render(self, plan: Plan, *, progress: Progress | None = None, workers: int = 1) -> Song:
+    def render(
+        self, plan: Plan, *, progress: Progress | None = None, workers: int = 1, cache: str | Path | None = None
+    ) -> Song:
         """Sings a plan (acoustic model and vocoder), every phrase at its place in the song. workers: phrases sung
-        side by side; the song is the same sample for sample (worth it on machines with more than four cores)."""
+        side by side; the song is the same sample for sample (worth it on machines with more than four cores).
+        cache: a folder that keeps the phrases sung; a phrase planned exactly as one in it (notes, pitch, curves,
+        options, seed, voice) is taken from it, so a song sung again after an edit sings only what changed
+        (``song.reused`` counts them; a voice whose graphs take their noise as an input only)."""
         with self._lock:
-            audio, phrases, gain = _plan.sing(self._engine, plan, progress, workers)
+            audio, phrases, gain, reused = _plan.sing(
+                self._engine, plan, progress, workers, Path(cache) if cache is not None else None
+            )
         seed = plan.phrases[0].seed if plan.phrases else DEFAULT_SEED
-        return Song(np.asarray(audio, np.float32), SR, phrases, seed, plan, gain)
+        return Song(np.asarray(audio, np.float32), SR, phrases, seed, plan, gain, reused)
 
     def acoustic(self, phrase: PhrasePlan, plan: Plan) -> tuple[Array, Array]:
         """One phrase's mel spectrogram and f0 (Hz per frame), before the vocoder."""
@@ -283,13 +318,16 @@ class Voice:
         score: Score | None = None,
         lyrics: str | None = None,
         rules: RuleSwitch = True,
+        feel: FeelLike = None,
     ) -> Song:
         """The song with one phrase sung again with another seed (phrase=3), or the pitch and voice curves of a
         stretch predicted again around what is kept (at=(32.0, 34.5), seconds). Every other sample and the song's
         level stay. seed: default the phrase's seed + 1000.
 
         score: the song's score with expression changed (a detune, less breathiness on a note); the phrase is
-        sung from it, with its own seed unless another is given. lyrics, rules: as the song was sung."""
+        sung from it, with its own seed unless another is given. lyrics, rules: as the song was sung. feel: how
+        the score is performed (default: as the song was: a score as written is performed again the same way;
+        "plain" for a score that is already the performed one, ``song.plan.performance.score``)."""
         target = phrase
         notes = None
         if score is not None:
@@ -297,6 +335,13 @@ class Voice:
                 raise ScoreError("retake: score= goes with phrase= and a song that has its plan")
             self._check_lyrics(score)
             self._check_controls(score)
+            was = song.plan.performance
+            if feel is None and was is not None:  # the same choices again, on the score as changed
+                feel = "plain" if was.plain else was.feel
+            if isinstance(score.tempo, list):
+                score = self.perform(score, feel, seed=song.seed).score
+            else:
+                score = self.perform(score, feel, tempo=song.plan.tempo, seed=song.seed).score
             notes = score._for_engine()[1] if isinstance(score.tempo, list) else score._engine_notes()
             beat = 60 / song.plan.tempo
             _rules.apply(notes, beat, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
@@ -321,9 +366,15 @@ class Voice:
         seed: int | None = None,
         progress: Progress | None = None,
         workers: int = 1,
+        feel: FeelLike = None,
         _experimental: Mapping[str, Any] | None = None,
     ) -> Song:
         """Sings a score with this voice's recommended settings and score rules: :meth:`plan` then :meth:`render`.
+
+        feel: how it is performed (:mod:`hinase_toki.perform`). None: as the voice was loaded (``load(...,
+        feel=...)``), else chosen from the song; a manner by name (``"lead"``, ``"husky:0.5"``); a ``.feel.yaml``
+        file, a mapping or a :class:`hinase_toki.perform.Feel` for the details; ``"plain"``: the voice alone,
+        nothing added (the sound before 17.0). ``song.plan.performance`` says what was decided.
 
         lyrics: the song's lyrics in kana (the っ rule reads them). rules: False sings the score as written; a mapping
         turns single rules off (``{"devoice": False}``) or sets the pitch from which short syllables stay voiced
@@ -332,7 +383,14 @@ class Voice:
         phrases their own. workers: phrases sung side by side, the same song sample for sample (see :meth:`render`).
         """
         plan = self.plan(
-            score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, _experimental=_experimental
+            score,
+            tempo=tempo,
+            lyrics=lyrics,
+            rules=rules,
+            options=options,
+            seed=seed,
+            feel=feel,
+            _experimental=_experimental,
         )
         song = self.render(plan, progress=progress, workers=workers)
         song.seed = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
@@ -350,15 +408,18 @@ def load(
     threads: int | None = None,
     revision: str | None = None,
     offline: bool = False,
+    feel: FeelLike = None,
 ) -> Voice:
     """A voice from a local export folder, or by name from Hugging Face (``"toki-1.5"``, ``"latest"``,
-    ``"HinaseToki/toki-1.5"``), downloaded once into the cache (``$TOKI_HOME``, else ``~/.cache/hinase_toki``)."""
+    ``"HinaseToki/toki-1.5"``), downloaded once into the cache (``$TOKI_HOME``, else ``~/.cache/hinase_toki``).
+    feel: how the voice sings when :meth:`Voice.sing` is given none (``"plain"``: the voice alone, as before
+    17.0; default: a manner chosen for each song)."""
     path = Path(name_or_path)
     if path.is_dir():
-        return Voice(path, seed=seed, providers=providers, threads=threads)
+        return Voice(path, seed=seed, providers=providers, threads=threads, feel=feel)
     from .hub import fetch
 
     folder = fetch(str(name_or_path), revision=revision, offline=offline)
     if not folder.is_dir():
         raise VoiceNotFound(f"no voice at {folder}")
-    return Voice(folder, seed=seed, providers=providers, threads=threads)
+    return Voice(folder, seed=seed, providers=providers, threads=threads, feel=feel)

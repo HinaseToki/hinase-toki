@@ -6,6 +6,15 @@
   leaks         sound in a rest (no note, no breath) within 30 dB of the singing, for 40 ms or longer
   sung breaths  breaths that came out as notes (voiced for more than 40 % of their length)
   notes         per note (hinase_toki.song.judge): off pitch, unvoiced, too quiet, rough
+  diction       the words (hinase_toki.song.diction): per kind of consonant its length, its burst or noise and the
+                dip in its closure against the vowel after it, a vowel sung again on the next note, one clarity
+                score 0..1; and `cuts`: onsets and releases chopped out of or into silence (a gate shut on a note)
+  dynamics      how even the take is: the spread of the notes' levels, the sung-out parts over the soft ones, and,
+                for a score that says how loud each note is meant (`dyn`: a performed score), how closely the take
+                follows it and how much brighter a louder note is
+
+`toki check vocal.wav score --chain` also puts the take through the mix's voice chain (mix.polish, mix.voice_chain)
+and says what is left of the words and the dynamics after it.
 
 A squeak on a single very high note is often the pitch tracker, not the voice (it reads a strong lower partial as
 the pitch): those are listed as `doubtful` and never retaken.  Nothing here hears whether the take is beautiful.
@@ -17,10 +26,21 @@ is applied to the score (`devoice=False`, `toki check --no-devoice`: the take wa
 report counts them (`whispered`).  Each faulted note says what cures it: `retake` (rough, unvoiced, too quiet, a
 squeak: another seed) or `score` (voiced but off pitch: when other seeds sing it off too, a detune on the note).
 
+A note sung soft on purpose (its `dyn`, the dynamics curve over it: a performed score) is not too quiet: its level
+is read against what was asked of it.
+
+A note made rough on purpose (`rough` 0.1 or more on the note, or under the score's roughness curve) is not
+reported as rough.  Inside such a note the pitch tracker is not to be trusted: what it reads as a squeak inside a
+growl, a fry or a scream (their sub-harmonics sound an octave under the note), or an octave or more under any
+rough note (its noise hides the period), is listed as `doubtful`.  The report counts the notes (`roughened`).
+
 `mend` sings the phrases with trouble again with other seeds and keeps the best of each.  `refine` is the whole
 loop: sing, mend, then for the notes still off pitch a detune (`cents`) and for the rough ones less breathiness
 (`br`) written on the note, those phrases sung again and each change kept only where the faults went down
-(`toki sing --refine [ROUNDS]`).
+(`toki sing --refine [ROUNDS]`).  `refine` sings the score as the performance engine performs it
+(hinase_toki.perform) and knows who wrote what: where a note is off pitch and the engine gave it a scoop, a fall or
+a vibrato, those are softened on that note first (and a detune only if it is still off); a value a person wrote,
+in the score or in a feel file, is never changed.
 """
 
 from __future__ import annotations
@@ -36,6 +56,7 @@ import numpy as np
 from .. import rules as _rules
 from .._audio import SR
 from ..score import Note, Score
+from . import diction as dc
 from . import judge as jd
 
 DEVOICE_TOP = _rules.DEVOICE_TOP
@@ -96,6 +117,37 @@ def whispered(
     return [n.expr.get("voi", 0) <= jd.WHISPER for n in notes if n.sung]
 
 
+ROUGH_ON_PURPOSE = 0.1  # a note this rough or more is meant to be
+SUB_KINDS = ("fry", "growl", "scream")  # their sub-harmonics read as the octave under the note
+
+
+def _under(off: float) -> bool:
+    """A pitch offset (semitones) that is the note read an octave or more under itself."""
+    return bool(np.isfinite(off)) and off <= -11.3
+
+
+def roughened(score: Score) -> list[tuple[float, str]]:
+    """For each sung note of the score, how rough it is meant to be (0..1: its `rough`, or the roughness curve at
+    its middle) and the kind."""
+    from .. import _rough
+
+    lane = score.curves["roughness"]._lane() if "roughness" in score.curves else None
+    out, beat = [], 0.0
+    for n in score:
+        a, e = score.time_at(beat), score.time_at(beat + n.beats)
+        beat += n.beats
+        if n.midi is None or n.lyric in ("", "AP"):
+            continue
+        amount = float(n.expr.get("rough", 0.0))
+        if lane is not None:
+            vals, on = lane.values(np.array([(a + e) / 2]))
+            if on[0]:
+                amount = float(vals[0]) if lane.mode == "replace" else amount + float(vals[0])
+        kind = _rough.name(n.expr["rough_type"]) if "rough_type" in n.expr else _rough.DEFAULT
+        out.append((float(np.clip(amount, 0.0, 1.0)), kind))
+    return out
+
+
 def _measure(
     audio: np.ndarray, score: Score, sr: int, whisper: Sequence[bool]
 ) -> tuple[dict[str, Any], list[jd.Sung], np.ndarray, list[int]]:
@@ -136,9 +188,27 @@ def _measure(
     found = [describe(s) for s in _runs((kind == 1) & voiced & (off > 2.5), t, 0.03)]
     squeaks: list[dict[str, Any]] = []
     doubtful: list[dict[str, Any]] = []
+    rough = roughened(score)
+    meant = [  # the notes made rough on purpose: (start, end, midi, whether its kind sounds under the note)
+        (n.start, n.start + n.dur, n.midi, sort in SUB_KINDS)
+        for n, (amt, sort) in zip(sung, rough)
+        if amt >= ROUGH_ON_PURPOSE
+    ]
+
+    def misread(s: dict[str, Any]) -> bool:
+        """A squeak inside a note made rough: a growl, fry or scream's own sub-harmonics, or (any kind) the tracker
+        reading the note an octave or more under itself through the noise."""
+        return any(
+            under or (s["pitch"] is not None and _under(s["pitch"] - midi))
+            for a, e, midi, under in meant
+            if a - 0.05 <= s["at"] < e + 0.05
+        )
+
     for s in found:  # a short "octave" on a note at A5 or above is the tracker reading a lower partial
         high = s["note"] is not None and int(s["note"].split()[-1]) >= 81
         if high and s["len"] <= 0.12 and s["pitch"] is not None and s["pitch"] < 70:
+            doubtful.append(s)
+        elif misread(s):
             doubtful.append(s)
         else:
             squeaks.append({**s, "cure": "retake"})
@@ -158,6 +228,23 @@ def _measure(
                 }
             )
     rows = jd.analyse(y, sr, sung, (t, m, _, db))
+    asked = dc.asked_levels(score)  # a note asked to be soft is not too quiet for being so
+    if len(rows) and any(asked.values()):
+        usual = float(np.percentile(list(asked.values()), 70))
+        rows[:, 3] -= np.minimum(0.0, np.array([asked.get(i, usual) for i in index[: len(rows)]]) - usual)
+    for k, (amt, sort) in enumerate(rough[: len(rows)]):
+        if amt >= ROUGH_ON_PURPOSE:  # rough because it was asked to be
+            rows[k, 4] = max(rows[k, 4], 10.0)
+            if sort in ("fry", "scream"):  # pulses and noise where a tone was: nothing of it is measured as a note
+                rows[k] = (0.0, 0.0, 1.0, 0.0, 10.0)
+            elif rows[k, 2] >= 0.4 and sort in SUB_KINDS:  # its pitch is read under the note: no fault
+                rows[k, 0], rows[k, 1] = 0.0, 0.0
+            elif rows[k, 2] >= 0.4:  # through the noise the tracker reads some frames octaves under: folded back
+                n = sung[k]
+                w = (t >= n.start + 0.2 * n.dur) & (t < n.start + 0.9 * n.dur) & np.isfinite(m)
+                if w.sum() > 3:
+                    fold = float(np.median((m[w] - n.midi + 6.0) % 12.0 - 6.0))
+                    rows[k, 0], rows[k, 1] = abs(fold), fold
 
     def why(r: np.ndarray) -> str:
         return " ".join(
@@ -186,6 +273,7 @@ def _measure(
     rep = {
         "notes": jd.summary(rows) if len(rows) else {"notes": 0},
         "whispered": sum(n.whisper for n in sung),
+        "roughened": sum(amt >= ROUGH_ON_PURPOSE for amt, _ in rough),
         "squeaks": squeaks,
         "doubtful": doubtful,
         "leaks": [describe(s) for s in _runs((kind == 0) & ~edge & (db > ref - 30), t, 0.04)],
@@ -207,7 +295,16 @@ def audit(
     """The take measured against its score (see the module's notes). plan: the song's plan (`song.plan`), which
     knows the notes that were whispered; without it the devoice rule is applied to the score (devoice=False: the
     take was sung with the rule off; devoice_top: the rule's top, a MIDI number or None)."""
-    return _measure(audio, score, sr, whispered(score, plan, devoice=devoice, devoice_top=devoice_top))[0]
+    rep = _measure(audio, score, sr, whispered(score, plan, devoice=devoice, devoice_top=devoice_top))[0]
+    return _words(rep, audio, score, sr, plan)
+
+
+def _words(rep: dict[str, Any], audio: np.ndarray, score: Score, sr: int, plan: Any = None) -> dict[str, Any]:
+    """The report with the take's diction and dynamics (hinase_toki.song.diction)."""
+    y = np.asarray(audio, np.float32)
+    rep["diction"] = dc.diction(y, score, sr, plan=plan)
+    rep["dynamics"] = dc.evenness(y, score, sr)
+    return rep
 
 
 def troubles(
@@ -305,19 +402,33 @@ def refine(
     limit: float = 110.0,
     rough_br: float = -15.0,
     log: Any = None,
+    feel: Any = None,
     **sing: Any,
 ) -> Refined:
     """The score sung, measured and corrected until it is as right as it gets.
 
+    0. perform: the score as the performance engine sings it (feel: as `voice.sing` takes it; "plain": as written);
     1. sing (`**sing` goes to `voice.sing`: seed, lyrics, rules, tempo, options, workers, progress);
     2. mend: each phrase that squeaks or sings a breath again with `seeds`, the best take kept;
     3. up to `rounds` times: a note still off pitch by more than `over` semitones in the kept take gets a detune
        on the note (`cents`: -`gain` of what was measured, within +-`limit` in all), a rough one less breathiness
        (`br` += `rough_br`, down to -30); only those phrases are sung again (the same seed, the score changed),
        and a phrase's changes are kept only if its faults went down, else taken back and not tried again.
+       Where the engine gave the off note a scoop, a fall or a vibrato, those are softened first (scoop and fall
+       taken off, the vibrato halved) and the detune comes only in a later round.  What a person wrote (a note's
+       own expression in the score, a line in a feel file) is never changed: such a note gets no detune if its
+       `cents` is the person's, no `br` if that is.
 
-    Returns (audio, score, report): the take, the score with the kept changes (sing it again and the same take
-    comes out), and `audit`'s report with `refine`: {before, after, rounds, changed, seed, phrases}."""
+    Returns (audio, score, report): the take, the performed score with the kept changes (sing it again and the
+    same take comes out), and `audit`'s report with `refine`: {before, after, rounds, changed, softened, seed,
+    phrases, feel}."""
+    perform = getattr(voice, "perform", None)
+    done = perform(score, feel, tempo=sing.get("tempo"), seed=sing.get("seed")) if perform is not None else None
+    if done is not None:
+        score = done.score
+        sing = {**sing, "feel": "plain"}  # the score is the performed one from here on
+    pinned = done.pinned if done is not None else {}
+    engine = done.touched if done is not None else {}
     timed = score
     if sing.get("tempo"):  # sung at this tempo: measured at it
         timed = score._with(list(score))
@@ -344,6 +455,7 @@ def refine(
     rep, sung, rows, index = _measure(song.audio, timed, sr, whisper)
     before = rep["notes"]
     dead: set[int] = set()  # notes whose change did not help
+    softened: set[int] = set()  # notes whose engine-made scoop, fall or vibrato was taken back
     history: list[dict[str, Any]] = []
     for r in range(1, int(rounds) + 1):
         pitch, rough = jd.pitch_fault(rows), jd.rough_fault(rows)
@@ -352,10 +464,24 @@ def refine(
             i, old = index[k], notes[index[k]]
             if i in dead or n.whisper:
                 continue
+            mine = pinned.get(i, set())
             if pitch[k] and abs(row[1]) > over:
-                cents = old.expr.get("cents", 0.0) - 100 * gain * float(row[1])
-                new = old.replace(cents=float(round(float(np.clip(cents, -limit, limit)))))
+                soft = [
+                    key
+                    for key in ("scoop", "fall", "vib")
+                    if old.expr.get(key) and key in engine.get(i, {}) and key not in mine
+                ]
+                if soft and i not in softened:  # the engine's own shaping of this note first
+                    softened.add(i)
+                    new = old.replace(**{key: (round(old.expr[key] / 2, 2) if key == "vib" else None) for key in soft})
+                elif "cents" in mine:
+                    continue
+                else:
+                    cents = old.expr.get("cents", 0.0) - 100 * gain * float(row[1])
+                    new = old.replace(cents=float(round(float(np.clip(cents, -limit, limit)))))
             elif rough[k]:
+                if "br" in mine:
+                    continue
                 new = old.replace(br=round(max(-30.0, old.expr.get("br", 0.0) + rough_br), 1))
             else:
                 continue
@@ -388,15 +514,27 @@ def refine(
         for i, (n, o) in enumerate(zip(notes, score))
         if n != o
     ]
+    eased = [
+        {
+            "index": i,
+            "note": f"{n.lyric} {n.midi}",
+            **{k: n.expr.get(k) for k in ("scoop", "fall", "vib") if k in o.expr},
+        }
+        for i, (n, o) in enumerate(zip(notes, score))
+        if i in softened and any(n.expr.get(k) != o.expr.get(k) for k in ("scoop", "fall", "vib"))
+    ]
     rep["refine"] = {
         "before": before,
         "after": rep["notes"],
         "rounds": history,
         "changed": changed,
+        "softened": eased,
         "seed": song.seed,
         "phrase_seeds": {str(k): v for k, v in kept_seeds.items()},
         "phrases": len(starts),
+        "feel": done.line if done is not None else None,
     }
+    _words(rep, song.audio, out if not sing.get("tempo") else timed._with(notes), sr, song.plan)
     return Refined(np.asarray(song.audio, np.float32), out, rep)
 
 
@@ -417,6 +555,9 @@ def main() -> None:
     ap.add_argument(
         "--tempo", type=float, help="the tempo the take was sung at (toki sing --tempo), if not the score's"
     )
+    ap.add_argument(
+        "--chain", action="store_true", help="also after the mix's voice chain: what it leaves of words and dynamics"
+    )
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     words = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
@@ -427,6 +568,12 @@ def main() -> None:
         score.tempo = a.tempo
     audio, sr = read_wav(a.vocal)
     rep = audit(audio, score, sr, devoice=not a.no_devoice, devoice_top=a.devoice_top)
+    if a.chain:
+        from . import mix as mx
+
+        mixed = mx.voice_chain(mx.polish(np.asarray(audio, np.float32)))
+        rep["chain"] = dc.compare(audio, mixed, score, sr)
+        rep["chain"].pop("before")
     if a.json:
         print(json.dumps(rep, ensure_ascii=False))
         return
@@ -444,6 +591,20 @@ def main() -> None:
         print(f"{title}: {len(rep[key])}")
         for x in rep[key][:40]:
             print("   ", {k: v for k, v in x.items() if v is not None})
+    for line in dc.lines(rep["diction"], rep["dynamics"]):
+        print(line)
+    if a.chain:
+        after, kept = rep["chain"]["after"], rep["chain"]["kept"]
+        print("after the mix's voice chain:")
+        for line in dc.lines(after["diction"], after["evenness"]):
+            print("   ", line)
+        share = lambda x: "-" if x is None else f"{100 * x:.0f} %"  # noqa: E731
+        print(
+            f"    kept: {share(kept['note_sd'])} of the notes' spread, {share(kept['contrast'])} of the sections' "
+            f"contrast; clarity {-kept['clarity_lost']:+.3f}"
+            if kept["clarity_lost"] is not None
+            else f"    kept: {share(kept['note_sd'])} of the notes' spread"
+        )
 
 
 if __name__ == "__main__":

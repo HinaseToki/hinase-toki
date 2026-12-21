@@ -357,6 +357,7 @@ def mix(
 
 
 from ._vocal_chain import compress, de_ess, delay, double, ducking, level, read_vocal, reverb_ir, vocal_chain  # noqa: E402,F401  (moved; the names stay)
+from ._vocal_chain import VOICE_RATIO, ride, riding  # noqa: E402,F401
 
 
 def main():

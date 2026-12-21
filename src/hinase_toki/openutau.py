@@ -109,11 +109,15 @@ def bake(
     rules: RuleSwitch = True,
     options: SingOptions | None = None,
     seed: int | None = None,
+    feel: Any = "plain",
 ) -> dict[str, Any]:
     """Plans `score` with the engine (same arguments as :meth:`Voice.plan`) and writes it as an OpenUtau project.
     Returns what was written and what had to be cut short: notes, breaths, curve points, consonants moved, and
-    the dB of voicing OpenUtau cannot carry."""
-    plan = voice.plan(score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed)
+    the dB of voicing OpenUtau cannot carry. feel: a performance (hinase_toki.perform) written into the project
+    with the rest; the default bakes the voice alone, and a rough voice is never baked (OpenUtau's renderer has
+    none)."""
+    score = voice.perform(score, feel, tempo=tempo, seed=seed).score
+    plan = voice.plan(score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, feel="plain")
     beat = 60 / plan.tempo
     timed = score if tempo is None else Score(list(score), tempo)  # the tempo the ticks are counted in
 

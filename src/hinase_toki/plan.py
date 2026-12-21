@@ -9,9 +9,12 @@ kept; ``Voice.render`` sings the plan.
 from __future__ import annotations
 
 import copy
+import hashlib
+import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -88,6 +91,7 @@ class Plan:
     options: _voice.Options
     lanes: dict[str, Any]
     length: float  # seconds of the song
+    performance: Any = None  # hinase_toki.perform.Performance: what the performance engine decided (Voice.plan)
 
     def __iter__(self) -> Iterator[PhrasePlan]:
         return iter(self.phrases)
@@ -158,7 +162,7 @@ def replan(engine: _voice.Voice, plan: Plan, keep: str | None, seed: int | None,
     if keep not in ("pitch", "durations", None):
         raise ScoreError(f"keep: 'pitch', 'durations' or None, not {keep!r}")
     beat = 60 / plan.tempo
-    out = Plan([], plan.tempo, plan.options, plan.lanes, plan.length)
+    out = Plan([], plan.tempo, plan.options, plan.lanes, plan.length, plan.performance)
     for p in plan.phrases:
         if only is not None and p.index not in only:
             out.phrases.append(p)
@@ -203,18 +207,76 @@ def _word_frames(words: list[list[str]], durs: list[int]) -> list[int]:
     return out
 
 
+KEPT = 600  # phrases a cache folder holds at most (the oldest go first)
+_CODE: list[str] = []  # the engine's own code, hashed once: another version sings again
+
+
+def phrase_key(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> str:
+    """What a planned phrase sounds like, as a name: its notes, lengths, pitch and curves, the options, its seed
+    and place, the song's curves, the voice's files and the engine's code. The same key is the same audio (with an
+    export that takes its noise as an input)."""
+    if not _CODE:
+        here = Path(__file__).parent
+        _CODE.append(hashlib.sha256(b"".join(f.read_bytes() for f in sorted(here.glob("_*.py")))).hexdigest())
+    pl = p._plan
+    h = hashlib.sha256()
+    files = sorted(f for f in Path(engine.dir).rglob("*") if f.is_file())
+    said = [
+        _CODE[0],
+        [(str(f.relative_to(engine.dir)), f.stat().st_size, f.stat().st_mtime_ns) for f in files],
+        repr(plan.options),
+        (p.seed, p.index, round(p.start, 6), p.next_start),
+        [(n.lyric, n.midi, n.beats, sorted(n.expr.items()), n.phonemes, n.ph_len) for n in pl.notes],
+        pl.ph,
+        pl.durs,
+        sorted((k, repr(v)) for k, v in plan.lanes.items()),
+    ]
+    h.update(repr(said).encode())
+    h.update(np.ascontiguousarray(pl.pitch, np.float32).tobytes())
+    for k in sorted(pl.curves):
+        h.update(k.encode() + np.ascontiguousarray(pl.curves[k], np.float32).tobytes())
+    return h.hexdigest()[:32]
+
+
+def _trim(folder: Path) -> None:
+    files = sorted(folder.glob("*.npy"), key=lambda f: f.stat().st_mtime)
+    for f in files[: max(0, len(files) - KEPT)]:
+        f.unlink(missing_ok=True)
+
+
 def sing(
-    engine: _voice.Voice, plan: Plan, progress: Any = None, workers: int = 1
-) -> tuple[Array, list[_voice.Phrase], float]:
-    """The plan sung and placed: (audio, phrases, gain). workers: phrases sung side by side (threads; the graphs
-    are shared and their noise is each phrase's own, so the song is the same sample for sample). Only an export
-    that takes its noise as an input can: an older one draws from one process-wide stream, in order."""
+    engine: _voice.Voice, plan: Plan, progress: Any = None, workers: int = 1, cache: Path | None = None
+) -> tuple[Array, list[_voice.Phrase], float, int]:
+    """The plan sung and placed: (audio, phrases, gain, phrases taken from the cache). workers: phrases sung side
+    by side (threads; the graphs are shared and their noise is each phrase's own, so the song is the same sample
+    for sample). Only an export that takes its noise as an input can: an older one draws from one process-wide
+    stream, in order. cache: a folder that keeps every phrase sung; a phrase planned the same as one in it is not
+    sung again (the same export condition)."""
     mix = np.zeros(int((plan.length + 2) * SR), np.float32)
     done = []
+    reused = [0]
+    if cache is not None and engine.noise_inputs:
+        cache.mkdir(parents=True, exist_ok=True)
+    else:
+        cache = None
 
     def one(p: PhrasePlan) -> _voice.Phrase:
+        f = cache / f"{phrase_key(engine, p, plan)}.npy" if cache is not None else None
+        if f is not None and f.exists():
+            try:
+                wav = np.load(f)
+            except (OSError, ValueError):  # a file cut short: sung again
+                wav = None
+            if wav is not None:
+                os.utime(f)
+                reused[0] += 1
+                return _voice.Phrase(p.start, wav, p._plan.ph, p._plan.durs, p._plan.pitch[0])
         ph = _voice_for(engine, p, plan).voice_phrase(p._plan, plan.options)
         ph.start = p.start
+        if f is not None:
+            tmp = f.with_suffix(f".{os.getpid()}.tmp.npy")
+            np.save(tmp, np.asarray(ph.wav, np.float32))
+            os.replace(tmp, f)
         return ph
 
     workers = min(max(1, int(workers)), len(plan.phrases)) if engine.noise_inputs else 1
@@ -235,7 +297,9 @@ def sing(
             progress(i + 1, len(plan.phrases))
     peak = float(np.abs(mix).max()) if len(mix) else 0.0
     gain = _score.CEILING / peak if peak > _score.CEILING else 1.0
-    return mix * gain, done, gain
+    if cache is not None:
+        _trim(cache)
+    return mix * gain, done, gain, reused[0]
 
 
 def retake(
@@ -303,6 +367,6 @@ def retake(
         song.sample_rate,
         phrases,
         song.seed,
-        Plan(plans, plan.tempo, plan.options, plan.lanes, plan.length),
+        Plan(plans, plan.tempo, plan.options, plan.lanes, plan.length, plan.performance),
         song.gain,
     )
