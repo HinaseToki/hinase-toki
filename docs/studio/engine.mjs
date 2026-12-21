@@ -122,7 +122,8 @@ def sung_lyric(lyric):
     """A lyric as the engine reads it: OpenUtau's extension marks as a held vowel, romaji as kana, R as a rest."""
     t = (lyric or "").strip()
     if t in HOLD: return "ー"
-    if t in ("R", "r", "SP", "AP"): return None
+    if t in ("R", "r", "SP"): return None
+    if t == "AP": return "AP"
     if t.isascii() and t.isalpha(): return romaji_to_kana(t)
     return t
 
@@ -146,6 +147,8 @@ def to_score(project, lead=True):
         lyric = sung_lyric(n["lyric"])
         if lyric is None:
             notes.append(toki.Note.rest(end - start)); ids.append(None)
+        elif lyric == "AP":
+            notes.append(toki.Note.breath(end - start)); ids.append(None)
         else:
             ph = n.get("phonemes") or None
             notes.append(toki.Note(lyric, int(n["tone"]), end - start, phonemes=list(ph) if ph else None)); ids.append(n["id"])
@@ -201,15 +204,16 @@ def sing(text):
         return json.dumps({"error": "부를 음표가 없습니다", "note": None, "dropped": dropped}), None
     v = voice()
     feel = project.get("feel") or None
+    steps = int(project.get("steps") or 40)
     try:
-        plan = v.plan(score, feel=feel)
+        plan = v.plan(score, feel=feel, options=toki.SingOptions(steps=max(4, min(steps, 40))))
     except toki.errors.LyricError as e:
         m = re.search(r"note (\\d+)", str(e))
         i = int(m.group(1)) if m else -1
         return json.dumps({"error": str(e), "note": ids[i] if 0 <= i < len(ids) else None, "dropped": dropped}), None
     song = v.render(plan, progress=lambda done, total: bridge.progress(done, total), cache="/cache")
     kept = sorted(Path("/cache").glob("*"), key=lambda f: f.stat().st_mtime)  # the cache is memory here, not disk: keep it small
-    for f in kept[:-80]: f.unlink(missing_ok=True)
+    for f in kept[:-max(80, 2 * len(plan.phrases))]: f.unlink(missing_ok=True)
     phrases = []
     for p in plan.phrases:
         t, ph = p.start - PAD, []
@@ -250,14 +254,29 @@ async function boot() {
   await py.loadPackage(["numpy", "pyyaml", "micropip", "packaging"]);
   const micropip = py.pyimport("micropip");
   status("엔진 준비 중: hinase-toki");
-  try { for (const w of wheels || PACKAGES) await micropip.install.callKwargs(w, { deps: false }); }
+  try { for (const w of wheels && wheels.length ? wheels : PACKAGES) await micropip.install.callKwargs(w, { deps: false }); }
   catch (e) { throw new Error(`hinase-toki 패키지를 받지 못했습니다 (pypi.org): ${String(e.message || e).trim().split("\n").pop()}`); }
   py.globals.set("bridge", bridge);
   await py.runPythonAsync(PY);
   self.postMessage({ type: "ready", backend, threads: ort.env.wasm.numThreads });
 }
+async function adoptOldCache() { // the files cached under "main" before the revision was pinned are the same files
+  try {
+    const name = "toki-1.5@" + REVISION.slice(0, 8);
+    for (const k of await caches.keys()) {
+      if (!k.startsWith("toki-1.5") || k === name) continue;
+      const old = await caches.open(k), now = await caches.open(name);
+      for (const req of await old.keys()) {
+        const path = req.url.split("/resolve/")[1]?.split("/").slice(1).join("/");
+        if (path && !(await now.match(VOICE + path))) await now.put(VOICE + path, await old.match(req));
+      }
+      await caches.delete(k);
+    }
+  } catch (e) { /* the cache is a convenience: a failure only means downloading again */ }
+}
 async function bootVoice() { // the voice's small files; the graphs themselves load on the first sing
   try { await ready; } catch (e) { return false; } // the engine failed: that is reported once, as fatal
+  await adoptOldCache();
   status("목소리 정보 받는 중");
   for (const f of FILES) {
     py.FS.mkdirTree("/voice/" + f.split("/").slice(0, -1).join("/"));
@@ -279,7 +298,7 @@ self.onmessage = async (e) => {
       if (!(await voiceReady)) throw new Error("엔진을 시작하지 못했습니다");
       const res = (await py.globals.get("sing").callPromising(JSON.stringify(m.project))).toJs();
       const report = JSON.parse(res[0]);
-      if (report.error) self.postMessage({ type: "result", id: m.id, error: report.error, note: report.note });
+      if (report.error) self.postMessage({ type: "result", id: m.id, error: report.error, note: report.note, dropped: report.dropped });
       else self.postMessage({ type: "result", id: m.id, report, audio: res[1] }, [res[1].buffer]);
     } else if (m.cmd === "load") {
       const project = JSON.parse(await py.globals.get("load").callPromising(m.name, m.bytes));
