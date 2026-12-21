@@ -127,7 +127,8 @@ def score_tempo(path: Path) -> float | None:
 
 # where the voice breathes (Options.breaths): the shortest rest (s) the engine puts a breath in, None for none.
 # auto: before every phrase and in rests inside one; few: only in rests of 0.6 s or more; none: nowhere (a breath
-# the score writes is a rest); score: only where the score writes one ("AP"), as long as it is written
+# the score writes is a rest); score: only where the score writes one ("AP"), as long as it is written (a breath
+# is taken before a note: one with no note after it in its phrase, before a long rest or the end, is not sung)
 BREATHS: dict[str, float | None] = {"auto": 0.25, "few": 0.6, "none": None, "score": None}
 
 

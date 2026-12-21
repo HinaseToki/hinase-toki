@@ -138,3 +138,23 @@ def test_sing_takes_the_policy_and_the_old_names(tmp_path, voice_dir, monkeypatc
     with pytest.raises(SystemExit):
         cli.main([*base, "-o", str(tmp_path / "x.wav"), "--breaths", "lots"])
     assert "auto, few, none, score" in capsys.readouterr().err
+
+
+def test_a_long_phrase_is_numbered_as_the_takes_sing_it():
+    from hinase_toki.song import judge as jd
+
+    beat = 0.5  # 11.8 s of singing: 12.15 s with auto's breath before it, so auto cuts it in two
+    notes = [_score.Note("ら", 69, 1) for _ in range(11)] + [_score.Note("", None, 0.5)]
+    notes += [_score.Note("ら", 71, 1) for _ in range(12)] + [_score.Note("ら", 72, 0.1)]
+    spans = lambda **kw: [(round(a, 6), round(b, 6)) for a, b in jd.phrase_spans(notes, beat, **kw)]  # noqa: E731
+    assert spans() == [(-0.35, 5.5), (5.6, 11.8)]  # the second part starts on the rest's breath
+    assert spans(breaths="none") == [(0.0, 11.8)]
+    for policy in _score.BREATHS:
+        segs, _ = _score.phrases(notes, beat, breaths=policy)
+        assert len(jd.phrase_spans(notes, beat, breaths=policy)) == len(segs)
+
+
+def test_breaths_turned_off_are_none():
+    assert toki.SingOptions(breaths=toki.OFF).resolve().breaths == "none"
+    assert toki.SingOptions().resolve({"breaths": None}).breaths == "none"  # null in toki.json's defaults
+    assert toki.SingOptions().resolve().breaths == "auto"

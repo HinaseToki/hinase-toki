@@ -228,7 +228,7 @@ The song is performed like `toki sing` performs one: `--feel` names the manner (
 `--feel plain`: the voice alone) and is kept in `song.yaml` as `feel: ...`; each run writes its choices to
 `cover/feel.yaml`. `--mix` names the mix, `--no-harmony` leaves the second voice out. A cover keeps breath sounds
 to a minimum: `song.yaml` gets `voice: {breaths: none, vowel_br: -6}` and `assemble: {post: [splice, attacks,
-booth], lead: 0.15}` (no breaths sung or added from the takes, less air in the vowels, rests silent up to the next
+booth], lead: 0.18}` (no breaths sung or added from the takes, less air in the vowels, rests silent up to the next
 consonant); `--breaths few` or `score` writes only `voice: {breaths: ...}`, and `--breaths auto` none of it (the
 song breathes as covers did in 17.1 and before). A
 backing shorter than the score (a short version): only the notes the recording covers are written, and the

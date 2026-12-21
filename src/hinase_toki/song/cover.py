@@ -18,8 +18,8 @@ before 17.0.  It is written into song.yaml (feel: ...), and each run writes the 
 --mix names a mix (sweet, dry, bright, loud); --no-harmony leaves the second voice out.
 
 A cover keeps breath sounds to a minimum: song.yaml gets `voice: {breaths: none, vowel_br: -6}` (no breaths, less
-air in the vowels) and `assemble: {post: [splice, attacks, booth], lead: 0.15}` (the post pass adds no breaths
-from the takes, and the rests are silent up to the next note's consonant).  --breaths few breathes only in rests
+air in the vowels) and `assemble: {post: [splice, attacks, booth], lead: 0.18}` (the post pass adds no breaths
+from the takes, and a rest between phrases is silent up to the next note's consonant, as one inside a phrase is).  --breaths few breathes only in rests
 of 0.6 s or more, score only where the score writes a breath (AP); either writes only `voice: {breaths: ...}`.
 --breaths auto writes none of these settings: the song breathes as covers did before (before each phrase and in
 its rests, and the post pass adds breaths from the takes).
@@ -46,7 +46,8 @@ from ..score import Note, Score
 
 AUDIO = (".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aac")
 MINIMAL_VOWEL_BR = -6.0  # breaths none: every sung vowel this many dB less breathy (spec.VOICE has -3)
-MINIMAL_LEAD = 0.15  # breaths none: a rest is silent up to this many s before the next note (its consonant)
+MINIMAL_LEAD = 0.18  # breaths none: a rest between phrases is silent up to this many s before the next note, as
+# a rest inside one is (assemble.clean_rests' inner_lead: room for the next consonant, an s or ts about .15 s)
 
 
 def load(

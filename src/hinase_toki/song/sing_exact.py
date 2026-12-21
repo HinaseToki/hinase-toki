@@ -52,7 +52,7 @@ def render(
 
         print("style:", sy.apply(notes, beat, follow, push), flush=True)
     if high_phrases:  # these phrases sung with the high-note treatment
-        notes = en.mark_high(notes, beat, set(high_phrases), o.split, o.max_seconds)
+        notes = en.mark_high(notes, beat, set(high_phrases), o.split, o.max_seconds, o.breaths)
     per, warns = pt.resolve(parts, notes, beat, o, beats_per_bar)
     for w in warns:
         print("parts:", w, flush=True)
@@ -128,7 +128,7 @@ def in_parts(a) -> None:
     from .._audio import read_wav
 
     notes = en.read_score(a.score)
-    segs, _ = en.phrases(notes, 60 / a.tempo, a.split, a.max_seconds)
+    segs, _ = en.phrases(notes, 60 / a.tempo, a.split, a.max_seconds, a.breaths)
     jobs = max(1, min(a.jobs, len(segs)))
     groups = [[k for k in range(1, len(segs) + 1) if (k - 1) % jobs == j] for j in range(jobs)]
     argv, skip = [], 0  # every other option as given

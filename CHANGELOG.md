@@ -11,7 +11,8 @@ the breaths the score writes, `AP`, as long as written). A take with the default
 
 ### Added
 - `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where
-  the engine makes its phrases (`plan`, `render`, `retake`, `toki song`'s takes).
+  the engine makes its phrases (`plan`, `render`, `retake`, `toki song`'s takes, and where `toki song` numbers
+  them for retakes, `--jobs` and `high_phrases`). `OFF` (or `null` in the defaults) is `none`.
 - `--breaths auto|few|none|score` on `toki bake` (`--breaths none` writes no AP notes) and `toki cover`;
   `voice: {breaths: ...}` in `song.yaml`; `toki sing-exact --breaths`.
 - `song.yaml` `assemble.post` takes a list of the post pass's steps (`[splice, attacks, booth]`: all but the
@@ -25,9 +26,10 @@ the breaths the score writes, `AP`, as long as written). A take with the default
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
-  and `assemble: {post: [splice, attacks, booth], lead: 0.15}` into the `song.yaml` it makes: no breaths sung, none
-  added from the takes, vowels 3 dB less breathy than the song default (-3), and rests silent up to 0.15 s before
-  the next note (was 0.30 s, which kept room for the breath). `toki cover --breaths auto` writes none of it and
+  and `assemble: {post: [splice, attacks, booth], lead: 0.18}` into the `song.yaml` it makes: no breaths sung, none
+  added from the takes, vowels 3 dB less breathy than the song default (-3), and a rest between phrases silent up
+  to 0.18 s before the next note (was 0.30 s, which kept room for the breath), as a rest inside a phrase already
+  is. Which rests count as between phrases does not move with `lead` (`assemble.clean_rests`). `toki cover --breaths auto` writes none of it and
   gives the sound of before; a `song.yaml` already written is not changed. Not judged by ear.
 
 ## [17.1] - 2026-12-21

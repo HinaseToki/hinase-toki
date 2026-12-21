@@ -179,7 +179,7 @@ def chosen(post: bool | list) -> tuple[str, ...]:
     STEPS' order: [splice, attacks, booth] is all but the breaths)."""
     if isinstance(post, bool):
         return STEPS if post else ()
-    if not isinstance(post, list) or set(post) - set(STEPS):
+    if not isinstance(post, list) or any(s not in STEPS for s in post):
         raise ValueError(f"assemble.post is true, false or a list of {', '.join(STEPS)}, not {post!r}")
     return tuple(s for s in STEPS if s in post)
 

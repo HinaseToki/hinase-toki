@@ -397,7 +397,7 @@ def load(path: Path) -> Spec:
             raise ValueError(f"{path}: voice.{key} is a whole number of steps, 1 or more, not {v!r}")
     from .._score import BREATHS
 
-    if merged["voice"]["breaths"] not in BREATHS:
+    if not isinstance(merged["voice"]["breaths"], str) or merged["voice"]["breaths"] not in BREATHS:
         raise ValueError(f"{path}: voice.breaths is one of {', '.join(BREATHS)}, not {merged['voice']['breaths']!r}")
     if not isinstance(merged["assemble"]["post"], bool):  # the steps by name
         from .post import chosen

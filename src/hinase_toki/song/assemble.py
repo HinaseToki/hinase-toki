@@ -236,6 +236,9 @@ def ease_ends(y: np.ndarray, sr: int, notes: list[jd.Sung], drop: float = 26.0) 
     return n
 
 
+BETWEEN = 0.43  # a rest of a note's release and this many s or more lies between phrases (room for a .30 s breath)
+
+
 def clean_rests(
     y: np.ndarray,
     sr: int,
@@ -247,15 +250,16 @@ def clean_rests(
 ) -> int:
     """Silence where nothing is sung, which the vocoder fills with an airy hiss that leaks into the mix.
     Between phrases (and before / after the song) a note keeps `release` s and the next one `lead` s before it
-    (its consonant and breath); a shorter rest inside a phrase keeps `inner_release` and `inner_lead` (the next
-    consonant: an s or ts needs about .15 s). Notes themselves are never touched. Returns how many rests."""
+    (its consonant and breath); a shorter rest inside a phrase (under `release` + BETWEEN, whatever `lead` is) keeps
+    `inner_release` and `inner_lead` (the next consonant: an s or ts needs about .15 s). Notes themselves are never
+    touched. Returns how many rests."""
     edges = [(0.0, notes[0].start)] if notes else []
     edges += [(p.start + p.dur, q.start) for p, q in zip(notes, notes[1:])]
     if notes:
         edges.append((notes[-1].start + notes[-1].dur, len(y) / sr + lead))
     n = 0
     for end, nxt in edges:
-        outer = end == 0 or nxt > len(y) / sr or nxt - end >= release + lead + 0.13
+        outer = end == 0 or nxt > len(y) / sr or nxt - end >= release + BETWEEN
         r, l, fade = (release, lead, int(0.04 * sr)) if outer else (inner_release, inner_lead, int(0.015 * sr))
         a = int((end + r) * sr) if end > 0 else 0
         b = min(len(y), int((nxt - l) * sr))

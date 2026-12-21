@@ -192,14 +192,14 @@ def test_a_cover_keeps_breath_sounds_to_a_minimum_unless_asked(tmp_path):
     lead.write_text("tempo: 120\nか A4 1\n- 0 2\nら B4 1\n", encoding="utf-8")
     raw = yaml.safe_load(cv.prepare(lead, tmp_path / "none").read_text(encoding="utf-8"))
     assert raw["voice"] == {"breaths": "none", "vowel_br": -6.0}  # no breaths, less air in the vowels
-    assert raw["assemble"] == {"post": ["splice", "attacks", "booth"], "lead": 0.15}  # none added, quiet rests
+    assert raw["assemble"] == {"post": ["splice", "attacks", "booth"], "lead": 0.18}  # none added, quiet rests
     s = sp.load(tmp_path / "none" / "song.yaml")
     assert s.voice["breaths"] == "none" and s.voice["timbre"] == sp.VOICE["timbre"]
-    assert s.assemble["clean_rests"] and s.assemble["lead"] == 0.15
+    assert s.assemble["clean_rests"] and s.assemble["lead"] == 0.18
     args = tk.command(s.voice, s.score, s.tempo, tmp_path / "o.wav", 1)
     assert args[args.index("--breaths") + 1] == "none" and args[args.index("--vowel-br") + 1] == "-6"
     quick = yaml.safe_load(cv.prepare(lead, tmp_path / "quick", quick=True).read_text(encoding="utf-8"))
-    assert quick["assemble"] == {"post": False, "lead": 0.15} and quick["voice"]["breaths"] == "none"
+    assert quick["assemble"] == {"post": False, "lead": 0.18} and quick["voice"]["breaths"] == "none"
     few = yaml.safe_load(cv.prepare(lead, tmp_path / "few", breaths="few").read_text(encoding="utf-8"))
     assert few["voice"] == {"breaths": "few"} and "assemble" not in few
     auto = yaml.safe_load(cv.prepare(lead, tmp_path / "auto", breaths="auto").read_text(encoding="utf-8"))
@@ -226,7 +226,9 @@ def test_a_song_names_its_breaths_and_its_post_steps(tmp_path):
     assert po.chosen(sp.load(f).assemble["post"]) == ("splice", "booth")
     for bad, match in (
         ("voice: {breaths: lots}", "voice.breaths is one of auto, few, none, score"),
+        ("voice: {breaths: [none]}", "voice.breaths is one of auto, few, none, score"),
         ("assemble: {post: [splice, echo]}", "assemble.post is true, false or a list of splice, attacks"),
+        ("assemble: {post: [{splice: 1}]}", "assemble.post is true, false or a list of splice, attacks"),
     ):
         f.write_text(head + bad + "\n", encoding="utf-8")
         with pytest.raises(ValueError, match=match):
