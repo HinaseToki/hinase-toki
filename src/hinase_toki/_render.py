@@ -81,7 +81,7 @@ def render(
     of the song is silence."""
     o = options or Options()
     beat = 60 / tempo
-    segs, beats = phrases(notes, beat, o.split, o.max_seconds)
+    segs, beats = phrases(notes, beat, o.split, o.max_seconds, o.breaths)
     if not segs:
         raise ScoreError("no notes to sing")
     for i, n in enumerate(notes, 1):  # every lyric read before the first graph runs

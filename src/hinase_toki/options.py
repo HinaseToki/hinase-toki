@@ -61,6 +61,7 @@ class SingOptions:
     high_floor: float | None = None
     vowel_br: float | _Off | None = None  # every sung vowel this many dB less breathy
     gate: bool | None = None  # silent margins, quiet inner rests, softer breaths
+    breaths: str | _Off | None = None  # where she breathes: auto (before phrases and in rests), few, none or score
 
     def replace(self, **changes: Any) -> SingOptions:
         """A copy with these fields changed."""
@@ -84,4 +85,6 @@ class SingOptions:
             if name not in _EXPERIMENTAL:
                 raise ScoreError(f"unknown experimental option {name!r} (one of {', '.join(_EXPERIMENTAL)})")
             merged[name] = value
+        if "breaths" in merged and merged["breaths"] is None:  # breaths turned off: none
+            merged["breaths"] = "none"
         return _voice.Options(**merged)
