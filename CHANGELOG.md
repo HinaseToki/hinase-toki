@@ -4,6 +4,32 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+**One breath policy.** Where the voice breathes is one setting, `breaths`: `auto` (before each phrase and in its
+rests of 0.25 s or more: what the engine always did, and the default of `toki sing`, `toki render` and `toki bake`),
+`few` (only in rests of 0.6 s or more), `none` (no breaths; a breath the score writes is a rest) or `score` (only
+the breaths the score writes, `AP`, as long as written). A take with the defaults is the same sample for sample.
+
+### Added
+- `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where
+  the engine makes its phrases (`plan`, `render`, `retake`, `toki song`'s takes).
+- `--breaths auto|few|none|score` on `toki bake` (`--breaths none` writes no AP notes) and `toki cover`;
+  `voice: {breaths: ...}` in `song.yaml`; `toki sing-exact --breaths`.
+- `song.yaml` `assemble.post` takes a list of the post pass's steps (`[splice, attacks, booth]`: all but the
+  breaths it adds from the takes); `true` and `false` as before.
+
+### Changed
+- `toki sing --breaths` sets where the engine breathes. Before, `none` and `few` only edited the score's AP notes,
+  which the engine then replaced with its own breaths, so nothing heard changed. Its old names `keep` and `normal`
+  are read as `auto`. `--cut` is as it was.
+- A song folder made before is sung again once (the engine's files changed), with the same settings and sound.
+
+### Sound changes
+- **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
+  and `assemble: {post: [splice, attacks, booth], lead: 0.15}` into the `song.yaml` it makes: no breaths sung, none
+  added from the takes, vowels 3 dB less breathy than the song default (-3), and rests silent up to 0.15 s before
+  the next note (was 0.30 s, which kept room for the breath). `toki cover --breaths auto` writes none of it and
+  gives the sound of before; a `song.yaml` already written is not changed. Not judged by ear.
+
 ## [17.1] - 2026-12-21
 
 **A new default voice: `latest` is Toki 1.6** (`toki-1.6`, internal `jaten1x`, Hugging Face tag `v16.0`; workshop

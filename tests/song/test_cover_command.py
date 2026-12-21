@@ -183,3 +183,51 @@ def test_a_recording_that_starts_after_the_score_is_placed_by_a_negative_offset(
     assert np.abs(L[: int(1.45 * SR)]).max() < 1e-3 and abs(L[int(1.6 * SR)]) > 0.3 and abs(L[int(3.6 * SR)]) < 1e-3
     L, _, _ = placed(0.5)  # the score starts half a second into the recording
     assert abs(L[0]) > 0.3 and abs(L[int(1.4 * SR)]) > 0.3 and abs(L[int(1.6 * SR)]) < 1e-3
+
+
+def test_a_cover_keeps_breath_sounds_to_a_minimum_unless_asked(tmp_path):
+    from hinase_toki.song import takes as tk
+
+    lead = tmp_path / "lead.txt"
+    lead.write_text("tempo: 120\nか A4 1\n- 0 2\nら B4 1\n", encoding="utf-8")
+    raw = yaml.safe_load(cv.prepare(lead, tmp_path / "none").read_text(encoding="utf-8"))
+    assert raw["voice"] == {"breaths": "none", "vowel_br": -6.0}  # no breaths, less air in the vowels
+    assert raw["assemble"] == {"post": ["splice", "attacks", "booth"], "lead": 0.15}  # none added, quiet rests
+    s = sp.load(tmp_path / "none" / "song.yaml")
+    assert s.voice["breaths"] == "none" and s.voice["timbre"] == sp.VOICE["timbre"]
+    assert s.assemble["clean_rests"] and s.assemble["lead"] == 0.15
+    args = tk.command(s.voice, s.score, s.tempo, tmp_path / "o.wav", 1)
+    assert args[args.index("--breaths") + 1] == "none" and args[args.index("--vowel-br") + 1] == "-6"
+    quick = yaml.safe_load(cv.prepare(lead, tmp_path / "quick", quick=True).read_text(encoding="utf-8"))
+    assert quick["assemble"] == {"post": False, "lead": 0.15} and quick["voice"]["breaths"] == "none"
+    few = yaml.safe_load(cv.prepare(lead, tmp_path / "few", breaths="few").read_text(encoding="utf-8"))
+    assert few["voice"] == {"breaths": "few"} and "assemble" not in few
+    auto = yaml.safe_load(cv.prepare(lead, tmp_path / "auto", breaths="auto").read_text(encoding="utf-8"))
+    assert "voice" not in auto and "assemble" not in auto  # as covers were made before
+    assert "--breaths" not in tk.command(
+        sp.load(tmp_path / "auto" / "song.yaml").voice, lead, 120, tmp_path / "o.wav", 1
+    )
+    with pytest.raises(ValueError, match="auto, few, none, score"):
+        cv.prepare(lead, tmp_path / "bad", breaths="lots")
+    assert not (tmp_path / "bad").exists()
+
+
+def test_a_song_names_its_breaths_and_its_post_steps(tmp_path):
+    from hinase_toki.song import post as po
+
+    assert po.chosen(True) == po.STEPS and po.chosen(False) == ()
+    assert po.chosen(["booth", "splice"]) == ("splice", "booth")  # in the order the pass takes them
+    (tmp_path / "s.txt").write_text("tempo: 120\nあ A4 1\n", encoding="utf-8")
+    head = "score: s.txt\ntempo: 120\nband: {source: none}\n"
+    f = tmp_path / "song.yaml"
+    f.write_text(head, encoding="utf-8")
+    assert sp.load(f).voice["breaths"] == "auto" and sp.load(f).assemble["post"] is True
+    f.write_text(head + "assemble: {post: [splice, booth]}\n", encoding="utf-8")
+    assert po.chosen(sp.load(f).assemble["post"]) == ("splice", "booth")
+    for bad, match in (
+        ("voice: {breaths: lots}", "voice.breaths is one of auto, few, none, score"),
+        ("assemble: {post: [splice, echo]}", "assemble.post is true, false or a list of splice, attacks"),
+    ):
+        f.write_text(head + bad + "\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=match):
+            sp.load(f)

@@ -17,6 +17,13 @@ clear, husky, shout, with a strength: husky:0.6), a .feel.yaml file with every d
 before 17.0.  It is written into song.yaml (feel: ...), and each run writes the choices it made to cover/feel.yaml.
 --mix names a mix (sweet, dry, bright, loud); --no-harmony leaves the second voice out.
 
+A cover keeps breath sounds to a minimum: song.yaml gets `voice: {breaths: none, vowel_br: -6}` (no breaths, less
+air in the vowels) and `assemble: {post: [splice, attacks, booth], lead: 0.15}` (the post pass adds no breaths
+from the takes, and the rests are silent up to the next note's consonant).  --breaths few breathes only in rests
+of 0.6 s or more, score only where the score writes a breath (AP); either writes only `voice: {breaths: ...}`.
+--breaths auto writes none of these settings: the song breathes as covers did before (before each phrase and in
+its rests, and the post pass adds breaths from the takes).
+
 A backing shorter than the score (a short version of the song): when the recording ends before the score does,
 only the notes it covers are written, and the command says so.  That needs to know where the recording sits:
 --offset (the recording's time of the score's start; negative when the recording starts after it), or the place
@@ -38,6 +45,8 @@ import yaml
 from ..score import Note, Score
 
 AUDIO = (".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aac")
+MINIMAL_VOWEL_BR = -6.0  # breaths none: every sung vowel this many dB less breathy (spec.VOICE has -3)
+MINIMAL_LEAD = 0.15  # breaths none: a rest is silent up to this many s before the next note (its consonant)
 
 
 def load(
@@ -137,16 +146,20 @@ def prepare(
     feel: str | None = None,
     mix: str | None = None,
     harmony: bool = True,
+    breaths: str = "none",
 ) -> Path:
     """Writes the song folder `out` and returns its song.yaml.  feel: how it is performed, written into song.yaml
     (a manner, "manner:strength", a .feel.yaml file, "plain"; None: chosen from the song when it is run); mix: a
-    named mix; harmony=False: no second voice.  A backing that ends before the score does: only the notes it
-    covers are written (see the module's notes)."""
+    named mix; harmony=False: no second voice; breaths: where she breathes (none: as few breath sounds as can be,
+    see the module's notes).  A backing that ends before the score does: only the notes it covers are written."""
     from .. import perform as pf
+    from .._score import BREATHS
     from . import spec as sp
 
     sp.mix_preset(mix)  # an unknown name: said before anything is written
     pf.Feel.parse(feel)
+    if breaths not in BREATHS:
+        raise ValueError(f"breaths: one of {', '.join(BREATHS)}, not {breaths!r}")
     out.mkdir(parents=True, exist_ok=True)
     words = lyrics.read_text(encoding="utf-8") if lyrics else None
     is_midi = lead.suffix.lower() in (".mid", ".midi")
@@ -227,9 +240,16 @@ def prepare(
                 k in readme.name.lower() for k in ("read", "りどみ", "規約", "利用")
             ):
                 shutil.copyfile(readme, out / f"terms_{readme.name}")
+    if breaths != "auto":
+        spec["voice"] = {"breaths": breaths}
+    if breaths == "none":  # as few breath sounds as can be (see the module's notes)
+        from .post import STEPS
+
+        spec["voice"]["vowel_br"] = MINIMAL_VOWEL_BR
+        spec["assemble"] = {"post": [s for s in STEPS if s != "breaths"], "lead": MINIMAL_LEAD}
     if quick:
         spec["takes"] = {"seeds": [1], "again": [], "retake": {"rounds": 0}}
-        spec["assemble"] = {"post": False}
+        spec["assemble"] = {**spec.get("assemble", {}), "post": False}
     spec["tidy"] = False if lead.suffix.lower() in (".ust", ".ustx") else {}  # a UST is sung as written
     path = out / "song.yaml"
     path.write_text(yaml.safe_dump(spec, allow_unicode=True, sort_keys=False), encoding="utf-8")
@@ -280,6 +300,13 @@ def main() -> None:
     ap.add_argument("--mix", choices=("sweet", "dry", "bright", "loud"), help="a named mix (default: sweet)")
     ap.add_argument("--no-harmony", action="store_true", help="no second voice under the choruses")
     ap.add_argument("--quick", action="store_true", help="one take, no retakes: a draft")
+    ap.add_argument(
+        "--breaths",
+        choices=("none", "few", "score", "auto"),
+        default="none",
+        help="where she breathes: none (the default: no breaths, less air, quiet rests), few (rests of 0.6 s or "
+        "more), score (the score's own AP) or auto (as covers breathed before)",
+    )
     ap.add_argument("--no-run", action="store_true", help="write the song folder and stop")
     a = ap.parse_args()
     for f in [a.lead, a.lyrics, a.backing, *(v[0] for v in a.voices)]:
@@ -289,6 +316,7 @@ def main() -> None:
     spec = prepare(
         a.lead, out, voices=a.voices, lyrics=a.lyrics, track=a.track, backing=a.backing, offset=a.offset, through=a.through,
         breath=a.breath, quick=a.quick, loudness=a.loudness, feel=a.feel, mix=a.mix, harmony=not a.no_harmony,
+        breaths=a.breaths,
     )  # fmt: skip
     print(f"song folder: {out} (edit {spec.name} and run `toki song {spec}` to make it again)", flush=True)
     terms = sorted(out.glob("terms_*"))

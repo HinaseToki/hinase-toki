@@ -61,6 +61,7 @@ class SingOptions:
     high_floor: float | None = None
     vowel_br: float | _Off | None = None  # every sung vowel this many dB less breathy
     gate: bool | None = None  # silent margins, quiet inner rests, softer breaths
+    breaths: str | None = None  # where she breathes: auto (before phrases and in rests), few, none or score
 
     def replace(self, **changes: Any) -> SingOptions:
         """A copy with these fields changed."""

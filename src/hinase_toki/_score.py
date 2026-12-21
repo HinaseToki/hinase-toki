@@ -125,9 +125,15 @@ def score_tempo(path: Path) -> float | None:
     return None
 
 
-def breath_len(rest_s: float) -> float:
-    """Breath before a phrase: up to 0.35 s, never more than 60 % of the rest; none in short rests."""
-    return min(0.35, 0.6 * rest_s) if rest_s >= 0.25 else 0.0
+# where the voice breathes (Options.breaths): the shortest rest (s) the engine puts a breath in, None for none.
+# auto: before every phrase and in rests inside one; few: only in rests of 0.6 s or more; none: nowhere (a breath
+# the score writes is a rest); score: only where the score writes one ("AP"), as long as it is written
+BREATHS: dict[str, float | None] = {"auto": 0.25, "few": 0.6, "none": None, "score": None}
+
+
+def breath_len(rest_s: float, least: float = 0.25) -> float:
+    """Breath before a phrase: up to 0.35 s, never more than 60 % of the rest; none in rests under `least` s."""
+    return min(0.35, 0.6 * rest_s) if rest_s >= least else 0.0
 
 
 def _trim(notes: list[Note]) -> list[Note]:
@@ -163,17 +169,27 @@ def _cut(start: float, notes: list[Note], beat: float, max_seconds: float) -> li
 
 
 def phrases(
-    notes: list[Note], beat: float, split: float = 1.0, max_seconds: float = 12.0
+    notes: list[Note], beat: float, split: float = 1.0, max_seconds: float = 12.0, breaths: str = "auto"
 ) -> tuple[list[tuple[float, list[Note]]], float]:
     """[(start in beats, notes)] and the score's length in beats. Rests of `split` beats or more separate
-    phrases; breaths ("AP") are taken from the rests."""
+    phrases; breaths ("AP") are taken from the rests as `breaths` says (BREATHS)."""
+    if breaths not in BREATHS:
+        raise ScoreError(f"breaths: one of {', '.join(BREATHS)}, not {breaths!r}")
+    least = BREATHS[breaths]
     out: list[tuple[float, list[Note]]] = []
     # before the first note: as if a long rest (the first phrase breathes in; in a file that starts on the first note
     # that breath falls before 0 and is cut, but the phrase is sung as it would be in the song)
     cur: list[Note] = []
     t, start, rest_before = 0.0, 0.0, 10.0
     for n in notes:
-        if n.midi is None:
+        if n.lyric == "AP" and n.midi is None and breaths == "score":  # the score's own breath, where it is written
+            if cur and n.beats >= split:
+                out.append((start, cur))
+                cur = []
+            if not cur:
+                start = t
+            cur.append(n.copy())
+        elif n.midi is None:
             if n.beats >= split:
                 if cur:
                     out.append((start, cur))
@@ -184,12 +200,12 @@ def phrases(
                 rest_before += n.beats * beat
         else:
             if not cur:  # breathe in during the rest before
-                ap = breath_len(rest_before)
+                ap = breath_len(rest_before, least) if least is not None else 0.0
                 start = t - ap / beat
                 if ap:
                     cur.append(Note("AP", None, ap / beat))
-            elif cur[-1].midi is None and cur[-1].lyric == "":  # a short rest inside the phrase
-                ap = breath_len(cur[-1].beats * beat)
+            elif cur[-1].midi is None and cur[-1].lyric == "" and least is not None:  # a short rest inside the phrase
+                ap = breath_len(cur[-1].beats * beat, least)
                 if ap:
                     cur[-1].beats -= ap / beat
                     cur.append(Note("AP", None, ap / beat))

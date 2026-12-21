@@ -305,7 +305,7 @@ def build(s: sp.Spec, listen: bool | None = None, version: str | None = None) ->
         from . import post as po  # softened attacks, breaths from the whole takes, a small booth
 
         whole = {k: audio[k] for k in audio if have[k] is None}
-        voice, _, post_info = po.process(voice, SR, sung, audio, whole)
+        voice, _, post_info = po.process(voice, SR, sung, audio, whole, po.chosen(A["post"]))
         voice = np.asarray(voice, np.float32)
         print(
             f"post: {len(post_info.get('spliced', []))} notes spliced, faults {post_info['before']['faults']} -> "

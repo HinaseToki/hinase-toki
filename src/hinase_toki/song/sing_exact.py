@@ -113,6 +113,7 @@ def cover_options() -> en.Options:
         hold=v["hold"],
         high=v["high"],
         vowel_br=v["vowel_br"],
+        breaths=v["breaths"],
     )
 
 
@@ -222,6 +223,12 @@ def main():
     )
     ap.add_argument("--high-phrases", default="", help="these phrases (e.g. 3,7) with that treatment on every note")
     ap.add_argument(
+        "--breaths",
+        choices=list(en.BREATHS),
+        default=d.breaths,
+        help="where she breathes: auto (before phrases and in rests), few (rests of 0.6 s or more), none, or score",
+    )
+    ap.add_argument(
         "--parts",
         type=Path,
         default=None,
@@ -256,6 +263,7 @@ def main():
         natural=a.natural,
         high=a.high,
         vowel_br=a.vowel_br,
+        breaths=a.breaths,
     )
     render(
         a.onnx_dir,

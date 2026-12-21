@@ -167,3 +167,21 @@ def test_run_steps_listen_here_and_naturalness(tmp_path, monkeypatch):
     assert got == again and calls == [1]
     assert st.naturalness(s, {"a1": w}, [[0.0, 1.0]], {}) == {"a1": [3.0]}
     assert st.next_version(tmp_path, "x") == "v1"
+
+
+def test_sing_exact_breathes_as_asked(tmp_path, monkeypatch, capsys):
+    from hinase_toki.song import _en as en
+    from hinase_toki.song import sing_exact
+
+    voice_dir = _fake_voice_dir(tmp_path / "v")
+    real = en.Voice
+    monkeypatch.setattr(en, "Voice", lambda d, seed=None, **k: real(voice_dir, session=FakeSession, seed=seed))
+    score = tmp_path / "s.txt"
+    score.write_text("tempo: 120\nか A4 2\n- 0 2\nら C5 2\n", encoding="utf-8")
+    assert sing_exact.cover_options().breaths == "auto"
+    for flag, breaths in (([], 2), (["--breaths", "none"], 0)):
+        monkeypatch.setattr(
+            sys, "argv", ["sing_exact", str(voice_dir), str(score), "120", str(tmp_path / "o.wav"), *flag]
+        )
+        sing_exact.main()
+        assert f"2 phrases, {breaths} breaths" in capsys.readouterr().out
