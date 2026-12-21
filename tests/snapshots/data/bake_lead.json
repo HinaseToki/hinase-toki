@@ -3,13 +3,13 @@
  "singer": "HinaseToki_1.5",
  "notes": 5,
  "breaths": 1,
- "curves": {
-  "pitd": 160,
-  "dyn": 212,
-  "brec": 41,
-  "voic": 18,
-  "genc": 16
- },
+ "curves": [
+  "brec",
+  "dyn",
+  "genc",
+  "pitd",
+  "voic"
+ ],
  "consonants_moved": 2,
  "voicing_cut_short": {
   "frames": 91,

@@ -9,7 +9,7 @@ and says so in the CHANGELOG (under "Sound changes" when a take sounds different
 
 Every case runs on stand-in graphs (tests/fakes.py, tests/song/song_fakes.py) and made-up scores. Numbers computed in
 floating point are compared within float noise (the platforms' maths libraries differ in the last bits); the bytes
-of a written file are compared exactly.
+of a written file are compared exactly, but for the curves of a baked project (see `_baked_differences`).
 """
 
 from __future__ import annotations
@@ -17,11 +17,13 @@ from __future__ import annotations
 import json
 import math
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+import yaml
 
 import hinase_toki as toki
 from fakes import TOKI_JSON, StandIn, make_voice_dir
@@ -229,7 +231,27 @@ def check_data(name: str, made: Any) -> None:
     assert not moved, f"{len(moved)} differences (TOKI_SNAPSHOTS=update writes them):\n" + "\n".join(moved[:20])
 
 
-def check_bytes(name: str, written: Path) -> None:
+def _baked_differences(got: str, want: str) -> list[str]:
+    """Two baked projects compared with their curves as OpenUtau samples them (every 5 ticks): a curve's points are
+    the ones a line cannot skip (openutau._thin) over values rounded to whole steps, so a last-bit difference in
+    the maths can keep another point or move a value by a step. Everything else must be the same."""
+    a, b = yaml.safe_load(got), yaml.safe_load(want)
+    out = []
+    for i, (pa, pb) in enumerate(zip(a["voice_parts"], b["voice_parts"])):
+        ca, cb = ({c["abbr"]: c for c in p.pop("curves")} for p in (pa, pb))
+        if set(ca) != set(cb):
+            out.append(f"part {i}: curves {sorted(ca)} != {sorted(cb)}")
+        for abbr in sorted(set(ca) & set(cb)):
+            x = np.arange(0, max(ca[abbr]["xs"][-1], cb[abbr]["xs"][-1]) + 1, openutau.PITCH_TICKS)
+            ya, yb = (np.interp(x, c[abbr]["xs"], c[abbr]["ys"]) for c in (ca, cb))
+            if np.abs(ya - yb).max() > 2:  # each within half a step of its samples, a sample a step off at most
+                at = int(np.argmax(np.abs(ya - yb)))
+                out.append(f"part {i} {abbr}: tick {x[at]}: {ya[at]:g} != {yb[at]:g}")
+    return out + ([] if a == b else ["the project besides its curves"])
+
+
+def check_bytes(name: str, written: Path, same: Callable[[str, str], list[str]] | None = None) -> None:
+    """The file as written, byte for byte, or (same) as that function compares two texts."""
     path = DATA / name
     if UPDATE or not path.exists():
         path.write_bytes(written.read_bytes())
@@ -237,7 +259,10 @@ def check_bytes(name: str, written: Path) -> None:
             pytest.fail(f"{path.name} was missing and is written now: look at it, commit it")
         return
     got, want = written.read_text(encoding="utf-8"), path.read_text(encoding="utf-8")
-    if got != want:
+    if got != want and same is not None:
+        moved = same(got, want)
+        assert not moved, f"{name} differs (TOKI_SNAPSHOTS=update writes it):\n" + "\n".join(moved[:20])
+    elif got != want:
         rows = [(i, g, w) for i, (g, w) in enumerate(zip(got.splitlines(), want.splitlines()), 1) if g != w]
         first = f"line {rows[0][0]}: {rows[0][1]!r} != {rows[0][2]!r}" if rows else "the lengths differ"
         pytest.fail(f"{name} differs (TOKI_SNAPSHOTS=update writes it): {first}")
@@ -278,5 +303,7 @@ def test_the_bytes_a_score_saves(tmp_path, suffix):
 def test_the_bytes_bake_writes(tmp_path, feel):
     out = tmp_path / "short.ustx"
     report = openutau.bake(voice_15(tmp_path / "voice"), short(), out, seed=2, feel=feel)
-    check_bytes(f"bake_{feel}.ustx", out)
-    check_data(f"bake_{feel}", {k: v for k, v in report.items() if k != "path"})
+    check_bytes(f"bake_{feel}.ustx", out, _baked_differences)
+    said = {k: v for k, v in report.items() if k != "path"}
+    said["curves"] = sorted(said["curves"])  # how many points each kept: see _baked_differences
+    check_data(f"bake_{feel}", said)
