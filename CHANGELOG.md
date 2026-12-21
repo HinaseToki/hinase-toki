@@ -21,15 +21,18 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   trained on; the loud side is not raised, because Toki 1.6 sung plain already sits near the top of it and raising
   it (4 over, tried in this round) cost words. On a test score sung soft, mid and out (3 seeds) the soft and the
   sung-out part now differ by 6.6 dB in the balance of 2-5 kHz against 0.1-1 kHz (8.2 dB with 4 over, 4.3 dB in
-  17.0, 2.8 dB on Toki 1.5), with the level contrast, how the sung level follows the asked one, clarity, pitch,
-  rough and faulted notes and clipping as good or better. A voice may set its own mapping in `toki.json`
+  17.0, 2.8 dB on Toki 1.5), with clarity, pitch, rough and faulted notes and clipping held. The level contrast
+  and how the sung level follows the asked one depend on the seed (seeds 1-3: 8.13 dB against 8.23 with 4 over;
+  seeds 4-5: 6.73 against 7.58; seed 4's follow r 0.593 against 0.786). A voice may set its own mapping in `toki.json`
   (`"tension": {..., "per_db": 4, "over": 0, "under": 6}`, each key optional; the constants `perform.TENSION`,
   `TENSION_MOST` (now 0) and the new `TENSION_UNDER` otherwise). A voice without tension (Toki 1.5) sings the same
   samples as before. Not checked by ear. Heard by a recogniser (`toki check --ear`'s method; eval_mix, eval_fast,
   eval_sokuon, 10 seeds; mean CER with medium / large-v3-turbo): Toki 1.6 plain 0.318 / 0.364, performed with 4
-  over 0.375 / 0.371, performed now 0.358 / 0.360 (better than 4 over on 8 and 7 of 10 seeds). The loss medium
-  heard (turbo hears none) sat in eval_sokuon; the raised tension's part of it (いっしょに heard as 一生で) is gone,
-  0.04 remains on medium in two lines of that score and is not tension (docs/performance.md).
+  over 0.375 / 0.371, performed now 0.358 / 0.360. Against 4 over this is a small real gain (medium 0.017
+  ±0.007 better, on 8 of 10 seeds; turbo 0.011 ±0.007, 7 of 10), but it does not remove 1.6's loss from performing
+  on medium: performed minus plain +0.040 ±0.023 over the three scores, worse on 8 of 10 seeds (eval_mix +0.035,
+  eval_fast 0.000, eval_sokuon +0.086). Turbo hears no loss only in that mean (-0.004 ±0.021); on eval_mix it is
+  +0.050 worse, offset by eval_fast and eval_sokuon (docs/performance.md).
 
 - **`toki song` and `toki cover` perform for the song's voice, as `toki sing` does.** Until now they performed
   the score without asking the voice what it takes, so no note got `ten` (tension) or `gen`; now a voice that takes

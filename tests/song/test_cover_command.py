@@ -210,3 +210,29 @@ def test_toki_song_performs_for_its_voice_with_tension_where_it_takes_it(tmp_pat
     ten = [n.expr.get("ten", 0.0) for n in sung["tense"] if n.midi is not None]
     assert min(ten) < 0 < max(ten) and min(ten) >= -1.5 and max(ten) <= 1.0  # the voice's own toki.json mapping
     assert not any("ten" in n.expr for n in sung["other"])  # a voice without tension: none written
+
+
+def test_toki_song_on_a_voice_with_only_folder_and_bias_never_raises_tension(tmp_path):
+    """Configured as the published toki-1.6 (no "over"): no note is made more tense, the softer ones less."""
+    from fakes import TOKI_JSON, make_voice_dir
+
+    from hinase_toki.song import _run_prepare as rp
+
+    def line(midi):
+        return [toki.Note("ら", midi + (i % 3), 1) for i in range(6)] + [toki.Note.rest(2)]
+
+    toki.Score(line(60) * 3 + line(69) * 3, 120).save(tmp_path / "lead.txt")
+    voice = make_voice_dir(tmp_path / "toki16", {**TOKI_JSON, "tension": {"folder": "tension", "bias": 1.9}})
+    (voice / "acoustic" / "dsconfig.yaml").write_text("use_tension_embed: true\n", encoding="utf-8")
+    path = cv.prepare(tmp_path / "lead.txt", tmp_path / "song", feel="lead")
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    path.write_text(yaml.safe_dump({**raw, "voice": {"timbre": str(voice)}}), encoding="utf-8")
+    s = sp.load(path)
+    s.work.mkdir(parents=True, exist_ok=True)
+    sung = [n for n in toki.Score.load(rp._perform(s, s.score)) if n.midi is not None]
+    ten = [n.expr.get("ten", 0.0) for n in sung]
+    assert all(t <= 0 for t in ten)  # nothing over the voice's own tension
+    dyn = [n.expr.get("dyn", 0.0) for n in sung]
+    middle = (min(dyn) + max(dyn)) / 2
+    under = [t for t, d in zip(ten, dyn) if d < middle]
+    assert under and min(under) < 0  # the notes asked softer get less tense

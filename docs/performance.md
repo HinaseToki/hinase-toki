@@ -283,10 +283,11 @@ top of the tension it was trained on (bias 1.9 on a mean of -0.13; the data's 5t
 and 2.5), so 6 under reaches the low end of what it learned, and the loud side is already past the top. Measured
 on a 26 s test score (eval_mix three times: soft, mid, out; the default manner; 3 seeds), the balance of 2-5 kHz
 against 0.1-1 kHz differs between the soft and the sung-out part by 6.6 dB (5.9, 6.8, 7.1), 4.3 dB with the
-values of 17.0 (0.65 per dB, 3.2 either way) and 2.8 dB on Toki 1.5; the level contrast (8.1 dB, 7.8 in 17.0),
-how closely the sung level follows the asked one (r 0.72), the clarity of the consonants (0.951), the notes
-within 50 cents (all), rough or faulted notes, unvoiced short notes and clipped samples (none) are as good or
-better. Raising the louder notes too (4 over) gave 8.2 dB but cost words (below). Further under went on
+values of 17.0 (0.65 per dB, 3.2 either way) and 2.8 dB on Toki 1.5. The clarity of the consonants (0.951), the
+notes within 50 cents (all), rough or faulted notes, unvoiced short notes and clipped samples (none) held. The
+level contrast and how closely the sung level follows the asked one depend on the seed: on seeds 1-3 the level
+contrast was 8.13 dB against 8.23 sung with the old mapping, on seeds 4-5 6.73 against 7.58, and on seed 4 the
+follow (r) fell to 0.593 from 0.786. So they are not as good or better on every seed. Raising the louder notes too (4 over) gave 8.2 dB but cost words (below). Further under went on
 brightening the contrast (12.6 dB at 15 under, with 4 over) without any of these measures falling, but so far
 outside what the voice learned that only listening could say it is still the voice; it was not tried by ear.
 Scaling the predictor's own contour (x0.5, x1.5) changed nothing measurable.
@@ -302,16 +303,25 @@ error over seeds; "paired" is the change against the same seed sung plain):
 | performed, 4 over and 6 under | 0.375 ±0.018, paired +0.058 ±0.025 | 0.371 ±0.018, paired +0.007 ±0.022 | 0.44 (0.49, 0.40) | 0.43 (0.52, 0.34) |
 | performed, nothing over (now) | 0.358 ±0.018, paired +0.040 ±0.023 | 0.360 ±0.015, paired -0.004 ±0.021 | 0.42 (0.46, 0.38) | 0.42 (0.48, 0.36) |
 
-Toki 1.5 (2 seeds): plain 0.29 / 0.34, performed 0.29 / 0.35 (medium / turbo). Against 4 over, nothing over is
-better on 8 of 10 seeds on medium (by 0.017 ±0.007) and on 7 of 10 on turbo (0.011 ±0.007). Only medium hears a
-loss from performing at all, and only on eval_sokuon (plain 0.300, 4 over 0.457, nothing over 0.386; turbo 0.457,
-0.432, 0.421): there medium heard いっしょに as 一生で on 6 of 10 seeds with the louder notes' tension raised, 1 of 10
-with nothing over, 0 of 10 sung plain. What medium still loses (0.04 over the three scores) is in two lines of
-eval_sokuon: もっとさきへ, and はっぱのうえ, which comes back empty in most performed takes and in Toki 1.5's plain
-and performed takes alike (1.6 sung plain is the exception). It is not the tension that is left: with none written
-at all eval_sokuon is no better (0.399 against 0.405 on seeds 1-6; 4 over 0.512). Leaving the whole dynamics element out comes
-near plain (0.328 over the three scores, 10 seeds), so it lies in the rest of the dynamics or in that fragile
-line; it has not been narrowed further.
+Toki 1.5 (2 seeds): plain 0.29 / 0.34, performed 0.29 / 0.35 (medium / turbo).
+
+Against the old mapping (4 over), nothing over is a small real gain: better on 8 of 10 seeds on medium (by 0.017
+±0.007) and on 7 of 10 on turbo (0.011 ±0.007). It does not remove Toki 1.6's loss from performing on medium.
+Performed minus plain, 10 seeds:
+
+| Toki 1.6, nothing over | eval_mix | eval_fast | eval_sokuon | mean of the three |
+| --- | --- | --- | --- | --- |
+| medium | +0.035 ±0.027 | 0.000 | +0.086 ±0.043 | +0.040 ±0.023, worse on 8 of 10 seeds |
+| large-v3-turbo | +0.050 ±0.029 | -0.027 | -0.036 | -0.004 ±0.021 |
+
+So medium's loss is not only in eval_sokuon: eval_mix loses too, and the mean is worse on 8 of 10 seeds. Turbo
+hears no loss only in the mean of the three; on eval_mix it hears one, offset by eval_fast and eval_sokuon. On
+eval_sokuon with medium (plain 0.300, 4 over 0.457, nothing over 0.386) medium heard いっしょに as 一生で on 6 of 10
+seeds with the louder notes' tension raised, 1 of 10 with nothing over, 0 of 10 sung plain; the lines もっとさきへ and
+はっぱのうえ (empty in most performed takes, and in Toki 1.5's plain and performed takes alike) carry much of the
+rest. With no tension written at all eval_sokuon is no better (0.399 against 0.405 on seeds 1-6; 4 over 0.512).
+Leaving the whole dynamics element out comes near plain (0.328 over the three scores, 10 seeds), so the loss lies
+in the rest of the dynamics; it has not been narrowed further.
 
 ### In the mix
 
