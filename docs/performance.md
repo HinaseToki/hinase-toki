@@ -3,7 +3,7 @@
 Since 17.0 a score is not only sung, it is performed: before a note is sung the engine decides where a note
 comes a little late, which notes are scooped into, where the voice lets go, which notes get vibrato and how
 much, how loud each line, each note and each part of the song is, how much of a breath is heard, how clearly
-the words are articulated, and where the voice turns rough. Nothing is trained for this. The voice is Toki 1.5; it is told more, and the rough voices are
+the words are articulated, and where the voice turns rough. Nothing is trained for this. The voice is Toki 1.6 (since 17.1; Toki 1.5 in 17.0); it is told more, and the rough voices are
 made from what it sang.
 
 You do not have to do anything to get it:
@@ -163,7 +163,7 @@ are the smaller ones of that engine and are kept as written, as any line that di
 the `notes:` and `sections:` lines out (or write the file again with `--explain`) to get the new dynamics.
 
 The same score, feel and seed always give the same take. With a voice whose graphs take their noise as an input
-(Toki 1.5 does), `toki sing` keeps the phrases it sang (in `$TOKI_HOME/phrases`, the newest 600) and a song sung
+(Toki 1.5 and 1.6 do), `toki sing` keeps the phrases it sang (in `$TOKI_HOME/phrases`, the newest 600) and a song sung
 again after an edit sings only the phrases the edit changed; it says how many.
 
 ### In the score
@@ -227,7 +227,7 @@ song = voice.render(plan, cache="phrases/")  # song.reused: phrases taken from t
 
 ## What is made after singing
 
-The voice is told lengths, pitch, breathiness and voicing. Three things it cannot be told, measured on Toki 1.5:
+The voice is told lengths, pitch, breathiness and voicing. Three things it cannot be told, measured on Toki 1.5 (Toki 1.6 can be told tension, below):
 
 - **How loud a note comes out.** Its level wanders about 2 dB from note to note by itself, so a dynamic of a
   decibel or two was not heard at all (the level asked and the level sung did not correlate: 0.04 over a
@@ -267,7 +267,8 @@ predictor: a second variance model, declared in `toki.json`
 and run after the voice's variance model on the same phoneme lengths and pitch. `bias` (logit) is added to all
 it predicts, so that the voice sung plain is as bright as the voice it replaces (measured, not heard: on a 28 s
 test score the balance of 2-5 kHz against 0.1-1 kHz). A voice without a `"tension"` entry, Toki 1.5 among them,
-runs no second model and sings the same samples as before.
+runs no second model and sings the same samples as before. Toki 1.6, the default voice since 17.1, is such a
+voice; on it the change in tone colour with the dynamics is small (measured, not judged by ear; docs/voices.md).
 
 On such a voice the engine also writes `ten` on each note it gives a level to: 4 logit per dB the note is asked
 over or under the song's middle level, times `dynamics` (none at `dynamics=0`), at most 4 over and 6 under.

@@ -6,12 +6,19 @@ Hinase Toki, a Japanese singing voice (DiffSinger, ONNX), as a Python library an
 pip install hinase-toki            # Python 3.10+; or the wheel of a GitHub release
 ```
 
-The voice: [HinaseToki/toki-1.5](https://huggingface.co/HinaseToki/toki-1.5) (also an OpenUtau voicebank).
+The voice: [HinaseToki/toki-1.6](https://huggingface.co/HinaseToki/toki-1.6), the default since 17.1.
+Against Toki 1.5 it takes a tension curve and carries a tension predictor, and the performance engine moves
+tension with the dynamics. On the evaluation scores, against Toki 1.5: notes more than 50 cents off .018 against
+.026, faults per 100 notes 2.84 against 4.77, the recognizer's error rate the same within the method's noise, the
+pitch held up to D#6/E6 where Toki 1.5 fails at C6; the r after く starts slightly shallower, and the tone colour
+changes little with the dynamics. Nothing was judged by ear. Toki 1.5 is still there by name (`toki.load` or
+`--voice` with its name), and its OpenUtau voicebank is the one there is: Toki 1.6 ships none.
+**[docs/voices.md](docs/voices.md)** says how to keep Toki 1.5.
 
 ```python
 import hinase_toki as toki
 
-voice = toki.load("toki-1.5")  # downloads the voice once (~490 MB)
+voice = toki.load("toki-1.6")  # downloads the voice once (~575 MB)
 score = toki.Score([toki.Note("か", "A4", 1), toki.Note("ぜ", "C5", 1, vib=0.3), toki.Note.rest(1)], tempo=120)
 voice.sing(score).save("vocal.wav")
 ```
@@ -32,7 +39,7 @@ Since 17.0 a score is performed, not only sung: notes a few milliseconds off the
 phrase ends that let go, a vibrato of its own on each held note, a plan for the whole song (verses held well
 under the choruses, the last one sung out most), strong and weak notes inside each line, a louder note brighter,
 nasals, flaps and repeated vowels articulated so that fast words stay apart, quiet breaths, and a rough voice
-where singers put one. Nothing is trained: the voice is Toki 1.5. **You do nothing to get it**, and one line says what was chosen:
+where singers put one. Nothing is trained for it; on Toki 1.6 louder is also more tense. **You do nothing to get it**, and one line says what was chosen:
 
 ```bash
 toki sing song.ust -o vocal.wav
@@ -84,6 +91,8 @@ voice takes).
 
 ## OpenUtau
 
+The OpenUtau voicebank is Toki 1.5's (`HinaseToki_1.5`): Toki 1.6 has none, so a `.ustx` written here names
+Toki 1.5's, and a project baked with Toki 1.6 is sung there in Toki 1.5's timbre ([docs/voices.md](docs/voices.md)).
 OpenUtau runs the voice's graphs but not Toki's engine, so the same notes sound different there. `toki bake` writes
 what the engine decides into a project that OpenUtau's own renderer sings with the play button:
 

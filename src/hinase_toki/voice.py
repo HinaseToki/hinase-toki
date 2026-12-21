@@ -416,8 +416,8 @@ def load(
     offline: bool = False,
     feel: FeelLike = None,
 ) -> Voice:
-    """A voice from a local export folder, or by name from Hugging Face (``"toki-1.5"``, ``"latest"``,
-    ``"HinaseToki/toki-1.5"``), downloaded once into the cache (``$TOKI_HOME``, else ``~/.cache/hinase_toki``).
+    """A voice from a local export folder, or by name from Hugging Face (``"toki-1.6"``, ``"latest"``,
+    ``"HinaseToki/toki-1.6"``), downloaded once into the cache (``$TOKI_HOME``, else ``~/.cache/hinase_toki``).
     feel: how the voice sings when :meth:`Voice.sing` is given none (``"plain"``: the voice alone, as before
     17.0; default: a manner chosen for each song)."""
     path = Path(name_or_path)

@@ -13,7 +13,7 @@ the tempo map, time signatures, and these curves:
     GENC      gender        -value x 5 / 12 / 100 (100 is 12 semitones down; the voice's range is 5)
     VELC      velocity      2 ^ ((value - 100) / 100), scaling
 
-Written: one track, one part, the same mapping back. The track sings with the default voice's OpenUtau voicebank
+Written: one track, one part, the same mapping back. The track sings with the newest OpenUtau voicebank (Toki 1.5's)
 (DiffSinger renderer, Japanese phonemizer), or with the singer and phonemizer of the .ustx the score was read from.
 Lyrics the voicebank's dictionary has no entry for (っ, ー, two morae on one note) are written as the phonemes Toki
 sings them with (`k a cl`), the way OpenUtau's DiffSinger phonemizer takes them, and read back as phonemes.
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import bisect
 import math
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -34,14 +35,25 @@ import yaml
 
 from ._text import kana_phonemes, last_vowel, read_dictionary
 from .errors import ScoreError
-from .hub import LATEST
+from .hub import VOICEBANK
 from .score import Curve, Note, Score
 
 RESOLUTION = 480
-# The OpenUtau voicebank of the default voice (HF toki-X.Y: openutau/HinaseToki_X.Y.zip unpacks to this folder)
-SINGER = "HinaseToki_" + LATEST.split("-", 1)[1]
+# The newest OpenUtau voicebank (HF toki-X.Y: openutau/HinaseToki_X.Y.zip unpacks to this folder). It is Toki 1.5's,
+# not the default voice's: Toki 1.6 ships no voicebank.
+SINGER = "HinaseToki_" + VOICEBANK.split("-", 1)[1]
 PHONEMIZER = "OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer"
 _DICTIONARY: dict[str, list[str]] = {}
+
+
+def singer_for(name: str) -> str:
+    """The OpenUtau voicebank that sings for the voice ``name``: its own (``toki-1.4`` -> ``HinaseToki_1.4``) up to
+    the newest voice that has one, :data:`SINGER` for a newer voice (toki-1.6 has none) or any other."""
+    m = re.fullmatch(r"toki-(\d+)\.(\d+)", name)
+    if not m:
+        return SINGER
+    newest = tuple(int(x) for x in VOICEBANK.split("-", 1)[1].split("."))
+    return f"HinaseToki_{m[1]}.{m[2]}" if (int(m[1]), int(m[2])) <= newest else SINGER
 
 
 def _dictionary() -> dict[str, list[str]]:

@@ -11,7 +11,7 @@
     toki render song.ustx -o vocal.wav [--workers 2]                     a .toki.yaml or OpenUtau project
     toki bake score.txt -o baked.ustx [--lyrics ...] [--no-rules]        the engine's singing written for OpenUtau
     toki voices
-    toki download toki-1.5
+    toki download toki-1.6
 
 Song making ([song] extra), each with its own --help:
 
@@ -68,7 +68,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     s.add_argument("score", type=Path)
     s.add_argument("-o", "--out", type=Path, required=True, help="output .wav")
-    s.add_argument("--voice", default="latest", help="voice name (toki-1.5, latest) or export folder")
+    s.add_argument("--voice", default="latest", help="voice name (latest: toki-1.6; toki-1.5) or export folder")
     s.add_argument("--tempo", type=float, help="beats per minute (default: the score's tempo line)")
     s.add_argument("--seed", type=int, help="the take (default 1)")
     s.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ; a .mid's words)")

@@ -226,13 +226,15 @@ def bake(
 
     o = plan.options
     name = voice.info.name
-    singer = "HinaseToki_" + name.split("-", 1)[1] if name.startswith("toki-") else _ustx.SINGER
+    singer = _ustx.singer_for(name)  # toki-1.6 has no voicebank of its own: Toki 1.5's sings its notes
     tmap = timed.tempo_map
     sigs = score.meta.get("time_signatures") or [[0, 4, 4]]
     comment = (
         f"baked by hinase-toki from {name}: OpenUtau Preferences > DiffSinger: steps {o.steps}, "
         f"depth {o.depth:g}, pitch and variance steps {o.vsteps}. Do not use Load Rendered Pitch: PITD is Toki's line."
     )
+    if name.startswith("toki-") and singer != "HinaseToki_" + name.split("-", 1)[1]:
+        comment += f" {name} has no OpenUtau voicebank: {singer} sings these notes, in its own timbre."
     out = {
         "name": Path(path).stem,
         "comment": comment,
