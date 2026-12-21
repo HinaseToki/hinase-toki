@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>토키 스튜디오</title>
+<script src="coi-serviceworker.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav id="menubar" aria-label="메뉴"></nav>
+
+<header id="topbar">
+  <button class="chip" id="timesig" title="박자">4/4</button>
+  <button class="chip" id="bpm" title="템포 (눌러서 바꾸기)">120 BPM</button>
+  <span class="sep"></span>
+  <button class="icon" id="toStart" title="처음으로 (Home)" aria-label="처음으로">⏮</button>
+  <button class="icon" id="play" title="재생 / 일시정지 (Space)" aria-label="재생">▶</button>
+  <button class="icon" id="stop" title="정지" aria-label="정지">■</button>
+  <button class="chip" id="render" title="바뀐 구절을 다시 부릅니다">부르기</button>
+  <span class="sep"></span>
+  <output id="clock">00:00.000</output>
+  <span class="grow"></span>
+  <span id="engineState" class="muted">엔진 준비 중</span>
+</header>
+
+<section id="tracks" aria-label="트랙">
+  <div id="trackHead">
+    <div class="row"><strong id="trackName">Track1</strong><span class="grow"></span>
+      <button class="tiny" id="mute" title="음소거" aria-pressed="false">M</button></div>
+    <div class="row"><button class="chip wide" id="singer" title="가수">Hinase Toki</button></div>
+    <div class="row"><label class="muted" for="feel">창법</label>
+      <select id="feel">
+        <option value="">자동</option><option value="plain">plain (목소리 그대로)</option><option>close</option><option>lead</option>
+        <option>rock</option><option>bright</option><option>sweet</option><option>clear</option><option>husky</option><option>shout</option>
+      </select>
+      <input id="volume" type="range" min="0" max="1.5" step="0.01" value="1" title="볼륨" aria-label="볼륨"></div>
+  </div>
+  <canvas id="overview" aria-label="곡 전체 보기"></canvas>
+</section>
+
+<div id="tools" role="toolbar" aria-label="편집 도구">
+  <button class="tool" data-tool="select" title="선택 (1)">선택</button>
+  <button class="tool" data-tool="pen" title="펜 (2): 드래그로 음표 그리기, 오른쪽 클릭으로 지우기">펜</button>
+  <button class="tool" data-tool="eraser" title="지우개 (3)">지우개</button>
+  <button class="tool" data-tool="knife" title="칼 (4): 음표 자르기">칼</button>
+  <span class="sep"></span>
+  <label class="muted" for="snap">스냅</label>
+  <select id="snap">
+    <option value="1">1/4</option><option value="0.5">1/8</option><option value="0.25" selected>1/16</option>
+    <option value="0.125">1/32</option><option value="0.3333333333">1/8 셋잇단</option><option value="0.1666666667">1/16 셋잇단</option>
+  </select>
+  <span class="sep"></span>
+  <label><input type="checkbox" id="showPitch" checked> 피치 (I)</label>
+  <label><input type="checkbox" id="showPhonemes" checked> 음소 (O)</label>
+  <label><input type="checkbox" id="showExpr" checked> 표현 (L)</label>
+  <span class="grow"></span>
+  <button class="chip" id="lyricsBtn" title="가사 편집 (Ctrl+L)">가사 편집</button>
+</div>
+
+<main id="rollWrap" tabindex="0" aria-label="피아노롤">
+  <canvas id="roll"></canvas>
+  <div id="spacer"></div>
+  <input id="lyricBox" type="text" autocomplete="off" spellcheck="false" hidden aria-label="가사">
+</main>
+
+<canvas id="phonemes" aria-label="음소"></canvas>
+
+<section id="exprPanel" aria-label="표현">
+  <div id="exprSel" role="tablist"></div>
+  <canvas id="expr"></canvas>
+</section>
+
+<footer id="status"><span id="statusText">준비</span><span class="grow"></span><span id="feelLine" class="muted"></span></footer>
+
+<dialog id="dlg"><form method="dialog"><h2 id="dlgTitle"></h2><div id="dlgBody"></div>
+  <menu><button value="cancel">취소</button><button value="ok" id="dlgOk">확인</button></menu></form></dialog>
+<input type="file" id="file" hidden accept=".ustx,.ust,.mid,.midi,.yaml,.txt">
+<script type="module" src="app.js"></script>
+</body>
+</html>
