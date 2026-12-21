@@ -52,7 +52,7 @@ def render(
 
         print("style:", sy.apply(notes, beat, follow, push), flush=True)
     if high_phrases:  # these phrases sung with the high-note treatment
-        notes = en.mark_high(notes, beat, set(high_phrases), o.split, o.max_seconds)
+        notes = en.mark_high(notes, beat, set(high_phrases), o.split, o.max_seconds, o.breaths)
     per, warns = pt.resolve(parts, notes, beat, o, beats_per_bar)
     for w in warns:
         print("parts:", w, flush=True)
@@ -113,6 +113,7 @@ def cover_options() -> en.Options:
         hold=v["hold"],
         high=v["high"],
         vowel_br=v["vowel_br"],
+        breaths=v["breaths"],
     )
 
 
@@ -127,7 +128,7 @@ def in_parts(a) -> None:
     from .._audio import read_wav
 
     notes = en.read_score(a.score)
-    segs, _ = en.phrases(notes, 60 / a.tempo, a.split, a.max_seconds)
+    segs, _ = en.phrases(notes, 60 / a.tempo, a.split, a.max_seconds, a.breaths)
     jobs = max(1, min(a.jobs, len(segs)))
     groups = [[k for k in range(1, len(segs) + 1) if (k - 1) % jobs == j] for j in range(jobs)]
     argv, skip = [], 0  # every other option as given
@@ -222,6 +223,12 @@ def main():
     )
     ap.add_argument("--high-phrases", default="", help="these phrases (e.g. 3,7) with that treatment on every note")
     ap.add_argument(
+        "--breaths",
+        choices=list(en.BREATHS),
+        default=d.breaths,
+        help="where she breathes: auto (before phrases and in rests), few (rests of 0.6 s or more), none, or score",
+    )
+    ap.add_argument(
         "--parts",
         type=Path,
         default=None,
@@ -256,6 +263,7 @@ def main():
         natural=a.natural,
         high=a.high,
         vowel_br=a.vowel_br,
+        breaths=a.breaths,
     )
     render(
         a.onnx_dir,

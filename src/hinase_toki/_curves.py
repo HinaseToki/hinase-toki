@@ -257,10 +257,16 @@ def high_notes(
 
 
 def mark_high(
-    notes: list[Note], beat: float, which: set[int], split: float = 1.0, max_seconds: float = 12.0
+    notes: list[Note],
+    beat: float,
+    which: set[int],
+    split: float = 1.0,
+    max_seconds: float = 12.0,
+    breaths: str = "auto",
 ) -> list[Note]:
-    """The notes with high=1 on every sung note of these phrases (1, 2, ... as phrases() counts them)."""
-    segs, _ = phrases(notes, beat, split, max_seconds)
+    """The notes with high=1 on every sung note of these phrases (1, 2, ... as phrases() counts them with the
+    same breaths policy)."""
+    segs, _ = phrases(notes, beat, split, max_seconds, breaths)
     spans = [(s, s + sum(x.beats for x in ns)) for s, ns in segs]
     out, t = [], 0.0
     for n in notes:

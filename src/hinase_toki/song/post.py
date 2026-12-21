@@ -30,6 +30,7 @@ from .._audio import read_wav, write_wav
 from . import _en as en
 from . import judge as jd
 
+STEPS = ("splice", "attacks", "breaths", "booth")  # in this order; song.yaml assemble.post: a list of them
 REFLECTIONS = ((0.0042, 0.06), (0.0067, 0.045), (0.0093, 0.035), (0.0131, 0.025), (0.0178, 0.018), (0.0234, 0.012))
 
 
@@ -173,13 +174,23 @@ def booth(
     return y
 
 
+def chosen(post: bool | list) -> tuple[str, ...]:
+    """song.yaml's assemble.post as the steps it takes: true all of STEPS, false none, a list those it names (in
+    STEPS' order: [splice, attacks, booth] is all but the breaths)."""
+    if isinstance(post, bool):
+        return STEPS if post else ()
+    if not isinstance(post, list) or any(s not in STEPS for s in post):
+        raise ValueError(f"assemble.post is true, false or a list of {', '.join(STEPS)}, not {post!r}")
+    return tuple(s for s in STEPS if s in post)
+
+
 def process(
     v: np.ndarray,
     sr: int,
     notes: list[jd.Sung],
     takes: dict[str, np.ndarray] | None = None,
     breath_takes: dict[str, np.ndarray] | None = None,
-    steps=("splice", "attacks", "breaths", "booth"),
+    steps=("splice", "attacks", "breaths", "booth"),  # STEPS
     seed: int = 3,
 ) -> tuple[np.ndarray, np.ndarray, dict]:
     """(recorded vocal, dry vocal before the booth, report)."""
@@ -226,9 +237,7 @@ def main(argv=None):
     takes = _load(a.takes, a.vocal)
     br = _load(a.breaths, a.vocal) if a.breaths else None
     skip = set(filter(None, a.skip.split(",")))
-    y, dry, rep = process(
-        v, sr, notes, takes, br, [s for s in ("splice", "attacks", "breaths", "booth") if s not in skip]
-    )
+    y, dry, rep = process(v, sr, notes, takes, br, [s for s in STEPS if s not in skip])
     write_wav(a.out, y.astype(np.float32), sr)
     if a.dry:
         write_wav(a.dry, dry.astype(np.float32), sr)

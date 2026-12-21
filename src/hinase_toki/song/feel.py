@@ -30,7 +30,8 @@ file that holds no curves (.txt, and so a song folder's score).
 
 breaths: "keep" (the score's own), "none", "few" (only where a rest of 0.6 s or more gives room) or "normal"
 (rests of 0.3 s or more).  cut: rests shorter than this many seconds stay silent whatever `breaths` says (a song
-whose short rests are cuts).
+whose short rests are cuts).  These are written into the score as AP notes: the engine sings them as written only
+with SingOptions(breaths="score"); its default, auto, takes its own breaths in the rests instead.
 
 Everything is added to the score's own curves and expression; a note's own vibrato is kept.
 """

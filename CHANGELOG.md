@@ -4,10 +4,22 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
-No sound changes: every score sings as in 17.1. (A slice of a score that has curves now sings them, as the whole
-score does; before, the slice lost them.)
+**One breath policy.** Where the voice breathes is one setting, `breaths`: `auto` (before each phrase and in its
+rests of 0.25 s or more: what the engine always did, and the default of `toki sing`, `toki render` and `toki bake`),
+`few` (only in rests of 0.6 s or more), `none` (no breaths; a breath the score writes is a rest) or `score` (only
+the breaths the score writes, `AP`, as long as written). A take with the defaults is the same sample for sample.
+
+Apart from new covers (Sound changes, below), no sound changes: every score sings as in 17.1. (A slice of a
+score that has curves now sings them, as the whole score does; before, the slice lost them.)
 
 ### Added
+- `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where
+  the engine makes its phrases (`plan`, `render`, `retake`, `toki song`'s takes, and where `toki song` numbers
+  them for retakes, `--jobs` and `high_phrases`). `OFF` (or `null` in the defaults) is `none`.
+- `--breaths auto|few|none|score` on `toki bake` (`--breaths none` writes no AP notes) and `toki cover`;
+  `voice: {breaths: ...}` in `song.yaml`; `toki sing-exact --breaths`.
+- `song.yaml` `assemble.post` takes a list of the post pass's steps (`[splice, attacks, booth]`: all but the
+  breaths it adds from the takes); `true` and `false` as before.
 - `Score.same(other)`: the notes, tempo, curves, phrase seeds and meta compared (`==` compares notes and tempo).
 - A snapshot suite that needs no model (`tests/snapshots/`): the performance of a made-up song in every manner
   and auto with two seeds, the plan, what the acoustic graph is given by a voice flagged as Toki 1.5 and one flagged
@@ -25,6 +37,12 @@ score does; before, the slice lost them.)
 - A `.toki.yaml` keeps `feel` (`toki render` and `toki sing` perform it so; `toki sing --feel` wins; a
   `.feel.yaml` it names is beside the project) and what an OpenUtau project it came from says (`openutau_track`,
   `openutau_offsets`).
+
+### Changed
+- `toki sing --breaths` sets where the engine breathes. Before, `none` and `few` only edited the score's AP notes,
+  which the engine then replaced with its own breaths, so nothing heard changed. Its old names `keep` and `normal`
+  are read as `auto`. `--cut` is as it was.
+- A song folder made before is sung again once (the engine's files changed), with the same settings and sound.
 
 ### Fixed
 - A slice of a score (`score[4:12]`) keeps its meta, and the curves and tempo map under its notes, moved to start
@@ -44,6 +62,14 @@ score does; before, the slice lost them.)
   rest is MIDI 60, rests after the last sung note are left out, and a UST of only rests is an error.
 - `Score.load` and `Score.from_ust`: a UST lyric `+` or `+~` (OpenUtau's extenders) holds the note before it; it
   was sung as a note with the lyric `+`.
+
+### Sound changes
+- **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
+  and `assemble: {post: [splice, attacks, booth], lead: 0.18}` into the `song.yaml` it makes: no breaths sung, none
+  added from the takes, vowels 3 dB less breathy than the song default (-3), and a rest between phrases silent up
+  to 0.18 s before the next note (was 0.30 s, which kept room for the breath), as a rest inside a phrase already
+  is. Which rests count as between phrases does not move with `lead` (`assemble.clean_rests`). `toki cover --breaths auto` writes none of it and
+  gives the sound of before; a `song.yaml` already written is not changed. Not judged by ear.
 
 ### Known losses
 - A `.ustx` round trip loses a vibrato's fade in and out: a test marked as expected to fail until it is fixed.
