@@ -9,18 +9,22 @@ score does; before, the slice lost them.)
 
 ### Added
 - `Score.same(other)`: the notes, tempo, curves, phrase seeds and meta compared (`==` compares notes and tempo).
-- A snapshot suite that needs no model (`tests/snapshots/`): the performance of a made-up song in plain, auto,
-  lead, sweet, bright and shout with two seeds, the plan, what the acoustic graph is given by a voice flagged as
-  Toki 1.5 and one flagged as Toki 1.6, and the bytes of `Score.save` (.txt, .toki.yaml, .ustx) and
-  `openutau.bake`. `TOKI_SNAPSHOTS=update pytest tests/snapshots` writes them again.
+- A snapshot suite that needs no model (`tests/snapshots/`): the performance of a made-up song in every manner
+  and auto with two seeds, the plan, what the acoustic graph is given by a voice flagged as Toki 1.5 and one flagged
+  as Toki 1.6, and the bytes of `Score.save` (.txt, .toki.yaml, .ustx) and `openutau.bake` (one bake with wide
+  gender, breath and voicing lanes, so that a change of their scale is caught). `TOKI_SNAPSHOTS=update pytest tests/snapshots` writes them again.
 - `tools/pin_voice.py`: the sha256 of what a voice from Hugging Face sings, pinned per platform and onnxruntime
-  (`tests/golden/hub/`), checked with `TOKI_HUB_GOLDEN=1`.
+  (`tests/golden/hub/`), checked with `TOKI_HUB_GOLDEN=1`. Toki 1.5 and Toki 1.6 are pinned for Linux x86-64 with
+  onnxruntime 1.32.0.
 - CONTRIBUTING.md: the checks, the snapshots, and the rule for sound changes.
 
 ### Fixed
 - A slice of a score (`score[4:12]`) keeps its meta, and the curves and tempo map under its notes, moved to start
-  where its first note starts (before, it kept the notes and tempo only). A slice from the first note also keeps
-  the phrase seeds.
+  where its first note starts (before, it kept the notes and tempo only). The meta placed in time moves with it:
+  the time signatures from the bar it starts in, and the phonemes moved by hand in OpenUtau of its own notes, so a
+  baked slice keeps each on its note. A slice from the first note also keeps the phrase seeds; a slice with a step
+  keeps the meta only, without what is placed in time. The meta is copied all the way down: changing a slice's
+  `meta["options"]` leaves the score's alone.
 
 ### Known losses
 - A `.ustx` round trip loses a vibrato's fade in and out, and sings a `replace` pitch curve in `midi` as cents

@@ -282,6 +282,22 @@ def test_a_phoneme_moved_by_hand_in_openutau_stays_moved_when_baked(voice, tmp_p
     assert off(part) - off(other) == 25
 
 
+def test_a_slice_bakes_a_phoneme_moved_by_hand_on_its_own_note(voice, tmp_path):
+    notes = [toki.Note(k, "A4", 1) for k in "かぜらとあ"]
+    by_hand = toki.Score(notes, 120)
+    by_hand.meta = {"openutau_offsets": {"480": {"0": -60}}}  # ぜ's first phoneme, moved 60 ticks earlier
+
+    def offsets(score):
+        openutau.bake(voice, score, tmp_path / "b.ustx", rules=False)
+        part = yaml.safe_load((tmp_path / "b.ustx").read_text(encoding="utf-8"))["voice_parts"][0]
+        first = lambda n: next((o.get("offset", 0) for o in n["phoneme_overrides"] if o["index"] == 0), 0)  # noqa: E731
+        return {n["lyric"]: first(n) for n in part["notes"]}
+
+    for start, moved in ((1, {"ぜ": -60}), (2, {})):
+        got, engine = offsets(by_hand[start:]), offsets(toki.Score(notes, 120)[start:])
+        assert {k: got[k] - engine[k] for k in got if got[k] != engine[k]} == moved
+
+
 @pytest.mark.parametrize(
     "name, singer",
     [("toki-1.6", "HinaseToki_1.5"), ("toki-1.5", "HinaseToki_1.5"), ("toki-1.4", "HinaseToki_1.4"), ("x", None)],

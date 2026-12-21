@@ -57,10 +57,33 @@ def test_a_slice_later_on_moves_its_tempo_and_curves_to_its_first_note():
     assert s[2:].tempo == 90.0  # one tempo left: a number
 
 
-def test_a_slice_with_a_step_keeps_the_meta_only():
+def test_a_slice_later_on_moves_what_the_meta_places_by_tick_and_bar():
+    s = toki.Score([toki.Note("か", "A4", 2)] * 6, 120)  # 12 beats: 4/4, then 3/4 from bar 2 (beat 8)
+    s.meta = {"seed": 3, "time_signatures": [[0, 4, 4], [2, 3, 4]], "openutau_offsets": {"1920": {"0": -60}}}
+    tail = s[2:]  # from beat 4: bar 1
+    assert tail.meta == {"seed": 3, "time_signatures": [[0, 4, 4], [1, 3, 4]], "openutau_offsets": {"0": {"0": -60}}}
+    assert s[3:].meta == {
+        "seed": 3,
+        "time_signatures": [[0, 4, 4]],
+    }  # from beat 6, inside bar 1; the moved note is before it
+    assert s[4:].meta["time_signatures"] == [[0, 3, 4]]  # from beat 8: the 3/4 bar
+    assert s[5:].meta["time_signatures"] == [[0, 3, 4]] and s.meta["openutau_offsets"] == {"1920": {"0": -60}}
+    assert s[:1].meta == s.meta  # from the first note: as it is
+
+
+def test_a_slice_with_a_step_keeps_the_meta_only_without_what_is_placed_in_time():
     s = song()
     every = s[::2]
     assert list(every) == list(s)[::2] and every.meta == s.meta and every.curves == {} and every.phrase_seeds == {}
+    s.meta["time_signatures"], s.meta["openutau_offsets"] = [[0, 4, 4]], {"0": {"0": 10}}
+    assert s[::2].meta == song().meta
+
+
+def test_a_slice_copies_the_meta_all_the_way_down():
+    s = song()
+    for part in (s[:], s[1:], s[::2], s.transpose(1)):
+        part.meta["options"]["vowel_br"] = 0
+    assert s.meta["options"] == {"vowel_br": -6}
 
 
 def test_same_compares_what_equality_leaves_out():

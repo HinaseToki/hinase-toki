@@ -34,7 +34,7 @@ from hinase_toki.voice import Voice, _controls
 DATA = Path(__file__).parent / "data"
 UPDATE = os.environ.get("TOKI_SNAPSHOTS") == "update"
 N = toki.Note
-MANNERS = ("plain", "auto", "lead", "sweet", "bright", "shout")
+MANNERS = ("auto", *perform.MANNERS)
 SEEDS = (1, 7)
 DOUBLE = (1e-7, 1e-9)  # relative, absolute: a Python float
 SINGLE = (1e-5, 1e-4)  # a float32 array (what the graphs are given)
@@ -59,6 +59,20 @@ def short() -> toki.Score:
         N.rest(1),
         N("と", "G4", 1, br=4),
         N("あ", "A4", 2),
+    ]
+    return toki.Score(notes, 110)
+
+
+def bold() -> toki.Score:
+    """The short score with wide gender, breath, voicing, dynamics and velocity: a baked lane then moves by more than
+    the steps a last-bit difference can move it (`_baked_differences`)."""
+    notes = [
+        N("か", "A4", 1, gen=0.4, br=8),
+        N("ぜ", "C5", 1, gen=-0.4, br=-6, dyn=-6),
+        N("ら", "B4", 2, gen=0.2, br=10, voi=-6, vel=1.3),
+        N.rest(1),
+        N("と", "G4", 1, gen=-0.3, br=6),
+        N("あ", "A4", 2, br=-8),
     ]
     return toki.Score(notes, 110)
 
@@ -299,11 +313,26 @@ def test_the_bytes_a_score_saves(tmp_path, suffix):
     check_bytes(f"save{suffix}", out)
 
 
-@pytest.mark.parametrize("feel", ["plain", "lead"])
-def test_the_bytes_bake_writes(tmp_path, feel):
-    out = tmp_path / "short.ustx"
-    report = openutau.bake(voice_15(tmp_path / "voice"), short(), out, seed=2, feel=feel)
-    check_bytes(f"bake_{feel}.ustx", out, _baked_differences)
+BAKES = {"plain": (short, "plain"), "lead": (short, "lead"), "bold": (bold, "plain")}
+
+
+def baked(tmp_path: Path, case: str) -> tuple[Path, dict[str, Any]]:
+    score, feel = BAKES[case]
+    out = tmp_path / f"{score.__name__}.ustx"  # the project is named after its file
+    return out, openutau.bake(voice_15(tmp_path / "voice"), score(), out, seed=2, feel=feel)
+
+
+@pytest.mark.parametrize("case", BAKES)
+def test_the_bytes_bake_writes(tmp_path, case):
+    out, report = baked(tmp_path, case)
+    check_bytes(f"bake_{case}.ustx", out, _baked_differences)
     said = {k: v for k, v in report.items() if k != "path"}
     said["curves"] = sorted(said["curves"])  # how many points each kept: see _baked_differences
-    check_data(f"bake_{feel}", said)
+    check_data(f"bake_{case}", said)
+
+
+@pytest.mark.parametrize("name, by", [("GENDER_RANGE", 1.8), ("BREATH_STEP", 1.04)])
+def test_a_change_of_a_baked_lanes_scale_is_caught(monkeypatch, tmp_path, name, by):
+    monkeypatch.setattr(openutau, name, getattr(openutau, name) * by)
+    out, _ = baked(tmp_path, "bold")
+    assert _baked_differences(out.read_text(encoding="utf-8"), (DATA / "bake_bold.ustx").read_text(encoding="utf-8"))
