@@ -79,6 +79,8 @@ class Voice:
         ten = raw.get("tension") or {}
         self.ten_dir: Path | None = self.dir / ten["folder"] if ten else None
         self.ten_bias = float(ten.get("bias", 0.0))
+        # how the performance turns a note's asked level into tension, where the voice says (perform.tension_map)
+        self.ten_map = {k: float(ten[k]) for k in ("per_db", "over", "under") if k in ten}
         known = sorted(self.ten_dir.glob("*.phonemes.json")) if self.ten_dir is not None else []
         if known and json.loads(known[0].read_text(encoding="utf-8")) != self.ids:
             raise NotAVoice(f"{self.ten_dir}: its phonemes are not the acoustic model's")

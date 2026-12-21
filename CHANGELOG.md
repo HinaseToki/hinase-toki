@@ -15,6 +15,15 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   that of the take as sung (0.966 and 0.955) where the old chain raised it a little (0.984 and 0.967). Still open:
   the compressor itself moves single notes' levels (r falls from 0.71 to 0.49 through it alone, around the score's
   levels or not), so part of the notes' dynamics is still lost in the mix.
+- **Dynamics in the tone of a voice that takes tension.** The level a note is asked now moves its tension 4 logit
+  per dB (times `dynamics`), at most 4 over and 6 under (0.65 per dB and 3.2 either way in 17.0): the soft side
+  goes to the low end of the tension Toki 1.6 was trained on. On a test score sung soft, mid and out (3 seeds) the
+  soft and the sung-out part now differ by 8.2 dB in the balance of 2-5 kHz against 0.1-1 kHz (4.3 dB in 17.0, 2.8
+  dB on Toki 1.5), with the level contrast, how the sung level follows the asked one, clarity, pitch, rough and
+  faulted notes and clipping as good or better; see docs/performance.md for the sweep. A voice may set its own
+  mapping in `toki.json` (`"tension": {..., "per_db": 4, "over": 4, "under": 6}`, each key optional; the constants
+  `perform.TENSION`, `TENSION_MOST` and the new `TENSION_UNDER` otherwise). A voice without tension (Toki 1.5) sings
+  the same samples as before. Not checked by ear.
 
 ## [17.0] - 2026-12-21
 

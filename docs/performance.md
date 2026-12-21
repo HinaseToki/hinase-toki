@@ -269,11 +269,24 @@ it predicts, so that the voice sung plain is as bright as the voice it replaces 
 test score the balance of 2-5 kHz against 0.1-1 kHz). A voice without a `"tension"` entry, Toki 1.5 among them,
 runs no second model and sings the same samples as before.
 
-On such a voice the engine also writes `ten` on each note it gives a level to: 0.65 logit per dB the note is
-asked over or under the song's middle level, times `dynamics` (none at `dynamics=0`), at most 3.2 either way
-(about 1.5 of the voice's standard deviation of tension). Louder asked is more tense, softer less. A note's `ten`
-moves over 8 frames at its edges. The constants are `TENSION` and `TENSION_MOST` in `hinase_toki/perform.py`.
-`tilt` and the rest are written as before; a note that has its own `ten` keeps it.
+On such a voice the engine also writes `ten` on each note it gives a level to: 4 logit per dB the note is asked
+over or under the song's middle level, times `dynamics` (none at `dynamics=0`), at most 4 over and 6 under.
+Louder asked is more tense, softer less. A note's `ten` moves over 8 frames at its edges. The constants are
+`TENSION`, `TENSION_MOST` and `TENSION_UNDER` in `hinase_toki/perform.py`; a voice may carry its own in its
+`toki.json` (`"tension": {"folder": "tension", "bias": 1.9, "per_db": 4, "over": 4, "under": 6}`, each key
+optional). `tilt` and the rest are written as before; a note that has its own `ten` keeps it.
+
+The soft side goes further because that is where the voice has room: Toki 1.6 sung plain already sits near the
+top of the tension it was trained on (bias 1.9 on a mean of -0.13; the data's 5th and 95th percentiles are -4.0
+and 2.5), so 6 under reaches the low end of what it learned, and the loud side is already past the top. Measured
+on a 26 s test score (eval_mix three times: soft, mid, out; the default manner; 3 seeds), the balance of 2-5 kHz
+against 0.1-1 kHz differs between the soft and the sung-out part by 8.2 dB with these values, 4.3 dB with those
+of 17.0 (0.65 per dB, 3.2 either way) and 2.8 dB on Toki 1.5; the level contrast (8.2 dB, 7.8 before), how
+closely the sung level follows the asked one, the clarity of the consonants, the notes within 50 cents (all),
+rough or faulted notes, unvoiced short notes and clipped samples (none) are as good or better. Further under
+went on brightening the contrast (12.6 dB at 15 under) without any of these measures falling, but so far outside
+what the voice learned that only listening could say it is still the voice; it was not tried by ear. Scaling the
+predictor's own contour (x0.5, x1.5) changed nothing measurable.
 
 ### In the mix
 

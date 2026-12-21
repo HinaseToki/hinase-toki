@@ -28,8 +28,8 @@ class WithTension(StandIn):
         return super().run(_, f)
 
 
-def _tension_voice(root, bias=0.5, ids=None):
-    d = make_voice_dir(root, {**TOKI_JSON, "tension": {"folder": "tension", "bias": bias}})
+def _tension_voice(root, bias=0.5, ids=None, **mapping):
+    d = make_voice_dir(root, {**TOKI_JSON, "tension": {"folder": "tension", "bias": bias, **mapping}})
     (d / "acoustic" / "dsconfig.yaml").write_text("use_tension_embed: true\n", encoding="utf-8")
     (d / "tension").mkdir()
     for name in ("tenling.x.linguistic.onnx", "tenvar.x.variance.onnx"):
@@ -82,10 +82,12 @@ SECTIONS = [
 ]
 
 
-def _ten_by_section(dynamics, controls):
-    done = perform.perform(
-        _sections_score(), perform.Feel("lead", elements={"dynamics": dynamics}, sections=SECTIONS), controls=controls
-    )
+def _feel(dynamics):
+    return perform.Feel("lead", elements={"dynamics": dynamics}, sections=SECTIONS)
+
+
+def _ten_by_section(dynamics, controls, tension=None, done=None):
+    done = done or perform.perform(_sections_score(), _feel(dynamics), controls=controls, tension=tension)
     out, beat = [[] for _ in SECTIONS], 0.0
     for n in done.score:
         if n.midi is not None:
@@ -98,6 +100,29 @@ def test_tension_follows_the_asked_level_and_is_none_without_dynamics_or_a_voice
     controls = {"ten", "dyn", "br", "voi"}
     ten = _ten_by_section(0.8, controls)
     assert ten[0] < 0 < ten[3] and all(a < b for a, b in zip(ten, ten[1:]))  # louder asked, more tense
-    assert max(abs(x) for x in ten) <= perform.TENSION_MOST
+    assert max(ten) <= perform.TENSION_MOST and min(ten) >= -perform.TENSION_UNDER
     assert _ten_by_section(0.0, controls) == [0.0] * 4
     assert _ten_by_section(0.8, {"dyn", "br", "voi"}) == [0.0] * 4  # 1.5 takes no tension: none is written
+
+
+def test_a_soft_note_reaches_further_under_than_a_loud_one_over():
+    big = {"per_db": 100.0}  # every note at its limit
+    done = perform.perform(_sections_score(), _feel(1.0), controls={"ten"}, tension=big)
+    ten = [n.expr["ten"] for n in done.score if "ten" in n.expr]
+    assert min(ten) == -perform.TENSION_UNDER and max(ten) == perform.TENSION_MOST
+    assert perform.TENSION_UNDER > perform.TENSION_MOST  # the soft side carries the tone (docs/performance.md)
+
+
+def test_a_voice_may_carry_its_own_tension_mapping(tmp_path):
+    own = {"per_db": 0.5, "over": 1.0, "under": 2.0}
+    ten = _ten_by_section(0.8, {"ten"}, own)
+    assert ten[0] < 0 < ten[3] and max(ten) <= 1.0 and min(ten) >= -2.0
+    assert _ten_by_section(0.8, {"ten"}, {"per_db": 0.5}) != _ten_by_section(0.8, {"ten"})  # each key on its own
+    v = Voice(_tension_voice(tmp_path / "v", **own), _session=WithTension)
+    assert v._engine.ten_map == own
+    assert _ten_by_section(0.8, None, done=v.perform(_sections_score(), _feel(0.8))) == ten  # toki.json: the same
+    plain = Voice(_tension_voice(tmp_path / "w"), _session=WithTension)
+    assert plain._engine.ten_map == {}  # a voice that says nothing: the engine's
+    assert _ten_by_section(0.8, None, done=plain.perform(_sections_score(), _feel(0.8))) == _ten_by_section(
+        0.8, {"ten"}
+    )

@@ -84,9 +84,11 @@ ARC_MOST = 6.0  # dB a note is asked over or under its line at most (eased towar
 RUN, RUN_MOST = 0.25, 3.0  # notes this short (s) repeating one pitch stay within this many dB of each other
 TILT = 0.35  # dB brighter (darker) per dB a note is over (under) the song's middle level
 # a voice that takes tension (logit): this much per dB a note is over (under) the song's middle level, at dynamics
-# 1, at most TENSION_MOST either way (about 1.5 sd of the voice's own tension: a soft part's -4.9 dB at dynamics 1
-# reaches it, as does the last chorus)
-TENSION, TENSION_MOST = 0.65, 3.2
+# 1, at most TENSION_MOST over and TENSION_UNDER under. Chosen on Toki 1.6 (docs/performance.md): the tone moves
+# most on the soft side, which reaches the low end of the tension the voice was trained on (its own sits near the
+# top); past 4 over the tone gained little and at 9 the sung-out part lost level. A voice's toki.json may set its
+# own: "tension": {"per_db": ..., "over": ..., "under": ...}
+TENSION, TENSION_MOST, TENSION_UNDER = 4.0, 4.0, 6.0
 FIT = 1.5  # a note's fit (how far its level is brought to what dyn says) per unit of dynamics, up to FIT_MOST
 FIT_MOST = 0.7
 SWELL_FROM = 0.45  # a note this long (s) swells and decays inside itself
@@ -562,12 +564,14 @@ def perform(
     *,
     seed: int | None = None,
     controls: Collection[str] | None = None,
+    tension: Mapping[str, float] | None = None,
 ) -> Performance:
     """The score performed (a new Score; the one given is not changed) and what was decided.
 
     feel: None (the manner chosen from the song), a name, "name:strength", a .feel.yaml file, a mapping or a
     `Feel`. seed: what the small differences are drawn from when the feel names none (default 1). controls: what
-    the voice takes (`voice.info.controls`); without it only what every voice takes is written."""
+    the voice takes (`voice.info.controls`); without it only what every voice takes is written. tension: the voice's
+    own `per_db`, `over` and `under` (toki.json; see `TENSION`), each in place of the engine's."""
     want = Feel.parse(feel)
     use = want.seed if want.seed is not None else seed if seed is not None else 1
     if want.base is not None:  # a file: the lines that still say what the engine chose are the engine's
@@ -576,9 +580,10 @@ def perform(
             Feel(want.base.get("feel"), want.base.get("strength"), seed=want.base.get("seed", use)),
             int(want.base.get("seed", use)),
             controls,
+            tension,
         )
         want = _pins(want, base)
-    done = _run(score, want, int(use), controls)
+    done = _run(score, want, int(use), controls, tension)
     if want.follow:
         done = _follow(done, want.follow)
     return done
@@ -611,17 +616,36 @@ def _pins(want: Feel, base: Performance) -> Feel:
     return Feel(want.manner, want.strength, elements, kind, rows, notes, want.seed, want.follow)
 
 
-def _run(score: Score, want: Feel, seed: int, controls: Collection[str] | None) -> Performance:
+def _run(
+    score: Score,
+    want: Feel,
+    seed: int,
+    controls: Collection[str] | None,
+    tension: Mapping[str, float] | None = None,
+) -> Performance:
     if score.tempo is None:  # nothing can be timed: left as it came (singing it says that it has no tempo)
         return Performance(score._with(list(score)), "plain", 0.0, "the score has no tempo", {}, "hoarse", [], [], seed)
-    return _Engine(score, want, seed, controls).run()
+    return _Engine(score, want, seed, controls, tension).run()
 
 
 class _Engine:
     """One performance being decided: the score's rows and their times, the manner, the parts, the lines."""
 
-    def __init__(self, score: Score, want: Feel, seed: int, controls: Collection[str] | None) -> None:
+    def __init__(
+        self,
+        score: Score,
+        want: Feel,
+        seed: int,
+        controls: Collection[str] | None,
+        tension: Mapping[str, float] | None = None,
+    ) -> None:
         self.score, self.want, self.seed, self.controls = score, want, seed, controls
+        own = tension or {}
+        self.tension = (
+            float(own.get("per_db", TENSION)),
+            float(own.get("under", TENSION_UNDER)),
+            float(own.get("over", TENSION_MOST)),
+        )
         self.rows = list(score)
         self.starts = [0.0]
         for n in self.rows:
@@ -769,7 +793,8 @@ class _Engine:
                 new["tilt"] = tilt
         strain = float(s.get("dynamics", self.elements["dynamics"]))  # louder is also more tense, softer less
         if strain and self.controls is not None and "ten" in self.controls and "ten" not in own:
-            ten = round(float(np.clip(TENSION * strain * over, -TENSION_MOST, TENSION_MOST)), 1)
+            per, under, most = self.tension
+            ten = round(float(np.clip(per * strain * over, -under, most)), 1)
             if ten:
                 new["ten"] = ten
         if dur <= 0.25:  # a short note is the devoice rule's to whisper: its voicing and air are left to it
