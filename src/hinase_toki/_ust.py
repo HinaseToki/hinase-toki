@@ -7,7 +7,7 @@ before it (t, k), a vowel's release ("a R").  Toki sings syllables, so each of t
 A note's expression and its UST fields (written by :func:`save`, read back by :func:`read`):
 
     Toki                      UST                 conversion
-    dyn (dB)                  Intensity           100 x 10 ^ (dyn / 20), 0..200 (100: as sung)
+    dyn (dB)                  Intensity           100 x 10 ^ (dyn / 20), 1..200 (100: as sung)
     vel                       Velocity            100 + 100 x log2(vel), 0..200 (as OpenUtau's VELC)
     vib, vib_rate,            VBR                 length (% of the note from vib_delay on), cycle (1000 / vib_rate
       vib_delay, vib_in,                          ms), depth (vib x 100 cents), fade in and out (vib_in, vib_out,
@@ -21,8 +21,9 @@ A note's expression and its UST fields (written by :func:`save`, read back by :f
     br (dB)                   Flags B             50 + br / 0.24, 0..100 (50: as sung)
 
 A breath is written as "AP", a rest as "R".  The file is cp932 (what UTAU reads), or UTF-8 with ``Charset=UTF-8``
-when a lyric has no cp932 spelling (Korean).  Tempo changes go on the note where they happen; a note a tempo
-change falls inside is split, its second piece "+" (held).
+when a lyric has no cp932 spelling (Korean).  Tempo changes go on the note where they happen; a note (or breath) a
+tempo change falls inside is split, its later pieces "+" (held), and its expression spread over the pieces so
+that it sounds where it did (:func:`_fields`); :func:`read` joins them back into one note.
 """
 
 from __future__ import annotations
@@ -131,6 +132,19 @@ def _expression(kv: dict[str, str], secs: float) -> dict[str, float]:
     return out
 
 
+def _held(e: dict[str, float], more: dict[str, float], before: float) -> dict[str, float]:
+    """A note's expression with a held piece of it ("+", `before` seconds into the note; more: the piece's own):
+    a vibrato starts where its first piece has one and fades out as its last does; a fall is the last piece's."""
+    out = {k: v for k, v in e.items() if k != "fall"}
+    if "vib" in more and "vib" in out:
+        out["vib_out"] = more["vib_out"]
+    elif "vib" in more:
+        out.update({k: more[k] for k in _VIBRATO}, vib_delay=round(before + more["vib_delay"], 3))
+    if "fall" in more:
+        out["fall"] = more["fall"]
+    return out
+
+
 def read(path: str | Path) -> tuple[list[Row], list[tuple[float, float]]]:
     """A UST's sung notes [(start tick, ticks, pitch, syllable, expression)] and its tempo changes [(beat, bpm)].
     expression: what the note's own fields mean to Toki (the table in this module's doc)."""
@@ -147,6 +161,7 @@ def read(path: str | Path) -> tuple[list[Row], list[tuple[float, float]]]:
     notes: list[Row] = []
     tempos: list[tuple[float, float]] = []
     now, bpm = 0, 120.0
+    sung = 0.0  # seconds of the last note so far (its held pieces join it)
     for tag, body in re.findall(r"\[#([^\]]+)\]([^\[]*)", text):
         kv = dict(line.split("=", 1) for line in body.splitlines() if "=" in line)
         if "Tempo" in kv and (tag == "SETTING" or tag.isdigit()):
@@ -161,20 +176,24 @@ def read(path: str | Path) -> tuple[list[Row], list[tuple[float, float]]]:
             length, pitch = int(float(kv["Length"])), int(kv.get("NoteNum", 60))
         except (KeyError, ValueError):
             raise ScoreError(f"{path}: note #{tag} has no length or pitch") from None
-        ly = syllable(kv.get("Lyric", ""))
-        joined = bool(notes) and notes[-1][0] + notes[-1][1] == now and notes[-1][3] != "AP"
+        ly, secs = syllable(kv.get("Lyric", "")), length * 60 / TICKS / bpm
+        joined = bool(notes) and notes[-1][0] + notes[-1][1] == now
+        if joined and notes[-1][3] == "AP" and kv.get("Lyric", "").strip() not in _HELD:
+            joined = False  # only "+" holds a breath; a stop or a CVVC tail after one is not part of it
         if ly == HOLD:
             if joined:
                 s0, n0, p0, l0, e0 = notes[-1]
-                notes[-1] = (s0, n0 + length, p0, l0, e0)
+                notes[-1] = (s0, n0 + length, p0, l0, e0 if l0 == "AP" else _held(e0, _expression(kv, secs), sung))
+                sung += secs
             now += length
             continue
         if ly == "っ" and joined:
             s0, n0, p0, l0, e0 = notes[-1]  # the stop belongs to the syllable before it (あ + t -> あっ)
             notes[-1] = (s0, n0 + length, p0, l0 if l0.endswith("っ") else l0 + "っ", e0)
+            sung += secs
         elif ly and ly != "っ":
-            expr = _expression(kv, length * 60 / TICKS / bpm) if ly != "AP" else {}
-            notes.append((now, length, pitch, ly, expr))
+            notes.append((now, length, pitch, ly, _expression(kv, secs) if ly != "AP" else {}))
+            sung = secs
         now += length
     if not notes:
         raise ScoreError(f"{path}: no notes")
@@ -233,65 +252,130 @@ def load(
 
 
 def _text(x: float) -> str:
-    return f"{round(x, 1):g}"
+    return f"{round(x, 1) + 0.0:g}"  # + 0.0: no "-0"
 
 
-def _points(e: Any, ms: float) -> list[str]:
-    """PBS, PBW and PBY (Mode2 pitch points) for a note's scoop, fall and port; ms: the note's length."""
-    scoop, fall, port = float(e.get("scoop", 0)), float(e.get("fall", 0)), float(e.get("port", 0))
+def _bends(e: Any, ms: float, first: float) -> tuple[list[tuple[float, float]], set[str]]:
+    """A note's scoop, fall and port as pitch points [(ms from its start, tenths of a semitone)] over its length
+    (ms); a port is reached within the note's first piece (first: its ms), as it starts on the note before.  And
+    what had to give."""
+    scoop, fall, port = (float(e.get(k, 0)) for k in ("scoop", "fall", "port"))
+    told: set[str] = set()
     if not (scoop or fall or port):
-        return []
+        return [], told
     pts = [(0.0, -10 * scoop)]
     if scoop:
         pts.append((min(160.0, ms / 2), 0.0))  # as Toki scoops: back to the note over 0.16 s
+        if port:
+            told.add("port on a note that also scoops (the scoop is kept)")
     elif port:
-        pts.append((min(1000 * port, ms), 0.0))
+        if 1000 * port > first:
+            told.add("port beyond the field's range (clipped)")
+        pts.append((min(1000 * port, first), 0.0))
     if fall:
         if ms - min(200.0, ms / 2) > pts[-1][0]:
             pts.append((ms - min(200.0, ms / 2), 0.0))
         pts.append((ms, -10 * fall))
-    first = _text(pts[0][0]) if port and not scoop else f"{_text(pts[0][0])};{_text(pts[0][1])}"
+    return pts, told
+
+
+def _cut(pts: list[tuple[float, float]], s: float, t: float) -> list[tuple[float, float]]:
+    """The pitch points of a note's piece from s to t (ms), from the piece's start: the points inside it, and where
+    the curve crosses its ends (straight between points, 0 after the last)."""
+
+    def at(x: float) -> float:
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            if x0 <= x <= x1:
+                return y0 + (y1 - y0) * (x - x0) / (x1 - x0) if x1 > x0 else y1
+        return 0.0
+
+    out = [(x, y) for x, y in pts if s <= x <= t]
+    if not out or out[0][0] > s:
+        out.insert(0, (s, at(s)))
+    if t < pts[-1][0] and out[-1][0] < t:
+        out.append((t, at(t)))
+    return [(x - s, y) for x, y in out]
+
+
+def _pitch_lines(pts: list[tuple[float, float]], port: bool) -> list[str]:
+    """PBS, PBW and PBY (Mode2) for a piece's pitch points; port: its first point has no height (the note before)."""
+    if not port and all(y == 0 for _, y in pts):
+        return []
+    first = _text(pts[0][0]) if port else f"{_text(pts[0][0])};{_text(pts[0][1])}"
     widths = ",".join(_text(b[0] - a[0]) for a, b in zip(pts, pts[1:]))
     return [f"PBS={first}", f"PBW={widths}", f"PBY={','.join(_text(p[1]) for p in pts[1:])}"]
 
 
-def _vibrato(e: Any, secs: float) -> list[str]:
-    """VBR for a note's vibrato (Toki's defaults where the note leaves them: add_vibrato's); secs: its length."""
+def _vibratos(e: Any, cuts: list[float]) -> tuple[list[list[str]], set[str]]:
+    """VBR for each piece of a note (cuts: their bounds in seconds from its start) that its vibrato sings in, and
+    what had to give.  Toki's defaults where the note leaves them (add_vibrato's).  A vibrato a tempo change cuts
+    goes on in the next piece at the phase it reached; it fades in in its first piece and out in its last."""
+    secs = cuts[-1]
+    out: list[list[str]] = [[] for _ in cuts[1:]]
+    told: set[str] = set()
     if not e.get("vib") or secs <= 0:
-        return []
+        return out, told
     delay = e["vib_delay"] if "vib_delay" in e else min(0.28, secs * 0.3)
-    span = secs - delay
-    if span <= 0:
-        return []
-    length = min(max(round(100 * span / secs), 1), 100)
-    cycle = min(max(round(1000 / e.get("vib_rate", 5.3)), 10), 512)
+    if delay >= secs:
+        told.add("vib on a note no longer than its vib_delay")
+        return out, told
+    if e["vib"] < 0:
+        told.add("vib below 0 (written half a cycle on, read back above 0)")
+    rate = float(e.get("vib_rate", 5.3))
+    cycle = min(max(round(1000 / rate), 10), 512)
     depth = min(round(abs(e["vib"]) * 100), 200)
-    fade = [min(round(100 * e.get(k, d) / span), 100) for k, d in (("vib_in", 0.35), ("vib_out", 0.12))]
-    return [f"VBR={length},{cycle},{depth},{fade[0]},{fade[1]},0,0,0"]
+    for k, (s, t) in enumerate(zip(cuts, cuts[1:])):
+        if t <= delay:
+            continue
+        v = max(s, delay)
+        length = min(max(round(100 * (t - v) / (t - s)), 1), 100)
+        fades = []
+        for key, default, here in (("vib_in", 0.35, v == delay), ("vib_out", 0.12, t == secs)):
+            fade = round(100 * e.get(key, default) / (t - v)) if here else 0
+            if fade > 100 and key in e:
+                told.add(f"{key} beyond the field's range (clipped)")
+            fades.append(min(fade, 100))
+        phase = round(100 * ((v - delay) * rate + (0.5 if e["vib"] < 0 else 0))) % 100
+        out[k] = [f"VBR={length},{cycle},{depth},{fades[0]},{fades[1]},{phase},0,0"]
+    return out, told
 
 
-def _fields(e: Any, secs: float) -> tuple[list[str], set[str]]:
-    """A sung note's UST fields for its expression, and the keys that had to be clipped to the UST's range."""
-    lines: list[str] = []
-    clipped: set[str] = set()
+def _fields(e: Any, cuts: list[float]) -> tuple[list[list[str]], set[str]]:
+    """A sung note's UST fields for each of its pieces (cuts: their bounds in seconds from its start, its length
+    last; more than one piece where tempo changes cut it), and what had to give (clipped to a field's range or left
+    out).  Intensity and the flags go on every piece; Velocity (the consonant) and a scoop or port on the first;
+    a fall on the last points; a vibrato on the pieces it sings in."""
+    told: set[str] = set()
 
     def bounded(key: str, value: float, low: int, high: int) -> int:
         if not low <= round(value) <= high:
-            clipped.add(key)
+            told.add(f"{key} beyond the field's range (clipped)")
         return int(min(max(round(value), low), high))
 
-    if "dyn" in e and (level := bounded("dyn", 100 * 10 ** (e["dyn"] / 20), 0, 200)) != 100:
-        lines.append(f"Intensity={level}")
-    if "vel" in e and (speed := bounded("vel", 100 + 100 * math.log2(max(e["vel"], 1e-3)), 0, 200)) != 100:
-        lines.append(f"Velocity={speed}")
-    flags = ""
+    volume, speed, flags = [], [], ""
+    if "dyn" in e and (level := bounded("dyn", 100 * 10 ** (e["dyn"] / 20), 1, 200)) != 100:
+        volume.append(f"Intensity={level}")  # from 1: UTAU's 0 is silence, and 1 reads back as -40 dB
+    if "vel" in e and (v := bounded("vel", 100 + 100 * math.log2(max(e["vel"], 1e-3)), 0, 200)) != 100:
+        speed.append(f"Velocity={v}")
     if e.get("gen") and (g := bounded("gen", -e["gen"] * 100 * 5 / 12, -100, 100)):
         flags += f"g{g}"
     if e.get("br") and (b := bounded("br", 50 + e["br"] / 0.24, 0, 100)) != 50:
         flags += f"B{b}"
-    if flags:
-        lines.append(f"Flags={flags}")
-    return lines + _points(e, secs * 1000) + _vibrato(e, secs), clipped
+    ms = [1000 * c for c in cuts]
+    pts, bent = _bends(e, ms[-1], ms[1])
+    vibratos, shaken = _vibratos(e, cuts)
+    out = []
+    for k, (s, t) in enumerate(zip(ms, ms[1:])):
+        port = not k and bool(e.get("port")) and not e.get("scoop")
+        bend = _pitch_lines(_cut(pts, s, t), port) if pts else []
+        out.append(volume + ([] if k else speed) + ([f"Flags={flags}"] if flags else []) + bend + vibratos[k])
+    return out, told | bent | shaken
+
+
+def _bpm(x: float) -> str:
+    """A tempo as UTAU writes it (120.00), or with every digit where two decimals would change it."""
+    text = f"{x:.2f}"
+    return text if float(text) == x else repr(float(x))
 
 
 def save(score: Any, path: str | Path) -> list[str]:
@@ -301,37 +385,40 @@ def save(score: Any, path: str | Path) -> list[str]:
     tmap = score.tempo_map
     changes = {round(b * TICKS): bpm for b, bpm in tmap}
     blocks: list[list[str]] = []
-    dropped: set[str] = set()
-    clipped: set[str] = set()
-    pos = 0.0
+    told: set[str] = set()
+    pos, sang = 0.0, False
     for n in score:
         a, b = round(pos * TICKS), round((pos + n.beats) * TICKS)
         pos += n.beats
         if b <= a:
             if n.beats > 0:
-                dropped.add("notes shorter than a tick")
+                told.add("notes shorter than a tick")
             continue
         sung = n.midi is not None and n.lyric not in ("", "AP")
-        if sung:
-            dropped |= set(n.expr) - set(CARRIED)
-            dropped |= {k for k in ("phonemes", "ph_len") if getattr(n, k)}
         cuts = sorted({a, b} | {t for t in changes if a < t < b})
+        fields: list[list[str]] = [[] for _ in cuts[1:]]
+        if sung:
+            sang = True
+            told |= set(n.expr) - set(CARRIED)
+            told |= {k for k in ("phonemes", "ph_len") if getattr(n, k)}
+            fields, more = _fields(n.expr, [score.time_at(t / TICKS) - score.time_at(a / TICKS) for t in cuts])
+            told |= more
         for k, (x, y) in enumerate(zip(cuts, cuts[1:])):
-            lyric = ("+" if k else n.lyric) if sung else "AP" if n.lyric == "AP" else "R"
+            lyric = "R" if not sung and n.lyric != "AP" else "+" if k else n.lyric  # "+": a split note held
             block = [f"Length={y - x}", f"Lyric={lyric}", f"NoteNum={n.midi if sung else 60}", "PreUtterance="]
             if x in changes or not blocks:
-                block.append(f"Tempo={changes.get(x, tmap[0][1]):.2f}")
-            if sung and not k:
-                lines, over = _fields(n.expr, score.time_at(y / TICKS) - score.time_at(x / TICKS))
-                block += lines
-                clipped |= over
-            blocks.append(block)
+                block.append(f"Tempo={_bpm(changes.get(x, tmap[0][1]))}")
+            blocks.append(block + fields[k])
+    if any(0 < round(pos * TICKS) <= t for t in changes):
+        told.add("tempo changes at or after the score's end")
+    if not sang:
+        told.add("a score with no sung note (a UST reader finds no notes in it)")
     if score.curves:
-        dropped.add("curves (" + ", ".join(sorted(score.curves)) + ")")
+        told.add("curves (" + ", ".join(sorted(score.curves)) + ")")
     if score.phrase_seeds:
-        dropped.add("phrase seeds")
+        told.add("phrase seeds")
     head = ["[#VERSION]", "UST Version1.2"]
-    rest = ["[#SETTING]", f"Tempo={tmap[0][1]:.2f}", "Tracks=1", f"ProjectName={p.stem}", "Mode2=True"]
+    rest = ["[#SETTING]", f"Tempo={_bpm(tmap[0][1])}", "Tracks=1", f"ProjectName={p.stem}", "Mode2=True"]
     for i, block in enumerate(blocks):
         rest += [f"[#{i:04d}]", *block]
     rest.append("[#TRACKEND]")
@@ -340,7 +427,7 @@ def save(score: Any, path: str | Path) -> list[str]:
     except UnicodeEncodeError:  # a lyric cp932 has no spelling for: UTF-8, said in the file
         data = "\r\n".join(head + ["Charset=UTF-8"] + rest + [""]).encode("utf-8")
     p.write_bytes(data)
-    told = sorted(dropped) + [f"{k} beyond the field's range (clipped)" for k in sorted(clipped)]
-    if told:
-        log.warning("%s: a UST has no place for %s (a .toki.yaml keeps everything)", p, "; ".join(told))
-    return told
+    said = sorted(told)
+    if said:
+        log.warning("%s: a UST has no place for %s (a .toki.yaml keeps everything)", p, "; ".join(said))
+    return said

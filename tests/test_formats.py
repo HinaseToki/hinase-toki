@@ -71,6 +71,88 @@ def test_a_ust_is_written_as_utau_reads_it(tmp_path):
     assert tempo == ["0004]"] and "Lyric=+\r\n" in blocks["0004]"]  # beat 4 falls inside ら: split, held
 
 
+def _blocks(path):
+    """A UST's note blocks, each {field: value}."""
+    text = path.read_bytes().decode("cp932")
+    return [dict(x.split("=", 1) for x in b.split("\r\n")[1:] if "=" in x) for b in text.split("[#")[3:-1]]
+
+
+def test_a_breath_a_tempo_change_cuts_comes_back_as_one_breath(tmp_path):
+    s = toki.Score(
+        [toki.Note.breath(0.5), toki.Note("い", "D4", 1), toki.Note("う", "E4", 1)], tempo=[(0, 100), (0.25, 95)]
+    )
+    s.save(tmp_path / "b.ust")
+    assert [b["Lyric"] for b in _blocks(tmp_path / "b.ust")] == ["AP", "+", "い", "う"]
+    back = toki.Score.from_ust(tmp_path / "b.ust", shortest=0)
+    assert [(n.lyric, n.beats) for n in back] == [("AP", 0.5), ("い", 1.0), ("う", 1.0)]
+    assert back.tempo == s.tempo
+
+
+def test_a_note_a_tempo_change_cuts_keeps_its_bends_and_vibrato_where_they_were(tmp_path):
+    """The fall ends with the note, not at the cut; the vibrato goes on over the cut at the phase it reached."""
+    s = toki.Score(
+        [toki.Note("い", "D4", 2, scoop=0.5, fall=1.0, vib=0.2, dyn=-6), toki.Note("う", "E4", 1)],
+        tempo=[(0, 100), (1, 130)],
+    )
+    s.save(tmp_path / "c.ust")
+    first, held, _ = _blocks(tmp_path / "c.ust")
+    assert held["Lyric"] == "+" and held["Intensity"] == first["Intensity"] == "50" and "Velocity" not in held
+    assert first["PBS"] == "0;-5" and set(first["PBY"].split(",")) == {"0"}  # the scoop, no fall at the cut
+    assert held["PBY"].split(",")[-1] == "-10" and sum(map(float, held["PBW"].split(","))) == pytest.approx(461.5)
+    late = 0.6 - 0.28  # the first piece is 0.6 s; the vibrato starts 0.28 s in (Toki's default delay)
+    assert held["VBR"].split(",")[:6] == ["100", "189", "20", "0", "26", str(round(100 * late * 5.3) % 100)]
+    (back, _) = toki.Score.from_ust(tmp_path / "c.ust", expression=True)
+    assert back.beats == 2 and back.expr["fall"] == 1.0 and back.expr["scoop"] == 0.5
+    assert back.expr["vib_delay"] == pytest.approx(0.28, abs=0.01) and back.expr["vib_out"] == pytest.approx(
+        0.12, abs=0.01
+    )
+
+
+def test_a_vibrato_that_starts_after_a_tempo_change_is_kept(tmp_path):
+    s = toki.Score([toki.Note("い", "D4", 4, vib=0.2, vib_delay=0.3)], tempo=[(0, 100), (0.25, 130)])
+    s.save(tmp_path / "v.ust")
+    first, held = _blocks(tmp_path / "v.ust")
+    assert "VBR" not in first and held["VBR"].startswith("91,189,20,")  # the first piece is 0.15 s
+    (back,) = toki.Score.from_ust(tmp_path / "v.ust", expression=True)
+    assert back.expr["vib"] == 0.2 and back.expr["vib_delay"] == pytest.approx(0.3, abs=0.01)
+
+
+def test_a_ust_tempo_comes_back_exactly(tmp_path):
+    s = toki.Score([toki.Note("か", "A4", 1), toki.Note("き", "B4", 1)], tempo=[(0, 400 / 3), (1, 120)])
+    s.save(tmp_path / "t.ust")
+    assert "Tempo=120.00" in (tmp_path / "t.ust").read_bytes().decode("cp932")
+    assert toki.Score.from_ust(tmp_path / "t.ust").tempo == s.tempo
+
+
+@pytest.mark.parametrize(
+    "notes, tempo, said",
+    [
+        ([toki.Note("か", "A4", 1, scoop=0.3, port=0.1)], 120, "port on a note that also scoops"),
+        ([toki.Note("か", "A4", 1, port=2.0)], 120, "port beyond"),
+        ([toki.Note("か", "A4", 1, dyn=-60)], 120, "dyn beyond"),
+        ([toki.Note("か", "A4", 1, vib=-0.2)], 120, "vib below 0"),
+        ([toki.Note("か", "A4", 1, vib=0.2, vib_delay=1.0)], 120, "no longer than its vib_delay"),
+        ([toki.Note("か", "A4", 2, vib=0.2, vib_delay=0.2, vib_in=2.0)], 120, "vib_in beyond"),
+        ([toki.Note("か", "A4", 1)], [(0, 120), (20, 60)], "tempo changes at or after the score's end"),
+        ([toki.Note.rest(1)], 120, "no sung note"),
+    ],
+)
+def test_a_ust_save_says_what_it_could_not_keep(tmp_path, caplog, notes, tempo, said):
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+        toki.Score(notes, tempo=tempo).save(tmp_path / "w.ust")
+    assert said in caplog.text
+
+
+def test_a_fall_alone_starts_its_pitch_points_on_the_note(tmp_path):
+    toki.Score([toki.Note("か", "A4", 1, fall=0.5)], tempo=120).save(tmp_path / "f.ust")
+    assert _blocks(tmp_path / "f.ust")[0]["PBS"] == "0;0"  # not "0;-0"
+
+
+def test_a_ust_lyric_plus_tilde_holds_the_note_before(tmp_path):
+    path = _ust(tmp_path, [(480, 60, "あ", {}), (480, 60, "+~", {}), (480, 62, "い", {})])
+    assert [(n.lyric, n.beats) for n in toki.Score.from_ust(path)] == [("あ", 2.0), ("い", 1.0)]
+
+
 def test_a_lyric_shift_jis_cannot_spell_is_written_in_utf8_and_read_back(tmp_path):
     s = toki.Score([toki.Note("사", "A4", 1), toki.Note("랑", "B4", 1)], tempo=100)
     s.save(tmp_path / "k.ust")
@@ -120,9 +202,19 @@ def test_a_ustx_writes_a_replaced_pitch_as_cents_from_the_notes(tmp_path):
     s.curves["pitch"] = toki.Curve([(0.0, 60.0), (0.5, 60.5), (1.5, 60.0), (2.5, 62.25)], unit="midi", mode="replace")
     s.save(tmp_path / "p.ustx")
     part = yaml.safe_load((tmp_path / "p.ustx").read_text(encoding="utf-8"))["voice_parts"][0]
-    assert {c["abbr"]: c["ys"] for c in part["curves"]}["pitd"] == [0, 50, 0, 25]  # was [60, 60.5, 60, 62.25]
+    cents = [0, 50, 0, 112.031, -87.5, 25]  # was [60, 60.5, 60, 62.25]; D4 starts at 2 s, inside the last stretch
+    assert {c["abbr"]: c["ys"] for c in part["curves"]}["pitd"] == cents
     back = toki.Score.load(tmp_path / "p.ustx").curves["pitch"]
-    assert back.mode == "add" and [v for _, v in back.points] == [0, 50, 0, 25]
+    assert back.mode == "add" and [v for _, v in back.points] == cents
+
+
+def test_a_ustx_keeps_a_replaced_glide_across_a_note_start(tmp_path):
+    """Cents at the curve's own points alone would write a C4-to-D4 glide over C4 and D4 as [0, 0]: no glide."""
+    s = toki.Score([toki.Note("か", "C4", 1), toki.Note("き", "D4", 1)], tempo=60)
+    s.curves["pitch"] = toki.Curve([(0.0, 60.0), (2.0, 62.0)], unit="midi", mode="replace")
+    s.save(tmp_path / "g.ustx")
+    pitd = yaml.safe_load((tmp_path / "g.ustx").read_text(encoding="utf-8"))["voice_parts"][0]["curves"][0]
+    assert pitd["xs"] == [0, 479, 480, 960] and pitd["ys"] == pytest.approx([0, 99.79, -100, 0], abs=0.01)
 
 
 @pytest.mark.parametrize(
@@ -173,6 +265,31 @@ def test_render_and_sing_perform_a_project_as_its_feel_says(tmp_path, voice_dir,
     assert cli.main(["sing", str(tmp_path / "p.toki.yaml"), "-o", str(tmp_path / "t.wav"), "--feel", "bright"]) == 0
     asked = [x for x in seen if x[0] != "plain"]  # toki sing plans what it performed with feel="plain"
     assert asked == [("sweet", 0.4), ("sweet", 0.4), ("bright", None)]
+
+
+def test_a_projects_feel_file_is_beside_the_project(tmp_path, voice_dir, monkeypatch):
+    from hinase_toki import cli, perform
+    from hinase_toki import voice as voice_mod
+
+    seen = []
+    real = voice_mod.Voice.perform
+
+    def performed(self, score, feel=None, **kw):
+        asked = perform.Feel.parse(feel)
+        seen.append((asked.manner, asked.strength))
+        return real(self, score, feel, **kw)
+
+    monkeypatch.setattr(voice_mod.Voice, "perform", performed)
+    monkeypatch.setattr(voice_mod, "load", lambda *a, **k: voice_mod.Voice(voice_dir, _session=StandIn))
+    (tmp_path / "song").mkdir()
+    (tmp_path / "song" / "mine.feel.yaml").write_text("feel: husky\nstrength: 0.6\n", encoding="utf-8")
+    s = toki.Score([toki.Note("か", "A4", 1)], tempo=120)
+    s.meta = {"feel": "mine.feel.yaml"}
+    s.save(tmp_path / "song" / "p.toki.yaml")
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["render", "song/p.toki.yaml", "-o", "o.wav"]) == 0
+    assert cli.main(["sing", "song/p.toki.yaml", "-o", "s.wav", "--quiet"]) == 0
+    assert [x for x in seen if x[0] != "plain"] == [("husky", 0.6), ("husky", 0.6)]
 
 
 def test_txt_and_toki_yaml_bytes_are_as_they_were(tmp_path):

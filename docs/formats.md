@@ -19,7 +19,8 @@ A `.toki.yaml` can name how it is sung:
 ```yaml
 voice: toki-1.6
 seed: 1
-feel: lead:0.7        # toki render and toki sing perform it so (a manner, plain, or a .feel.yaml); --feel wins
+feel: lead:0.7        # toki render and toki sing perform it so (a manner, plain, or a .feel.yaml beside the
+                      # project); toki sing's --feel wins
 ```
 
 ## UTAU (.ust)
@@ -30,13 +31,21 @@ back = toki.Score.from_ust("song.ust", expression=True)  # the note fields below
 ```
 
 Written as UTAU reads it: 480 ticks a beat, Shift-JIS (cp932), or UTF-8 with `Charset=UTF-8` in `[#VERSION]` when
-a lyric has no Shift-JIS spelling (Korean), CRLF line ends, `Mode2=True`. A tempo change goes on the note where it
-happens; a note a tempo change falls inside is split, and its second piece is `+` (held), which is read back as
-one note. A breath is written `AP`, a rest `R`. A note's expression:
+a lyric has no Shift-JIS spelling (Korean), CRLF line ends, `Mode2=True`. A tempo is written with two decimals
+(`120.00`), or with every digit where two would change it. A breath is written `AP`, a rest `R`.
+
+A tempo change goes on the note where it happens; a note (or breath) a tempo change falls inside is split, and its
+later pieces are `+`, OpenUtau's extender, read back as one note. UTAU itself has no extender lyric, so in UTAU a
+split note's later pieces are not held. A split note's expression is spread over its pieces so that it sounds
+where it did: `Intensity` and the flags on every piece, `Velocity` and a scoop or port on the first, a fall at the
+end of the last, the pitch points cut where the pieces meet, and a `VBR` on each piece the vibrato sings in (it
+fades in in its first, out in its last, and goes on at the phase it reached).
+
+A note's expression:
 
 | Toki | UST field | Conversion |
 |---|---|---|
-| `dyn` (dB) | `Intensity` | 100 x 10^(dyn / 20), 0..200 (so up to +6 dB) |
+| `dyn` (dB) | `Intensity` | 100 x 10^(dyn / 20), 1..200 (so -40 to +6 dB) |
 | `vel` | `Velocity` | 100 + 100 x log2(vel), 0..200 (OpenUtau's VELC) |
 | `vib`, `vib_rate`, `vib_delay`, `vib_in`, `vib_out` | `VBR` | length: the share of the note from `vib_delay` on (%); cycle: 1000 / `vib_rate` ms; depth: `vib` x 100 cents; fade in and out: `vib_in`, `vib_out` as % of the vibrato. Toki's own defaults (0.35 s in, 0.12 s out, 5.3 Hz) where a note leaves them out |
 | `scoop` (semitones) | `PBS`, `PBW`, `PBY` | the first pitch point at -scoop x 10 (tenths of a semitone), back to the note over 160 ms (or half the note) |
@@ -47,11 +56,17 @@ one note. A breath is written `AP`, a rest `R`. A note's expression:
 
 Values are whole numbers in UTAU, so a round trip comes back rounded: dyn to about 0.1 dB near 0 dB (within 1 dB
 down to -26 dB), vel to about 0.7 %, br to 0.24 dB, gen to 0.024, the vibrato's timing to 1 % of the note. A
-value beyond a field's range is clipped, and `save` says so. A note with both a scoop and a port keeps the scoop.
+value beyond a field's range is clipped, and `save` says so: dyn below about -40 dB (`Intensity=1`; 0 would be
+silence), a port longer than the note (or its first piece), a `vib_in` or `vib_out` longer than the vibrato. `save`
+also says when a note with both a scoop and a port keeps only the scoop, when a vibrato starts after its note
+ends, when a negative `vib` is written as its size half a cycle on (it reads back positive), when a tempo change
+is at or after the score's end, and when the score has no sung note (a UST of only rests reads back as no notes).
 
 Not written, and named in the warning: the other expression (`ten`, `voi`, `rough`, `rough_type`, `cents`,
 `high`, `center`, `vs`, `flat`, `expr`, `fit`, `tilt`, `art`), phonemes and their lengths, curves, phrase seeds.
 A rest at the very end of a score is written but not read back (a UST's notes end where its last sung note does).
+A note `っ` on its own is read back as part of the note before it (`きゃ` then `っ` comes back as one `きゃっ`), as a
+bank's stop sample is.
 
 Reading (`Score.load`, `Score.from_ust`): a UST's lyric field holds a voicebank's sample names, and they are read
 as what they mean (`Score.from_ust` lists them). The note fields above are read only with `expression=True`: a UST

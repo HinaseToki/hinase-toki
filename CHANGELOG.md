@@ -10,8 +10,9 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   VBR, PBS/PBW/PBY and the g and B flags. It warns of what a UST has no place for.
   `Score.from_ust(path, expression=True)` reads those fields back (off by default: a voicebank's UST keeps
   singing as before). docs/formats.md says what every score file keeps.
-- A `.toki.yaml` keeps `feel` (`toki render` and `toki sing` perform it so; `--feel` wins) and what an OpenUtau
-  project it came from says (`openutau_track`, `openutau_offsets`).
+- A `.toki.yaml` keeps `feel` (`toki render` and `toki sing` perform it so; `toki sing --feel` wins; a
+  `.feel.yaml` it names is beside the project) and what an OpenUtau project it came from says (`openutau_track`,
+  `openutau_offsets`).
 
 ### Fixed
 - `Score.save` raises on `.mid`, `.midi`, `.wav`, `.flac`, `.mp3` and `.ogg` instead of writing a text score
@@ -20,8 +21,11 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   +60 cents for a C4. A curve in a mode its OpenUtau curve has no place for raises instead of being written as
   if it were one.
 - `toki score ust` and `toki song piano-band` read a UST through `Score.from_ust`: a UTF-8 UST's lyrics were
-  read as Shift-JIS mojibake, and VCV aliases and romaji are now read as their kana. A UST lyric `+` holds the
-  note before it.
+  read as Shift-JIS mojibake, and VCV aliases and romaji are now read as their kana. As `Score.from_ust` reads
+  it, a stop (`k`, `っ`) is now part of the note before it (`き` + `k` is one `きっ`), a breath is `br`, every
+  rest is MIDI 60, rests after the last sung note are left out, and a UST of only rests is an error.
+- `Score.load` and `Score.from_ust`: a UST lyric `+` or `+~` (OpenUtau's extenders) holds the note before it; it
+  was sung as a note with the lyric `+`.
 
 ## [17.1] - 2026-12-21
 

@@ -164,11 +164,19 @@ def _load_score(a: argparse.Namespace, lyrics: str | None) -> Any:
     return score
 
 
+def _project_feel(path: Path, meta: Any) -> Any:
+    """The feel a project names; a .feel.yaml named by a relative path is beside the project."""
+    feel = meta.get("feel")
+    if isinstance(feel, str) and feel.lower().endswith((".yaml", ".yml")) and not Path(feel).is_absolute():
+        return path.parent / feel
+    return feel
+
+
 def _perform(a: argparse.Namespace, voice: Any, score: Any) -> tuple[Any, Path | None]:
     """The performance (hinase_toki.perform) and the feel file --explain wrote; one line says what was chosen."""
     from . import perform
 
-    feel = perform.Feel.parse(a.feel if a.feel is not None else score.meta.get("feel")).with_set(a.set)
+    feel = perform.Feel.parse(a.feel if a.feel is not None else _project_feel(a.score, score.meta)).with_set(a.set)
     if a.follow:
         feel.follow = str(a.follow)
     done = voice.perform(score, feel, seed=a.seed)
@@ -289,7 +297,7 @@ def _render(a: argparse.Namespace) -> int:
         raise ScoreError(f"{a.project}: options: {e}") from None
     song = voice.sing(
         score,
-        feel=meta.get("feel"),
+        feel=_project_feel(a.project, meta),
         lyrics=meta.get("lyrics"),
         rules=rules,
         options=opts,

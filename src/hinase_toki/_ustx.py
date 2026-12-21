@@ -33,8 +33,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import yaml
 
+from . import _lanes
 from ._text import kana_phonemes, last_vowel, read_dictionary
 from .errors import ScoreError
 from .hub import VOICEBANK
@@ -267,30 +269,38 @@ def _ticks_at(score: Score, seconds: float) -> int:
 _BACK = {spec[0]: (abbr, spec) for abbr, spec in LANES.items()}  # Toki lane -> its OpenUtau curve
 
 
-def _sung_at(score: Score) -> Callable[[float], float]:
-    """The pitch (MIDI) of the note sung at a time; in a rest, the note before it (or, before any, the first)."""
+def _sung_at(score: Score) -> tuple[Callable[[float], float], list[float]]:
+    """The pitch (MIDI) of the note sung at a time (in a rest, the note before it; before any, the first), and the
+    times it changes: a tick before each sung note after the first starts, and its start."""
     starts: list[float] = []
     pitches: list[float] = []
+    edges: list[float] = []
     beat = 0.0
     for n in score:
         if n.midi is not None:
+            if starts:
+                edges += [score.time_at(beat - 1 / RESOLUTION), score.time_at(beat)]
             starts.append(score.time_at(beat))
             pitches.append(float(n.midi))
         beat += n.beats
     if not pitches:
         raise ScoreError("a pitch curve that replaces the pitch needs a sung note to be written as PITD")
-    return lambda t: pitches[max(bisect.bisect_right(starts, t) - 1, 0)]
+    return lambda t: pitches[max(bisect.bisect_right(starts, t) - 1, 0)], edges
 
 
 def _as_written(score: Score, lane: str, c: Curve) -> list[tuple[float, float]]:
     """A curve's points in the mode its OpenUtau curve takes: a pitch curve that replaces the pitch (MIDI) becomes
-    cents from the notes (PITD); any other mode an OpenUtau curve has no place for is an error, not a wrong curve."""
+    cents from the notes (PITD), with points where a note starts inside it so that the curve between keeps its
+    shape; any other mode an OpenUtau curve has no place for is an error, not a wrong curve."""
     mode = _BACK[lane][1][2]
     if c.mode == mode:
         return list(c.points)
     if lane == "pitch" and c.mode == "replace":
-        sung = _sung_at(score)
-        return [(t, (v - sung(t)) * 100) for t, v in c.points]
+        sung, edges = _sung_at(score)
+        first, last = c.points[0][0], c.points[-1][0]
+        times = sorted({t for t, _ in c.points} | {t for t in edges if first < t < last})
+        values, _ = _lanes.Lane(tuple(c.points), c.mode, c.interp).values(np.array(times))
+        return [(t, (float(v) - sung(t)) * 100) for t, v in zip(times, values)]
     raise ScoreError(
         f"curve {lane!r} ({c.mode}): {_BACK[lane][0].upper()} in a .ustx can only {mode} "
         f"(save a .toki.yaml to keep it, or turn it into a {mode} curve)"
@@ -345,10 +355,11 @@ def save(score: Score, path: Path) -> None:
         if lane not in _BACK:
             continue
         abbr, (_, _, _, _, from_toki) = _BACK[lane]
+        points = _as_written(score, lane, c)
         curves.append(
             {
-                "xs": [_ticks_at(score, t) for t, _ in c.points],
-                "ys": [round(float(from_toki(v)), 3) for _, v in _as_written(score, lane, c)],
+                "xs": [_ticks_at(score, t) for t, _ in points],
+                "ys": [round(float(from_toki(v)), 3) for _, v in points],
                 "abbr": abbr,
             }
         )
