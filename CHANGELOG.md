@@ -15,19 +15,21 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   that of the take as sung (0.966 and 0.955) where the old chain raised it a little (0.984 and 0.967). Still open:
   the compressor itself moves single notes' levels (r falls from 0.71 to 0.49 through it alone, around the score's
   levels or not), so part of the notes' dynamics is still lost in the mix.
-- **Dynamics in the tone of a voice that takes tension.** The level a note is asked now moves its tension 4 logit
-  per dB (times `dynamics`), at most 4 over and 6 under (0.65 per dB and 3.2 either way in 17.0): the soft side
-  goes to the low end of the tension Toki 1.6 was trained on. On a test score sung soft, mid and out (3 seeds) the
-  soft and the sung-out part now differ by 8.2 dB in the balance of 2-5 kHz against 0.1-1 kHz (4.3 dB in 17.0, 2.8
-  dB on Toki 1.5), with the level contrast, how the sung level follows the asked one, clarity, pitch, rough and
-  faulted notes and clipping as good or better; see docs/performance.md for the sweep. A voice may set its own
-  mapping in `toki.json` (`"tension": {..., "per_db": 4, "over": 4, "under": 6}`, each key optional; the constants
-  `perform.TENSION`, `TENSION_MOST` and the new `TENSION_UNDER` otherwise). A voice without tension (Toki 1.5) sings
-  the same samples as before. Not checked by ear. Heard by a recogniser (`toki check --ear`'s method; eval_mix,
-  eval_fast, eval_sokuon, 2 seeds; CER with medium / large-v3-turbo), the mapping costs no intelligibility: Toki 1.6
-  performed with it 0.44 / 0.43, with 17.0's 0.48 / 0.46, with no tension at all 0.48 / 0.44. **Performing itself
-  does cost Toki 1.6** (not Toki 1.5): sung plain 0.35 / 0.32, against Toki 1.5 plain 0.29 / 0.34 and performed
-  0.29 / 0.35. Which element of the performance does it is not yet known (docs/performance.md).
+- **Dynamics in the tone of a voice that takes tension.** The level a note is asked under the song's middle now
+  lowers its tension 4 logit per dB (times `dynamics`), at most 6 under; a note asked over it keeps the voice's own
+  tension (17.0: 0.65 per dB and 3.2 either way). The soft side goes to the low end of the tension Toki 1.6 was
+  trained on; the loud side is not raised, because Toki 1.6 sung plain already sits near the top of it and raising
+  it (4 over, tried in this round) cost words. On a test score sung soft, mid and out (3 seeds) the soft and the
+  sung-out part now differ by 6.6 dB in the balance of 2-5 kHz against 0.1-1 kHz (8.2 dB with 4 over, 4.3 dB in
+  17.0, 2.8 dB on Toki 1.5), with the level contrast, how the sung level follows the asked one, clarity, pitch,
+  rough and faulted notes and clipping as good or better. A voice may set its own mapping in `toki.json`
+  (`"tension": {..., "per_db": 4, "over": 0, "under": 6}`, each key optional; the constants `perform.TENSION`,
+  `TENSION_MOST` (now 0) and the new `TENSION_UNDER` otherwise). A voice without tension (Toki 1.5) sings the same
+  samples as before. Not checked by ear. Heard by a recogniser (`toki check --ear`'s method; eval_mix, eval_fast,
+  eval_sokuon, 10 seeds; mean CER with medium / large-v3-turbo): Toki 1.6 plain 0.318 / 0.364, performed with 4
+  over 0.375 / 0.371, performed now 0.358 / 0.360 (better than 4 over on 8 and 7 of 10 seeds). The loss medium
+  heard (turbo hears none) sat in eval_sokuon; the raised tension's part of it (いっしょに heard as 一生で) is gone,
+  0.04 remains on medium in two lines of that score and is not tension (docs/performance.md).
 
 - **`toki song` and `toki cover` perform for the song's voice, as `toki sing` does.** Until now they performed
   the score without asking the voice what it takes, so no note got `ten` (tension) or `gen`; now a voice that takes

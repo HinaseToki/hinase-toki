@@ -271,43 +271,47 @@ runs no second model and sings the same samples as before. Toki 1.6, the default
 voice; on it the change in tone colour with the dynamics is small (measured, not judged by ear; docs/voices.md).
 
 On such a voice the engine also writes `ten` on each note it gives a level to: 4 logit per dB the note is asked
-over or under the song's middle level, times `dynamics` (none at `dynamics=0`), at most 4 over and 6 under.
-Louder asked is more tense, softer less. A note's `ten` moves over 8 frames at its edges. The constants are
-`TENSION`, `TENSION_MOST` and `TENSION_UNDER` in `hinase_toki/perform.py`; a voice may carry its own in its
-`toki.json` (`"tension": {"folder": "tension", "bias": 1.9, "per_db": 4, "over": 4, "under": 6}`, each key
-optional). `tilt` and the rest are written as before; a note that has its own `ten` keeps it.
+under the song's middle level, times `dynamics` (none at `dynamics=0`), at most 6 under. Softer asked is less
+tense; a note asked over the middle keeps the voice's own tension (nothing over). A note's `ten` moves over 8
+frames at its edges. The constants are `TENSION`, `TENSION_MOST` (0) and `TENSION_UNDER` in
+`hinase_toki/perform.py`; a voice may carry its own in its `toki.json` (`"tension": {"folder": "tension", "bias":
+1.9, "per_db": 4, "over": 0, "under": 6}`, each key optional; a voice that has room above its own tension may
+allow some with `over`). `tilt` and the rest are written as before; a note that has its own `ten` keeps it.
 
-The soft side goes further because that is where the voice has room: Toki 1.6 sung plain already sits near the
+Only the soft side moves because that is where the voice has room: Toki 1.6 sung plain already sits near the
 top of the tension it was trained on (bias 1.9 on a mean of -0.13; the data's 5th and 95th percentiles are -4.0
 and 2.5), so 6 under reaches the low end of what it learned, and the loud side is already past the top. Measured
 on a 26 s test score (eval_mix three times: soft, mid, out; the default manner; 3 seeds), the balance of 2-5 kHz
-against 0.1-1 kHz differs between the soft and the sung-out part by 8.2 dB with these values, 4.3 dB with those
-of 17.0 (0.65 per dB, 3.2 either way) and 2.8 dB on Toki 1.5; the level contrast (8.2 dB, 7.8 before), how
-closely the sung level follows the asked one, the clarity of the consonants, the notes within 50 cents (all),
-rough or faulted notes, unvoiced short notes and clipped samples (none) are as good or better. Further under
-went on brightening the contrast (12.6 dB at 15 under) without any of these measures falling, but so far outside
-what the voice learned that only listening could say it is still the voice; it was not tried by ear. Scaling the
-predictor's own contour (x0.5, x1.5) changed nothing measurable.
+against 0.1-1 kHz differs between the soft and the sung-out part by 6.6 dB (5.9, 6.8, 7.1), 4.3 dB with the
+values of 17.0 (0.65 per dB, 3.2 either way) and 2.8 dB on Toki 1.5; the level contrast (8.1 dB, 7.8 in 17.0),
+how closely the sung level follows the asked one (r 0.72), the clarity of the consonants (0.951), the notes
+within 50 cents (all), rough or faulted notes, unvoiced short notes and clipped samples (none) are as good or
+better. Raising the louder notes too (4 over) gave 8.2 dB but cost words (below). Further under went on
+brightening the contrast (12.6 dB at 15 under, with 4 over) without any of these measures falling, but so far
+outside what the voice learned that only listening could say it is still the voice; it was not tried by ear.
+Scaling the predictor's own contour (x0.5, x1.5) changed nothing measurable.
 
 Whether the words are still understood was measured with `toki check --ear`'s method (a recogniser, not a
-listener) on eval_mix, eval_fast and eval_sokuon, 2 seeds each; the mean CER (lower is better; the two seeds'
-means in brackets):
+listener) on eval_mix, eval_fast and eval_sokuon; the mean CER over the three (lower is better). Two seeds were
+too few: one condition's two seeds differ by up to 0.13, so the main rows were sung with 10 seeds (± the standard
+error over seeds; "paired" is the change against the same seed sung plain):
 
-| | medium | large-v3-turbo |
-| --- | --- | --- |
-| Toki 1.5, plain | 0.29 (0.35, 0.23) | 0.34 (0.45, 0.23) |
-| Toki 1.5, performed | 0.29 (0.32, 0.26) | 0.35 (0.37, 0.34) |
-| Toki 1.6, plain (the predictor's tension and the bias only) | 0.35 (0.41, 0.29) | 0.32 (0.36, 0.28) |
-| Toki 1.6, performed, no tension written | 0.48 (0.53, 0.44) | 0.44 (0.52, 0.36) |
-| Toki 1.6, performed, 17.0's mapping | 0.48 (0.51, 0.44) | 0.46 (0.56, 0.36) |
-| Toki 1.6, performed, this mapping | 0.44 (0.49, 0.40) | 0.43 (0.52, 0.34) |
-| Toki 1.6, performed, only the soft side (6 under) | 0.42 (0.46, 0.38) | 0.42 (0.48, 0.36) |
-| Toki 1.6, performed, only the loud side (4 over) | 0.50 (0.55, 0.44) | 0.47 (0.55, 0.38) |
+| Toki 1.6 | medium, 10 seeds | large-v3-turbo, 10 seeds | medium, seeds 1 and 2 | turbo, seeds 1 and 2 |
+| --- | --- | --- | --- | --- |
+| plain (the predictor's tension and the bias only) | 0.318 ±0.017 | 0.364 ±0.013 | 0.35 (0.41, 0.29) | 0.32 (0.36, 0.28) |
+| performed, 4 over and 6 under | 0.375 ±0.018, paired +0.058 ±0.025 | 0.371 ±0.018, paired +0.007 ±0.022 | 0.44 (0.49, 0.40) | 0.43 (0.52, 0.34) |
+| performed, nothing over (now) | 0.358 ±0.018, paired +0.040 ±0.023 | 0.360 ±0.015, paired -0.004 ±0.021 | 0.42 (0.46, 0.38) | 0.42 (0.48, 0.36) |
 
-The mapping costs nothing (the same performance with no tension at all is as bad or worse), and the soft side is
-not where words are lost. What costs Toki 1.6 its words is the rest of the performance: sung plain it is as well
-understood as Toki 1.5, performed it loses about 0.1, on both recognisers and both seeds, while Toki 1.5 sings
-the same performed scores without loss. Which element does it has not been found yet.
+Toki 1.5 (2 seeds): plain 0.29 / 0.34, performed 0.29 / 0.35 (medium / turbo). Against 4 over, nothing over is
+better on 8 of 10 seeds on medium (by 0.017 ±0.007) and on 7 of 10 on turbo (0.011 ±0.007). Only medium hears a
+loss from performing at all, and only on eval_sokuon (plain 0.300, 4 over 0.457, nothing over 0.386; turbo 0.457,
+0.432, 0.421): there medium heard いっしょに as 一生で on 6 of 10 seeds with the louder notes' tension raised, 1 of 10
+with nothing over, 0 of 10 sung plain. What medium still loses (0.04 over the three scores) is in two lines of
+eval_sokuon: もっとさきへ, and はっぱのうえ, which comes back empty in most performed takes and in Toki 1.5's plain
+and performed takes alike (1.6 sung plain is the exception). It is not the tension that is left: with none written
+at all eval_sokuon is no better (0.399 against 0.405 on seeds 1-6; 4 over 0.512). Leaving the whole dynamics element out comes
+near plain (0.328 over the three scores, 10 seeds), so it lies in the rest of the dynamics or in that fragile
+line; it has not been narrowed further.
 
 ### In the mix
 

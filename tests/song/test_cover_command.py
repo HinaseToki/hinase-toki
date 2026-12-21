@@ -196,7 +196,7 @@ def test_toki_song_performs_for_its_voice_with_tension_where_it_takes_it(tmp_pat
 
     toki.Score(line(60) * 3 + line(69) * 3, 120).save(tmp_path / "lead.txt")
     tense = make_voice_dir(
-        tmp_path / "tense", {**TOKI_JSON, "tension": {"folder": "tension", "bias": 1.0, "under": 1.5}}
+        tmp_path / "tense", {**TOKI_JSON, "tension": {"folder": "tension", "bias": 1.0, "under": 1.5, "over": 1.0}}
     )
     (tense / "acoustic" / "dsconfig.yaml").write_text("use_tension_embed: true\n", encoding="utf-8")
     sung = {}
@@ -208,5 +208,5 @@ def test_toki_song_performs_for_its_voice_with_tension_where_it_takes_it(tmp_pat
         (s.work).mkdir(parents=True, exist_ok=True)
         sung[name] = toki.Score.load(rp._perform(s, s.score))
     ten = [n.expr.get("ten", 0.0) for n in sung["tense"] if n.midi is not None]
-    assert min(ten) < 0 < max(ten) and min(ten) >= -1.5  # the voice's own toki.json mapping is used
+    assert min(ten) < 0 < max(ten) and min(ten) >= -1.5 and max(ten) <= 1.0  # the voice's own toki.json mapping
     assert not any("ten" in n.expr for n in sung["other"])  # a voice without tension: none written

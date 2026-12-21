@@ -8,7 +8,7 @@ Since 17.1 the default voice (`latest`) is **Toki 1.6**,
 
 Against Toki 1.5, Toki 1.6 takes a tension curve (its acoustic model has one) and carries a tension predictor
 (the `tension/` folder, `"tension"` in its `toki.json`) that gives it that curve, so the performance engine moves
-tension with the dynamics, louder more tense ([performance.md](performance.md#tension-on-a-voice-that-takes-it)).
+tension with the dynamics, softer less tense ([performance.md](performance.md#tension-on-a-voice-that-takes-it)).
 Measured on the evaluation scores, against Toki 1.5: notes more than 50 cents off .018 against .026, faults per
 100 notes 2.84 against 4.77, the recognizer's error rate the same within the method's noise; it holds its pitch
 up to D#6/E6 where Toki 1.5 fails at C6. The r after く starts slightly shallower, and the change in tone colour

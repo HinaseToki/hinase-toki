@@ -85,10 +85,11 @@ RUN, RUN_MOST = 0.25, 3.0  # notes this short (s) repeating one pitch stay withi
 TILT = 0.35  # dB brighter (darker) per dB a note is over (under) the song's middle level
 # a voice that takes tension (logit): this much per dB a note is over (under) the song's middle level, at dynamics
 # 1, at most TENSION_MOST over and TENSION_UNDER under. Chosen on Toki 1.6 (docs/performance.md): the tone moves
-# most on the soft side, which reaches the low end of the tension the voice was trained on (its own sits near the
-# top); past 4 over the tone gained little and at 9 the sung-out part lost level. A voice's toki.json may set its
-# own: "tension": {"per_db": ..., "over": ..., "under": ...}
-TENSION, TENSION_MOST, TENSION_UNDER = 4.0, 4.0, 6.0
+# most on the soft side, which reaches the low end of the tension the voice was trained on. Nothing over: the
+# voice's own tension already sits near the top of what it learned, and lifting it on the louder notes cost words
+# (heard by a recogniser) where lowering it on the softer ones did not. A voice's toki.json may set its own:
+# "tension": {"per_db": ..., "over": ..., "under": ...}
+TENSION, TENSION_MOST, TENSION_UNDER = 4.0, 0.0, 6.0
 FIT = 1.5  # a note's fit (how far its level is brought to what dyn says) per unit of dynamics, up to FIT_MOST
 FIT_MOST = 0.7
 SWELL_FROM = 0.45  # a note this long (s) swells and decays inside itself
@@ -773,8 +774,8 @@ class _Engine:
 
     def level(self, i: int, arc: float, own: set[str]) -> dict[str, float]:
         """A note's level (its part's, growing, and its own share of the line) and what goes with it: how far the
-        sung level is brought to it (fit), and the timbre: louder is brighter (tilt), more tense (ten, a voice that
-        takes it), less breathy, more voiced, the formants a little up."""
+        sung level is brought to it (fit), and the timbre: louder is brighter (tilt), less breathy, more voiced, the
+        formants a little up; softer is less tense (ten, a voice that takes it; louder more only if the voice says)."""
         beat, dur = self.starts[i], self.when[i + 1] - self.when[i]
         s, d, many = self.part(beat), self.amount("dynamics", beat), len(self.parts) > 1
         rise = RISE * d * (beat - s["from"]) / max(s["to"] - s["from"], 1e-9) if many else 0.0
@@ -791,7 +792,7 @@ class _Engine:
                 new["fit"] = fit
             if tilt and "tilt" not in own:
                 new["tilt"] = tilt
-        strain = float(s.get("dynamics", self.elements["dynamics"]))  # louder is also more tense, softer less
+        strain = float(s.get("dynamics", self.elements["dynamics"]))  # softer is also less tense (louder more: `over`)
         if strain and self.controls is not None and "ten" in self.controls and "ten" not in own:
             per, under, most = self.tension
             ten = round(float(np.clip(per * strain * over, -under, most)), 1)

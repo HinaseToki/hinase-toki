@@ -99,7 +99,8 @@ def _ten_by_section(dynamics, controls, tension=None, done=None):
 def test_tension_follows_the_asked_level_and_is_none_without_dynamics_or_a_voice_that_takes_it():
     controls = {"ten", "dyn", "br", "voi"}
     ten = _ten_by_section(0.8, controls)
-    assert ten[0] < 0 < ten[3] and all(a < b for a, b in zip(ten, ten[1:]))  # louder asked, more tense
+    assert ten[0] < ten[1] < 0 and all(a <= b for a, b in zip(ten, ten[1:]))  # softer asked, less tense
+    assert ten[3] == 0.0  # sung out: the voice's own tension, nothing over it (docs/performance.md)
     assert max(ten) <= perform.TENSION_MOST and min(ten) >= -perform.TENSION_UNDER
     assert _ten_by_section(0.0, controls) == [0.0] * 4
     assert _ten_by_section(0.8, {"dyn", "br", "voi"}) == [0.0] * 4  # 1.5 takes no tension: none is written
@@ -108,9 +109,12 @@ def test_tension_follows_the_asked_level_and_is_none_without_dynamics_or_a_voice
 def test_a_soft_note_reaches_further_under_than_a_loud_one_over():
     big = {"per_db": 100.0}  # every note at its limit
     done = perform.perform(_sections_score(), _feel(1.0), controls={"ten"}, tension=big)
-    ten = [n.expr["ten"] for n in done.score if "ten" in n.expr]
-    assert min(ten) == -perform.TENSION_UNDER and max(ten) == perform.TENSION_MOST
+    ten = [n.expr.get("ten", 0.0) for n in done.score if n.midi is not None]
+    assert min(ten) == -perform.TENSION_UNDER and max(ten) == perform.TENSION_MOST == 0.0
     assert perform.TENSION_UNDER > perform.TENSION_MOST  # the soft side carries the tone (docs/performance.md)
+    up = perform.perform(_sections_score(), _feel(1.0), controls={"ten"}, tension={**big, "over": 2.0})
+    ten = [n.expr.get("ten", 0.0) for n in up.score if n.midi is not None]
+    assert min(ten) == -perform.TENSION_UNDER and max(ten) == 2.0  # a voice that says how far over: that far
 
 
 def test_a_voice_may_carry_its_own_tension_mapping(tmp_path):

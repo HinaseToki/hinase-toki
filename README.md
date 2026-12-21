@@ -39,7 +39,7 @@ Since 17.0 a score is performed, not only sung: notes a few milliseconds off the
 phrase ends that let go, a vibrato of its own on each held note, a plan for the whole song (verses held well
 under the choruses, the last one sung out most), strong and weak notes inside each line, a louder note brighter,
 nasals, flaps and repeated vowels articulated so that fast words stay apart, quiet breaths, and a rough voice
-where singers put one. Nothing is trained for it; on Toki 1.6 louder is also more tense. **You do nothing to get it**, and one line says what was chosen:
+where singers put one. Nothing is trained for it; on Toki 1.6 softer is also less tense. **You do nothing to get it**, and one line says what was chosen:
 
 ```bash
 toki sing song.ust -o vocal.wav
