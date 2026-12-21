@@ -81,7 +81,9 @@ song = voice.retake(song, phrase=3, seed=11)  # or at=(32.0, 34.5): only that st
 ```
 
 Lanes: pitch, dynamics, breathiness, voicing, gender, velocity, expr, roughness (`voice.info.controls` lists what a
-voice takes).
+voice takes). A slice (`score[8:20]`) keeps the meta, and the curves and tempo under its notes, moved to where it
+starts (with the time signatures and the phonemes moved by hand in OpenUtau); `a == b` compares notes and tempo,
+`a.same(b)` also the curves, phrase seeds and meta.
 
 ## Files
 

@@ -4,7 +4,19 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+No sound changes: every score sings as in 17.1. (A slice of a score that has curves now sings them, as the whole
+score does; before, the slice lost them.)
+
 ### Added
+- `Score.same(other)`: the notes, tempo, curves, phrase seeds and meta compared (`==` compares notes and tempo).
+- A snapshot suite that needs no model (`tests/snapshots/`): the performance of a made-up song in every manner
+  and auto with two seeds, the plan, what the acoustic graph is given by a voice flagged as Toki 1.5 and one flagged
+  as Toki 1.6, and the bytes of `Score.save` (.txt, .toki.yaml, .ustx) and `openutau.bake` (one bake with wide
+  gender, breath and voicing lanes, so that a change of their scale is caught). `TOKI_SNAPSHOTS=update pytest tests/snapshots` writes them again.
+- `tools/pin_voice.py`: the sha256 of what a voice from Hugging Face sings, pinned per platform and onnxruntime
+  (`tests/golden/hub/`), checked with `TOKI_HUB_GOLDEN=1`. Toki 1.5 and Toki 1.6 are pinned for Linux x86-64 with
+  onnxruntime 1.32.0.
+- CONTRIBUTING.md: the checks, the snapshots, and the rule for sound changes.
 - `Score.save("song.ust")` writes a UTAU score: cp932 (UTF-8 with `Charset=UTF-8` when a lyric needs it), 480
   ticks a beat, tempo changes, and a note's dyn, vel, vibrato, scoop/fall/port and gen/br as Intensity, Velocity,
   VBR, PBS/PBW/PBY and the g and B flags. It warns of what a UST has no place for.
@@ -15,6 +27,12 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   `openutau_offsets`).
 
 ### Fixed
+- A slice of a score (`score[4:12]`) keeps its meta, and the curves and tempo map under its notes, moved to start
+  where its first note starts (before, it kept the notes and tempo only). The meta placed in time moves with it:
+  the time signatures from the bar it starts in, and the phonemes moved by hand in OpenUtau of its own notes, so a
+  baked slice keeps each on its note. A slice from the first note also keeps the phrase seeds; a slice with a step
+  keeps the meta only, without what is placed in time. The meta is copied all the way down: changing a slice's
+  `meta["options"]` leaves the score's alone.
 - `Score.save` raises on `.mid`, `.midi`, `.wav`, `.flac`, `.mp3` and `.ogg` instead of writing a text score
   into them.
 - `.ustx`: a pitch curve that replaces the pitch (MIDI) is written as cents from the notes; it came back as
@@ -26,6 +44,10 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   rest is MIDI 60, rests after the last sung note are left out, and a UST of only rests is an error.
 - `Score.load` and `Score.from_ust`: a UST lyric `+` or `+~` (OpenUtau's extenders) holds the note before it; it
   was sung as a note with the lyric `+`.
+
+### Known losses
+- A `.ustx` round trip loses a vibrato's fade in and out: a test marked as expected to fail until it is fixed.
+  (A `replace` pitch curve in `midi`, the other loss found with the snapshots, is fixed above: its test now passes.)
 
 ## [17.1] - 2026-12-21
 
