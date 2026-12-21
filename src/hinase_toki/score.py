@@ -6,6 +6,7 @@ an optional ``tempo: 120`` line.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
@@ -20,6 +21,8 @@ __all__ = ["EXPRESSION", "LANES", "Curve", "Note", "Score"]
 LANES: tuple[str, ...] = _lanes.LANES
 
 EXPRESSION: tuple[str, ...] = _score.EXPRESSION
+
+PLACED_META = ("openutau_offsets", "time_signatures")  # meta placed by tick or bar: a slice moves it (_placed_meta)
 
 
 class Note:
@@ -356,7 +359,7 @@ class Score(Sequence[Note]):
     def _with(self, notes: Iterable[Note]) -> Score:
         """These notes with this score's tempo, curves and phrase seeds."""
         out = Score(notes, self.tempo)
-        out.curves, out.phrase_seeds, out.meta = dict(self.curves), dict(self.phrase_seeds), dict(self.meta)
+        out.curves, out.phrase_seeds, out.meta = dict(self.curves), dict(self.phrase_seeds), copy.deepcopy(self.meta)
         return out
 
     def _engine_notes(self) -> list[_score.Note]:
@@ -364,8 +367,54 @@ class Score(Sequence[Note]):
 
     def __getitem__(self, i: Any) -> Any:
         if isinstance(i, slice):
-            return Score(self._notes[i], self.tempo)
+            return self._slice(i)
         return self._notes[i]
+
+    def _slice(self, i: slice) -> Score:
+        """Notes i with the meta, and the tempo and curves as they are under those notes, moved to start where the
+        first of them starts (a score without a tempo cannot place its curves: they are kept as they are). The meta
+        placed by tick or bar moves too (`_placed_meta`). Phrase seeds stay with a slice from the first note: phrases
+        are counted from there. A slice with a step keeps the meta only, without what is placed in time: its notes no
+        longer follow each other."""
+        start, _, step = i.indices(len(self._notes))
+        if step == 1 and start == 0:
+            return self._with(self._notes[i])
+        out = Score(self._notes[i], self.tempo)
+        out.meta = {k: v for k, v in copy.deepcopy(self.meta).items() if k not in PLACED_META}
+        if step != 1:
+            return out
+        beat = sum(n.beats for n in self._notes[:start])
+        out.meta.update(_placed_meta(self.meta, beat, beat + sum(n.beats for n in out._notes)))
+        if self.tempo is None:
+            out.curves = dict(self.curves)
+            return out
+        t0 = self.time_at(beat)
+        tmap = self.tempo_map
+        bpm = [b for at, b in tmap if at <= beat][-1]
+        later = [(at - beat, b) for at, b in tmap if at > beat]
+        out.tempo = [(0.0, bpm), *later] if later else bpm
+        for lane, c in self.curves.items():
+            before = [p for p in c.points if p[0] < t0][-1:]  # the point the curve comes into the slice from
+            points = [(t - t0, v) for t, v in before + [p for p in c.points if p[0] >= t0]]
+            out.curves[lane] = Curve(points, unit=c.unit, mode=c.mode, interp=c.interp)
+        return out
+
+    def same(self, other: Score) -> bool:
+        """Whether both hold the same notes, tempo, curves, phrase seeds and meta (``==`` compares the notes and the
+        tempo only).
+
+        >>> a = Score([Note("か", "A4", 1)], tempo=120)
+        >>> b = Score([Note("か", "A4", 1)], tempo=120)
+        >>> b.curves["pitch"] = Curve([(0.0, 30)], unit="cents")
+        >>> a == b, a.same(b)
+        (True, False)
+        """
+        return (
+            self == other
+            and self.curves == other.curves
+            and self.phrase_seeds == other.phrase_seeds
+            and self.meta == other.meta
+        )
 
     def __len__(self) -> int:
         return len(self._notes)
@@ -383,3 +432,31 @@ class Score(Sequence[Note]):
 
     def __repr__(self) -> str:
         return f"Score({len(self._notes)} notes, tempo={self.tempo})"
+
+
+def _placed_meta(meta: Mapping[str, Any], start: float, end: float) -> dict[str, Any]:
+    """The meta placed in time for the notes from beat start to beat end, moved to start at 0: the phonemes moved
+    by hand in OpenUtau (keyed by their note's tick) of the notes in there, and the time signatures from the bar the
+    notes start in (only the one in force there when they start inside a bar: the bars after it would no longer be
+    whole)."""
+    from ._ustx import RESOLUTION
+
+    out: dict[str, Any] = {}
+    a, b = round(start * RESOLUTION), round(end * RESOLUTION)
+    moved = {str(int(t) - a): dict(by) for t, by in (meta.get("openutau_offsets") or {}).items() if a <= int(t) < b}
+    if moved:
+        out["openutau_offsets"] = moved
+    sigs = sorted([int(x) for x in sig] for sig in meta.get("time_signatures") or [])
+    if sigs:
+        at = 0.0  # the beat the signature in force starts at
+        for k, (bar, per_bar, unit) in enumerate(sigs):
+            length = per_bar * 4 / unit  # beats a bar
+            if k + 1 == len(sigs) or start < at + (sigs[k + 1][0] - bar) * length:
+                break
+            at += (sigs[k + 1][0] - bar) * length
+        into = (start - at) / length  # bars into this signature
+        out["time_signatures"] = [[0, per_bar, unit]]
+        if abs(into - round(into)) < 1e-9:
+            first = bar + round(into)
+            out["time_signatures"] += [[b - first, n, u] for b, n, u in sigs[k + 1 :]]
+    return out

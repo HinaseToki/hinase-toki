@@ -1,0 +1,88 @@
+tempo:
+- - 0.0
+  - 110.0
+- - 4.0
+  - 96.0
+voice: toki-1.5
+seed: 3
+options:
+  vowel_br: -6
+time_signatures:
+- - 0
+  - 4
+  - 4
+notes:
+- - か
+  - A4
+  - 1.0
+  - dyn: -2.5
+    vib: 0.3
+    vib_rate: 5.5
+    vib_delay: 0.2
+    vib_in: 0.1
+    vib_out: 0.1
+- - ぜ
+  - C5
+  - 0.5
+  - phonemes:
+    - z
+    - e
+    ph_len:
+    - 0.05
+    - null
+- - '-'
+  - 0
+  - 0.5
+- - AP
+  - 0
+  - 0.5
+- - ら
+  - B4
+  - 1.5
+  - scoop: 0.3
+    br: 3.0
+    rough: 0.4
+    rough_type: 4.0
+- - と
+  - G4
+  - 1.0
+  - cents: -20.0
+    gen: 0.2
+    vel: 1.2
+- - あ
+  - A4
+  - 2.0
+  - fall: 0.5
+    port: 0.1
+curves:
+  pitch:
+    points:
+    - - 0.5
+      - 0.0
+    - - 0.9
+      - 40.0
+    - - 1.3
+      - 0.0
+    unit: cents
+    mode: add
+    interp: linear
+  dynamics:
+    points:
+    - - 0.0
+      - 0.0
+    - - 3.0
+      - -6.0
+    unit: dB
+    mode: add
+    interp: smooth
+  velocity:
+    points:
+    - - 1.0
+      - 1.0
+    - - 2.0
+      - 1.3
+    unit: ''
+    mode: scale
+    interp: linear
+phrase_seeds:
+  1: 9

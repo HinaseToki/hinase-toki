@@ -9,6 +9,9 @@ rests of 0.25 s or more: what the engine always did, and the default of `toki si
 `few` (only in rests of 0.6 s or more), `none` (no breaths; a breath the score writes is a rest) or `score` (only
 the breaths the score writes, `AP`, as long as written). A take with the defaults is the same sample for sample.
 
+Apart from new covers (Sound changes, below), no sound changes: every score sings as in 17.1. (A slice of a
+score that has curves now sings them, as the whole score does; before, the slice lost them.)
+
 ### Added
 - `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where
   the engine makes its phrases (`plan`, `render`, `retake`, `toki song`'s takes, and where `toki song` numbers
@@ -17,12 +20,29 @@ the breaths the score writes, `AP`, as long as written). A take with the default
   `voice: {breaths: ...}` in `song.yaml`; `toki sing-exact --breaths`.
 - `song.yaml` `assemble.post` takes a list of the post pass's steps (`[splice, attacks, booth]`: all but the
   breaths it adds from the takes); `true` and `false` as before.
+- `Score.same(other)`: the notes, tempo, curves, phrase seeds and meta compared (`==` compares notes and tempo).
+- A snapshot suite that needs no model (`tests/snapshots/`): the performance of a made-up song in every manner
+  and auto with two seeds, the plan, what the acoustic graph is given by a voice flagged as Toki 1.5 and one flagged
+  as Toki 1.6, and the bytes of `Score.save` (.txt, .toki.yaml, .ustx) and `openutau.bake` (one bake with wide
+  gender, breath and voicing lanes, so that a change of their scale is caught). `TOKI_SNAPSHOTS=update pytest tests/snapshots` writes them again.
+- `tools/pin_voice.py`: the sha256 of what a voice from Hugging Face sings, pinned per platform and onnxruntime
+  (`tests/golden/hub/`), checked with `TOKI_HUB_GOLDEN=1`. Toki 1.5 and Toki 1.6 are pinned for Linux x86-64 with
+  onnxruntime 1.32.0.
+- CONTRIBUTING.md: the checks, the snapshots, and the rule for sound changes.
 
 ### Changed
 - `toki sing --breaths` sets where the engine breathes. Before, `none` and `few` only edited the score's AP notes,
   which the engine then replaced with its own breaths, so nothing heard changed. Its old names `keep` and `normal`
   are read as `auto`. `--cut` is as it was.
 - A song folder made before is sung again once (the engine's files changed), with the same settings and sound.
+
+### Fixed
+- A slice of a score (`score[4:12]`) keeps its meta, and the curves and tempo map under its notes, moved to start
+  where its first note starts (before, it kept the notes and tempo only). The meta placed in time moves with it:
+  the time signatures from the bar it starts in, and the phonemes moved by hand in OpenUtau of its own notes, so a
+  baked slice keeps each on its note. A slice from the first note also keeps the phrase seeds; a slice with a step
+  keeps the meta only, without what is placed in time. The meta is copied all the way down: changing a slice's
+  `meta["options"]` leaves the score's alone.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
@@ -31,6 +51,10 @@ the breaths the score writes, `AP`, as long as written). A take with the default
   to 0.18 s before the next note (was 0.30 s, which kept room for the breath), as a rest inside a phrase already
   is. Which rests count as between phrases does not move with `lead` (`assemble.clean_rests`). `toki cover --breaths auto` writes none of it and
   gives the sound of before; a `song.yaml` already written is not changed. Not judged by ear.
+
+### Known losses
+- A `.ustx` round trip loses a vibrato's fade in and out, and sings a `replace` pitch curve in `midi` as cents
+  added: both are tests marked as expected to fail until they are fixed.
 
 ## [17.1] - 2026-12-21
 
