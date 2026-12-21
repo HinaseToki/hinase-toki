@@ -24,6 +24,19 @@ def _style(s: sp.Spec, score: Path, beat: float) -> dict | None:
     return {**info, "notes": notes}
 
 
+def _voice_says(s: sp.Spec) -> dict:
+    """What the song's voice takes and how its tension follows the dynamics (perform's `controls` and `tension`), as
+    `toki sing` gives them; {} when the voice cannot be found here (the engine then writes only what every voice
+    takes)."""
+    folder = sp.model_dir(s.voice.get("timbre"))
+    if folder is None or not (folder / "acoustic").is_dir():
+        return {}
+    from ..voice import Voice
+
+    v = Voice(folder)  # its graphs are opened only when it sings
+    return {"controls": v.info.controls, "tension": v._engine.ten_map}
+
+
 def _perform(s: sp.Spec, score: Path) -> Path:
     """The score as the performance engine sings it (hinase_toki.perform), written next to the takes with the
     choices it made (cover/feel.yaml); the score itself when the song is sung plain."""
@@ -33,7 +46,7 @@ def _perform(s: sp.Spec, score: Path) -> Path:
 
     written = Score.load(score)
     written.tempo = float(s.tempo)
-    done = pf.perform(written, s.feel)
+    done = pf.perform(written, s.feel, **_voice_says(s))  # ten (tension) and gen where the voice takes them
     if done.plain:
         if done.chosen:
             print(done.line, flush=True)

@@ -25,6 +25,12 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   `perform.TENSION`, `TENSION_MOST` and the new `TENSION_UNDER` otherwise). A voice without tension (Toki 1.5) sings
   the same samples as before. Not checked by ear.
 
+- **`toki song` and `toki cover` perform for the song's voice, as `toki sing` does.** Until now they performed
+  the score without asking the voice what it takes, so no note got `ten` (tension) or `gen`; now a voice that takes
+  them gets them (and its own `toki.json` tension mapping). **Covers made with these commands sound different
+  from 17.1 for that reason**: on Toki 1.6 the dynamics move tension, and on Toki 1.5 and 1.6 a louder note's
+  formants go a little up (`gen`). A voice that cannot be found where the song is prepared is performed as before.
+
 ### Added
 - **`toki check --ear`: are the words understood?** A speech recogniser (faster-whisper, `medium` unless another
   model is named; `pip install "hinase-toki[listen]"`, which now also brings pykakasi) writes down each line of the

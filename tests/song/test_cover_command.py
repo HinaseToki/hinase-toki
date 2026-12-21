@@ -183,3 +183,30 @@ def test_a_recording_that_starts_after_the_score_is_placed_by_a_negative_offset(
     assert np.abs(L[: int(1.45 * SR)]).max() < 1e-3 and abs(L[int(1.6 * SR)]) > 0.3 and abs(L[int(3.6 * SR)]) < 1e-3
     L, _, _ = placed(0.5)  # the score starts half a second into the recording
     assert abs(L[0]) > 0.3 and abs(L[int(1.4 * SR)]) > 0.3 and abs(L[int(1.6 * SR)]) < 1e-3
+
+
+def test_toki_song_performs_for_its_voice_with_tension_where_it_takes_it(tmp_path):
+    """toki song and toki cover perform as toki sing does: ten (and gen) written for a voice that takes them."""
+    from fakes import TOKI_JSON, make_voice_dir
+
+    from hinase_toki.song import _run_prepare as rp
+
+    def line(midi):
+        return [toki.Note("ら", midi + (i % 3), 1) for i in range(6)] + [toki.Note.rest(2)]
+
+    toki.Score(line(60) * 3 + line(69) * 3, 120).save(tmp_path / "lead.txt")
+    tense = make_voice_dir(
+        tmp_path / "tense", {**TOKI_JSON, "tension": {"folder": "tension", "bias": 1.0, "under": 1.5}}
+    )
+    (tense / "acoustic" / "dsconfig.yaml").write_text("use_tension_embed: true\n", encoding="utf-8")
+    sung = {}
+    for name, voice in (("tense", tense), ("other", make_voice_dir(tmp_path / "other"))):
+        path = cv.prepare(tmp_path / "lead.txt", tmp_path / name, feel="lead")
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        path.write_text(yaml.safe_dump({**raw, "voice": {"timbre": str(voice)}}), encoding="utf-8")
+        s = sp.load(path)
+        (s.work).mkdir(parents=True, exist_ok=True)
+        sung[name] = toki.Score.load(rp._perform(s, s.score))
+    ten = [n.expr.get("ten", 0.0) for n in sung["tense"] if n.midi is not None]
+    assert min(ten) < 0 < max(ten) and min(ten) >= -1.5  # the voice's own toki.json mapping is used
+    assert not any("ten" in n.expr for n in sung["other"])  # a voice without tension: none written
