@@ -1,0 +1,239 @@
+{
+ "line": "feel: plain at 1 (2 sections, 1 sung out, 0 notes shaped); --feel plain sings the voice alone, --explain writes every choice to edit",
+ "feel": {
+  "feel": "plain",
+  "strength": 1.0,
+  "seed": 1,
+  "elements": {
+   "timing": 0.0,
+   "entry": 0.0,
+   "release": 0.0,
+   "vibrato": 0.0,
+   "dynamics": 0.0,
+   "breath": 0.5,
+   "rough": 0.0,
+   "diction": 0.0
+  },
+  "rough_type": "hoarse",
+  "sections": [
+   {
+    "from": 0.0,
+    "to": 22.5,
+    "kind": "mid",
+    "scale": 0.9,
+    "level": 0.0
+   },
+   {
+    "from": 22.5,
+    "to": 29.5,
+    "kind": "out",
+    "scale": 1.0,
+    "level": 0.0
+   }
+  ],
+  "notes": [],
+  "engine": {
+   "feel": "plain",
+   "strength": 1.0,
+   "seed": 1
+  }
+ },
+ "score": {
+  "tempo": 120.0,
+  "notes": [
+   [
+    "か",
+    60,
+    1.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "ら",
+    62,
+    1.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "と",
+    64,
+    0.5,
+    {},
+    null,
+    null
+   ],
+   [
+    "あ",
+    65,
+    0.5,
+    {},
+    null,
+    null
+   ],
+   [
+    "わ",
+    72,
+    2.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "",
+    null,
+    1.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "て",
+    67,
+    1.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "な",
+    65,
+    0.5,
+    {},
+    null,
+    null
+   ],
+   [
+    "す",
+    64,
+    0.5,
+    {},
+    null,
+    null
+   ],
+   [
+    "ぼ",
+    62,
+    1.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "く",
+    60,
+    3.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "",
+    null,
+    1.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "",
+    null,
+    4.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "な",
+    69,
+    0.5,
+    {},
+    null,
+    null
+   ],
+   [
+    "く",
+    71,
+    0.5,
+    {},
+    null,
+    null
+   ],
+   [
+    "て",
+    72,
+    1.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "か",
+    74,
+    1.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "ぜ",
+    76,
+    2.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "AP",
+    null,
+    0.5,
+    {},
+    null,
+    null
+   ],
+   [
+    "あ",
+    74,
+    1.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "ら",
+    72,
+    0.5,
+    {},
+    null,
+    null
+   ],
+   [
+    "わ",
+    71,
+    0.5,
+    {},
+    null,
+    null
+   ],
+   [
+    "と",
+    69,
+    1.0,
+    {},
+    null,
+    null
+   ],
+   [
+    "す",
+    67,
+    4.0,
+    {},
+    null,
+    null
+   ]
+  ],
+  "curves": {}
+ }
+}

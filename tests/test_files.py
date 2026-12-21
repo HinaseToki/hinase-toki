@@ -1,6 +1,7 @@
 """Tempo maps, .toki.yaml and .ustx round trips, MIDI with lyrics."""
 
 import mido
+import numpy as np
 import pytest
 
 import hinase_toki as toki
@@ -33,6 +34,72 @@ def test_toki_yaml_keeps_everything(tmp_path):
     assert back.phrase_seeds == {0: 7} and back.meta["options"] == {"vowel_br": -6}
 
 
+def test_a_slice_from_the_start_keeps_everything_under_its_notes():
+    s = song()
+    head = s[:2]
+    assert list(head) == list(s)[:2] and head.tempo == s.tempo and head.curves == s.curves
+    assert head.phrase_seeds == {0: 7} and head.meta == s.meta
+    head.meta["seed"] = 9
+    assert s.meta["seed"] == 3  # a copy
+
+
+def test_a_slice_later_on_moves_its_tempo_and_curves_to_its_first_note():
+    s = song()
+    s.curves["dynamics"] = toki.Curve([(0.1, 0), (0.7, -6), (1.4, 2)], unit="dB", interp="smooth")
+    tail = s[1:]  # from beat 1 (0.5 s)
+    assert list(tail) == list(s)[1:] and tail.tempo == [(0.0, 120.0), (0.5, 90.0)] and tail.meta == s.meta
+    assert tail.phrase_seeds == {}  # phrases are counted from the first note
+    times = np.linspace(0, tail.seconds, 50)
+    for lane, c in s.curves.items():
+        got, on = tail.curves[lane]._lane().values(times)
+        want, was_on = c._lane().values(times + 0.5)
+        assert (on == was_on).all() and np.allclose(got[on], want[on]), lane
+    assert s[2:].tempo == 90.0  # one tempo left: a number
+
+
+def test_a_slice_later_on_moves_what_the_meta_places_by_tick_and_bar():
+    s = toki.Score([toki.Note("か", "A4", 2)] * 6, 120)  # 12 beats: 4/4, then 3/4 from bar 2 (beat 8)
+    s.meta = {"seed": 3, "time_signatures": [[0, 4, 4], [2, 3, 4]], "openutau_offsets": {"1920": {"0": -60}}}
+    tail = s[2:]  # from beat 4: bar 1
+    assert tail.meta == {"seed": 3, "time_signatures": [[0, 4, 4], [1, 3, 4]], "openutau_offsets": {"0": {"0": -60}}}
+    assert s[3:].meta == {
+        "seed": 3,
+        "time_signatures": [[0, 4, 4]],
+    }  # from beat 6, inside bar 1; the moved note is before it
+    assert s[4:].meta["time_signatures"] == [[0, 3, 4]]  # from beat 8: the 3/4 bar
+    assert s[5:].meta["time_signatures"] == [[0, 3, 4]] and s.meta["openutau_offsets"] == {"1920": {"0": -60}}
+    assert s[:1].meta == s.meta  # from the first note: as it is
+
+
+def test_a_slice_with_a_step_keeps_the_meta_only_without_what_is_placed_in_time():
+    s = song()
+    every = s[::2]
+    assert list(every) == list(s)[::2] and every.meta == s.meta and every.curves == {} and every.phrase_seeds == {}
+    s.meta["time_signatures"], s.meta["openutau_offsets"] = [[0, 4, 4]], {"0": {"0": 10}}
+    assert s[::2].meta == song().meta
+
+
+def test_a_slice_copies_the_meta_all_the_way_down():
+    s = song()
+    for part in (s[:], s[1:], s[::2], s.transpose(1)):
+        part.meta["options"]["vowel_br"] = 0
+    assert s.meta["options"] == {"vowel_br": -6}
+
+
+def test_same_compares_what_equality_leaves_out():
+    s = song()
+    assert s.same(song()) and s[:].same(s)
+    for change in (
+        lambda x: x.curves.pop("pitch"),
+        lambda x: x.phrase_seeds.update({1: 2}),
+        lambda x: x.meta.update(seed=4),
+    ):
+        other = song()
+        change(other)
+        assert other == s and not other.same(s)
+    assert not s.same(s.transpose(1))
+
+
 def test_ustx_round_trip_keeps_notes_tempo_phonemes_and_add_curves(tmp_path):
     s = song()
     s.save(tmp_path / "p.ustx")
@@ -40,6 +107,34 @@ def test_ustx_round_trip_keeps_notes_tempo_phonemes_and_add_curves(tmp_path):
     assert [(n.lyric, n.midi, n.beats, n.phonemes) for n in back] == [(n.lyric, n.midi, n.beats, n.phonemes) for n in s]
     assert back.tempo == s.tempo
     assert [round(v) for _, v in back.curves["pitch"].points] == [0, 50]
+
+
+# Known losses of a .ustx round trip: each passes once it is fixed, and strict=True then asks for its mark to go.
+@pytest.mark.xfail(strict=True, reason="known loss: a vibrato is written with OpenUtau's fade in and out (_ustx.save)")
+def test_ustx_round_trip_keeps_a_vibratos_fade_in_and_out(tmp_path):
+    s = toki.Score([toki.Note("か", "A4", 4, vib=0.3, vib_rate=5.5, vib_delay=0.5, vib_in=0.4, vib_out=0.2)], 120)
+    s.save(tmp_path / "v.ustx")
+    e = toki.Score.load(tmp_path / "v.ustx")[0].expr
+    assert (e["vib"], e["vib_rate"], e["vib_delay"]) == pytest.approx((0.3, 5.5, 0.5), abs=0.01)
+    assert (e["vib_in"], e["vib_out"]) == pytest.approx((0.4, 0.2), abs=0.01)
+
+
+@pytest.mark.xfail(
+    strict=True, reason="known loss: every curve is written as an add curve in PITD's cents (_ustx.save)"
+)
+def test_ustx_round_trip_sings_a_replace_pitch_curve_in_midi_as_it_was(tmp_path):
+    from hinase_toki._lanes import apply
+
+    s = toki.Score([toki.Note("か", "A4", 2)], 120)
+    s.curves["pitch"] = toki.Curve([(0.0, 69), (1.0, 71)], unit="midi", mode="replace")
+    s.save(tmp_path / "r.ustx")
+    back = toki.Score.load(tmp_path / "r.ustx").curves["pitch"]
+    times, base = np.linspace(0, 1, 20), np.full((1, 20), 69.0)
+
+    def sung(c):
+        return apply(base, c._lane(), times, 0.01 if c.mode == "add" else 1.0, base)[0]
+
+    assert np.allclose(sung(back), sung(s.curves["pitch"]), atol=0.01)
 
 
 def test_txt_keeps_a_tempo_map(tmp_path):
