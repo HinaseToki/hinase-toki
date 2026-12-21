@@ -51,7 +51,7 @@ toki = "hinase_toki.cli:main"
 Source = "https://github.com/HinaseToki/hinase-toki"
 Issues = "https://github.com/HinaseToki/hinase-toki/issues"
 Changelog = "https://github.com/HinaseToki/hinase-toki/blob/main/CHANGELOG.md"
-Voice = "https://huggingface.co/HinaseToki/toki-1.5"
+Voice = "https://huggingface.co/HinaseToki/toki-1.6"
 
 [tool.hatch.version]
 source = "vcs"

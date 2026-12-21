@@ -1,7 +1,7 @@
 """Hinase Toki: a Japanese singing voice.
 
 >>> import hinase_toki as toki
->>> voice = toki.load("toki-1.5")                     # doctest: +SKIP
+>>> voice = toki.load("toki-1.6")                     # doctest: +SKIP
 >>> voice.sing(toki.Score.load("score.txt")).save("vocal.wav")   # doctest: +SKIP
 
 Importing the package does not load onnxruntime; the first :func:`load` does.

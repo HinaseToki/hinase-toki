@@ -2,7 +2,7 @@
 the tempo map, curves, phrase seeds, and how to sing it (voice, seed, options, rules, lyrics).
 
     tempo: 120                     # or [[0, 120], [32, 140]]
-    voice: toki-1.5
+    voice: toki-1.6
     seed: 1
     options: {vowel_br: -6}
     rules: {devoice: false}

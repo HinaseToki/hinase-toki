@@ -1,0 +1,37 @@
+# The voices
+
+Since 17.1 the default voice (`latest`) is **Toki 1.6**,
+[HinaseToki/toki-1.6](https://huggingface.co/HinaseToki/toki-1.6) (~575 MB). Before it, from 15.0 to 17.0, it was
+**Toki 1.5**, [HinaseToki/toki-1.5](https://huggingface.co/HinaseToki/toki-1.5), which is still there by name.
+
+## Toki 1.6 against Toki 1.5
+
+Against Toki 1.5, Toki 1.6 takes a tension curve (its acoustic model has one) and carries a tension predictor
+(the `tension/` folder, `"tension"` in its `toki.json`) that gives it that curve, so the performance engine moves
+tension with the dynamics, louder more tense ([performance.md](performance.md#tension-on-a-voice-that-takes-it)).
+Measured on the evaluation scores, against Toki 1.5: notes more than 50 cents off .018 against .026, faults per
+100 notes 2.84 against 4.77, the recognizer's error rate the same within the method's noise; it holds its pitch
+up to D#6/E6 where Toki 1.5 fails at C6. The r after く starts slightly shallower, and the change in tone colour
+with the dynamics is small. Nothing was judged by ear. Toki 1.6 needs the engine of 17.0 or later, and the same
+score and seed sing differently with it than with Toki 1.5.
+
+## Keeping Toki 1.5
+
+```python
+voice = toki.load("toki-1.5")
+```
+
+```bash
+toki sing score.txt -o vocal.wav --voice toki-1.5     # also toki render and toki bake
+toki download toki-1.5
+```
+
+In a `.toki.yaml` project, `voice: toki-1.5`; in a `song.yaml`, `voice: {timbre: toki-1.5}`.
+
+## OpenUtau
+
+Toki 1.6 ships no OpenUtau voicebank. **The OpenUtau voicebank is Toki 1.5's**, `HinaseToki_1.5`
+(`openutau/HinaseToki_1.5.zip` in [HinaseToki/toki-1.5](https://huggingface.co/HinaseToki/toki-1.5)). A `.ustx`
+the library writes names that singer, and `toki bake` with Toki 1.6 writes Toki 1.6's decisions (pitch line,
+dynamics, breathiness, ...) for Toki 1.5's voicebank to sing, in Toki 1.5's timbre and without tension; the
+project's comment says so. To bake for exactly the voice OpenUtau sings with, bake with `--voice toki-1.5`.
