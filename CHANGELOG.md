@@ -4,7 +4,9 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
-To be 17.0. **A score is now performed by default**: `toki sing`, `toki cover`, `toki song` and `Voice.sing` /
+## [17.0] - 2026-12-21
+
+**A score is now performed by default**: `toki sing`, `toki cover`, `toki song` and `Voice.sing` /
 `Voice.plan` run a performance engine before they sing, and a take of the same score no longer comes out as it
 did in 16.0. Nothing is trained; the voice is Toki 1.5.
 
