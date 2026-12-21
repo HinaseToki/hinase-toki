@@ -21,8 +21,10 @@ sings them with (`k a cl`), the way OpenUtau's DiffSinger phonemizer takes them,
 A round trip keeps notes, the dictionary's lyrics, phonemes, the tempo map and
 `add`/linear curves; `scale`/`replace` curves and phrase seeds have no place in a .ustx (.toki.yaml keeps them).
 PITD bends OpenUtau's own base pitch, not Toki's, so the same values do not sound the same in both.
-A note that starts before the note before it has ended is left out, as OpenUtau leaves it out (it marks it red),
-with a warning. A whole project, every track and wave part, is read and written by hinase_toki.openutau.Project.
+A note that starts before the note before it in its part has ended is left out, as OpenUtau leaves it out (it
+marks it red), with a warning. Notes of parts that overlap, which OpenUtau sings together, are all kept: a score
+sings one at a time, so a note is cut short where the next starts (left out when both start on the same tick), with
+a warning. A whole project, every track and wave part, is read and written by hinase_toki.openutau.Project.
 """
 
 from __future__ import annotations
@@ -193,8 +195,9 @@ def read(path: Path) -> dict[str, Any]:
 
 
 def _sung(events: list[tuple[int, dict[str, Any]]], path: Path, track: int) -> list[tuple[int, dict[str, Any]]]:
-    """The notes OpenUtau sings: one that starts before the note before it has ended is left out (UNote.Validate
-    marks it as an error and the phonemizer skips it)."""
+    """The notes OpenUtau sings of one part (by position): one that starts before the note before it has ended is
+    left out (UNote.Validate marks it as an error and the phonemizer skips it). Of two notes on the same tick, the
+    one written first comes first (OpenUtau orders them its own way)."""
     keep: list[tuple[int, dict[str, Any]]] = []
     out: list[int] = []  # where the notes left out start (ticks)
     for k, (at, n) in enumerate(events):
@@ -203,9 +206,36 @@ def _sung(events: list[tuple[int, dict[str, Any]]], path: Path, track: int) -> l
         else:
             keep.append((at, n))
     if out:
+        many = len(out) > 1
         warnings.warn(
-            f"{path}: track {track}: {len(out)} notes start before the note before them has ended and are left out, "
-            f"as OpenUtau leaves them out (the first at tick {out[0]})",
+            f"{path}: track {track}: {len(out)} note{'s' if many else ''} starting before the note before "
+            f"{'have' if many else 'has'} ended {'are' if many else 'is'} left out, as OpenUtau leaves "
+            f"{'them' if many else 'it'} out (the first at tick {out[0]})",
+            stacklevel=3,
+        )
+    return keep
+
+
+def _one_at_a_time(
+    events: list[tuple[int, dict[str, Any]]], path: Path, track: int
+) -> list[tuple[int, dict[str, Any]]]:
+    """The notes of a track's parts, which OpenUtau sings together where parts overlap, one at a time: a note is cut
+    short where the next starts, and left out when both start on the same tick."""
+    keep: list[tuple[int, dict[str, Any]]] = []
+    cut: list[int] = []  # where the notes cut short start (ticks)
+    for k, (at, n) in enumerate(events):
+        nxt = events[k + 1][0] if k + 1 < len(events) else None
+        if nxt is not None and at + int(n["duration"]) > nxt:
+            cut.append(at)
+            if nxt == at:
+                continue
+            n = {**n, "duration": nxt - at}
+        keep.append((at, n))
+    if cut:
+        warnings.warn(
+            f"{path}: track {track}: parts overlap, which OpenUtau sings together; a score sings one note at a time, "
+            f"so {len(cut)} note{'s' if len(cut) > 1 else ''} cut short where the next starts (the first at tick "
+            f"{cut[0]})",
             stacklevel=3,
         )
     return keep
@@ -237,10 +267,11 @@ def load(path: Path, track: int | None = None) -> Score:
         tmap.insert(0, (0.0, tmap[0][1]))
     track, singer, parts = _track(raw, path, track)
     events: list[tuple[int, dict[str, Any]]] = []
-    for part in parts:
+    for part in parts:  # OpenUtau's overlap rule holds inside a part; overlapping parts are sung together
         base = int(part.get("position", 0))
-        events += [(base + int(n["position"]), n) for n in part.get("notes") or []]
-    events = _sung(sorted(events, key=lambda e: e[0]), path, track)
+        mine = sorted(((base + int(n["position"]), n) for n in part.get("notes") or []), key=lambda e: e[0])
+        events += _sung(mine, path, track)
+    events = _one_at_a_time(sorted(events, key=lambda e: e[0]), path, track)
     score = Score([], tmap if len(tmap) > 1 else tmap[0][1])
     notes: list[Note] = []
     drawn, offsets = _by_hand(events, score, res)
@@ -295,7 +326,11 @@ def load(path: Path, track: int | None = None) -> Score:
 
 def _ticks_at(score: Score, seconds: float) -> int:
     """The tick at this time (the tempo map run backwards)."""
-    tmap = score.tempo_map
+    return ticks_in(score.tempo_map, seconds)
+
+
+def ticks_in(tmap: list[tuple[float, float]], seconds: float) -> int:
+    """The tick at this time in a tempo map [(beat, bpm), ...]."""
     t, (b0, bpm) = 0.0, tmap[0]
     for b1, nxt in tmap[1:]:
         seg = (b1 - b0) * 60 / bpm

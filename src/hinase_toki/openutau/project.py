@@ -10,17 +10,20 @@ a project) placed by tick, and wave parts (a backing, a guide) beside them, each
 offset: the recording's time of the score's start (seconds; negative when the recording starts after it), as
 `band.offset` and `toki cover --offset` mean it. OpenUtau does not skip the start of a wave part's audio, so the
 voice parts are moved instead: a lead-in of that length, at the first tempo, is put before them, and the wave
-parts start at 0 (or the wave parts start that much later, for a negative offset). Time signature changes are
-not moved with them.
+parts start at 0 (or, for a negative offset, the wave parts start at that time of the score, through its tempo
+map). Time signature changes are not moved with them.
 
 :meth:`Project.load` reads every track of a `.ustx`: its parts as OpenUtau wrote them (the notes and curves of a
 voice part kept as they are), volume, pan, mute, solo, singer and phonemizer. What else an OpenUtau project
-holds (its expressions, a part's id) is left out when it is written again. `Score.load(path, track=n)` reads one
-track as a score.
+holds is left out when it is written again: its key, expressions and exp_selectors, a track's track_color and
+voice_color_names, a part's id, a voice part's masked_curves, a wave part's fadein and fadeout. A file does not
+say what lead-in it was saved with: give it as `offset` to place more voice parts, baked from the score, in a
+loaded project. `Score.load(path, track=n)` reads one track as a score.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import wave
 from collections.abc import Sequence
@@ -90,6 +93,12 @@ def _num(x: float) -> float:
     return int(x) if float(x).is_integer() else x
 
 
+def _same_tempo(a: Sequence[Sequence[float]], b: Sequence[Sequence[float]]) -> bool:
+    """The same tempo map, to rounding."""
+    close = [math.isclose(x, y, abs_tol=1e-6) for p, q in zip(a, b) for x, y in zip(p, q)]
+    return len(a) == len(b) and all(close)
+
+
 def _wav_ms(path: Path) -> float:
     try:
         with wave.open(str(path), "rb") as w:
@@ -111,13 +120,17 @@ class Project:
         name: str = "",
         comment: str = "",
     ) -> None:
-        tmap = [(0.0, tempo)] if isinstance(tempo, (int, float)) else [(float(b), bpm) for b, bpm in tempo]
+        tmap: list[tuple[float, float]]
+        if isinstance(tempo, Sequence):
+            tmap = [(float(b), bpm) for b, bpm in tempo]
+        else:  # one tempo: an int or a float as it is, any other number (numpy's) as a float
+            tmap = [(0.0, tempo if isinstance(tempo, (int, float)) else float(tempo))]
         if not tmap or tmap[0][0] != 0 or any(bpm <= 0 for _, bpm in tmap):
             raise ScoreError("a tempo map starts at beat 0 and every tempo is positive")
         self.tempo_map = tmap
-        lead = round(abs(offset) * tmap[0][1] / 60 * _ustx.RESOLUTION)
-        self.voice_start = lead if offset > 0 else 0  # tick of the score's beat 0
-        self.wave_start = lead if offset < 0 else 0  # tick where the recording starts
+        lead = round(offset * tmap[0][1] / 60 * _ustx.RESOLUTION) if offset > 0 else 0
+        self.voice_start = lead  # tick of the score's beat 0
+        self.wave_start = _ustx.ticks_in(tmap, -offset) if offset < 0 else 0  # tick where the recording starts
         self.tempos: list[tuple[int, float]] = [(0, tmap[0][1])]
         self.tempos += [(round(b * _ustx.RESOLUTION) + self.voice_start, bpm) for b, bpm in tmap[1:]]
         self.time_signatures = [(int(b), int(n), int(u)) for b, n, u in time_signatures or [(0, 4, 4)]]
@@ -138,7 +151,7 @@ class Project:
     def add_voice(self, part: VoicePart, *, name: str | None = None, **track: Any) -> Track:
         """A new track singing `part`, moved by the offset. track: Track's settings (volume, pan, ...); a baked
         part's singer is the voicebank it was baked for."""
-        if part.tempo_map is not None and [tuple(x) for x in part.tempo_map] != self.tempo_map:
+        if part.tempo_map is not None and not _same_tempo(part.tempo_map, self.tempo_map):
             raise ScoreError(
                 f"part {part.name!r} was baked at {part.tempo_map}, the project's tempo is {self.tempo_map}"
             )
@@ -221,8 +234,9 @@ class Project:
         Path(path).write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False, width=200), encoding="utf-8")
 
     @classmethod
-    def load(cls, path: str | Path) -> Project:
-        """Every track of a `.ustx` with its parts."""
+    def load(cls, path: str | Path, *, offset: float = 0.0) -> Project:
+        """Every track of a `.ustx` with its parts. offset: the one the project was made with (see the module's
+        doc), so that more voice parts are placed after its lead-in and its tempo map is the score's."""
         raw = _ustx.read(Path(path))
         if int(raw.get("resolution", _ustx.RESOLUTION)) != _ustx.RESOLUTION:
             raise ScoreError(f"{path}: {raw['resolution']} ticks a beat (OpenUtau writes {_ustx.RESOLUTION})")
@@ -233,11 +247,14 @@ class Project:
             (int(t.get("bar_position", 0)), int(t.get("beat_per_bar", 4)), int(t.get("beat_unit", 4)))
             for t in raw.get("time_signatures") or []
         ]
-        out = cls(tempos[0][1], time_signatures=sigs or None, name=str(raw.get("name") or ""))
+        lead = round(offset * tempos[0][1] / 60 * _ustx.RESOLUTION) if offset > 0 else 0
+        if any(at < lead for at, _ in tempos[1:]):
+            raise ScoreError(f"{path}: a tempo change in the lead-in of {offset} s, which is at the first tempo")
+        tmap = [(0.0, tempos[0][1])] + [((at - lead) / _ustx.RESOLUTION, bpm) for at, bpm in tempos[1:]]
+        out = cls(tmap, offset=offset, time_signatures=sigs or None, name=str(raw.get("name") or ""))
         out.comment = str(raw.get("comment") or "")
         out.tempos = tempos
-        out.tempo_map = [(at / _ustx.RESOLUTION, bpm) for at, bpm in tempos]
-        for k, t in enumerate(raw.get("tracks") or []):
+        for k, t in enumerate(raw.get("tracks") or [{}]):  # no tracks: one, as Score.load reads it
             t = t or {}
             out.tracks.append(
                 Track(

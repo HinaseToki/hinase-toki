@@ -124,7 +124,7 @@ song.save("cover.ustx")
 
 OpenUtau does not skip the start of a wave part's audio, so the offset moves the voice parts instead (1.25 s at
 120 BPM: 1200 ticks; the backing stays at 0). `openutau.Project.load` reads every track of a `.ustx` and writes it
-again with its tracks, parts, volume and pan.
+again with its tracks, parts, volume and pan (`offset=`: the lead-in it was made with, to add more baked parts).
 Tempo maps: `Score(notes, tempo=[(0, 120), (32, 140)])`.
 
 ## Song making

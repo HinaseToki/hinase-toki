@@ -155,7 +155,7 @@ def test_overlapping_notes_are_left_out_as_openutau_leaves_them_out(tmp_path):
     assert isinstance(lead, openutau.VoicePart)
     lead.notes.insert(1, {**lead.notes[0], "position": 240, "duration": 120, "lyric": "ぜ"})  # starts inside か
     song.save(tmp_path / "o.ustx")
-    with pytest.warns(UserWarning, match="1 notes start before the note before them has ended.*tick 240"):
+    with pytest.warns(UserWarning, match="1 note starting before the note before has ended is left out.*tick 240"):
         score = toki.Score.load(tmp_path / "o.ustx")
     assert [n.lyric for n in score if n.midi is not None] == ["か", "ら", "さ"]
     assert score.seconds == toki.Score.load(TWO).seconds
@@ -170,3 +170,77 @@ def test_a_tension_curve_goes_to_openutau_as_tenc_and_back(tmp_path, voice):
     assert toki.Score.load(tmp_path / "t.ustx").curves["tension"] == score.curves["tension"]
     with pytest.raises(UnsupportedControl, match="tension"):  # a voice without tension cannot sing it
         voice.plan(score)
+
+
+def test_a_late_recording_is_placed_through_the_tempo_map():
+    # 1.25 s: 0.5 s at 120 BPM (one beat), then 0.75 s at 60 BPM (0.75 beat): beat 1.75, tick 840
+    late = openutau.Project([(0, 120), (1, 60)], offset=-1.25)
+    late.add_wave("inst.wav")
+    assert late.tracks[0].parts[0].position == 840
+    assert late.tempos == [(0, 120), (480, 60)]
+
+
+def _part(notes, position, name):
+    notes = [{"position": at, "duration": d, "tone": 60, "lyric": lyric} for at, d, lyric in notes]
+    return openutau.VoicePart(notes, [], position, 1920, name)
+
+
+def test_notes_of_overlapping_parts_are_all_sung_and_cut_short_where_the_next_starts(tmp_path):
+    song = openutau.Project(120)
+    song.tracks.append(openutau.Track("Lead"))
+    song.tracks[0].parts += [
+        _part([(0, 960, "か"), (960, 960, "ら")], 0, "A"),
+        _part([(0, 960, "と")], 480, "B"),  # a part over part A, as OpenUtau sings it: both sing
+    ]
+    song.save(tmp_path / "o.ustx")
+    with pytest.warns(UserWarning, match="parts overlap.*2 notes cut short.*tick 0"):
+        score = toki.Score.load(tmp_path / "o.ustx")
+    assert [(n.lyric, n.beats) for n in score] == [("か", 1), ("と", 1), ("ら", 2)]
+
+
+def test_the_overlap_rule_is_kept_inside_each_part(tmp_path):
+    song = openutau.Project(120)
+    song.tracks.append(openutau.Track("Lead"))
+    song.tracks[0].parts += [
+        _part([(0, 480, "か")], 0, "A"),
+        _part([(0, 960, "ら"), (480, 480, "さ")], 960, "B"),  # さ starts inside ら: OpenUtau leaves it out
+    ]
+    song.save(tmp_path / "o.ustx")
+    with pytest.warns(UserWarning, match=r"track 0: 1 note starting before .* left out.*tick 1440"):
+        score = toki.Score.load(tmp_path / "o.ustx")
+    assert [(n.lyric, n.beats) for n in score] == [("か", 1), ("", 1), ("ら", 2)]
+
+
+def test_a_loaded_project_keeps_its_lead_in_when_told_it(voice, tmp_path):
+    lead = toki.Score([N("か", "A4", 2), N("ら", "B4", 2), N("と", "G4", 2)], [(0, 120), (3, 90)])
+    song = openutau.Project(lead.tempo_map, offset=1.0, name="a")
+    song.add_voice(openutau.bake_part(voice, lead, seed=1), name="Lead")
+    song.save(tmp_path / "a.ustx")
+
+    back = openutau.Project.load(tmp_path / "a.ustx", offset=1.0)
+    assert back == song and back.tempo_map == song.tempo_map
+    back.add_voice(openutau.bake_part(voice, lead, seed=2), name="Again")
+    assert [t.parts[0].position for t in back.tracks] == [960, 960]
+    # without the offset the lead-in is part of the tempo map, and a part baked without it is refused
+    with pytest.raises(ScoreError, match="tempo"):
+        openutau.Project.load(tmp_path / "a.ustx").add_voice(openutau.bake_part(voice, lead, seed=2))
+    with pytest.raises(ScoreError, match="lead-in"):
+        openutau.Project.load(tmp_path / "a.ustx", offset=4.0)  # the tempo change at tick 2400 is inside it
+
+
+def test_a_project_without_tracks_reads_as_score_load_reads_it(tmp_path):
+    doc = {"resolution": 480, "tempos": [{"position": 0, "bpm": 120}]}
+    doc["voice_parts"] = [{"track_no": 0, "position": 0, "notes": [{"position": 0, "duration": 480, "tone": 60}]}]
+    (tmp_path / "bare.ustx").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    song = openutau.Project.load(tmp_path / "bare.ustx")
+    assert len(song.tracks) == 1 and len(song.tracks[0].parts) == 1
+    assert [n.midi for n in toki.Score.load(tmp_path / "bare.ustx")] == [60]
+
+
+def test_a_tempo_is_any_real_number_and_compared_with_a_part_to_rounding(voice):
+    import numpy as np
+
+    assert openutau.Project(np.int64(120)).tempo_map == [(0.0, 120)]
+    lead = _lines()[0]
+    part = openutau.bake_part(voice, lead, seed=1)
+    openutau.Project(120 + 1e-9).add_voice(part)
