@@ -34,7 +34,7 @@ let nextId = 1, ppb = 80, tool = "pen", lane = "pitch", playhead = 0, lastTone =
 let selected = new Set(), badNotes = new Set(), undo = [], redo = [], clipboard = [];
 let sung = null; // the last take: { buffer, pcm, phrases, line, lead (s before beat 0), tempo }
 let version = 0; // counts edits, so a take sung from an older version is not taken as current
-let dirty = true, busy = false, wantPlay = false;
+let dirty = true, busy = false, pending = null; // pending: "play" or "render", done when the engine can
 let engineReady = false, engineFailed = "", voiceReady = false, voiceFailed = "";
 let hoverTone = null, hoverExpr = null, drag = null, exprDrag = null, editing = null;
 
@@ -101,9 +101,15 @@ function remember() {
   let size = undo.reduce((s, u) => s + u.length, 0);
   while (undo.length > 100 || (undo.length > 1 && size > 20e6)) size -= undo.shift().length; // at most 100 steps, about 40 MB
 }
-let saveTimer = 0;
+let saveTimer = 0, otherTab = false;
+window.addEventListener("storage", (e) => {
+  if (e.key !== "toki-studio" || otherTab) return;
+  otherTab = true; clearTimeout(saveTimer); saveTimer = 0;
+  status("다른 탭에서 같은 작업을 고쳤습니다. 서로 덮어쓰지 않도록 이 탭의 자동 저장을 멈췄습니다. 이 탭의 내용을 지키려면 파일 > 작업 파일 저장(.json)을 쓰세요.", true);
+});
 function saveNow() {
   clearTimeout(saveTimer); saveTimer = 0;
+  if (otherTab) return;
   try { localStorage.setItem("toki-studio", JSON.stringify({ ...proj, nextId })); } catch (e) { /* storage full or blocked */ }
 }
 function changed() {
@@ -140,7 +146,7 @@ function startEngine() {
   const wheels = new URLSearchParams(location.search).get("wheels"); // honoured by the worker only on localhost
   if (worker) { worker.terminate(); failCalls("엔진을 다시 시작했습니다. 다시 눌러 주세요."); }
   if (playing) pause();
-  engineReady = false; engineFailed = ""; voiceReady = false; voiceFailed = ""; busy = false; wantPlay = false; sung = null; dirty = true;
+  engineReady = false; engineFailed = ""; voiceReady = false; voiceFailed = ""; busy = false; pending = null; sung = null; dirty = true;
   $("render").disabled = false; progress(true); $("engineState").textContent = "엔진 준비 중";
   worker = new Worker(`engine.mjs?backend=${cfg.backend}&threads=${cfg.threads}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
   const me = worker;
@@ -157,18 +163,19 @@ function startEngine() {
       voiceReady = true; if (!busy) progress(null);
       engineLabel = `${m.info.name} · ${engineLabel}`; $("engineState").textContent = engineLabel;
       if (!busy) status("준비됐습니다. 재생(Space)을 누르면 부릅니다. 처음 부를 때 목소리 모델 약 470 MB를 받습니다.");
-      if (wantPlay && !busy) play(true);
+      if (pending && !busy) { const p = pending; pending = null; p === "play" ? play(true) : render(); }
     } else if (m.type === "voicefail") {
-      voiceFailed = m.text; wantPlay = false; progress(null); $("engineState").textContent = "목소리를 받지 못했습니다";
+      if (engineFailed) return; // the engine itself failed: that message stands
+      voiceFailed = m.text; pending = null; progress(null); $("engineState").textContent = "목소리를 받지 못했습니다";
       status(`${m.text} 파일 열기와 저장은 됩니다. 부르려면 연결을 확인하고 도구 > 엔진 다시 시작을 눌러 주세요.`, true);
     } else if (m.type === "fatal") {
-      engineFailed = m.text; wantPlay = false; progress(null); $("engineState").textContent = "엔진을 시작하지 못했습니다";
+      engineFailed = m.text; pending = null; progress(null); $("engineState").textContent = "엔진을 시작하지 못했습니다";
       status(engineProblem(), true);
     } else if (m.type === "result") { const f = calls.get(m.id); calls.delete(m.id); if (f) f(m); }
   };
   worker.onerror = (e) => {
     if (me !== worker) return;
-    engineFailed = e.message || "알 수 없는 오류"; wantPlay = false; progress(null);
+    engineFailed = e.message || "알 수 없는 오류"; pending = null; progress(null);
     $("engineState").textContent = "엔진 오류"; failCalls(engineFailed); status(engineProblem(), true);
   };
 }
@@ -205,13 +212,16 @@ function beep(tone) {
   g.gain.setValueAtTime(0.12, c.currentTime); g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.25);
   o.connect(g).connect(c.destination); o.start(); o.stop(c.currentTime + 0.26);
 }
-async function render() {
-  if (busy) { status("이미 부르는 중입니다. 끝나면 알려 드립니다."); return false; }
+async function render(intent = "render") {
+  if (busy) { if (intent === "play") pending = "play"; status(intent === "play" ? "부르는 중입니다. 다 부르면 바로 재생합니다." : "이미 부르는 중입니다. 끝나면 알려 드립니다."); return false; }
   const problem = engineProblem();
   if (problem) { status(problem, true); return false; }
   if (voiceFailed) { status(`목소리를 받지 못해 부를 수 없습니다: ${voiceFailed}`, true); return false; }
   if (!proj.notes.length) { status("음표가 없습니다. 펜(2)으로 음표를 그려 주세요."); return false; }
-  if (!engineReady || !voiceReady) { wantPlay = true; status("엔진이 준비되는 대로 부릅니다."); return false; }
+  if (!engineReady || !voiceReady) {
+    if (intent === "export") { status("엔진이 아직 준비 중입니다. 준비되면 다시 내보내 주세요."); return false; }
+    pending = intent; status(intent === "play" ? "엔진이 준비되는 대로 부르고 재생합니다." : "엔진이 준비되는 대로 부릅니다."); return false;
+  }
   const sent = version;
   busy = true; status("부르는 중: 준비"); progress(true); $("render").disabled = true;
   const t = performance.now(), me = worker;
@@ -220,7 +230,7 @@ async function render() {
   busy = false; $("render").disabled = false; progress(null);
   if (engineLabel && voiceReady) $("engineState").textContent = engineLabel;
   if (m.error) {
-    wantPlay = false;
+    pending = null;
     badNotes = new Set([...(m.note ? [m.note] : []), ...(m.dropped || [])]);
     const lyric = m.note && proj.notes.find((n) => n.id === m.note);
     status(lyric ? `"${lyric.lyric}"(빨간 음표)를 읽을 수 없습니다. 히라가나, 가타카나, 한글 발음이나 로마자로 적어 주세요.` : `부르지 못했습니다: ${m.error}`, true);
@@ -239,14 +249,18 @@ async function render() {
   else if (badNotes.size) status(`불렀습니다(${took}). 다른 음표와 같은 박에서 시작하는 음표 ${badNotes.size}개(빨간색)는 부르지 않았습니다.`, true);
   else status(`불렀습니다: ${took}`);
   draw();
-  if (wantPlay && !dirty) { wantPlay = false; startPlayback(); }
+  const after = pending; pending = null;
+  if (after === "play" || intent === "play") {
+    if (dirty) setTimeout(() => render("play"), 0); // edited while it sang: sing the changed phrases, then play
+    else startPlayback();
+  } else if (after === "render" && dirty) setTimeout(() => render(), 0);
   return true;
 }
 async function play(resume = false) {
   if (playing && !resume) return pause();
   audio();
-  if (busy) { wantPlay = true; status("부르는 중입니다. 다 부르면 바로 재생합니다."); return; }
-  if (dirty || !sung) { wantPlay = true; await render(); return; }
+  if (busy) { pending = "play"; status("부르는 중입니다. 다 부르면 바로 재생합니다."); return; }
+  if (dirty || !sung) { await render("play"); return; }
   startPlayback();
 }
 function startPlayback() {
@@ -263,7 +277,7 @@ function startPlayback() {
 }
 function setPlayIcon(on) { $("play").innerHTML = on ? ICON.pause : ICON.play; $("play").setAttribute("aria-label", on ? "일시정지" : "재생"); }
 function pause() {
-  wantPlay = false;
+  if (pending === "play") pending = null;
   if (!playing) return;
   playing = false; const s = source; source = null; try { s.stop(); } catch (e) { /* ended */ }
   setPlayIcon(false); draw();
@@ -503,10 +517,20 @@ function at(e) {
 }
 const edgeZone = (n) => Math.min(7, (n.len * ppb) / 3);
 $("roll").addEventListener("contextmenu", (e) => e.preventDefault());
+const touches = new Map();
+function touchMid() { const v = [...touches.values()]; return { x: v.reduce((s, q) => s + q.x, 0) / v.length, y: v.reduce((s, q) => s + q.y, 0) / v.length }; }
 $("roll").addEventListener("pointerdown", (e) => {
   $("rollWrap").focus({ preventScroll: true }); closeLyric(true);
   const p = at(e), wrap = $("rollWrap");
   $("roll").setPointerCapture(e.pointerId);
+  if (e.pointerType === "touch") {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size >= 2 || (tool === "select" && p.y >= RULER && p.x >= KEYS && !noteAt(p.beat, p.tone))) {
+      if (drag && drag.kind === "new") { removeNotes(new Set([drag.note.id])); undo.pop(); changed(); } // a second finger: the stroke was a pan
+      else if (drag && drag.did && undo.length) restore(undo.pop());
+      const m = touchMid(); drag = { kind: "pan", x: m.x, y: m.y, sl: wrap.scrollLeft, st: wrap.scrollTop, touch: true }; return;
+    }
+  }
   if (e.button === 1) { e.preventDefault(); drag = { kind: "pan", x: e.clientX, y: e.clientY, sl: wrap.scrollLeft, st: wrap.scrollTop }; return; }
   if (p.y < RULER) { if (p.x >= KEYS) { drag = { kind: "scrub", was: playing }; pause(); playhead = Math.max(0, snap(p.beat)); draw(); } return; }
   if (p.x < KEYS) { beep(p.tone); return; }
@@ -551,7 +575,9 @@ $("roll").addEventListener("pointermove", (e) => {
     return;
   }
   if (drag.kind === "pan") {
-    const wrap = $("rollWrap"); wrap.scrollLeft = drag.sl - (e.clientX - drag.x); wrap.scrollTop = drag.st - (e.clientY - drag.y);
+    let x = e.clientX, y = e.clientY;
+    if (drag.touch) { if (!touches.has(e.pointerId)) return; touches.set(e.pointerId, { x, y }); ({ x, y } = touchMid()); }
+    const wrap = $("rollWrap"); wrap.scrollLeft = drag.sl - (x - drag.x); wrap.scrollTop = drag.st - (y - drag.y);
   } else if (drag.kind === "scrub") {
     if (p.x >= KEYS) { playhead = Math.max(0, snap(p.beat)); draw(); }
   } else if (drag.kind === "erase") {
@@ -592,7 +618,11 @@ $("roll").addEventListener("pointermove", (e) => {
     draw();
   }
 });
-function endDrag() {
+function endDrag(e) {
+  if (e && e.pointerType === "touch") {
+    touches.delete(e.pointerId);
+    if (drag && drag.touch) { if (touches.size) { const m = touchMid(); Object.assign(drag, { x: m.x, y: m.y, sl: $("rollWrap").scrollLeft, st: $("rollWrap").scrollTop }); return; } drag = null; return; }
+  }
   if (!drag) return;
   const d = drag; drag = null;
   if (d.kind === "scrub" && d.was) startPlayback();
@@ -761,11 +791,16 @@ function newProject(example) {
   status(example ? "예제를 불러왔습니다. 재생(Space)을 눌러 들어 보세요." : "새 프로젝트입니다. 되돌리기(Ctrl+Z)로 이전 작업으로 돌아갈 수 있습니다.");
 }
 function splitLyrics(text) {
+  if (text.includes("\n")) return text.replace(/\s+$/, "").split("\n").map((l) => l.replace(/\s+/g, "")); // one lyric per line; an empty line keeps the old
   text = text.trim(); if (!text) return [];
-  if (text.includes("\n")) return text.split("\n").map((l) => l.replace(/\s+/g, "")); // one lyric per line, an empty line keeps the old
   if (/\s/.test(text)) return text.split(/\s+/);
-  const out = [];
-  for (const ch of text) { if (/[ゃゅょぁぃぅぇぉゎャュョァィゥェォヮ]/.test(ch) && out.length) out[out.length - 1] += ch; else out.push(ch); }
+  const out = []; // written together: one note per kana or hangul syllable, a run of romaji stays one lyric
+  for (const ch of text) {
+    const last = out[out.length - 1];
+    if (last !== undefined && /[ゃゅょぁぃぅぇぉゎャュョァィゥェォヮ]/.test(ch)) out[out.length - 1] += ch;
+    else if (last !== undefined && /^[A-Za-z]$/.test(ch) && /[A-Za-z]$/.test(last) && !/[aiueoAIUEO]$/.test(last)) out[out.length - 1] += ch;
+    else out.push(ch);
+  }
   return out;
 }
 
@@ -797,7 +832,7 @@ function lyricsDialog() {
     el("p", { className: "muted", id: "lyricsHelp", textContent: "한 줄에 음표 하나씩입니다. 한 줄로 쓰면 띄어쓰기 단위로, 띄어 쓰지 않으면 한 글자씩 들어갑니다. 히라가나, 가타카나, 한글 발음, 로마자, 늘이기(+ 또는 ー)를 쓸 수 있습니다." }),
     el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count], () => {
     if (area.value === start) return;
-    const parts = splitLyrics(area.value); if (!parts.length) return;
+    const parts = target.length === 1 ? [area.value.replace(/\s+/g, "")] : splitLyrics(area.value); if (!parts.length || !parts[0] && parts.length === 1) return;
     remember(); let n = 0;
     target.forEach((note, i) => { if (parts[i] && setLyric(note, parts[i])) n++; });
     changed(); status(`가사 ${n}개를 바꿨습니다.`);
@@ -846,8 +881,9 @@ function download(name, bytes, type) {
 }
 async function exportWav() {
   if (busy) return status("부르는 중입니다. 끝난 뒤에 내보내 주세요.");
-  if (dirty || !sung) { status("내보내기 전에 부릅니다."); const ok = await render(); if (!ok || dirty) return; }
-  const level = Number($("volume").value), pcm = sung.pcm, sr = sung.buffer.sampleRate, buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf);
+  if (dirty || !sung) { status("내보내기 전에 부릅니다."); const ok = await render("export"); if (!ok) return; if (dirty) return status("내보내기 전에 노래가 바뀌었습니다. 다시 내보내 주세요."); }
+  const sr = sung.buffer.sampleRate, pcm = sung.pcm.subarray(Math.min(sung.pcm.length, Math.round(sung.lead * sr))); // beat 0 at the file's start
+  const level = Number($("volume").value), buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf);
   const text = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
   text(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); text(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
   v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); text(36, "data"); v.setUint32(40, pcm.length * 2, true);
@@ -864,7 +900,7 @@ async function exportProject(ext) {
   if (m.error) return status(`저장하지 못했습니다: ${m.error}`, true);
   download("toki." + ext, m.bytes, "application/octet-stream");
   if (m.dropped && m.dropped.length) { badNotes = new Set(m.dropped); draw(); status(`toki.${ext}를 저장했지만, 다른 음표와 같은 박에서 시작하는 음표 ${m.dropped.length}개(빨간색)는 빠졌습니다. 모두 지키려면 작업 파일(.json)로 저장하세요.`, true); }
-  else status(`toki.${ext}를 저장했습니다.`);
+  else status(`toki.${ext}를 저장했습니다.` + (proj.feel ? ` 창법(${proj.feel})은 이 형식에 담기지 않습니다. 창법까지 지키려면 작업 파일(.json)로도 저장하세요.` : ""));
 }
 function loadProject(p, name) {
   remember(); pause();
@@ -928,7 +964,7 @@ const MENUS = [
     ["프로젝트 저장 (.toki.yaml)", "Ctrl+S", () => exportProject("toki.yaml")], ["작업 파일 저장 (.json, 엔진 없이)", "", () => exportProject("json")], ["오디오 내보내기 (.wav)", "", exportWav], ["OpenUtau 프로젝트로 내보내기 (.ustx)", "", () => exportProject("ustx")]]],
   ["편집", [["되돌리기", "Ctrl+Z", doUndo], ["다시 하기", "Ctrl+Y", doRedo], null, ["잘라내기", "Ctrl+X", cut], ["복사", "Ctrl+C", copy], ["붙여넣기", "Ctrl+V", paste], ["삭제", "Delete", deleteSelected], ["모두 선택", "Ctrl+A", selectAll], null, ["재생 위치에 음표 넣기", "N", insertNote], ["가사 편집…", "Ctrl+L", lyricsDialog]]],
   ["일괄 편집", [["그리드에 맞추기", "", quantize], ["겹친 음표 고치기", "", fixOverlap], ["한 옥타브 위로", "Ctrl+↑", () => transpose(12)], ["한 옥타브 아래로", "Ctrl+↓", () => transpose(-12)], null, ["이 표현 곡선 지우기", "", clearCurve]]],
-  ["프로젝트", [["템포…", "", tempoDialog], ["다시 부르기", "", render]]],
+  ["프로젝트", [["템포…", "", tempoDialog], ["다시 부르기", "", () => render()]]],
   ["도구", [["가수…", "", singerDialog], ["설정…", "", settingsDialog], ["엔진 다시 시작", "", startEngine]]],
   ["도움말", [["단축키", "", help], ["OpenUtau용으로 굽는 방법 (toki bake)", "", () => window.open("https://github.com/HinaseToki/hinase-toki#openutau", "_blank", "noopener")]]],
 ];
@@ -1000,7 +1036,8 @@ const EDITOR = new Set(["rollWrap", "roll", "expr", "overview", "phonemes"]);
 document.addEventListener("keydown", (e) => {
   if ($("dlg").open || e.isComposing) return;
   const t = e.target, mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-  if (t.matches("input, textarea, select, [contenteditable]")) return; // typing belongs to the field
+  const typing = t.matches("textarea, [contenteditable], input:not([type=checkbox]):not([type=range]):not([type=radio]):not([type=button])");
+  if (typing || (t.tagName === "SELECT" && !mod)) return; // typing belongs to the field
   const inEditor = t === document.body || EDITOR.has(t.id); // plain keys act only in the editor, never on a focused control
   const run = (f) => { e.preventDefault(); f(); };
   if (mod && e.altKey && k === "n") return run(() => newProject(false));
@@ -1039,11 +1076,13 @@ document.addEventListener("keydown", (e) => {
   else if (k === "l") run(() => toggle("showExpr"));
 });
 document.querySelectorAll(".tool").forEach((b) => { b.onclick = () => setTool(b.dataset.tool); });
-$("play").onclick = () => play(); $("stop").onclick = stop; $("render").onclick = render; $("toStart").onclick = toStart;
+$("play").onclick = () => play(); $("stop").onclick = stop; $("render").onclick = () => render(); $("toStart").onclick = toStart;
 $("bpm").onclick = tempoDialog; $("singer").onclick = singerDialog; $("lyricsBtn").onclick = lyricsDialog;
 $("timesig").onclick = () => status("박자는 4/4로 고정입니다.");
 $("mute").onclick = () => { $("mute").setAttribute("aria-pressed", String(!muted())); setGain(); };
 $("volume").oninput = setGain;
+for (const c of document.querySelectorAll(".tool, #mute, #tools input[type=checkbox], #volume, #toStart, #play, #stop, #render"))
+  c.addEventListener("pointerup", (e) => { if (e.pointerType === "mouse") $("rollWrap").focus({ preventScroll: true }); }); // the click still reaches the control
 $("feel").onchange = () => { remember(); proj.feel = $("feel").value; changed(); };
 $("snap").onchange = () => { draw(); $("rollWrap").focus(); };
 $("showPitch").onchange = draw;

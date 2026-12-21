@@ -1,7 +1,7 @@
 html { color-scheme: dark light; }
 :root {
   --bg: #1c1e22; --panel: #25282d; --panel2: #2e3238; --line: #3a3f47; --line2: #2b2f35; --bar: #4a505a;
-  --text: #e4e7ec; --muted: #a3abb9; --accent: #2b6cb4; --accent2: #82bff6; --bad: #c9414a; --pitch: #f28db3; --playhead: #f2c14e;
+  --text: #e4e7ec; --muted: #a3abb9; --accent: #2b6cb4; --accent2: #82bff6; --bad: #c9414a; --badText: #f2868c; --pitch: #f28db3; --playhead: #f2c14e;
   --white-row: #272a30; --black-row: #212328; --hover-row: #2f3844; --part: #24384d;
   --note: #2d6fb5; --noteEdge: #1f5690; --noteText: #ffffff; --noteSel: #f2b552; --noteSelEdge: #c98a26; --noteSelText: #2a1c05;
   --key-white: #e9ebee; --key-black: #2c2f35; --key-edge: #a7adb6; --key-label: #4b525d;
@@ -10,7 +10,7 @@ html { color-scheme: dark light; }
 }
 @media (prefers-color-scheme: light) {
   :root { --bg: #eef0f3; --panel: #fafbfc; --panel2: #eef0f3; --line: #cfd4db; --line2: #e3e6ea; --bar: #b9c0ca; --text: #1d2127; --muted: #57606e;
-    --accent: #2563a8; --accent2: #2563a8; --bad: #b8343c; --pitch: #d23f7a; --playhead: #d99a12;
+    --accent: #2563a8; --accent2: #2563a8; --bad: #b8343c; --badText: #b8343c; --pitch: #d23f7a; --playhead: #d99a12;
     --white-row: #ffffff; --black-row: #f2f4f7; --hover-row: #e6effa; --part: #dceafa;
     --note: #2f6db0; --noteEdge: #22558c; --noteText: #ffffff; --noteSel: #f3b24a; --noteSelEdge: #cf8a1c; --noteSelText: #2a1c05;
     --key-white: #ffffff; --key-black: #3a3e45; --key-edge: #c5cbd3; --key-label: #6a7280;
@@ -63,7 +63,7 @@ select { background: var(--panel2); border: 1px solid var(--line); border-radius
 body.noPhonemes #phonemes, body.noExpr #exprPanel { display: none; }
 
 #status { display: flex; gap: 12px; padding: 3px 10px; background: var(--panel); border-top: 1px solid var(--line); font-size: 12px; white-space: nowrap; overflow: hidden; }
-#statusText.bad { color: var(--bad); }
+#statusText.bad { color: var(--badText, var(--bad)); }
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; min-width: 340px; max-width: 560px; }
 dialog::backdrop { background: #0007; }
 dialog h2 { margin: 0 0 10px; font-size: 15px; }

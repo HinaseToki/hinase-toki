@@ -257,13 +257,14 @@ async function boot() {
   self.postMessage({ type: "ready", backend, threads: ort.env.wasm.numThreads });
 }
 async function bootVoice() { // the voice's small files; the graphs themselves load on the first sing
-  await ready;
+  try { await ready; } catch (e) { return false; } // the engine failed: that is reported once, as fatal
   status("목소리 정보 받는 중");
   for (const f of FILES) {
     py.FS.mkdirTree("/voice/" + f.split("/").slice(0, -1).join("/"));
     py.FS.writeFile("/voice/" + f, f.endsWith(".onnx") ? new Uint8Array(0) : await fetched(f));
   }
   self.postMessage({ type: "voice", info: JSON.parse(py.globals.get("info")()) });
+  return true;
 }
 
 const ready = boot().catch((err) => { self.postMessage({ type: "fatal", text: String((err && err.message) || err) }); throw err; });
@@ -275,7 +276,7 @@ self.onmessage = async (e) => {
   try {
     await ready;
     if (m.cmd === "sing") {
-      await voiceReady;
+      if (!(await voiceReady)) throw new Error("엔진을 시작하지 못했습니다");
       const res = (await py.globals.get("sing").callPromising(JSON.stringify(m.project))).toJs();
       const report = JSON.parse(res[0]);
       if (report.error) self.postMessage({ type: "result", id: m.id, error: report.error, note: report.note });
