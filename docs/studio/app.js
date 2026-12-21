@@ -66,6 +66,11 @@ const isObj = (x) => x && typeof x === "object" && !Array.isArray(x);
 function cleanProject(raw) { // a project from storage or a file, with anything unusable dropped
   const out = { tempo: 120, notes: [], curves: {}, feel: "" };
   if (!isObj(raw)) return out;
+  if (isObj(raw.backing) && typeof raw.backing.name === "string") {
+    const b = raw.backing;
+    out.backing = { name: b.name.slice(0, 200), offset: Number.isFinite(b.offset) ? Math.max(-600, Math.min(600, b.offset)) : 0,
+      gain: Number.isFinite(b.gain) ? Math.max(0, Math.min(1.5, b.gain)) : 0.8, muted: b.muted === true };
+  }
   if (Number.isFinite(raw.tempo) && raw.tempo > 0) out.tempo = Math.min(1000, Math.max(10, raw.tempo));
   if (typeof raw.feel === "string") out.feel = raw.feel;
   const seen = new Set();
@@ -88,13 +93,13 @@ function cleanProject(raw) { // a project from storage or a file, with anything 
   }
   return out;
 }
-function snapshot() { return JSON.stringify({ tempo: proj.tempo, notes: proj.notes, curves: proj.curves, feel: proj.feel }); }
+function snapshot() { return JSON.stringify({ tempo: proj.tempo, notes: proj.notes, curves: proj.curves, feel: proj.feel, backing: proj.backing }); }
 function restore(text) {
   const before = proj.tempo;
   proj = cleanProject(JSON.parse(text));
   if (playing && proj.tempo !== before) pause();
   selected = new Set([...selected].filter((id) => proj.notes.some((n) => n.id === id)));
-  $("feel").value = proj.feel; changed();
+  $("feel").value = proj.feel; syncBacking(); changed();
 }
 function remember(before = snapshot()) {
   undo.push(before); redo = [];
@@ -119,6 +124,7 @@ function scheduleAuto() { // like OpenUtau's pre-render: when editing pauses, th
   autoTimer = setTimeout(() => { if (drag || exprDrag || editing !== null || $("dlg").open || playing) return scheduleAuto(); render("auto"); }, 1200);
 }
 function autoRender() { return readEngineConfig().auto; }
+function saveSoon() { if (!saveTimer) saveTimer = setTimeout(saveNow, 400); }
 function changed() {
   version++; dirty = true; badNotes = new Set();
   if (otherTab) { otherTab = false; status("이 탭에서 고친 내용으로 다시 자동 저장합니다 (다른 탭의 저장 내용은 덮어씁니다).", true); }
@@ -211,14 +217,18 @@ function engineProject(steps = FULL_STEPS) {
 }
 
 // ---------------------------------------------------------------- audio
-let ctx = null, gain = null, source = null, playing = false, startedAt = 0, startedT = 0, raf = 0;
+let ctx = null, gain = null, bgain = null, source = null, bsource = null, playing = false, startedAt = 0, startedT = 0, raf = 0;
+let clock = { lead: 0, tempo: 120 }; // how the playing audio's seconds map to beats
 function audio() {
-  if (!ctx) { ctx = new AudioContext(); gain = ctx.createGain(); gain.connect(ctx.destination); setGain(); }
+  if (!ctx) { ctx = new AudioContext(); gain = ctx.createGain(); gain.connect(ctx.destination); bgain = ctx.createGain(); bgain.connect(ctx.destination); setGain(); }
   if (ctx.state === "suspended") ctx.resume();
   return ctx;
 }
 const muted = () => $("mute").getAttribute("aria-pressed") === "true";
-function setGain() { if (gain) gain.gain.value = muted() ? 0 : Number($("volume").value); }
+function setGain() {
+  if (gain) gain.gain.value = muted() ? 0 : Number($("volume").value);
+  if (bgain) bgain.gain.value = proj.backing && !proj.backing.muted ? proj.backing.gain : 0;
+}
 function beep(tone) {
   const c = audio(), o = c.createOscillator(), g = c.createGain();
   o.type = "triangle"; o.frequency.value = 440 * 2 ** ((tone - 69) / 12);
@@ -277,20 +287,24 @@ async function render(intent = "render") {
 async function play(resume = false) {
   if (playing && !resume) return pause();
   audio();
+  if (!proj.notes.length && backing) return startPlayback(); // only a backing: play it
   if (busy) { pending = "play"; status("부르는 중입니다. 다 부르면 바로 재생합니다."); return; }
   if (dirty || !sung) { await render("play"); return; }
   startPlayback();
 }
 function startPlayback() {
-  if (!sung) return;
-  const from = takeT(playhead);
-  if (from >= sung.buffer.duration - 0.02) { status("재생 위치가 노래 끝보다 뒤에 있습니다. 처음으로(Home)를 누르거나 눈금자를 눌러 위치를 옮기세요."); return; }
-  const s = audio().createBufferSource();
-  s.buffer = sung.buffer; s.connect(gain);
-  const from0 = playhead;
-  s.onended = () => { if (s === source && playing) { playing = false; source = null; playhead = from0; setPlayIcon(false); draw(); } };
-  source = s; s.start(0, Math.max(0, from));
-  playing = true; startedAt = ctx.currentTime; startedT = Math.max(0, from);
+  const c = audio(), T = c.currentTime + 0.05, from0 = playhead;
+  clock = sung && proj.notes.length ? { lead: sung.lead, tempo: sung.tempo } : { lead: 0, tempo: proj.tempo };
+  const from = clock.lead + (playhead * 60) / clock.tempo;
+  const vocal = sung && proj.notes.length && from < sung.buffer.duration - 0.02;
+  const back = backing && proj.backing ? proj.backing.offset + (playhead * 60) / clock.tempo : null; // seconds into the backing
+  const backPlays = back !== null && back < backing.buffer.duration - 0.02;
+  if (!vocal && !backPlays) { status("재생 위치가 노래 끝보다 뒤에 있습니다. 처음으로(Home)를 누르거나 눈금자를 눌러 위치를 옮기세요."); return; }
+  let left = 0;
+  const ended = () => { if (--left <= 0 && playing) { playing = false; source = bsource = null; playhead = from0; setPlayIcon(false); draw(); } };
+  if (vocal) { const s0 = c.createBufferSource(); s0.buffer = sung.buffer; s0.connect(gain); s0.onended = () => { if (s0 === source) ended(); }; source = s0; left++; s0.start(T, Math.max(0, from)); }
+  if (backPlays) { const b0 = c.createBufferSource(); b0.buffer = backing.buffer; b0.connect(bgain); b0.onended = () => { if (b0 === bsource) ended(); }; bsource = b0; left++; b0.start(T + Math.max(0, -back), Math.max(0, back)); }
+  playing = true; startedAt = T; startedT = Math.max(0, from); if (from < 0) startedT = from;
   setPlayIcon(true);
   if (!raf) raf = requestAnimationFrame(tick);
 }
@@ -298,16 +312,17 @@ function setPlayIcon(on) { $("play").innerHTML = on ? ICON.pause : ICON.play; $(
 function pause() {
   if (pending === "play") pending = null;
   if (!playing) return;
-  playing = false; const s = source; source = null; try { s.stop(); } catch (e) { /* ended */ }
-  setPlayIcon(false); draw();
+  playing = false;
+  for (const x of [source, bsource]) if (x) { try { x.stop(); } catch (e) { /* ended */ } }
+  source = bsource = null; setPlayIcon(false); draw();
 }
-function resume() { dirty ? render("play") : startPlayback(); }
+function resume() { dirty && proj.notes.length ? render("play") : startPlayback(); }
 function toStart() { const was = playing; pause(); playhead = 0; $("rollWrap").scrollLeft = 0; draw(); if (was) resume(); }
 function stop() { pause(); playhead = 0; $("rollWrap").scrollLeft = 0; draw(); }
 function tick() {
   raf = 0;
-  if (!playing || !sung) return;
-  playhead = Math.max(0, takeB(startedT + ctx.currentTime - startedAt));
+  if (!playing) return;
+  playhead = Math.max(0, ((startedT + Math.max(0, ctx.currentTime - startedAt) - clock.lead) * clock.tempo) / 60);
   const wrap = $("rollWrap"), x = playhead * ppb - wrap.scrollLeft;
   if (x > wrap.clientWidth - KEYS - 40 || x < 0) wrap.scrollLeft = Math.max(0, playhead * ppb - 80);
   draw(); raf = requestAnimationFrame(tick);
@@ -351,6 +366,15 @@ function drawRoll() {
     if (tone % 12 === 0 || tone % 12 === 5) { g.strokeStyle = css("--line2"); g.beginPath(); g.moveTo(KEYS, y + KEY_H + 0.5); g.lineTo(w, y + KEY_H + 0.5); g.stroke(); }
   }
   drawGrid(g, w, RULER, h);
+  if (backing && proj.backing && $("showBacking").checked) { // the backing's loudness along the bottom of the roll, to line beats up by eye
+    const band = Math.min(56, (h - RULER) / 3), base = h - 2, tempo = sung && !dirty ? sung.tempo : proj.tempo;
+    g.fillStyle = css("--wave"); g.globalAlpha = 0.5; g.beginPath(); g.moveTo(KEYS, base);
+    for (let x = KEYS; x <= w; x += 2) {
+      const t0 = proj.backing.offset + (((x - KEYS + wrap.scrollLeft) / ppb) * 60) / tempo, t1 = t0 + ((2 / ppb) * 60) / tempo;
+      g.lineTo(x, base - peakAt(t0, t1) * band);
+    }
+    g.lineTo(w, base); g.closePath(); g.fill(); g.globalAlpha = 1;
+  }
   g.font = `500 ${Math.min(13, Math.max(10, KEY_H - 6))}px system-ui, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif`;
   for (const n of proj.notes) { // notes
     const x = xOf(n.start), y = yOf(n.tone), nw = n.len * ppb;
@@ -468,9 +492,10 @@ function drawExpr() {
   }
   const px = Math.round(x0(playhead)) + 0.5; g.strokeStyle = css("--playhead"); g.beginPath(); g.moveTo(px, 0); g.lineTo(px, h); g.stroke();
 }
-function drawOverview() { // the track lane: one part holding the whole song, like a part in a DAW's arrangement view
+function drawOverview() { // the track lanes: one part per track, like the arrangement view of a DAW
   const [g, w, h] = fit($("overview")), total = songBeats(), wrap = $("rollWrap"), sx = (b) => (b / total) * w;
   if (w < 2) return;
+  const split = $("trackHead").offsetHeight; // the backing lane lines up with its header
   g.clearRect(0, 0, w, h); g.fillStyle = css("--white-row"); g.fillRect(0, 0, w, h);
   g.font = "10px system-ui, sans-serif"; g.textBaseline = "middle"; g.fillStyle = css("--panel"); g.fillRect(0, 0, w, 16);
   const barStep = Math.max(1, Math.ceil(total / 4 / (w / 48)));
@@ -479,15 +504,32 @@ function drawOverview() { // the track lane: one part holding the whole song, li
     g.strokeStyle = css("--line2"); g.beginPath(); g.moveTo(x, 16); g.lineTo(x, h); g.stroke();
     g.fillStyle = css("--muted"); g.fillText(String(bar + 1), x + 3, 8);
   }
-  g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(0, 16.5); g.lineTo(w, 16.5); g.stroke();
-  const end = Math.max(4, ...proj.notes.map((n) => n.start + n.len)), pw = Math.max(40, sx(Math.ceil(end / 4) * 4));
-  g.fillStyle = css("--part"); g.beginPath(); g.roundRect(1, 21, pw - 2, h - 25, 5); g.fill();
+  g.strokeStyle = css("--line"); g.beginPath(); g.moveTo(0, 16.5); g.lineTo(w, 16.5); g.moveTo(0, split + 0.5); g.lineTo(w, split + 0.5); g.stroke();
+  // the vocal part
+  const end = Math.max(4, ...proj.notes.map((n) => n.start + n.len)), pw = Math.max(40, sx(Math.ceil(end / 4) * 4)), top = 19, bottom = split - 3;
+  g.fillStyle = css("--part"); g.beginPath(); g.roundRect(1, top, pw - 2, bottom - top, 5); g.fill();
   g.strokeStyle = css("--note"); g.stroke();
-  g.fillStyle = css("--note"); g.beginPath(); g.roundRect(1, 21, pw - 2, 15, [5, 5, 0, 0]); g.fill();
-  g.fillStyle = "#fff"; g.font = "600 10px system-ui, sans-serif"; g.fillText("Toki", 7, 29);
+  g.fillStyle = css("--note"); g.beginPath(); g.roundRect(1, top, pw - 2, 13, [5, 5, 0, 0]); g.fill();
+  g.fillStyle = "#fff"; g.font = "600 10px system-ui, sans-serif"; g.fillText("Toki", 7, top + 7);
   const tones = proj.notes.map((n) => n.tone), lo = Math.min(60, ...tones) - 2, hi = Math.max(72, ...tones) + 2;
   g.fillStyle = css("--text");
-  for (const n of proj.notes) g.fillRect(sx(n.start), 40 + (1 - (n.tone - lo) / (hi - lo)) * (h - 50), Math.max(1.5, sx(n.len)), 2.5);
+  for (const n of proj.notes) g.fillRect(sx(n.start), top + 16 + (1 - (n.tone - lo) / (hi - lo)) * (bottom - top - 20), Math.max(1.5, sx(n.len)), 2);
+  // the backing part: its waveform where it sounds against the song's beats
+  if (backing && proj.backing) {
+    const tempo = proj.tempo, x0 = sx((-proj.backing.offset * tempo) / 60), x1 = sx(((backing.buffer.duration - proj.backing.offset) * tempo) / 60);
+    const bt = split + 3, bb = h - 3, mid = (bt + 13 + bb) / 2, half = (bb - bt - 15) / 2;
+    g.fillStyle = css("--wavePart"); g.beginPath(); g.roundRect(x0, bt, Math.max(4, x1 - x0), bb - bt, 5); g.fill();
+    g.strokeStyle = css("--wave"); g.stroke();
+    g.fillStyle = css("--wave"); g.beginPath(); g.roundRect(x0, bt, Math.max(4, x1 - x0), 13, [5, 5, 0, 0]); g.fill();
+    g.fillStyle = "#fff"; g.font = "600 10px system-ui, sans-serif"; g.save(); g.beginPath(); g.rect(x0, bt, Math.max(0, x1 - x0), 13); g.clip(); g.fillText(proj.backing.name, x0 + 6, bt + 7); g.restore();
+    g.fillStyle = css("--wave");
+    for (let x = Math.max(0, Math.floor(x0)); x < Math.min(w, x1); x++) {
+      const t0 = proj.backing.offset + ((x / w) * total * 60) / tempo, t1 = t0 + ((total / w) * 60) / tempo, p = peakAt(t0, t1);
+      g.fillRect(x, mid - p * half, 1, Math.max(1, 2 * p * half));
+    }
+  } else {
+    g.fillStyle = css("--muted"); g.font = "11px system-ui, sans-serif"; g.fillText("반주를 불러오면 여기에 파형이 보입니다. 좌우로 끌어 위치를 맞춥니다.", 8, (split + h) / 2);
+  }
   g.strokeStyle = css("--accent2"); g.globalAlpha = 0.9; g.strokeRect(sx(wrap.scrollLeft / ppb) + 0.5, 17.5, sx((wrap.clientWidth - KEYS) / ppb), h - 18); g.globalAlpha = 1;
   g.strokeStyle = css("--playhead"); g.beginPath(); g.moveTo(Math.round(sx(playhead)) + 0.5, 0); g.lineTo(Math.round(sx(playhead)) + 0.5, h); g.stroke();
 }
@@ -740,10 +782,30 @@ $("expr").addEventListener("pointerup", endExpr);
 $("expr").addEventListener("pointercancel", endExpr);
 $("expr").addEventListener("lostpointercapture", endExpr);
 $("expr").addEventListener("pointerleave", () => { hoverExpr = null; drawExpr(); });
+let laneDrag = null;
 $("overview").addEventListener("pointerdown", (e) => {
   const r = $("overview").getBoundingClientRect(), beat = ((e.clientX - r.left) / r.width) * songBeats();
+  if (backing && proj.backing && e.clientY - r.top > $("trackHead").offsetHeight) { // the backing lane: drag to move the backing
+    $("overview").setPointerCapture(e.pointerId);
+    laneDrag = { x: e.clientX, offset: proj.backing.offset, before: snapshot(), was: playing }; pause(); return;
+  }
   $("rollWrap").scrollLeft = Math.max(0, beat * ppb - ($("rollWrap").clientWidth - KEYS) / 2);
 });
+$("overview").addEventListener("pointermove", (e) => {
+  const r = $("overview").getBoundingClientRect();
+  $("overview").style.cursor = backing && e.clientY - r.top > $("trackHead").offsetHeight ? "ew-resize" : "pointer";
+  if (!laneDrag) return;
+  const beats = ((e.clientX - laneDrag.x) / r.width) * songBeats(), step = e.shiftKey ? 0.001 : 0.01;
+  setOffset(Math.round((laneDrag.offset - (beats * 60) / proj.tempo) / step) * step, false);
+});
+function endLaneDrag() {
+  if (!laneDrag) return;
+  const d = laneDrag; laneDrag = null;
+  if (snapshot() !== d.before) { remember(d.before); saveSoon(); status(`반주 시작: ${proj.backing.offset.toFixed(3)}초. 되돌리기는 Ctrl+Z입니다.`); }
+  if (d.was) startPlayback();
+}
+$("overview").addEventListener("pointerup", endLaneDrag);
+$("overview").addEventListener("pointercancel", endLaneDrag);
 
 // ---------------------------------------------------------------- commands
 function setTool(t) { tool = t; document.querySelectorAll(".tool").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === t))); }
@@ -805,7 +867,7 @@ function fixOverlap() {
 }
 function clearCurve() { if (proj.curves[lane] && Object.keys(proj.curves[lane]).length) { remember(); delete proj.curves[lane]; changed(); } }
 function newProject(example) {
-  remember(); pause(); proj = { tempo: 120, notes: [], curves: {}, feel: "" }; $("feel").value = "";
+  remember(); pause(); proj = { tempo: 120, notes: [], curves: {}, feel: "" }; $("feel").value = ""; backing = null; syncBacking();
   selected = new Set(); playhead = 0; $("trackName").textContent = "Track1";
   if (example) { let b = 0; for (const [l, t, len] of EXAMPLE) { addNote(b, t, len, l); b += len; } }
   changed(); saveNow(); $("rollWrap").scrollLeft = 0;
@@ -903,7 +965,7 @@ function help() {
     ["← →", "이전 / 다음 음표 고르기"], ["N 또는 Insert", "재생 위치에 음표 넣기"], ["↑ ↓ / Ctrl+↑ ↓", "반음 / 옥타브 이동"], ["Ctrl+← →", "스냅 단위로 이동"], ["Shift+← →", "길이 줄이기 / 늘이기"],
     ["Delete", "선택한 음표 삭제"], ["Ctrl+A C X V Z Y", "모두 선택, 복사, 잘라내기, 붙여넣기, 되돌리기, 다시 하기"], ["Ctrl+Alt+N", "새로 만들기"],
     ["Ctrl+L", "가사 편집"], ["Ctrl+휠 / Alt+휠", "가로 / 세로 확대"], ["가운데 버튼 드래그", "화면 옮기기"], ["Alt+드래그", "음표 복제"], ["Shift/Ctrl+클릭", "선택에 더하기"],
-    ["I O L", "피치 / 음소 / 표현 보기"], ["오른쪽 클릭 (펜, 지우개)", "음표 삭제. 표현 패널에서는 곡선 지우기"]];
+    ["I O L B", "피치 / 음소 / 표현 / 반주 파형 보기"], ["반주 줄의 파형 끌기", "반주 위치 옮기기 (Shift: 1 ms 단위)"], ["오른쪽 클릭 (펜, 지우개)", "음표 삭제. 표현 패널에서는 곡선 지우기"]];
   dialog("단축키", el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })])), null, "닫기", true);
 }
 
@@ -936,7 +998,10 @@ async function exportProject(ext) {
 }
 function loadProject(p, name) {
   remember(); pause();
+  const keep = proj.backing;
   proj = cleanProject({ ...p, notes: (p.notes || []).map((n) => ({ ...n, id: 0 })), curves: {} });
+  if (!proj.backing && keep) proj.backing = keep; // a score file has no backing: the one loaded stays
+  else if (proj.backing && (!keep || keep.name !== proj.backing.name)) { backing = null; setTimeout(restoreBacking, 0); }
   for (const n of proj.notes) n.id = nextId++;
   for (const [id, pts] of Object.entries(p.curves || {})) {
     if (!LANES.some((l) => l.id === id)) continue;
@@ -964,6 +1029,7 @@ function loadProject(p, name) {
 const OPENABLE = /\.(ustx|ust|mid|midi|ya?ml|txt|json)$/i;
 async function openFile(f) { // the engine reads score files with its own loaders; a file chosen early waits for it
   if (!f) return;
+  if (AUDIO.test(f.name) || (f.type || "").startsWith("audio/")) return loadBacking(f);
   if (!OPENABLE.test(f.name)) return status(`열 수 없는 파일입니다: ${f.name} (ustx, ust, mid, toki.yaml, txt, 작업 파일 json만 열 수 있습니다)`, true);
   if (/\.json$/i.test(f.name)) {
     try {
@@ -989,15 +1055,140 @@ let dragDepth = 0; // a file dragged over the window: the whole editor is the dr
 window.addEventListener("dragenter", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); dragDepth++; document.body.classList.add("dropping"); } });
 window.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
 window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dropping"); } });
-window.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; document.body.classList.remove("dropping"); openFile(e.dataTransfer.files[0]); });
+window.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; document.body.classList.remove("dropping"); for (const f of e.dataTransfer.files) openFile(f); });
+
+// ---------------------------------------------------------------- the backing track
+let backing = null; // { buffer: AudioBuffer, peaks: Float32Array (loudest sample per 10 ms) }
+const AUDIO = /\.(wav|mp3|ogg|oga|opus|flac|m4a|aac|webm)$/i;
+function idb() {
+  return new Promise((res, rej) => { const r = indexedDB.open("toki-studio", 1); r.onupgradeneeded = () => r.result.createObjectStore("files"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+}
+async function idbDo(mode, f) { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction("files", mode), q = f(tx.objectStore("files")); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }); }
+function peakAt(t0, t1) { // the loudest 10 ms block between two times of the backing (0..1)
+  if (!backing) return 0;
+  const p = backing.peaks, a = Math.max(0, Math.floor(t0 * 100)), b = Math.min(p.length, Math.max(a + 1, Math.ceil(t1 * 100)));
+  let m = 0; for (let i = a; i < b; i++) if (p[i] > m) m = p[i];
+  return Math.min(1, m);
+}
+function peaksOf(buffer) {
+  const n = Math.ceil(buffer.duration * 100), out = new Float32Array(n), step = buffer.sampleRate / 100, chans = [];
+  for (let c = 0; c < buffer.numberOfChannels; c++) chans.push(buffer.getChannelData(c));
+  let top = 1e-9;
+  for (let i = 0; i < n; i++) {
+    let m = 0; const a = Math.floor(i * step), b = Math.min(chans[0].length, Math.floor((i + 1) * step));
+    for (const d of chans) for (let j = a; j < b; j += 4) { const v = Math.abs(d[j]); if (v > m) m = v; }
+    out[i] = m; if (m > top) top = m;
+  }
+  for (let i = 0; i < n; i++) out[i] /= top; // drawn against its own loudest moment
+  return out;
+}
+function syncBacking() { // the header follows the project's backing settings
+  const b = proj.backing, has = !!(b && backing);
+  $("backName").textContent = b ? `${b.name}${backing ? ` · ${backing.buffer.duration.toFixed(1)}초` : " · 파일을 다시 불러오세요"}` : "없음 · 오디오 파일을 불러오세요";
+  $("backName").title = b ? b.name : "";
+  $("backOffset").disabled = $("backAlign").disabled = !has;
+  if (b) { $("backOffset").value = b.offset.toFixed(3); $("backVolume").value = b.gain; $("backMute").setAttribute("aria-pressed", String(b.muted)); }
+  setGain();
+}
+function setOffset(v, undoable = true) {
+  if (!proj.backing || !Number.isFinite(v)) return;
+  const was = playing;
+  if (undoable) { if (Math.abs(v - proj.backing.offset) < 1e-9) return; remember(); }
+  if (was && undoable) pause();
+  proj.backing.offset = Math.max(-600, Math.min(600, +v.toFixed(3)));
+  syncBacking(); draw(); if (undoable) { saveSoon(); if (was) startPlayback(); }
+}
+async function loadBacking(file, keepOffset = false) {
+  status(`반주를 읽는 중: ${file.name}`); progress(true);
+  try {
+    const bytes = await file.arrayBuffer();
+    const buffer = await audio().decodeAudioData(bytes.slice(0));
+    pause(); backing = { buffer, peaks: peaksOf(buffer) };
+    if (!keepOffset) { remember(); proj.backing = { name: file.name, offset: 0, gain: proj.backing ? proj.backing.gain : 0.8, muted: false }; }
+    try { await idbDo("readwrite", (st) => st.put({ name: file.name, type: file.type, bytes }, "backing")); } catch (e) { /* kept for this visit only */ }
+    syncBacking(); saveSoon(); draw(); progress(null);
+    if (!keepOffset) status(`반주를 불러왔습니다: ${file.name} (${buffer.duration.toFixed(1)}초). ${proj.notes.length >= 12 ? "자동 맞춤을 누르면 노래와 맞는 위치를 찾습니다." : "반주 줄의 파형을 좌우로 끌거나 시작 초를 적어 위치를 맞추세요."}`);
+    return true;
+  } catch (e) {
+    progress(null); status(`반주를 읽지 못했습니다: ${file.name} (이 브라우저가 이 형식을 풀지 못합니다. wav나 mp3로 바꿔 보세요)`, true); return false;
+  }
+}
+async function restoreBacking() { // after a reload: the file kept in this browser, if it is the one the project names
+  if (!proj.backing) return syncBacking();
+  try {
+    const f = await idbDo("readonly", (st) => st.get("backing"));
+    if (f && f.name === proj.backing.name) { await loadBacking(new File([f.bytes], f.name, { type: f.type }), true); return; }
+  } catch (e) { /* no stored file */ }
+  syncBacking(); draw();
+}
+function removeBacking() {
+  if (!proj.backing) return;
+  remember(); pause(); delete proj.backing; backing = null; syncBacking(); saveSoon(); draw();
+  idbDo("readwrite", (st) => st.delete("backing")).catch(() => {});
+  status("반주를 뺐습니다. 되돌리기(Ctrl+Z)는 위치만 되살립니다. 파일은 다시 불러오세요.");
+}
+async function resampled(buffer, rate) { // the backing as one channel at the engine's rate
+  const off = new OfflineAudioContext(1, Math.ceil(buffer.duration * rate), rate), src = off.createBufferSource();
+  src.buffer = buffer; src.connect(off.destination); src.start();
+  return (await off.startRendering()).getChannelData(0);
+}
+async function alignBacking() {
+  if (!backing || !proj.backing) return;
+  const problem = engineProblem(); if (problem) return status(problem, true);
+  if (proj.notes.length < 12) return status("자동 맞춤에는 음표가 12개 이상 있어야 합니다. 반주 줄의 파형을 끌거나 시작 초를 적어 맞추세요.");
+  status("자동 맞춤: 반주를 분석하는 중 (처음에는 분석 도구를 받습니다)"); progress(true); $("backAlign").disabled = true;
+  const rec = await resampled(backing.buffer, 44100), spb = 60 / proj.tempo;
+  const notes = byTime().map((n) => [n.start * spb, n.len * spb, n.tone]);
+  const m = await call({ cmd: "align", notes, tempo: proj.tempo, rec }, [rec.buffer]);
+  progress(busy ? true : null); $("backAlign").disabled = !backing;
+  if (m.error) return status(`자동 맞춤을 하지 못했습니다: ${m.error}`, true);
+  const r = m.result;
+  if (!r.confidence) return status("반주에서 노래와 맞는 곳을 찾지 못했습니다. 반주 줄의 파형을 끌거나 시작 초를 적어 맞추세요.", true);
+  setOffset(r.offset);
+  status(r.confidence >= 4 ? `자동 맞춤: 노래의 1마디 1박을 반주 ${r.offset.toFixed(2)}초에 맞췄습니다.` : `자동 맞춤: 반주 ${r.offset.toFixed(2)}초가 가장 그럴듯하지만 확실하지 않습니다(신뢰도 ${r.confidence}). 들어 보고 파형을 끌어 조정하세요.`, r.confidence < 4);
+}
+async function exportMix() {
+  if (!backing || !proj.backing) return exportWav();
+  if (busy) return status("부르는 중입니다. 끝난 뒤에 내보내 주세요.");
+  if (proj.notes.length && (dirty || !sung || sung.steps < FULL_STEPS)) { status("내보내기는 최고 품질로 부릅니다."); const ok = await render("export"); if (!ok) return; if (dirty) return status("내보내기 전에 노래가 바뀌었습니다. 다시 내보내 주세요."); }
+  const sr = 44100, b = proj.backing, vocal = proj.notes.length && sung ? sung.pcm.subarray(Math.min(sung.pcm.length, Math.round(sung.lead * sr))) : new Float32Array(0);
+  const start = Math.min(0, -b.offset), len = Math.ceil(Math.max(vocal.length / sr, backing.buffer.duration - b.offset) * sr - start * sr); // the mix starts where the earlier of the two does
+  const off = new OfflineAudioContext(2, Math.max(1, len), sr);
+  if (vocal.length && !muted()) {
+    const vb = off.createBuffer(1, vocal.length, sr); vb.copyToChannel(vocal, 0);
+    const s0 = off.createBufferSource(), g0 = off.createGain(); s0.buffer = vb; g0.gain.value = Number($("volume").value); s0.connect(g0).connect(off.destination); s0.start(-start);
+  }
+  if (!b.muted) {
+    const s1 = off.createBufferSource(), g1 = off.createGain(); s1.buffer = backing.buffer; g1.gain.value = b.gain; s1.connect(g1).connect(off.destination);
+    s1.start(Math.max(0, -b.offset - start), Math.max(0, b.offset + start));
+  }
+  status("믹스를 만드는 중"); progress(true);
+  const out = await off.startRendering(); progress(null);
+  const L = out.getChannelData(0), R = out.getChannelData(1); let peak = 0;
+  for (let i = 0; i < L.length; i++) peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i]));
+  const k = peak > 0.99 ? 0.99 / peak : 1, buf = new ArrayBuffer(44 + L.length * 4), v = new DataView(buf);
+  const text = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  text(0, "RIFF"); v.setUint32(4, 36 + L.length * 4, true); text(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); text(36, "data"); v.setUint32(40, L.length * 4, true);
+  for (let i = 0, o = 44; i < L.length; i++, o += 4) { v.setInt16(o, Math.round(L[i] * k * 32767), true); v.setInt16(o + 2, Math.round(R[i] * k * 32767), true); }
+  download("toki_mix.wav", buf, "audio/wav");
+  status(`toki_mix.wav를 내보냈습니다 (보컬 + 반주, 지금의 볼륨과 음소거대로${k < 1 ? `, 넘치지 않게 ${(20 * Math.log10(k)).toFixed(1)} dB 낮춤` : ""}${start < 0 ? `, 반주가 먼저 시작해 노래는 ${(-start).toFixed(2)}초부터` : ""}).`);
+}
+$("backOpen").onclick = () => $("backFile").click();
+$("backFile").addEventListener("change", () => { const f = $("backFile").files[0]; $("backFile").value = ""; if (f) loadBacking(f); });
+$("backAlign").onclick = alignBacking;
+$("backOffset").addEventListener("change", () => setOffset(Number($("backOffset").value)));
+$("backVolume").oninput = () => { if (proj.backing) { proj.backing.gain = Number($("backVolume").value); setGain(); saveSoon(); } };
+$("backMute").onclick = () => { if (!proj.backing) return; proj.backing.muted = !proj.backing.muted; syncBacking(); saveSoon(); };
+$("showBacking").onchange = draw;
 
 // ---------------------------------------------------------------- menus, toolbar, keys
 const MENUS = [
   ["파일", [["새로 만들기", "Ctrl+Alt+N", () => newProject(false)], ["예제 불러오기", "", () => newProject(true)], ["불러오기… (ustx, ust, mid, toki.yaml, txt, json)", "Ctrl+O", () => $("file").click()], null,
-    ["프로젝트 저장 (.toki.yaml)", "Ctrl+S", () => exportProject("toki.yaml")], ["작업 파일 저장 (.json, 엔진 없이)", "", () => exportProject("json")], ["오디오 내보내기 (.wav)", "", exportWav], ["OpenUtau 프로젝트로 내보내기 (.ustx)", "", () => exportProject("ustx")]]],
+    ["프로젝트 저장 (.toki.yaml)", "Ctrl+S", () => exportProject("toki.yaml")], ["작업 파일 저장 (.json, 엔진 없이)", "", () => exportProject("json")], ["오디오 내보내기 (보컬, .wav)", "", exportWav], ["믹스 내보내기 (보컬 + 반주, .wav)", "", exportMix], ["OpenUtau 프로젝트로 내보내기 (.ustx)", "", () => exportProject("ustx")]]],
   ["편집", [["되돌리기", "Ctrl+Z", doUndo], ["다시 하기", "Ctrl+Y", doRedo], null, ["잘라내기", "Ctrl+X", cut], ["복사", "Ctrl+C", copy], ["붙여넣기", "Ctrl+V", paste], ["삭제", "Delete", deleteSelected], ["모두 선택", "Ctrl+A", selectAll], null, ["재생 위치에 음표 넣기", "N", insertNote], ["가사 편집…", "Ctrl+L", lyricsDialog]]],
   ["일괄 편집", [["그리드에 맞추기", "", quantize], ["겹친 음표 고치기", "", fixOverlap], ["한 옥타브 위로", "Ctrl+↑", () => transpose(12)], ["한 옥타브 아래로", "Ctrl+↓", () => transpose(-12)], null, ["이 표현 곡선 지우기", "", clearCurve]]],
-  ["프로젝트", [["템포…", "", tempoDialog], ["다시 부르기", "", () => render()]]],
+  ["프로젝트", [["템포…", "", tempoDialog], ["다시 부르기", "", () => render()], null, ["반주 불러오기…", "", () => $("backFile").click()], ["반주 자동 맞춤", "", alignBacking], ["반주 빼기", "", removeBacking]]],
   ["도구", [["가수…", "", singerDialog], ["설정…", "", settingsDialog], ["엔진 다시 시작", "", startEngine]]],
   ["도움말", [["단축키", "", help], ["OpenUtau용으로 굽는 방법 (toki bake)", "", () => window.open("https://github.com/HinaseToki/hinase-toki#openutau", "_blank", "noopener")]]],
 ];
@@ -1107,6 +1298,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === "i") run(() => toggle("showPitch"));
   else if (k === "o") run(() => toggle("showPhonemes"));
   else if (k === "l") run(() => toggle("showExpr"));
+  else if (k === "b") run(() => toggle("showBacking"));
 });
 document.querySelectorAll(".tool").forEach((b) => { b.onclick = () => setTool(b.dataset.tool); });
 $("play").onclick = () => play(); $("stop").onclick = stop; $("render").onclick = () => render(); $("toStart").onclick = toStart;
@@ -1148,3 +1340,4 @@ try { layout(); const top = Math.max(...proj.notes.map((n) => n.tone), 72); $("r
 catch (e) { proj = cleanProject(null); layout(); draw(); status("저장된 작업을 읽지 못해 빈 프로젝트로 시작합니다.", true); }
 status("엔진을 준비하고 있습니다. 그동안 음표를 고칠 수 있습니다.");
 startEngine();
+restoreBacking();

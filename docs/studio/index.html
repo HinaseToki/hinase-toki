@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>토키 스튜디오</title>
 <script src="coi-serviceworker.js"></script>
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <nav id="menubar"></nav>
@@ -27,18 +27,25 @@
 </header>
 
 <section id="tracks" aria-label="트랙">
-  <div id="trackHead">
-    <div class="row"><strong id="trackName">Track1</strong><span class="grow"></span>
-      <button class="tiny" id="mute" title="음소거" aria-label="음소거" aria-pressed="false">M</button></div>
-    <div class="row"><button class="singer" id="singer" title="가수 정보" aria-label="가수 정보: Hinase Toki, DiffSinger, 일본어"><span class="avatar" aria-hidden="true">ト</span><span><b>Hinase Toki</b><small>DiffSinger · 일본어</small></span></button></div>
+  <div id="trackHead" class="head">
+    <div class="row"><button class="singer" id="singer" title="가수 정보" aria-label="가수 정보: Hinase Toki, DiffSinger, 일본어"><span class="avatar" aria-hidden="true">ト</span><span><b>Hinase Toki</b><small id="trackName">Track1</small></span></button>
+      <button class="tiny" id="mute" title="보컬 음소거" aria-label="보컬 음소거" aria-pressed="false">M</button></div>
     <div class="row"><label class="muted" for="feel">창법</label>
       <select id="feel">
         <option value="">자동</option><option value="plain">plain (목소리 그대로)</option><option>close</option><option>lead</option>
         <option>rock</option><option>bright</option><option>sweet</option><option>clear</option><option>husky</option><option>shout</option>
       </select>
-      <input id="volume" type="range" min="0" max="1.5" step="0.01" value="1" title="볼륨" aria-label="볼륨"></div>
+      <input id="volume" type="range" min="0" max="1.5" step="0.01" value="1" title="보컬 볼륨" aria-label="보컬 볼륨"></div>
   </div>
-  <canvas id="overview" role="img" aria-label="곡 전체 보기: 누르면 그 위치로 스크롤합니다"></canvas>
+  <div id="backHead" class="head">
+    <div class="row"><span class="avatar back" aria-hidden="true">♪</span><span class="name"><b>반주</b><small id="backName">없음 · 오디오 파일을 불러오세요</small></span>
+      <button class="chip small" id="backOpen" title="반주 불러오기: wav, mp3, ogg, flac, m4a. 화면에 끌어다 놓아도 됩니다.">불러오기</button>
+      <button class="tiny" id="backMute" title="반주 음소거" aria-label="반주 음소거" aria-pressed="false">M</button></div>
+    <div class="row"><button class="chip small" id="backAlign" title="노래와 반주가 맞는 위치를 찾습니다 (음표 12개 이상)" disabled>자동 맞춤</button>
+      <label class="muted lbl" for="backOffset" title="노래의 1마디 1박이 반주의 몇 초에 오는지">시작</label><input id="backOffset" type="number" step="0.01" value="0" disabled aria-label="반주 시작 (초)"><span class="muted lbl">초</span>
+      <input id="backVolume" type="range" min="0" max="1.5" step="0.01" value="0.8" title="반주 볼륨" aria-label="반주 볼륨"></div>
+  </div>
+  <canvas id="overview" role="img" aria-label="곡 전체 보기: 누르면 그 위치로 스크롤합니다. 반주 줄의 파형을 좌우로 끌면 반주 위치가 바뀝니다."></canvas>
 </section>
 
 <div id="tools" role="toolbar" aria-label="편집 도구">
@@ -56,6 +63,7 @@
   <label><input type="checkbox" id="showPitch" checked> 피치 (I)</label>
   <label><input type="checkbox" id="showPhonemes" checked> 음소 (O)</label>
   <label><input type="checkbox" id="showExpr" checked> 표현 (L)</label>
+  <label><input type="checkbox" id="showBacking" checked> 반주 파형 (B)</label>
   <span class="grow"></span>
   <button class="chip" id="lyricsBtn" title="가사 편집 (Ctrl+L)">가사 편집</button>
 </div>
@@ -80,7 +88,8 @@
 <dialog id="dlg" aria-labelledby="dlgTitle"><form method="dialog"><h2 id="dlgTitle"></h2><div id="dlgBody"></div>
   <menu><button value="ok" id="dlgOk">확인</button><button type="button" id="dlgCancel">취소</button></menu></form></dialog>
 <input type="file" id="file" hidden accept=".ustx,.ust,.mid,.midi,.yaml,.txt,.json">
-<script type="module" src="app.js?v=8"></script>
-<div id="dropHint" aria-hidden="true"><div>여기에 놓으면 불러옵니다<small>ustx · ust · mid · toki.yaml · txt · json</small></div></div>
+<input type="file" id="backFile" hidden accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aac,.opus">
+<script type="module" src="app.js?v=10"></script>
+<div id="dropHint" aria-hidden="true"><div>여기에 놓으면 불러옵니다<small>악보: ustx · ust · mid · toki.yaml · txt · json<br>반주: wav · mp3 · ogg · flac · m4a</small></div></div>
 </body>
 </html>

@@ -20,7 +20,7 @@ const local = ["127.0.0.1", "localhost"].includes(self.location.hostname);
 const wheels = local && q.get("wheels") ? q.get("wheels").split(",").filter((u) => { try { return new URL(u).origin === self.location.origin; } catch (e) { return false; } }) : null;
 const status = (text) => self.postMessage({ type: "status", text });
 
-let ort, py;
+let ort, py, scipyReady = false;
 const T = { float32: Float32Array, int64: BigInt64Array, bool: Uint8Array, int32: Int32Array, float64: Float64Array };
 const sessions = {};
 
@@ -235,6 +235,13 @@ def save(text, ext):
     score.save(path)
     return json.dumps({"dropped": dropped}), to_js(Path(path).read_bytes())
 
+def align(notes_json, tempo, rec):
+    """Where the backing lines up with the song: hinase_toki.song.band.align_score (needs scipy, loaded on first use)."""
+    from hinase_toki.song import band
+    notes = [(float(a), float(d), int(p)) for a, d, p in json.loads(notes_json)]
+    y = np.frombuffer(rec.to_py(), dtype=np.float32).copy()
+    return json.dumps(band.align_score(notes, y, float(tempo)))
+
 def info():
     v = voice()
     return json.dumps({"name": v.info.name, "controls": sorted(v.info.controls), "license": v.info.license})
@@ -300,6 +307,10 @@ self.onmessage = async (e) => {
       const report = JSON.parse(res[0]);
       if (report.error) self.postMessage({ type: "result", id: m.id, error: report.error, note: report.note, dropped: report.dropped });
       else self.postMessage({ type: "result", id: m.id, report, audio: res[1] }, [res[1].buffer]);
+    } else if (m.cmd === "align") {
+      if (!scipyReady) { status("자동 맞춤 준비 중: 분석 도구(scipy) 받는 중"); await py.loadPackage(["scipy"]); scipyReady = true; }
+      const res = await py.globals.get("align").callPromising(JSON.stringify(m.notes), m.tempo, m.rec);
+      self.postMessage({ type: "result", id: m.id, result: JSON.parse(res) });
     } else if (m.cmd === "load") {
       const project = JSON.parse(await py.globals.get("load").callPromising(m.name, m.bytes));
       self.postMessage({ type: "result", id: m.id, project });
