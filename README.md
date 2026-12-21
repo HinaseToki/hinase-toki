@@ -81,7 +81,8 @@ song = voice.retake(song, phrase=3, seed=11)  # or at=(32.0, 34.5): only that st
 ```
 
 Lanes: pitch, dynamics, breathiness, voicing, gender, velocity, expr, roughness (`voice.info.controls` lists what a
-voice takes).
+voice takes). A slice (`score[8:20]`) keeps the curves, tempo and meta under its notes; `a == b` compares notes and
+tempo, `a.same(b)` also the curves, phrase seeds and meta.
 
 ## Files
 

@@ -4,6 +4,28 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+No sound changes: every score sings as in 17.1. (A slice of a score that has curves now sings them, as the whole
+score does; before, the slice lost them.)
+
+### Added
+- `Score.same(other)`: the notes, tempo, curves, phrase seeds and meta compared (`==` compares notes and tempo).
+- A snapshot suite that needs no model (`tests/snapshots/`): the performance of a made-up song in plain, auto,
+  lead, sweet, bright and shout with two seeds, the plan, what the acoustic graph is given by a voice flagged as
+  Toki 1.5 and one flagged as Toki 1.6, and the bytes of `Score.save` (.txt, .toki.yaml, .ustx) and
+  `openutau.bake`. `TOKI_SNAPSHOTS=update pytest tests/snapshots` writes them again.
+- `tools/pin_voice.py`: the sha256 of what a voice from Hugging Face sings, pinned per platform and onnxruntime
+  (`tests/golden/hub/`), checked with `TOKI_HUB_GOLDEN=1`.
+- CONTRIBUTING.md: the checks, the snapshots, and the rule for sound changes.
+
+### Fixed
+- A slice of a score (`score[4:12]`) keeps its meta, and the curves and tempo map under its notes, moved to start
+  where its first note starts (before, it kept the notes and tempo only). A slice from the first note also keeps
+  the phrase seeds.
+
+### Known losses
+- A `.ustx` round trip loses a vibrato's fade in and out, and sings a `replace` pitch curve in `midi` as cents
+  added: both are tests marked as expected to fail until they are fixed.
+
 ## [17.1] - 2026-12-21
 
 **A new default voice: `latest` is Toki 1.6** (`toki-1.6`, internal `jaten1x`, Hugging Face tag `v16.0`; workshop

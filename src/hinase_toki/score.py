@@ -364,8 +364,52 @@ class Score(Sequence[Note]):
 
     def __getitem__(self, i: Any) -> Any:
         if isinstance(i, slice):
-            return Score(self._notes[i], self.tempo)
+            return self._slice(i)
         return self._notes[i]
+
+    def _slice(self, i: slice) -> Score:
+        """Notes i with the meta, and the tempo and curves as they are under those notes, moved to start where the
+        first of them starts (a score without a tempo cannot place its curves: they are kept as they are). Phrase
+        seeds stay with a slice from the first note: phrases are counted from there. A slice with a step keeps the
+        meta only: its notes no longer follow each other in time."""
+        start, _, step = i.indices(len(self._notes))
+        if step == 1 and start == 0:
+            return self._with(self._notes[i])
+        out = Score(self._notes[i], self.tempo)
+        out.meta = dict(self.meta)
+        if step != 1:
+            return out
+        if self.tempo is None:
+            out.curves = dict(self.curves)
+            return out
+        beat = sum(n.beats for n in self._notes[:start])
+        t0 = self.time_at(beat)
+        tmap = self.tempo_map
+        bpm = [b for at, b in tmap if at <= beat][-1]
+        later = [(at - beat, b) for at, b in tmap if at > beat]
+        out.tempo = [(0.0, bpm), *later] if later else bpm
+        for lane, c in self.curves.items():
+            before = [p for p in c.points if p[0] < t0][-1:]  # the point the curve comes into the slice from
+            points = [(t - t0, v) for t, v in before + [p for p in c.points if p[0] >= t0]]
+            out.curves[lane] = Curve(points, unit=c.unit, mode=c.mode, interp=c.interp)
+        return out
+
+    def same(self, other: Score) -> bool:
+        """Whether both hold the same notes, tempo, curves, phrase seeds and meta (``==`` compares the notes and the
+        tempo only).
+
+        >>> a = Score([Note("か", "A4", 1)], tempo=120)
+        >>> b = Score([Note("か", "A4", 1)], tempo=120)
+        >>> b.curves["pitch"] = Curve([(0.0, 30)], unit="cents")
+        >>> a == b, a.same(b)
+        (True, False)
+        """
+        return (
+            self == other
+            and self.curves == other.curves
+            and self.phrase_seeds == other.phrase_seeds
+            and self.meta == other.meta
+        )
 
     def __len__(self) -> int:
         return len(self._notes)
