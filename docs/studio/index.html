@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>토키 스튜디오</title>
 <script src="coi-serviceworker.js"></script>
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
-<nav id="menubar" aria-label="메뉴"></nav>
+<nav id="menubar"></nav>
 
 <header id="topbar">
-  <button class="chip opener" id="open" data-icon="open" title="불러오기: ustx, ust, mid, toki.yaml, txt (Ctrl+O). 파일을 화면에 끌어다 놓아도 됩니다.">불러오기</button>
+  <button class="chip opener" id="open" data-icon="open" title="불러오기: ustx, ust, mid, toki.yaml, txt, json (Ctrl+O). 파일을 화면에 끌어다 놓아도 됩니다.">불러오기</button>
   <span class="sep"></span>
   <button class="chip" id="timesig" title="박자">4/4</button>
   <button class="chip" id="bpm" title="템포 (눌러서 바꾸기)">120 BPM</button>
@@ -21,16 +21,16 @@
   <button class="icon" id="stop" data-icon="stop" title="정지" aria-label="정지"></button>
   <button class="chip accent" id="render" data-icon="sing" title="바뀐 구절을 다시 부릅니다">부르기</button>
   <span class="sep"></span>
-  <output id="clock">00:00.000</output>
+  <output id="clock" aria-live="off" aria-label="재생 위치">00:00.000</output>
   <span class="grow"></span>
-  <span id="engineState" class="muted">엔진 준비 중</span>
+  <span id="engineState" class="muted" role="status">엔진 준비 중</span>
 </header>
 
 <section id="tracks" aria-label="트랙">
   <div id="trackHead">
     <div class="row"><strong id="trackName">Track1</strong><span class="grow"></span>
-      <button class="tiny" id="mute" title="음소거" aria-pressed="false">M</button></div>
-    <div class="row"><button class="singer" id="singer" title="가수 정보"><span class="avatar" aria-hidden="true">ト</span><span><b>Hinase Toki</b><small>DiffSinger · 일본어</small></span></button></div>
+      <button class="tiny" id="mute" title="음소거" aria-label="음소거" aria-pressed="false">M</button></div>
+    <div class="row"><button class="singer" id="singer" title="가수 정보" aria-label="가수 정보: Hinase Toki, DiffSinger, 일본어"><span class="avatar" aria-hidden="true">ト</span><span><b>Hinase Toki</b><small>DiffSinger · 일본어</small></span></button></div>
     <div class="row"><label class="muted" for="feel">창법</label>
       <select id="feel">
         <option value="">자동</option><option value="plain">plain (목소리 그대로)</option><option>close</option><option>lead</option>
@@ -38,7 +38,7 @@
       </select>
       <input id="volume" type="range" min="0" max="1.5" step="0.01" value="1" title="볼륨" aria-label="볼륨"></div>
   </div>
-  <canvas id="overview" aria-label="곡 전체 보기"></canvas>
+  <canvas id="overview" role="img" aria-label="곡 전체 보기: 누르면 그 위치로 스크롤합니다"></canvas>
 </section>
 
 <div id="tools" role="toolbar" aria-label="편집 도구">
@@ -60,25 +60,27 @@
   <button class="chip" id="lyricsBtn" title="가사 편집 (Ctrl+L)">가사 편집</button>
 </div>
 
-<main id="rollWrap" tabindex="0" aria-label="피아노롤">
-  <canvas id="roll"></canvas>
+<main id="rollWrap" tabindex="0" aria-label="피아노롤" aria-describedby="rollHelp">
+  <p id="rollHelp" class="sr">키보드: 왼쪽·오른쪽 화살표로 음표 고르기, N으로 재생 위치에 음표 넣기, 위·아래 화살표로 음높이, Shift+왼쪽·오른쪽으로 길이, Enter로 가사, Delete로 삭제, Space로 재생. 단축키 전체는 도움말 메뉴에 있습니다.</p>
+  <div id="emptyHint" hidden><b>음표가 없습니다</b>펜(2)으로 드래그해서 음표를 그리고, 더블클릭해 가사를 적으세요. 키보드로는 N을 누릅니다.<br>MIDI, UST, USTX 파일은 불러오기 버튼으로 열거나 화면에 끌어다 놓으세요.</div>
+  <canvas id="roll" aria-hidden="true"></canvas>
   <div id="spacer"></div>
   <input id="lyricBox" type="text" autocomplete="off" spellcheck="false" hidden aria-label="가사">
 </main>
 
-<canvas id="phonemes" aria-label="음소"></canvas>
+<canvas id="phonemes" role="img" aria-label="엔진이 정한 음소와 길이"></canvas>
 
 <section id="exprPanel" aria-label="표현">
-  <div id="exprSel" role="tablist"></div>
-  <canvas id="expr"></canvas>
+  <div id="exprSel" role="tablist" aria-label="표현 곡선" aria-orientation="vertical"></div>
+  <canvas id="expr" role="tabpanel"></canvas>
 </section>
 
-<footer id="status"><span id="progress" hidden><i></i></span><span id="statusText">준비</span><span class="grow"></span><span id="feelLine" class="muted"></span></footer>
+<footer id="status"><span id="progress" hidden><i></i></span><span id="statusText" role="status" aria-live="polite">준비</span><span class="grow"></span><span id="feelLine" class="muted"></span></footer>
 
-<dialog id="dlg"><form method="dialog"><h2 id="dlgTitle"></h2><div id="dlgBody"></div>
-  <menu><button value="cancel">취소</button><button value="ok" id="dlgOk">확인</button></menu></form></dialog>
-<input type="file" id="file" hidden accept=".ustx,.ust,.mid,.midi,.yaml,.txt">
-<script type="module" src="app.js?v=4"></script>
-<div id="dropHint" aria-hidden="true"><div>여기에 놓으면 불러옵니다<small>ustx · ust · mid · toki.yaml · txt</small></div></div>
+<dialog id="dlg" aria-labelledby="dlgTitle"><form method="dialog"><h2 id="dlgTitle"></h2><div id="dlgBody"></div>
+  <menu><button value="ok" id="dlgOk">확인</button><button type="button" id="dlgCancel">취소</button></menu></form></dialog>
+<input type="file" id="file" hidden accept=".ustx,.ust,.mid,.midi,.yaml,.txt,.json">
+<script type="module" src="app.js?v=6"></script>
+<div id="dropHint" aria-hidden="true"><div>여기에 놓으면 불러옵니다<small>ustx · ust · mid · toki.yaml · txt · json</small></div></div>
 </body>
 </html>

@@ -1,7 +1,9 @@
 // The hinase-toki Python engine in a worker: Pyodide runs the package unchanged, its graphs run on onnxruntime-web.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const ORT = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
-const VOICE = "https://huggingface.co/HinaseToki/toki-1.5/resolve/main/";
+const REVISION = "88342e3366ea926b0d9a6645e38fb23491d74e9a"; // the voice files this page was tested with
+const VOICE = `https://huggingface.co/HinaseToki/toki-1.5/resolve/${REVISION}/`;
+const PACKAGES = ["mido==1.3.3", "hinase-toki==17.0"];
 const FILES = [
   "toki.json", "acoustic/dictionary-ja.txt", "acoustic/dsconfig.yaml", "acoustic/toki_jadur1x_acoustic.languages.json",
   "acoustic/toki_jadur1x_acoustic.phonemes.json", "acoustic/toki_jadur1x_acoustic.self_ja_1.onnx",
@@ -13,7 +15,9 @@ const FILES = [
 const q = new URL(self.location.href).searchParams;
 const backend = q.get("backend") === "webgpu" ? "webgpu" : "wasm";
 const threads = Math.max(1, Number(q.get("threads") || 1));
-const wheels = q.get("wheels"); // testing only: wheel URLs instead of PyPI
+// testing only: wheels from this same local server instead of PyPI (ignored anywhere but localhost)
+const local = ["127.0.0.1", "localhost"].includes(self.location.hostname);
+const wheels = local && q.get("wheels") ? q.get("wheels").split(",").filter((u) => { try { return new URL(u).origin === self.location.origin; } catch (e) { return false; } }) : null;
 const status = (text) => self.postMessage({ type: "status", text });
 
 let ort, py;
@@ -22,10 +26,10 @@ const sessions = {};
 
 async function fetched(path) { // a voice file, kept in the browser's cache after the first visit
   let cache = null, res = null;
-  try { cache = await caches.open("toki-1.5"); res = await cache.match(VOICE + path); } catch (e) { cache = null; }
+  try { cache = await caches.open("toki-1.5@" + REVISION.slice(0, 8)); res = await cache.match(VOICE + path); } catch (e) { cache = null; }
   if (!res) {
-    res = await fetch(VOICE + path);
-    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    try { res = await fetch(VOICE + path); } catch (e) { throw new Error(`목소리 파일을 받지 못했습니다 (huggingface.co, ${path}): ${e.message || e}`); }
+    if (!res.ok) throw new Error(`목소리 파일을 받지 못했습니다 (huggingface.co, ${path}): HTTP ${res.status}`);
     const size = Number(res.headers.get("content-length") || 0);
     if (size > 1e6) status(`목소리 내려받는 중: ${path.split("/").pop()} (${(size / 1e6).toFixed(0)} MB)`);
     const buf = await res.arrayBuffer();
@@ -90,6 +94,7 @@ class WebSession:
 
 import hinase_toki as toki
 from hinase_toki import _rough
+from hinase_toki._score_io import romaji_to_kana
 def _stft32(y, frames):   # the engine's sliding_window_view makes a view too big for 32-bit wasm
     pad = (_rough.NFFT - _rough.HOP) // 2
     x = np.pad(y, (pad, max(0, (frames - 1) * _rough.HOP + _rough.NFFT - pad - len(y))))
@@ -110,41 +115,90 @@ def voice():
         _voice = toki.Voice(Path("/voice"), seed=1, _session=WebSession)
     return _voice
 
-def to_score(project):
-    """The editor's notes (start and length in beats, any order) as the engine's score: a line of notes and rests."""
+LEAD = 1.0  # beats of silence before beat 0, so a note on beat 0 keeps its consonant and breath
+HOLD = {"+", "+~", "+*", "-", "ー", "〜", "~"}
+
+def sung_lyric(lyric):
+    """A lyric as the engine reads it: OpenUtau's extension marks as a held vowel, romaji as kana, R as a rest."""
+    t = (lyric or "").strip()
+    if t in HOLD: return "ー"
+    if t in ("R", "r", "SP", "AP"): return None
+    if t.isascii() and t.isalpha(): return romaji_to_kana(t)
+    return t
+
+def to_score(project, lead=True):
+    """The editor's notes (start and length in beats, any order) as the engine's score: a line of notes and rests.
+    Where two notes overlap, the earlier one ends where the later starts (as OpenUtau's pen does); a note left with
+    no length is not sung and is reported in dropped."""
     tempo = float(project["tempo"])
-    notes, ids, at = [], [], 0.0
-    for n in sorted(project["notes"], key=lambda n: n["start"]):
-        start, length = max(float(n["start"]), at), float(n["len"])
-        end = float(n["start"]) + length
-        if end - start < 1e-6: continue        # hidden under the note before it
+    order = sorted(project["notes"], key=lambda n: (float(n["start"]), n["id"]))
+    spans, dropped = [], []
+    for i, n in enumerate(order):
+        start, end = float(n["start"]), float(n["start"]) + float(n["len"])
+        nxt = order[i + 1] if i + 1 < len(order) else None
+        if nxt is not None and float(nxt["start"]) < end: end = float(nxt["start"])
+        if end - start < 1e-6: dropped.append(n["id"]); continue
+        spans.append((start, end, n))
+    notes, ids, at = ([toki.Note.rest(LEAD)], [None], 0.0) if lead else ([], [], 0.0)
+    for start, end, n in spans:
         if start - at > 1e-6:
             notes.append(toki.Note.rest(start - at)); ids.append(None)
-        notes.append(toki.Note(n["lyric"], int(n["tone"]), end - start)); ids.append(n["id"])
+        lyric = sung_lyric(n["lyric"])
+        if lyric is None:
+            notes.append(toki.Note.rest(end - start)); ids.append(None)
+        else:
+            ph = n.get("phonemes") or None
+            notes.append(toki.Note(lyric, int(n["tone"]), end - start, phonemes=list(ph) if ph else None)); ids.append(n["id"])
         at = end
     notes.append(toki.Note.rest(1)); ids.append(None)
     score = toki.Score(notes, tempo=tempo)
+    lead_s = LEAD * 60 / tempo if lead else 0.0
     for lane, points in (project.get("curves") or {}).items():
         if points and lane in UNITS:
-            score.curves[lane] = toki.Curve([(b * 60 / tempo, v) for b, v in points], unit=UNITS[lane])
-    return score, ids
+            score.curves[lane] = toki.Curve([(lead_s + b * 60 / tempo, v) for b, v in points], unit=UNITS[lane])
+    return score, ids, dropped, lead_s
 
 def from_score(score):
-    tempo = score.tempo if isinstance(score.tempo, (int, float)) else score.tempo[0][1]
-    notes, at = [], 0.0
+    """The score as the editor's notes and curves (beats), and what the editor cannot keep (reported, not silently lost)."""
+    lost = []
+    if score.tempo is None:
+        score.tempo = 120.0; lost.append("템포가 없어 120 BPM으로 열었습니다")
+    tmap = score.tempo_map
+    tempo = float(tmap[0][1])
+    if len(tmap) > 1: lost.append(f"템포 변화 {len(tmap) - 1}곳은 첫 템포({tempo:g} BPM) 하나로 바꿨습니다")
+    total = sum(n.beats for n in score)
+    def beats_at(t):  # the inverse of the tempo map: seconds -> beats
+        lo, hi = 0.0, max(1.0, total) * 4 + 64
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            if score.time_at(mid) < t: lo = mid
+            else: hi = mid
+        return (lo + hi) / 2
+    notes, at, expr, breaths = [], 0.0, 0, 0
     for n in score:
-        if n.midi is not None and n.lyric not in ("", "AP", "SP"):
-            notes.append({"start": at, "len": n.beats, "tone": int(n.midi), "lyric": n.lyric})
+        if n.lyric == "AP": breaths += 1
+        elif n.midi is not None and n.lyric not in ("", "SP"):
+            note = {"start": at, "len": n.beats, "tone": int(n.midi), "lyric": n.lyric}
+            if n.phonemes: note["phonemes"] = list(n.phonemes)
+            if n.expr: expr += 1
+            notes.append(note)
         at += n.beats
-    curves = {}
+    curves, other = {}, []
     for lane, c in score.curves.items():
-        if lane in UNITS and c.mode == "add":
-            curves[lane] = [[t * float(tempo) / 60, v] for t, v in c.points]
-    return {"tempo": float(tempo), "notes": notes, "curves": curves}
+        if lane in UNITS and c.mode == "add" and c.unit in (UNITS[lane], ""):
+            curves[lane] = {"points": [[beats_at(t), v] for t, v in c.points], "interp": c.interp}
+        else: other.append(lane)
+    if expr: lost.append(f"음표 {expr}개의 표현 값(비브라토, 세기 등)은 편집기에서 다루지 않아 빠졌습니다")
+    if breaths: lost.append(f"숨 음표 {breaths}개는 빠졌습니다 (엔진이 숨을 알아서 넣습니다)")
+    if other: lost.append("곡선 " + ", ".join(other) + "은(는) 편집기에서 다루지 않아 빠졌습니다")
+    if score.phrase_seeds: lost.append("구절별 seed는 빠졌습니다")
+    return {"tempo": tempo, "notes": notes, "curves": curves, "lost": lost}
 
 def sing(text):
     project = json.loads(text)
-    score, ids = to_score(project)
+    score, ids, dropped, lead = to_score(project)
+    if not any(i is not None for i in ids):
+        return json.dumps({"error": "부를 음표가 없습니다", "note": None, "dropped": dropped}), None
     v = voice()
     feel = project.get("feel") or None
     try:
@@ -152,8 +206,10 @@ def sing(text):
     except toki.errors.LyricError as e:
         m = re.search(r"note (\\d+)", str(e))
         i = int(m.group(1)) if m else -1
-        return json.dumps({"error": str(e), "note": ids[i] if 0 <= i < len(ids) else None}), None
+        return json.dumps({"error": str(e), "note": ids[i] if 0 <= i < len(ids) else None, "dropped": dropped}), None
     song = v.render(plan, progress=lambda done, total: bridge.progress(done, total), cache="/cache")
+    kept = sorted(Path("/cache").glob("*"), key=lambda f: f.stat().st_mtime)  # the cache is memory here, not disk: keep it small
+    for f in kept[:-80]: f.unlink(missing_ok=True)
     phrases = []
     for p in plan.phrases:
         t, ph = p.start - PAD, []
@@ -161,7 +217,8 @@ def sing(text):
             ph.append([name, round(t, 4), round(d * FT, 4)]); t += d * FT
         phrases.append({"t0": round(p.start - PAD, 4), "ft": FT, "phonemes": ph, "pitch": [round(float(x), 2) for x in p.pitch[::2]]})
     line = plan.performance.line if getattr(plan, "performance", None) is not None else ""
-    return json.dumps({"phrases": phrases, "line": line, "reused": int(song.reused or 0), "sr": song.sample_rate}), to_js(song.audio.astype(np.float32))
+    return json.dumps({"phrases": phrases, "line": line, "reused": int(song.reused or 0), "sr": song.sample_rate,
+                       "lead": lead, "tempo": float(project["tempo"]), "dropped": dropped}), to_js(song.audio.astype(np.float32))
 
 def load(name, data):
     path = "/work/" + re.sub(r"[^A-Za-z0-9._-]", "_", name)
@@ -169,10 +226,10 @@ def load(name, data):
     return json.dumps(from_score(toki.Score.load(path)))
 
 def save(text, ext):
-    score, _ = to_score(json.loads(text))
+    score, _, dropped, _ = to_score(json.loads(text), lead=False)
     path = "/work/out." + ext
     score.save(path)
-    return to_js(Path(path).read_bytes())
+    return json.dumps({"dropped": dropped}), to_js(Path(path).read_bytes())
 
 def info():
     v = voice()
@@ -181,32 +238,44 @@ def info():
 
 async function boot() {
   status("엔진 준비 중: 계산 라이브러리");
-  ort = await import(ORT + (backend === "webgpu" ? "ort.webgpu.min.mjs" : "ort.wasm.min.mjs"));
+  try { ort = await import(ORT + (backend === "webgpu" ? "ort.webgpu.min.mjs" : "ort.wasm.min.mjs")); }
+  catch (e) { throw new Error(`계산 라이브러리를 받지 못했습니다 (cdn.jsdelivr.net): ${e.message || e}`); }
   ort.env.wasm.wasmPaths = ORT;
   ort.env.wasm.numThreads = self.crossOriginIsolated ? threads : 1;
   status("엔진 준비 중: Python");
-  const { loadPyodide } = await import(PYODIDE + "pyodide.mjs");
+  let loadPyodide;
+  try { ({ loadPyodide } = await import(PYODIDE + "pyodide.mjs")); }
+  catch (e) { throw new Error(`Python을 받지 못했습니다 (cdn.jsdelivr.net): ${e.message || e}`); }
   py = await loadPyodide({ indexURL: PYODIDE });
   await py.loadPackage(["numpy", "pyyaml", "micropip", "packaging"]);
   const micropip = py.pyimport("micropip");
   status("엔진 준비 중: hinase-toki");
-  for (const w of wheels ? wheels.split(",") : ["mido", "hinase-toki==17.0"]) await micropip.install.callKwargs(w, { deps: false });
+  try { for (const w of wheels || PACKAGES) await micropip.install.callKwargs(w, { deps: false }); }
+  catch (e) { throw new Error(`hinase-toki 패키지를 받지 못했습니다 (pypi.org): ${String(e.message || e).trim().split("\n").pop()}`); }
+  py.globals.set("bridge", bridge);
+  await py.runPythonAsync(PY);
+  self.postMessage({ type: "ready", backend, threads: ort.env.wasm.numThreads });
+}
+async function bootVoice() { // the voice's small files; the graphs themselves load on the first sing
+  await ready;
+  status("목소리 정보 받는 중");
   for (const f of FILES) {
     py.FS.mkdirTree("/voice/" + f.split("/").slice(0, -1).join("/"));
     py.FS.writeFile("/voice/" + f, f.endsWith(".onnx") ? new Uint8Array(0) : await fetched(f));
   }
-  py.globals.set("bridge", bridge);
-  await py.runPythonAsync(PY);
-  self.postMessage({ type: "ready", backend, threads: ort.env.wasm.numThreads, info: JSON.parse(py.globals.get("info")()) });
+  self.postMessage({ type: "voice", info: JSON.parse(py.globals.get("info")()) });
 }
 
 const ready = boot().catch((err) => { self.postMessage({ type: "fatal", text: String((err && err.message) || err) }); throw err; });
+const voiceReady = bootVoice().catch((err) => { if (py) self.postMessage({ type: "voicefail", text: String((err && err.message) || err) }); throw err; });
+voiceReady.catch(() => {}); // a failed voice is reported above and again by the next sing
 
 self.onmessage = async (e) => {
   const m = e.data;
   try {
     await ready;
     if (m.cmd === "sing") {
+      await voiceReady;
       const res = (await py.globals.get("sing").callPromising(JSON.stringify(m.project))).toJs();
       const report = JSON.parse(res[0]);
       if (report.error) self.postMessage({ type: "result", id: m.id, error: report.error, note: report.note });
@@ -215,8 +284,8 @@ self.onmessage = async (e) => {
       const project = JSON.parse(await py.globals.get("load").callPromising(m.name, m.bytes));
       self.postMessage({ type: "result", id: m.id, project });
     } else if (m.cmd === "save") {
-      const bytes = (await py.globals.get("save").callPromising(JSON.stringify(m.project), m.ext));
-      self.postMessage({ type: "result", id: m.id, bytes });
+      const res = (await py.globals.get("save").callPromising(JSON.stringify(m.project), m.ext)).toJs();
+      self.postMessage({ type: "result", id: m.id, bytes: res[1], dropped: JSON.parse(res[0]).dropped });
     }
   } catch (err) {
     const text = String((err && err.message) || err);

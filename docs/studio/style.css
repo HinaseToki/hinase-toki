@@ -1,17 +1,18 @@
+html { color-scheme: dark light; }
 :root {
   --bg: #1c1e22; --panel: #25282d; --panel2: #2e3238; --line: #3a3f47; --line2: #2b2f35; --bar: #4a505a;
-  --text: #e4e7ec; --muted: #949cab; --accent: #4c9be8; --accent2: #82bff6; --bad: #e5646b; --pitch: #f28db3; --playhead: #f2c14e;
+  --text: #e4e7ec; --muted: #a3abb9; --accent: #2b6cb4; --accent2: #82bff6; --bad: #c9414a; --pitch: #f28db3; --playhead: #f2c14e;
   --white-row: #272a30; --black-row: #212328; --hover-row: #2f3844; --part: #24384d;
-  --note: #3f8fdc; --noteEdge: #2b6fb2; --noteText: #ffffff; --noteSel: #f2b552; --noteSelEdge: #c98a26; --noteSelText: #2a1c05;
+  --note: #2d6fb5; --noteEdge: #1f5690; --noteText: #ffffff; --noteSel: #f2b552; --noteSelEdge: #c98a26; --noteSelText: #2a1c05;
   --key-white: #e9ebee; --key-black: #2c2f35; --key-edge: #a7adb6; --key-label: #4b525d;
   --ph-vowel: #2f4a66; --ph-cons: #3d3a52; --ph-breath: #2c3036;
   font: 13px/1.4 system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; color: var(--text);
 }
 @media (prefers-color-scheme: light) {
-  :root { --bg: #eef0f3; --panel: #fafbfc; --panel2: #eef0f3; --line: #cfd4db; --line2: #e3e6ea; --bar: #b9c0ca; --text: #1d2127; --muted: #667080;
-    --accent: #2f7fd0; --accent2: #2f7fd0; --bad: #d0454d; --pitch: #d23f7a; --playhead: #d99a12;
+  :root { --bg: #eef0f3; --panel: #fafbfc; --panel2: #eef0f3; --line: #cfd4db; --line2: #e3e6ea; --bar: #b9c0ca; --text: #1d2127; --muted: #57606e;
+    --accent: #2563a8; --accent2: #2563a8; --bad: #b8343c; --pitch: #d23f7a; --playhead: #d99a12;
     --white-row: #ffffff; --black-row: #f2f4f7; --hover-row: #e6effa; --part: #dceafa;
-    --note: #4d9be6; --noteEdge: #2f7fd0; --noteText: #ffffff; --noteSel: #f3b24a; --noteSelEdge: #cf8a1c; --noteSelText: #2a1c05;
+    --note: #2f6db0; --noteEdge: #22558c; --noteText: #ffffff; --noteSel: #f3b24a; --noteSelEdge: #cf8a1c; --noteSelText: #2a1c05;
     --key-white: #ffffff; --key-black: #3a3e45; --key-edge: #c5cbd3; --key-label: #6a7280;
     --ph-vowel: #d9e9fa; --ph-cons: #e7e1f5; --ph-breath: #eceef1; }
 }
@@ -81,7 +82,7 @@ svg .fill { fill: currentColor; stroke: none; }
 .chip.accent { display: inline-flex; align-items: center; gap: 6px; background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .chip.accent:hover { filter: brightness(1.08); }
 .tool { display: inline-flex; align-items: center; gap: 5px; }
-.tool kbd { font: 10px ui-monospace, Menlo, Consolas, monospace; opacity: .6; border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; }
+.tool kbd { font: 10px ui-monospace, Menlo, Consolas, monospace; opacity: .9; border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; }
 #topbar, #tools { min-height: 40px; }
 .singer { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 4px 6px; }
 .singer b { display: block; font-weight: 600; } .singer small { display: block; color: var(--muted); font-size: 11px; }
@@ -104,3 +105,35 @@ svg .fill { fill: currentColor; stroke: none; }
 #dropHint div { padding: 28px 44px; border: 2px dashed var(--accent2); border-radius: 12px; background: var(--panel); font-size: 17px; font-weight: 600; text-align: center; }
 #dropHint small { display: block; margin-top: 6px; font-size: 12px; font-weight: 400; color: var(--muted); }
 body.dropping #dropHint { display: grid; }
+
+/* audit fixes */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#roll, #expr { touch-action: none; }
+#rollWrap { touch-action: pan-x pan-y; }
+#engineState { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40ch; }
+#status { min-width: 0; }
+#statusText { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#feelLine { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#status .grow { flex: 0 0 8px; }
+#emptyHint { position: absolute; transform: translate(-50%, -50%); width: min(460px, calc(100% - 96px)); z-index: 2;
+  padding: 14px 18px; border: 1px dashed var(--line); border-radius: 10px; background: var(--panel); color: var(--muted); text-align: center; line-height: 1.6; pointer-events: none; }
+#emptyHint b { display: block; color: var(--text); margin-bottom: 4px; }
+#exprSel button { min-height: 24px; }
+dialog { max-width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; }
+#menubar ul { max-width: calc(100vw - 8px); }
+#menubar > div:nth-last-child(-n+2) ul { left: auto; right: 0; }
+/* a short window or 200% zoom: the page scrolls instead of hiding the bars */
+@media (max-height: 640px) {
+  body { height: auto; min-height: 100%; overflow: auto; grid-template-rows: auto auto auto auto 420px auto auto auto; }
+  #tracks { grid-template-rows: 74px; } #overview { height: 73px; } #trackHead .row:nth-child(2) { display: none; }
+  #exprPanel { grid-template-rows: 100px; height: 100px; } #expr { height: 99px; }
+}
+/* narrow screens */
+@media (max-width: 760px) {
+  #tracks { grid-template-columns: 170px 1fr; }
+  #trackHead select { max-width: 100%; } #volume { width: 60px; }
+  .singer small { display: none; }
+  .tool kbd, #tools .sep { display: none; }
+  #engineState { max-width: 18ch; }
+}
+#exprSel { overflow-y: auto; }
