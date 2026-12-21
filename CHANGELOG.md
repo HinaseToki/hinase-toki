@@ -4,6 +4,29 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+### Added
+- `hinase_toki.openutau.Project`: an OpenUtau project of several tracks, each with its volume, pan, mute and
+  solo; voice parts placed by tick; wave parts (a backing). `offset` (the backing's time of the score's start)
+  moves the voice parts, because OpenUtau does not skip the start of a wave part's audio: 1.25 s at 120 BPM puts
+  them at tick 1200 and the backing at 0. `Project.load` reads every track and part of a `.ustx`.
+- `openutau.bake_part()`: a baked voice part to place in a project (its `report` is what `bake` returns).
+  `openutau.bake()` writes a project of one such part, byte for byte as before.
+- `Score.load(path, track=n)` reads any track of a `.ustx`.
+- A `tension` curve lane (logit, added to the tension a voice that takes it sings), read from and written to a
+  `.ustx` as TENC (100 = 5 logit, as OpenUtau's DiffSinger renderer adds it).
+
+### Changed
+- A `.ustx` is read from the first track that has notes (before: always track 0, so a project whose first track
+  holds only audio read as empty).
+- A note of a `.ustx` that starts before the note before it has ended is left out with a warning, as OpenUtau
+  leaves it out (before: it was sung, and every note after it moved later).
+- A `.ustx` with a TENC curve now carries it as a tension curve: singing it with a voice that takes no tension
+  (Toki 1.5) raises `UnsupportedControl`, as any curve the voice has no control for does (before: TENC was
+  ignored).
+- `hinase_toki.openutau` is a package (`openutau/__init__.py`, `openutau/project.py`); its names are unchanged.
+
+No sound changes.
+
 ## [17.1] - 2026-12-21
 
 **A new default voice: `latest` is Toki 1.6** (`toki-1.6`, internal `jaten1x`, Hugging Face tag `v16.0`; workshop

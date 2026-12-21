@@ -80,12 +80,13 @@ song = voice.render(plan)
 song = voice.retake(song, phrase=3, seed=11)  # or at=(32.0, 34.5): only that stretch predicted again
 ```
 
-Lanes: pitch, dynamics, breathiness, voicing, gender, velocity, expr, roughness (`voice.info.controls` lists what a
-voice takes).
+Lanes: pitch, dynamics, breathiness, voicing, gender, velocity, expr, roughness, tension (`voice.info.controls`
+lists what a voice takes).
 
 ## Files
 
-`Score.load` / `save`: `.txt`, `.toki.yaml` (a whole project), `.ustx` (OpenUtau), `.mid` (its own words or `lyrics=`),
+`Score.load` / `save`: `.txt`, `.toki.yaml` (a whole project), `.ustx` (OpenUtau; `track=` for a track other than the
+first with notes), `.mid` (its own words or `lyrics=`),
 `.ust` (UTAU: sample names read as syllables, breaths and stops; `Score.from_ust` for its options).
 `toki render song.ustx -o vocal.wav` sings an OpenUtau project with the recommended settings.
 
@@ -106,7 +107,24 @@ drawn on notes and phonemes moved by hand in the source `.ustx` are read and kep
 written, because OpenUtau has no place for them: the take's noise (a seed), voicing raised above the model's or
 lowered by more than 12 dB, the gate on rests. Set the steps and depth the project's comment names in
 OpenUtau's preferences, and do not use Load Rendered Pitch on a baked part. `.ustx` curves are read and written in
-OpenUtau's own units (BREC and VOIC 0.12 dB a step, GENC 100 = 12 semitones down, VELC 100 + 100 log2).
+OpenUtau's own units (BREC and VOIC 0.12 dB a step, GENC 100 = 12 semitones down, VELC 100 + 100 log2, TENC
+100 = 5 logit of tension).
+
+A project of several tracks, each with its volume and pan, with the backing as a wave part:
+
+```python
+from hinase_toki import openutau
+
+song = openutau.Project(lead.tempo_map, offset=1.25)  # the backing's time of the score's start (s)
+song.add_voice(openutau.bake_part(voice, lead), name="Lead")
+song.add_voice(openutau.bake_part(voice, harmony), name="Harmony", volume=-6, pan=-30)
+song.add_wave("inst.wav", name="Backing", volume=-3)
+song.save("cover.ustx")
+```
+
+OpenUtau does not skip the start of a wave part's audio, so the offset moves the voice parts instead (1.25 s at
+120 BPM: 1200 ticks; the backing stays at 0). `openutau.Project.load` reads every track of a `.ustx` and writes it
+again with its tracks, parts, volume and pan.
 Tempo maps: `Score(notes, tempo=[(0, 120), (32, 140)])`.
 
 ## Song making

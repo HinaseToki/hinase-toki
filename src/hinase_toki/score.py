@@ -159,7 +159,8 @@ class Curve:
     """A lane of automation over the whole song: points (seconds, value), how to join them, how to apply them.
 
     unit: ``"cents"`` (pitch, mode add), ``"midi"`` (pitch, mode replace), ``"dB"`` (dynamics, breathiness,
-    voicing), or ``""`` (gender -1..1, velocity, expr; roughness 0..1, on the vowels). mode: ``add`` to what the
+    voicing), ``"logit"`` (tension, a voice that takes it), or ``""`` (gender -1..1, velocity, expr; roughness
+    0..1, on the vowels). mode: ``add`` to what the
     voice sings, ``scale`` it (pitch: the movement around the notes), or ``replace`` it. interp: ``linear``,
     ``step`` or ``smooth``. Before the first point the curve does nothing; after the last it holds the last value.
 
@@ -222,13 +223,14 @@ class Score(Sequence[Note]):
         self.meta: dict[str, Any] = {}  # what a project file says besides the notes (voice, seed, options, ...)
         self.curves: dict[
             str, Curve
-        ] = {}  # lane -> Curve: pitch, dynamics, breathiness, voicing, gender, velocity, expr, roughness
+        ] = {}  # lane -> Curve: pitch, dynamics, breathiness, voicing, gender, velocity, expr, roughness, tension
         self.phrase_seeds: dict[int, int] = {}  # phrase (0, 1, ...) -> its own seed
 
     @classmethod
     def load(cls, path: str | Path, *, lyrics: str | None = None, track: int | None = None) -> Score:
-        """Reads a score: ``.txt``, ``.toki.yaml`` (a whole project), ``.ustx`` (OpenUtau), ``.ust`` (UTAU, see
-        :meth:`from_ust`) or ``.mid`` (see :meth:`from_midi` for ``lyrics`` and ``track``)."""
+        """Reads a score: ``.txt``, ``.toki.yaml`` (a whole project), ``.ustx`` (OpenUtau: one track, ``track``
+        0, 1, ..., by default the first that has notes), ``.ust`` (UTAU, see :meth:`from_ust`) or ``.mid`` (see
+        :meth:`from_midi` for ``lyrics`` and ``track``)."""
         p = Path(path)
         name = p.name.lower()
         if name.endswith(".toki.yaml") or name.endswith(".toki.yml"):
@@ -238,7 +240,7 @@ class Score(Sequence[Note]):
         if name.endswith(".ustx"):
             from . import _ustx
 
-            return _ustx.load(p)
+            return _ustx.load(p, track)
         if name.endswith(".ust"):
             return cls.from_ust(p)
         if name.endswith((".mid", ".midi")):

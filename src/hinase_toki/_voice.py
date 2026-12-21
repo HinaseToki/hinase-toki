@@ -417,7 +417,7 @@ class Voice:
             extra["energy"] = curves["energy"].astype(np.float32)
         if self.flags.get("use_tension_embed"):
             ten = phoneme_curve(ph, durs, ph_note, notes, "ten", ramp=TEN_RAMP)[None]
-            extra["tension"] = (curves["tension"] + ten).astype(np.float32)
+            extra["tension"] = apply_lane(curves["tension"] + ten, self.lanes.get("tension"), times).astype(np.float32)
         for key, flag in (("gen", "use_key_shift_embed"), ("ten", "use_tension_embed")):
             if not self.flags.get(flag) and key not in self._told and any(n.expr.get(key) for n in notes):
                 self._told.add(key)
