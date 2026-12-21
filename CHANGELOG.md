@@ -4,6 +4,18 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+### Changed
+- **`toki song` and `toki cover` mix around what the performed score asks.** The voice's levelling and compression
+  in the song pipeline now take `mix.intent` of the performed score (17.0 had the path, but the two commands still
+  levelled around the voice's own slow level). A song sung `plain` asks nothing and is mixed as before;
+  `mix: {levels: voice}` in `song.yaml` gives the 17.0 mix for any song. Measured on a 26 s test score (the same
+  two lines sung soft, mid and out, the engine's default manner, 3 seeds), after the voice chain: Toki 1.5 kept
+  83 % of the soft/out level contrast before and 107 % now, the level asked against the level sung r 0.36 before
+  and 0.52 now (0.58 as sung); Toki 1.6 69 % and 77 %, r 0.36 and 0.50 (0.71 as sung). Clarity after the chain is
+  that of the take as sung (0.966 and 0.955) where the old chain raised it a little (0.984 and 0.967). Still open:
+  the compressor itself moves single notes' levels (r falls from 0.71 to 0.49 through it alone, around the score's
+  levels or not), so part of the notes' dynamics is still lost in the mix.
+
 ## [17.0] - 2026-12-21
 
 **A score is now performed by default**: `toki sing`, `toki cover`, `toki song` and `Voice.sing` /

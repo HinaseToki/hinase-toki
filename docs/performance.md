@@ -293,6 +293,10 @@ out = mx.mix(v, left, right, {**settings, "intent": meant})
 `performed_score` is `song.plan.performance.score`, or what `audit.refine` returns. The hall steps back 6 dB
 under the words and returns in the pauses (`reverb_duck`), so that it does not fill the closures of k and t.
 
+`toki song` and `toki cover` do this by themselves: the voice is levelled and compressed around the levels the
+performed score asks (`mix.intent` of the score as the takes sang it), not around its own slow level. A song sung
+`plain` asks nothing and is mixed as before; `mix: {levels: voice}` in `song.yaml` mixes any song as 17.0 did.
+
 ## What it costs
 
 Deciding the performance takes milliseconds. The rough voice is made per phrase, after the vocoder, and only

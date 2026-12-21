@@ -225,6 +225,28 @@ def test_ride_reads_the_slow_level_and_intent_the_scores():
     assert np.allclose(even, y * 0.5, atol=1e-4)  # what the work does not change comes back as it went in
 
 
+def test_a_song_is_mixed_around_the_levels_its_performed_score_asks(tmp_path):
+    from hinase_toki.song import _run_finish as rf
+    from hinase_toki.song import spec as sp
+
+    y, score = _dynamic_take()
+    score.save(tmp_path / "s.txt")
+    head = "score: s.txt\ntempo: 240\nband: {source: none}\n"
+    (tmp_path / "song.yaml").write_text(head, encoding="utf-8")
+    s = sp.load(tmp_path / "song.yaml")
+    assert s.mix["levels"] == "score"
+    meant = rf.meant_levels(s, tmp_path / "s.txt", len(y))
+    assert meant is not None and np.allclose(meant, mx.intent(score, len(y)))
+    flat = toki.Score([n.replace(dyn=None) for n in score], 240)  # sung plain: nothing asked, the voice's own level
+    flat.save(tmp_path / "flat.txt")
+    assert rf.meant_levels(s, tmp_path / "flat.txt", len(y)) is None
+    (tmp_path / "song.yaml").write_text(head + "mix: {levels: voice}\n", encoding="utf-8")
+    assert rf.meant_levels(sp.load(tmp_path / "song.yaml"), tmp_path / "s.txt", len(y)) is None  # as in 17.0
+    (tmp_path / "song.yaml").write_text(head + "mix: {levels: loud}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="mix.levels"):
+        sp.load(tmp_path / "song.yaml")
+
+
 def test_the_hall_steps_back_under_the_words():
     burst = np.concatenate([_vowel(0.4), np.zeros(int(0.03 * SR))])  # notes with closures of 30 ms between them
     v = np.concatenate([burst] * 8 + [np.zeros(SR)]).astype(np.float32)
