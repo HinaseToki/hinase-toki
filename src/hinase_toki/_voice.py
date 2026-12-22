@@ -606,10 +606,13 @@ class Voice:
         if self.flags.get("use_speed_embed"):
             vel = fast_velocity(nf, o.speed) if o.speed != 1.0 else np.ones((1, n_frames), np.float32)
             if any("vel" in n.expr for n in notes):
-                own, vel = vel, vel * per_note(nf, [n.expr.get("vel", 1.0) for n in notes])
-                if _styled(notes, "vel"):
-                    mine = per_note(nf, [float(_styled([n], "vel")) for n in notes]) > 0
-                    vel = np.where(mine, within(own, vel - own, _limits.VELOCITY), vel)
+                if _styled(notes):  # revision 2: over a note's own phonemes (its first consonant is sung in the
+                    more = [n.copy(expr={"vel": n.expr.get("vel", 1.0) - 1.0}) for n in notes]  # frames before it),
+                    sped = vel * (1.0 + phoneme_curve(ph, durs, ph_note, more, "vel")[None])  # eased between notes
+                    mine = np.repeat([_styled([notes[k]], "vel") for k in ph_note], durs)[None]
+                    vel = np.where(mine, within(vel, sped - vel, _limits.VELOCITY), sped)
+                else:
+                    vel = vel * per_note(nf, [n.expr.get("vel", 1.0) for n in notes])
             extra["velocity"] = apply_lane(vel, self.lanes.get("velocity"), times).astype(np.float32)
         if self.flags.get("use_energy_embed"):
             extra["energy"] = curves["energy"].astype(np.float32)

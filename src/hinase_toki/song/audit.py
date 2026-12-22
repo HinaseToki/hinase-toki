@@ -538,6 +538,10 @@ def refine(
     def phrase_of(at: float) -> int:
         return max(0, int(np.searchsorted(starts, at + 1e-6, side="right")) - 1)
 
+    def engine_only(i: int) -> set[str]:
+        """What the engine wrote on a note and no person did."""
+        return set(engine.get(i, {})) - pinned.get(i, set())
+
     def faults(rep: dict[str, Any], sung: list[jd.Sung], rows: np.ndarray, p: int) -> float:
         a = starts[p] - 0.3
         e = starts[p + 1] - 0.3 if p + 1 < len(starts) else float("inf")
@@ -606,7 +610,8 @@ def refine(
         {
             "index": i,
             "note": f"{n.lyric} {n.midi}",
-            **{k: n.expr.get(k) for k in EASED if k in o.expr},
+            # an ovs or a drop only where the engine gave it: one a person wrote was never touched
+            **{k: n.expr.get(k) for k in EASED if k in o.expr and (k not in ("ovs", "drop") or k in engine_only(i))},
         }
         for i, (n, o) in enumerate(zip(notes, score))
         if i in softened and any(n.expr.get(k) != o.expr.get(k) for k in EASED)

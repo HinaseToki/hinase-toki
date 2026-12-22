@@ -86,8 +86,10 @@ The strength scales what the voice is told, the tone and how *many* notes get a 
 is as deep as at full. What a style writes on a note stays inside `styles.limits()`, and what it adds to the
 breathiness, voicing and tension curves never takes them out of the range the voices were trained on (nor
 further out than they are). **What you wrote in the score always wins** and is not held to either: a note with its
-own `pres` keeps it, one with its own `scoop`, `fall` or `drop` gets none of the style's, and a vibrato starts at
-the `vib_delay` you gave it.
+own `pres` keeps it (where its bell lies, too), one with its own `scoop`, `fall` or `drop` gets none of the style's,
+your own `rough` is not cut to the style's `span`, a note with a `rough_type` is rough in that way or not at all, and
+a vibrato starts at the `vib_delay` you gave it. A note's `vel` reaches the consonant it starts with, and is eased
+from note to note.
 
 At revision 2 the phrase is finished in another order: the tone, then the consonants, then the level. The
 level is measured again after it was moved, so that a note is as loud as asked when everything is done.
@@ -101,7 +103,8 @@ style: {tone: {pres: 2}, pitch: {drop: {share: 0.5}}}
 ```
 
 `python -c "from hinase_toki import styles; print(styles.get('shout'))"` prints a style; a block or key that does
-not exist is an error that names the ones that do. `mix` and `targets` are kept with a style but do not change a
+not exist is an error that names the ones that do. `per_voice: {NAME: blocks}` lays blocks over it for one voice (a
+name that YAML would read as a number or as true wants quotes). `mix` and `targets` are kept with a style but do not change a
 take. A file written by `--explain` holds `rev: 2`, the `style:` you gave, and on its note lines also `scoop_ms`,
 `ovs`, `drop`, `drop_ms`, `cents`, `on`, `center` and `rough_len`.
 
@@ -111,14 +114,16 @@ take. A file written by `--explain` holds `rev: 2`, the `style:` you gave, and o
 
 sings the song twice with the same seed (plain, then the style) and prints the style's targets with what was
 measured: met, missed (and which control moves it), or not measured. It is one seed on one song: a sign, not a
-proof. It does not measure the words, how natural a take is, or how closely a scoop or a drop came out. It needs
+proof. Two targets are listed and not measured by anything yet: how far a line's end falls (`release_fade`) and the
+crest factor after the mix (`crest_mix`). It does not measure the words, how natural a take is, or how closely a scoop or a drop came out. It needs
 the meter (`hinase_toki._measure`) and says so in a version that lacks it.
 
 What does not reach everywhere: `toki bake` writes a style as far as OpenUtau's voicebank carries it (no tension;
 the report's `dropped` names the rest); a text score (`.txt`, and so `toki cover`) keeps what a style wrote but
 not that it was the engine that wrote it, so there only the note limits hold for breathiness and voicing, not the
 curves' range (tension is kept in it there too). In `toki cover` a style's `attack` is used where the song's
-`voice: attack` is at its default.
+`voice: attack` is at its default. `retake(score=, feel="shout@2")` sings its phrase with the style's options too,
+unless you gave the song your own; the other phrases keep theirs.
 
 ## Level 2: the details
 

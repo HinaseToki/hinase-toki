@@ -38,7 +38,9 @@ One entry (every block may be left out; the numbers are those at strength 1):
             from a note's start; 0: all of it)
   parts     how much of model and tone the song's parts get: soft, mid, out, last
   mix       for the mix: ratio, follow. Kept with the style; nothing reads it yet
-  targets   what a take is held against (toki style check; a list as tools/style_bench.py reads them)
+  targets   what a take is held against (toki style check; a list as tools/style_bench.py reads them). Two are not
+            measured by anything yet and are said to be so: release_fade (dB a line's end falls by more than
+            plain's) and crest_mix (dB, the crest factor after the mix less plain's)
   guards    what no take may lose for it: cer, pitch_cents, mos
   per_voice, openutau   blocks laid over these for one voice (by its name), and for `toki bake`
 
@@ -111,8 +113,8 @@ _BLOCKS: dict[str, Any] = {
     "guards": {"cer": _UNIT, "pitch_cents": (0.0, 1200.0), "mos": (0.0, 5.0)},
 }
 _OVER = tuple(k for k in _BLOCKS if k not in ("mix", "guards"))  # what per_voice and openutau may hold
+BASES = ("close", "lead", "rock", "bright", "sweet", "clear", "husky", "shout")  # the manners a style starts from
 _TARGET = ("measure", "min", "max", "must", "abs", "control", "guard")
-_SAID = {"base": "a manner's name", "about": "a few words"}
 
 _SLOPE = dict(pres=0.45, press=0.30, asp=-0.30)
 _PARTS = dict(soft=0.6, mid=0.85, out=1.0, last=1.1)
@@ -176,6 +178,7 @@ STYLES: dict[str, dict[str, Any]] = {
             _t("hnr", -6.0, -2.0, control="br"),
             _t("attack", 15, control="on"),
             _t("vib_rate", 4.6, 5.3, abs=True, control="vib"),
+            _t("release_fade", 3.0, control="fade"),
         ],
         guards=_GUARDS,
     ),
@@ -222,6 +225,7 @@ STYLES: dict[str, dict[str, Any]] = {
             _t("level_sd", most=3.0, abs=True, control="range"),
             _t("gesture.drop.gain", 0.6, 1.2),
             _t("hnr", -2.0, 2.0),
+            _t("crest_mix", -3.0, -2.0, control="mix"),
         ],
         guards=_GUARDS,
     ),
@@ -358,14 +362,18 @@ def validate(style: Mapping[str, Any], *, whole: bool = True) -> None:
         if name not in known:
             raise ScoreError(f"style: unknown block {name!r} (one of {', '.join(known)})")
         if name in own:
+            if name == "base" and value not in BASES:
+                raise ScoreError(f"style: base is one of {_names(BASES)} (a manner), not {value!r}")
             if not isinstance(value, str) or not value:
-                raise ScoreError(f"style: {name} is {_SAID[name]}, not {value!r}")
+                raise ScoreError(f"style: {name} is a few words, not {value!r}")
         elif name == "targets":
             _targets(value)
         elif name == "per_voice":
             if not isinstance(value, Mapping):
                 raise ScoreError(f"style: per_voice is {{voice name: blocks}}, not {value!r}")
             for voice, part in value.items():
+                if not isinstance(voice, str):  # `1.5:` in a file is a number, and no voice is called that
+                    raise ScoreError(f"style: per_voice: {voice!r} is no name: write the voice's name in quotes")
                 _over(f"per_voice: {voice}", part)
         elif name == "openutau":
             _over(name, value)

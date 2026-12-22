@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 import warnings
@@ -289,7 +290,7 @@ class Voice:
         lanes = {k: c._lane() for k, c in score.curves.items()}
         with self._lock:
             made = _plan.make(self._engine, notes, beat_tempo, opts, use, dict(score.phrase_seeds), lanes)
-        made.performance = done
+        made.performance, made._given = done, options
         return made
 
     def perform(
@@ -348,7 +349,7 @@ class Voice:
         """One phrase's mel spectrogram and f0 (Hz per frame), before the vocoder."""
         with self._lock:
             v = _plan._voice_for(self._engine, phrase, plan)
-            mel, f0, _ = v.acoustic(phrase._plan, plan.options)
+            mel, f0, _ = v.acoustic(phrase._plan, _plan._options(phrase, plan))
         return mel, f0
 
     def vocode(self, mel: Array, f0: Array) -> Array:
@@ -377,7 +378,7 @@ class Voice:
         the score is performed (default: as the song was: a score as written is performed again the same way;
         "plain" for a score that is already the performed one, ``song.plan.performance.score``)."""
         target = phrase
-        notes = None
+        notes = opts = None
         if score is not None:
             if phrase is None or song.plan is None:
                 raise ScoreError("retake: score= goes with phrase= and a song that has its plan")
@@ -391,7 +392,15 @@ class Voice:
             as_sung = SingOptions(
                 breaths=sung.breaths, vowel_share=OFF if sung.vowel_share is None else sung.vowel_share
             )
-            score = self.perform(score, feel, tempo=sung_at, seed=song.seed, options=as_sung).score
+            done = self.perform(score, feel, tempo=sung_at, seed=song.seed, options=as_sung)
+            score = done.score
+            # the options a style asks for are its phrase's: this one's in, the ones of the style before out
+            given, own = song.plan._given or SingOptions(), self.defaults
+            styled = {**(was.options if was is not None else {}), **done.options}
+            mine: dict[str, Any] = {
+                k: done.options.get(k, getattr(own, k)) for k in styled if getattr(given, k) is None
+            }
+            opts = dataclasses.replace(sung, **mine)
             notes = score._for_engine()[1] if isinstance(score.tempo, list) else score._engine_notes()
             beat = 60 / song.plan.tempo
             _rules.apply(notes, beat, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
@@ -402,7 +411,7 @@ class Voice:
             seed = base + 1000
         with self._lock:
             return _plan.retake(
-                self._engine, song, target, at, seed if seed is not None else DEFAULT_SEED + 1000, notes
+                self._engine, song, target, at, seed if seed is not None else DEFAULT_SEED + 1000, notes, opts
             )
 
     def sing(

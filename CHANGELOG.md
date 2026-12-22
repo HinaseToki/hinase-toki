@@ -16,7 +16,8 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   range; what a score holds wins. **Its numbers are untuned starting values: nothing has been rendered,
   measured or heard with them.** Without `@2` nothing changes: the default is revision 1, value for value.
   The phrase is then finished in the order tone, consonants, level, the level measured again after it is moved.
-  A performed score saved as a `.toki.yaml` keeps the voice's options its style asked for (`style_options`).
+  A performed score saved as a `.toki.yaml` keeps the voice's options its style asked for (`style_options`), and
+  `retake(score=, feel="shout@2")` sings its phrase with them.
 - `toki style check SCORE --feel NAME@2`: the score sung plain and in the style, and the style's targets on the
   difference (met, missed, not measured). It needs the meter `hinase_toki._measure`, which is not in this
   version yet, and says so.

@@ -40,6 +40,7 @@ class PhrasePlan:
     seed: int
     _plan: _voice.Plan = field(repr=False)
     _durs: list[int] = field(default_factory=list, repr=False)  # the phoneme lengths the arrays were made with
+    _options: _voice.Options | None = field(default=None, repr=False)  # sung with these, not the plan's (retake)
 
     def __post_init__(self) -> None:
         if self._plan is not None and not self._durs:
@@ -92,6 +93,7 @@ class Plan:
     lanes: dict[str, Any]
     length: float  # seconds of the song
     performance: Any = None  # hinase_toki.perform.Performance: what the performance engine decided (Voice.plan)
+    _given: Any = field(default=None, repr=False)  # the SingOptions a person gave (Voice.plan): None, none given
 
     def __iter__(self) -> Iterator[PhrasePlan]:
         return iter(self.phrases)
@@ -162,12 +164,13 @@ def replan(engine: _voice.Voice, plan: Plan, keep: str | None, seed: int | None,
     if keep not in ("pitch", "durations", None):
         raise ScoreError(f"keep: 'pitch', 'durations' or None, not {keep!r}")
     beat = 60 / plan.tempo
-    out = Plan([], plan.tempo, plan.options, plan.lanes, plan.length, plan.performance)
+    out = Plan([], plan.tempo, plan.options, plan.lanes, plan.length, plan.performance, plan._given)
     for p in plan.phrases:
         if only is not None and p.index not in only:
             out.phrases.append(p)
             continue
         q = PhrasePlan(p.index, p.start, p.next_start, seed if seed is not None else p.seed, p._plan)
+        q._options, o = p._options, _options(p, plan)
         v = _voice_for(engine, q, out)
         pl = p._plan
         n = len(pl.pitch[0])
@@ -190,11 +193,11 @@ def replan(engine: _voice.Voice, plan: Plan, keep: str | None, seed: int | None,
         everywhere = np.ones(frames, bool)
         if keep is None:
             notes = [x for x in pl.notes[1:-1]]
-            q._plan = v.plan_phrase(notes, beat, plan.options)
+            q._plan = v.plan_phrase(notes, beat, o)
         elif keep == "durations":
-            q._plan = v.repredict(pl, plan.options, everywhere, everywhere)
+            q._plan = v.repredict(pl, o, everywhere, everywhere)
         else:
-            q._plan = v.repredict(pl, plan.options, None, everywhere)
+            q._plan = v.repredict(pl, o, None, everywhere)
         q._durs = list(q._plan.durs)
         out.phrases.append(q)
     return out
@@ -207,6 +210,11 @@ def _word_frames(words: list[list[str]], durs: list[int]) -> list[int]:
         out.append(int(sum(durs[k : k + len(w)])))
         k += len(w)
     return out
+
+
+def _options(p: PhrasePlan, plan: Plan) -> _voice.Options:
+    """What this phrase is sung with: the plan's options, but for a phrase sung again in another style."""
+    return plan.options if p._options is None else p._options
 
 
 KEPT = 600  # phrases a cache folder holds at most (the oldest go first)
@@ -229,7 +237,7 @@ def phrase_key(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> str:
     said = [
         _CODE[0],
         [(str(f.relative_to(engine.dir)), f.stat().st_size, f.stat().st_mtime_ns) for f in files],
-        repr(replace(plan.options, **PLACED)),
+        repr(replace(_options(p, plan), **PLACED)),
         (p.seed, p.index, round(p.start, 6), p.next_start),
         [
             (n.lyric, n.midi, n.beats, sorted(n.expr.items()), n.phonemes, n.ph_len)
@@ -283,9 +291,9 @@ def sing(
             if wav is not None:
                 os.utime(f)
                 reused[0] += 1
-                _voice_for(engine, p, plan).ranges(p._plan, plan.options)  # the same take: the same warning
+                _voice_for(engine, p, plan).ranges(p._plan, _options(p, plan))  # the same take: the same warning
                 return _voice.Phrase(p.start, wav, p._plan.ph, p._plan.durs, p._plan.pitch[0])
-        ph = _voice_for(engine, p, plan).voice_phrase(p._plan, plan.options)
+        ph = _voice_for(engine, p, plan).voice_phrase(p._plan, _options(p, plan))
         ph.start = p.start
         if f is not None:
             tmp = f.with_suffix(f".{os.getpid()}.tmp.npy")
@@ -328,10 +336,12 @@ def retake(
     at: tuple[float, float] | None,
     seed: int,
     notes: list[_score.Note] | None = None,
+    options: _voice.Options | None = None,
 ) -> Song:
     """The song with one phrase sung again (phrase), or with the pitch and curves of a stretch predicted again around
     the rest (at, seconds); every other sample stays, and so does the song's level. notes: the whole score again
-    with expression changed (the phrase is sung from them; its phrases must be the song's)."""
+    with expression changed (the phrase is sung from them; its phrases must be the song's). options: what the
+    phrase is sung with from here on (None: as it was)."""
     from .voice import Song
 
     if song.plan is None:
@@ -350,7 +360,10 @@ def retake(
             raise ScoreError(f"retake: phrase {phrase} (0..{len(plan.phrases) - 1})")
         target = plan.phrases[phrase]
     engine._ranged.clear()  # a curve outside the trained range is said once per retake, as per render
-    q = PhrasePlan(target.index, target.start, target.next_start, seed, target._plan)
+    q = PhrasePlan(target.index, target.start, target.next_start, seed, target._plan, _options=target._options)
+    if options is not None:
+        q._options = None if options == plan.options else options
+    o = _options(q, plan)
     v = _voice_for(engine, q, plan)
     if at is None:
         beat = 60 / plan.tempo
@@ -363,14 +376,14 @@ def retake(
             if not same:
                 raise ScoreError("retake: the score's phrases are not the song's (only expression may change)")
             mine = segs[target.index][1]
-        q._plan = v.plan_phrase(mine, beat, plan.options)
+        q._plan = v.plan_phrase(mine, beat, o)
     else:
         n = len(target.pitch)
         t = target.start - _voice.PAD + np.arange(n) * FT
         mask = (t >= at[0]) & (t <= at[1])
-        q._plan = v.repredict(target._plan, plan.options, mask, mask)
+        q._plan = v.repredict(target._plan, o, mask, mask)
     q._durs = list(q._plan.durs)
-    new = v.voice_phrase(q._plan, plan.options)
+    new = v.voice_phrase(q._plan, o)
     new.start = target.start
     old = song.phrases[target.index]
     audio = np.array(song.audio, copy=True)
@@ -387,6 +400,6 @@ def retake(
         song.sample_rate,
         phrases,
         song.seed,
-        Plan(plans, plan.tempo, plan.options, plan.lanes, plan.length, plan.performance),
+        Plan(plans, plan.tempo, plan.options, plan.lanes, plan.length, plan.performance, plan._given),
         song.gain,
     )

@@ -671,3 +671,265 @@ def test_a_late_line_never_splits_a_phrase(tmp_path, tempo):
     # two rests side by side are one silence
     s = toki.Score([N("か", 60, 1), N.rest(0.5), N.rest(0.48), N("と", 64, 1), N("あ", 65, 2)], tempo)
     assert len(v.plan(s, feel="close@2", seed=1)) == len(v.plan(s, feel="plain", seed=1))
+
+
+# ---------------------------------------------------------------- what a person wrote, and what goes with it
+SHAPED = [N("か", 60, 2), N("ら", 64, 2), N("と", 67, 2), N("か", 62, 2)]  # と is the line's top: rough is placed there
+
+
+def with_top(**expr):
+    return toki.Score([*SHAPED[:2], SHAPED[2].replace(**expr), SHAPED[3]], 120)
+
+
+@pytest.mark.parametrize("name", [k for k, s in styles.STYLES.items() if s.get("rough", {}).get("amount")])
+def test_the_kind_of_rough_a_person_wrote_wins(name):
+    from hinase_toki import _rough
+
+    s = with_top(rough_type="fry")
+    now = notes(sung(f"{name}@2", s))[2]
+    assert now.expr["rough"] > 0 and now.expr["rough_type"] == _rough.code("fry")
+    assert "rough_type" not in now._auto
+    # but a line of a feel file, written after the score, says another
+    feel = {"feel": f"{name}@2", "notes": [{"beat": 4, "rough_type": "breathy"}]}
+    assert notes(sung(feel, s))[2].expr["rough_type"] == _rough.code("breathy")
+
+
+@pytest.mark.parametrize("where", ["score", "file"])
+def test_a_rough_a_person_wrote_is_not_cut_short(where):
+    feel = {"feel": "rock@2", "style": {"rough": {"span": 0.2}}}
+    assert notes(sung(feel, with_top()))[2].expr["rough_len"] == 0.2
+    if where == "file":
+        feel["notes"] = [{"beat": 4, "rough": 0.6}]
+    now = notes(sung(feel, with_top(rough=0.6, rough_type="growl") if where == "score" else with_top()))[2]
+    assert now.expr["rough"] == 0.6 and "rough_len" not in now.expr
+    own = with_top(rough=0.6, rough_len=0.3)
+    assert notes(sung({"feel": "rock@2", "style": {"rough": {"span": 0.2}}}, own))[2].expr["rough_len"] == 0.3
+
+
+@pytest.mark.parametrize("where", ["score", "file"])
+def test_a_presence_a_person_wrote_stays_where_it_is(where):
+    feel = {"feel": "lead@2", "style": {"tone": {"pres_hz": 3800}}}
+    if where == "file":
+        feel["notes"] = [{"beat": 4, "pres": 2}]
+    got = notes(sung(feel, with_top(pres=2) if where == "score" else with_top()))
+    assert got[2].expr["pres"] == 2 and "pres_hz" not in got[2].expr
+    assert got[1].expr["pres_hz"] == 3800
+
+
+def test_a_tone_that_is_all_a_persons_keeps_no_loudness_for_the_style():
+    own = dict(pres=2, press=1, asp=-1)
+    got = notes(sung("shout@2", with_top(**own)))
+    assert "keep" not in got[2].expr and got[1].expr["keep"] == 0.5
+    feel = {"feel": "shout@2", "notes": [{"beat": 4, **own}]}
+    assert "keep" not in notes(sung(feel, with_top()))[2].expr
+
+
+@pytest.mark.parametrize(
+    "gesture, length, value", [("scoop", "scoop_ms", 90), ("drop", "drop_ms", 120), ("rough", "rough_len", 0.2)]
+)
+def test_a_gesture_edited_in_a_saved_file_keeps_the_length_beside_it(tmp_path, gesture, length, value):
+    feel = {"feel": "shout@2", "style": {"rough": {"span": 0.2}}, "elements": {"entry": 1.0}}
+    done = sung(feel)
+    lines = done.explain().splitlines()
+    at = next(i for i, x in enumerate(lines) if x.startswith("  - {beat") and f"{length}: " in x)
+    row = next(n for n in done.notes if length in n)
+    lines[at] = lines[at].replace(f"{gesture}: {row[gesture]:g}", f"{gesture}: 0.35")
+    path = tmp_path / "take.feel.yaml"
+    path.write_text("\n".join(lines), encoding="utf-8")
+    again = sung(path)
+    new = next(n for n in again.notes if n["beat"] == row["beat"])
+    assert (new[gesture], new[length]) == (0.35, value)
+    place = next(i for i, b in enumerate(np.cumsum([0, *(n.beats for n in song())])) if abs(b - row["beat"]) < 1e-6)
+    assert (again.score[place].expr[gesture], again.score[place].expr[length]) == (0.35, value)
+
+
+def test_a_saved_file_never_overrules_the_score(tmp_path):
+    """With an element of one's own the file's lines are read as a person's: they hold nothing the score decided."""
+    s = with_top(rough=0.6, rough_type="growl", scoop=0.3, fall=0.2)
+    s = toki.Score([*s, N.rest(2), *(SHAPED[i].replace(scoop=0.3, fall=0.2) for i in (0, 2))], 120)
+    done = sung({"feel": "rock@2", "elements": {"rough": 0.3, "entry": 0.9}}, s)
+    again = sung(done.save(tmp_path / "x.feel.yaml"), s)
+    assert [n.expr for n in again.score] == [n.expr for n in done.score]
+    assert not {"rough", "scoop", "fall"} & {k for n in done.notes if n["beat"] == 4 for k in n}
+    assert not {"scoop", "scoop_ms", "drop", "drop_ms"} & {k for n in done.notes if n["beat"] >= 10 for k in n}
+
+
+# ---------------------------------------------------------------- how deep, how fast
+HELD = toki.Score([N("か", 60, 2), N("ら", 64, 2), N("と", 67, 2), N("あ", 62, 2)] * 3, 120)
+
+
+@pytest.mark.parametrize(
+    "feel, deep",
+    [
+        ("close:0.5@2", 0.06),
+        ("close:0.3@2", 0.036),
+        ({"feel": "close:0.5@2", "style": {"pitch": {"vib": {"depth": 1.0}}}}, 0.5),
+        ({"feel": "shout:0.3@2", "style": {"pitch": {"vib": {"depth": 1.0}}}}, 0.3),
+    ],
+)
+def test_every_long_note_gets_the_vibrato_the_style_asks(feel, deep):
+    for seed in (1, 2, 3):
+        got = [n.expr["vib"] for n in notes(sung(feel, HELD, seed))]
+        assert min(got) >= 0.84 * deep - 0.005 and max(got) <= 1.16 * deep + 0.005
+
+
+def test_a_vibrato_too_small_to_sing_is_none_on_every_note():
+    assert {n.expr["vib"] for n in notes(sung("close:0.2@2", HELD))} == {0.0}  # 0.024: under the least
+
+
+def test_a_styles_consonant_speed_reaches_the_first_consonant_and_is_eased(tmp_path):
+    from hinase_toki.plan import _voice_for
+
+    v = voice_15(tmp_path / "voice")
+    rows = [N("か", 60, 1), N("ら", 64, 1), N("と", 67, 1), N.rest(1), N("か", 67, 1), N("か", 62, 1), N("ら", 62, 2)]
+    plan = v.plan(toki.Score(rows, 120), feel="shout@2", seed=2)
+    for p in plan.phrases:
+        feeds, _ = _voice_for(v._engine, p, plan).conditions(p._plan, plan.options)
+        vel, at, pl = feeds["velocity"][0], 0, p._plan
+        assert np.abs(np.diff(vel)).max() < 0.03  # 0.2 over nine frames
+        for ph, n, k in zip(pl.ph, pl.durs, pl.ph_note):
+            if pl.notes[k].midi is not None and n > 10:
+                assert vel[at : at + n].max() == pytest.approx(pl.notes[k].expr["vel"], abs=1e-3), (ph, k)
+            at += n
+
+
+def test_a_consonant_speed_a_person_wrote_is_not_held_and_not_added_to(tmp_path):
+    from hinase_toki.plan import _voice_for
+
+    v = voice_15(tmp_path / "voice")
+    s = toki.Score([N("か", 60, 1), N("ら", 62, 1, vel=2.4), N("と", 64, 1), N("あ", 65, 1)], 120)
+    peak = {}
+    for feel in ("shout@2", "plain"):
+        plan = v.plan(s, feel=feel, seed=2)
+        p = plan.phrases[0]
+        feeds, _ = _voice_for(v._engine, p, plan).conditions(p._plan, plan.options)
+        peak[feel] = float(feeds["velocity"].max())
+    assert peak["shout@2"] == pytest.approx(peak["plain"]) == pytest.approx(2.4)
+
+
+# ---------------------------------------------------------------- the format, once more
+def test_a_base_is_a_manner():
+    assert styles.BASES == tuple(k for k in perform.MANNERS if k != "plain")
+    for wrong in ("opera", "plain", 3, ["lead"]):
+        with pytest.raises(ScoreError, match="base is one of close, lead"):
+            styles.validate({"base": wrong})
+    styles.validate({"base": "lead"})
+
+
+def test_the_targets_the_meter_does_not_read_yet_are_said(tmp_path, meter):
+    want = {"sweet": ("release_fade", 3.0, None), "rock": ("crest_mix", -3.0, -2.0)}
+    v = voice_16(tmp_path / "voice")
+    for name, (measure, least, most) in want.items():
+        got = _style_check.check(v, short(), _style_check.wanted(f"{name}@2"), seed=2, meter=_style_check.meter())
+        row = next(r for r in got["targets"] if r["measure"] == measure)
+        assert (row["min"], row["max"], row["must"], row["status"]) == (least, most, False, "not measured")
+
+
+@pytest.mark.parametrize(
+    "said, want",
+    [
+        ({"feel": "shout@2", "rev": None}, ("shout", None, 2)),
+        ({"feel": "shout:0.5@2", "strength": None}, ("shout", 0.5, 2)),
+        ({"feel": "shout:0.5", "rev": 2, "strength": None}, ("shout", 0.5, 2)),
+        ({"feel": "shout", "rev": None}, ("shout", None, 1)),
+        ({"feel": "shout:0.5", "strength": None}, ("shout", None, 1)),  # revision 1: as it always was
+    ],
+)
+def test_an_empty_setting_says_nothing(said, want):
+    f = perform.Feel.parse(said)
+    assert (f.manner, f.strength, f.rev) == want
+
+
+ODD = [
+    "a}",
+    "a]b",
+    "x #1",
+    "v:",
+    "my voice, v2",
+    "1.5",
+    "2024",
+    "null",
+    "~",
+    "yes",
+    "on",
+    "",
+    " a",
+    'q"\\',
+    "a\nb",
+    "é\x85",
+]
+
+
+@pytest.mark.parametrize("name", [*ODD, "0x1F", "2024-01-02", "<<", "=", "1:30", "が", "toki-1.6", "[a", "!t", "a: b"])
+def test_a_saved_file_is_read_whatever_the_voice_is_called(tmp_path, name):
+    who = styles.Singer(name, 0.46)
+    for feel in ("shout@2", {"feel": "shout@2", "style": {"per_voice": {name: {"tone": {"pres": 1.0}}}}}):
+        done = sung(feel, singer=who)
+        again = sung(done.save(tmp_path / "x.feel.yaml"), singer=who)
+        assert [n.expr for n in again.score] == [n.expr for n in done.score]
+        assert again.feel.style == done.feel.style
+        assert again.as_mapping() == done.as_mapping()
+
+
+def test_a_voice_named_without_quotes_is_not_dropped(tmp_path):
+    path = tmp_path / "x.feel.yaml"
+    path.write_text("feel: shout@2\nstyle: {per_voice: {1.5: {tone: {pres: 1}}}}\n", encoding="utf-8")
+    with pytest.raises(ScoreError, match="per_voice.*1.5.*quotes"):
+        sung(path)
+
+
+# ---------------------------------------------------------------- retake and refine
+def pitches(song_, k):
+    return np.asarray(song_.plan.phrases[k].pitch)
+
+
+def test_a_phrase_sung_again_in_a_style_gets_its_options(tmp_path):
+    v = glider(tmp_path / "voice")
+    lead, shout = (v.sing(short(), feel=f, seed=1) for f in ("lead", "shout@2"))
+    into = v.retake(lead, phrase=0, score=short(), feel="shout@2")
+    assert np.array_equal(pitches(into, 0), pitches(shout, 0)) and not np.array_equal(
+        pitches(lead, 0), pitches(into, 0)
+    )
+    assert np.array_equal(pitches(into, 1), pitches(lead, 1)) and into.plan.options == lead.plan.options
+    # planned again, each phrase keeps the options it was sung with
+    for keep in ("durations", None):
+        again, one, two = (v.replan(x.plan, keep=keep) for x in (into, shout, lead))
+        assert np.array_equal(again.phrases[0].pitch, one.phrases[0].pitch)
+        assert np.array_equal(again.phrases[1].pitch, two.phrases[1].pitch)
+        assert not np.array_equal(one.phrases[0].pitch, two.phrases[0].pitch)
+    a, b = v.retake(into, at=(0.2, 0.6), seed=5), v.retake(shout, at=(0.2, 0.6), seed=5)
+    assert np.array_equal(pitches(a, 0), pitches(b, 0))
+    # out of the style again, and with the same score once more
+    for back in (v.retake(shout, phrase=0, score=short(), feel="lead"), v.retake(into, phrase=0, score=short())):
+        assert np.array_equal(pitches(back, 0), pitches(lead, 0))
+    same = v.retake(shout, phrase=0, score=short())
+    assert np.array_equal(pitches(same, 0), pitches(shout, 0))
+
+
+def test_a_phrase_sung_again_keeps_the_options_a_person_gave(tmp_path):
+    v = glider(tmp_path / "voice")
+    for attack in (0.2, 0.08, 0.05, toki.OFF):  # also where it is what the voice or the style has
+        mine = toki.SingOptions(attack=attack)
+        a, w = (v.sing(short(), feel=f, seed=1, options=mine) for f in ("lead", "shout@2"))
+        for first, feel, want in ((a, "shout@2", w), (w, "lead", a)):
+            got = v.retake(first, phrase=0, score=short(), feel=feel)
+            assert np.array_equal(pitches(got, 0), pitches(want, 0))
+
+
+def test_what_was_softened_names_only_what_the_engine_gave(monkeypatch, tmp_path):
+    """A drop or an ovs in the score is the person's: revision 1 never writes one, and `refine` did not touch it."""
+    from hinase_toki.song import audit
+
+    v = voice_15(tmp_path / "voice")
+    better = iter(range(0, -10_000, -1))  # every note is read as off pitch, and every change as a help
+    monkeypatch.setattr(audit.jd, "pitch_fault", lambda rows: np.ones(len(rows), bool))
+    monkeypatch.setattr(audit.jd, "faults", lambda *_: next(better))
+    row = N("ら", 67, 2, vib_rate=6, drop=50, ovs=20)
+    s = toki.Score([N("か", 60, 1), row, N.rest(1), N("と", 62, 1), row, N.rest(1)] * 3, 120)
+    got = audit.refine(v, s, rounds=1, seeds=(), over=-1, feel="shout", seed=2).report["refine"]["softened"]
+    assert got and not any({"drop", "ovs"} & set(e) for e in got)
+    two = audit.refine(v, s, rounds=1, seeds=(), over=-1, feel="shout@2", seed=2).report["refine"]["softened"]
+    assert not any({"drop", "ovs"} & set(e) for e in two)
+    free = toki.Score([n.replace(drop=None, ovs=None) for n in s], 120)
+    three = audit.refine(v, free, rounds=1, seeds=(), over=-1, feel="shout@2", seed=2).report["refine"]["softened"]
+    assert any("drop" in e for e in three)

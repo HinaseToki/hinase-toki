@@ -53,6 +53,7 @@ import hashlib
 import math
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -82,6 +83,15 @@ ELEMENTS = ("timing", "entry", "release", "vibrato", "dynamics", "breath", "roug
 # at revision 2 a note this long (s) that gets no vibrato is told so (`vib: 0`): left out, the voice would sing its own
 # late one from 0.62 s (SingOptions.vibrato), and `toki cover` would mark one from 0.5 s
 STRAIGHT_FROM = 0.45
+# the length that goes with a gesture at revision 2: on a feel file's line whose gesture a person changed, theirs too
+LENGTH_OF = {"scoop": "scoop_ms", "drop": "drop_ms", "rough": "rough_len"}
+# what of a style goes with a gesture, and is left out where a person wrote that gesture on the note
+BESIDE = {
+    "scoop": ("scoop_ms", "ovs"),
+    "fall": ("drop", "drop_ms"),
+    "drop": ("fall", "drop_ms"),
+    "rough": ("rough_len",),
+}
 SHAKEN = ("vib_rate", "vib_delay", "vib_in", "vib_out", "vib_at", "vib_grow", "vib_ramp")  # a vibrato's shape
 AUTO_STRENGTH = 0.7  # how strongly a manner the engine chose by itself is sung
 SCALED = ("entry", "vibrato", "dynamics", "rough")  # what a section's `scale` holds back or lets out
@@ -285,8 +295,13 @@ class Feel:
         feel = raw.get("feel")
         if isinstance(feel, str) and (":" in feel or "@" in feel):
             feel, strength, rev = _named(feel)
-            said = {"strength": strength, "rev": rev}
-            raw = {**{k: v for k, v in said.items() if v is not None}, **raw}
+            said = {k: v for k, v in (("strength", strength), ("rev", rev)) if v is not None}
+            if raw.get("rev") is not None:
+                rev = raw["rev"]
+            # an empty `rev:` says nothing, and at revision 2 no more does any other (at revision 1 an empty
+            # `strength:` still takes away the one beside the name)
+            empty = {k for k, v in raw.items() if v is None and (k == "rev" or rev == styles.REV)}
+            raw = {**said, **{k: v for k, v in raw.items() if k not in empty}}
         rows = raw.get("sections")
         for s in rows or []:
             if not isinstance(s, Mapping) or "from" not in s or "to" not in s:
@@ -446,7 +461,7 @@ class Performance:
         m = self.as_mapping()
 
         def flow(d: Mapping[str, Any]) -> str:
-            return "{" + ", ".join(f"{_text(k)}: {_text(v)}" for k, v in d.items()) + "}"
+            return _text(d, quote=self.rev >= styles.REV)
 
         why = f"   # chosen from the song: {self.chosen}" if self.chosen else ""
         lines = [
@@ -481,18 +496,40 @@ class Performance:
         return p
 
 
-def _text(v: Any) -> str:
+def _text(v: Any, *, quote: bool = False, key: bool = False) -> str:
+    """A value as a feel file writes it, in one line. quote: any text YAML would not read back as the same text is
+    quoted (revision 2, whose file holds a voice's name; the file of revision 1 is written as it always was). key:
+    it is a mapping's key."""
     if isinstance(v, Mapping):
-        return "{" + ", ".join(f"{_text(k)}: {_text(x)}" for k, x in v.items()) + "}"
+        rows = ((_text(k, quote=quote, key=True), _text(x, quote=quote)) for k, x in v.items())
+        return "{" + ", ".join(f"{k}: {x}" for k, x in rows) + "}"
     if isinstance(v, (list, tuple)):
-        return "[" + ", ".join(_text(x) for x in v) + "]"
+        return "[" + ", ".join(_text(x, quote=quote) for x in v) + "]"
     if v is None:
         return "null"
     if isinstance(v, float):
         return f"{v:g}"
+    if quote and isinstance(v, str):
+        return _quoted(v, key)
     if isinstance(v, str) and (not v or v[0] in "-?:,[]{}#&*!|>'\"%@`" or ": " in v or v.strip() != v):
         return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
     return str(v)
+
+
+@lru_cache(maxsize=4096)
+def _quoted(text: str, key: bool) -> str:
+    """Text as YAML reads it back inside {}: bare where that is the same text, else in quotes."""
+    import yaml
+
+    from . import _yaml
+
+    try:
+        got = _yaml.load(f"{{{text}: 0}}" if key else f"{{a: {text}}}")
+    except yaml.YAMLError:
+        got = None
+    if got == ({text: 0} if key else {"a": text}):
+        return text
+    return str(yaml.safe_dump(text, default_style='"', allow_unicode=True, width=float("inf"))).rstrip("\n")
 
 
 def _draw(seed: int, place: int, tag: str) -> float:
@@ -717,6 +754,9 @@ def _pins(want: Feel, base: Performance) -> Feel:
     for n in want.notes:
         was = by_beat.get(round(float(n["beat"]), 4), {})
         kept = {k: v for k, v in n.items() if k not in ("beat", "lyric") and was.get(k) != v}
+        for gesture, length in LENGTH_OF.items() if want.rev >= styles.REV else ():
+            if gesture in kept and length in n:  # a gesture changed: the length on its line is the person's as well
+                kept[length] = n[length]
         if kept:
             notes.append({"beat": n["beat"], **kept})
     return Feel(
@@ -883,7 +923,10 @@ class _Engine:
         for key in ("scoop", "fall", "vib", "rough"):
             if key in got and (key not in own or key in asked):
                 new[key] = float(got[key])
-        if new.get("rough") or ("rough_type" not in own and n.expr.get("rough")):  # the kind the song is sung in
+        free = "rough_type" not in own  # to give it the kind the song is sung in
+        # (revision 1 gives it over the score's own where it adds the rough; revision 2 does not)
+        over = free or self.style is None or "rough_type" in asked
+        if (new.get("rough") and over) or (free and n.expr.get("rough")):
             new["rough_type"] = _rough.code(str(got.get("rough_type", s.get("rough_type", self.kind))))
         if new.get("vib"):
             late = min(0.45, 0.35 * dur) * (1.0 + 0.2 * _draw(self.seed, i, "share"))  # 0.15-0.6 s in, as people do
@@ -901,7 +944,7 @@ class _Engine:
             if new.get("vib") == 0 and "vib" not in asked and set(SHAKEN) & (own | set(asked)):
                 del new["vib"]  # the person shaped a vibrato without saying how deep: the voice's own is meant
             new.update(self.gestures(i, got, own, asked, new))
-            new.update(self.styled(i, float(got.get("dyn", 0.0)), own))
+            new.update(self.styled(i, float(got.get("dyn", 0.0)), own, asked))
         elif "dyn" not in own:
             new.update(self.level(i, float(got.get("dyn", 0.0)), own))
         new.update({k: v for k, v in self.words(i, own).items() if k not in asked})
@@ -982,11 +1025,12 @@ class _Engine:
         self, i: int, got: Mapping[str, Any], own: set[str], asked: Mapping[str, Any], new: Mapping[str, float]
     ) -> dict[str, float]:
         """The style's own note keys (`STYLE_KEYS`) as chosen, but for what goes with a gesture the person wrote: a
-        note with a scoop, a fall or a drop of its own gets none of the style's; and the vibrato's shape."""
+        note with a scoop, a fall or a drop of its own gets none of the style's, and its own rough is not cut to the
+        style's length; and the vibrato's shape."""
         gone = own | set(asked)
         out = {k: float(got[k]) for k in STYLE_KEYS if k in got and k not in own}
-        for theirs, ours in (("scoop", ("scoop_ms", "ovs")), ("fall", ("drop", "drop_ms"))):
-            if theirs in gone:
+        for theirs, ours in BESIDE.items():
+            if theirs in gone and theirs != "drop":
                 out = {k: v for k, v in out.items() if k not in ours or k in asked}
         if "drop" in gone and "drop" not in asked:
             out.pop("drop_ms", None)
@@ -1014,10 +1058,24 @@ class _Engine:
         vib.update(vib_in=round(0.4 * (dur - start), 3), vib_out=round(0.1 * (dur - start), 3))
         return {**out, **{k: v for k, v in vib.items() if k not in own}}
 
-    def styled(self, i: int, arc: float, own: set[str]) -> dict[str, float]:
+    def left_free(self, auto: dict[int, dict[str, Any]]) -> dict[int, dict[str, Any]]:
+        """The choices as a feel file lists them: at revision 2 without the ones a note's own expression left out, and
+        what goes with those. Read back, they would be a person's lines, over the score."""
+        if self.style is None:
+            return auto
+        out = {}
+        for i, got in auto.items():
+            own, asked = set(self.rows[i].expr), self.pins.get(round(self.starts[i], 4), {})
+            gone = own.union(*(BESIDE[k] for k in own if k in BESIDE)) - set(asked)
+            out[i] = {k: v for k, v in got.items() if k not in gone}
+        return out
+
+    def styled(self, i: int, arc: float, own: set[str], asked: Collection[str] = ()) -> dict[str, float]:
         """`level` at revision 2: the note's level and how far the sung one is brought to it, what the model is told
         and the tone, each `amount x the style's value + slope x how far the note is over the song's middle level`,
-        inside the style's limits. A level the person wrote on the note is the level."""
+        inside the style's limits. A level the person wrote on the note is the level. What goes with a tone key
+        (pres_hz with pres, keep with any of them) is written only where the style wrote that key (asked: what a
+        feel file's line says of the note)."""
         beat, dur = self.starts[i], self.when[i + 1] - self.when[i]
         s, d, many = self.part(beat), self.amount("dynamics", beat), len(self.parts) > 1
         new: dict[str, float] = {"rev": float(styles.REV)}
@@ -1045,10 +1103,11 @@ class _Engine:
         new.update({k: round(v, 3 if k in ("gen", "vel") else 2) for k, v in _limits.clamp(said, total=None).items()})
         if "vel" in new and new["vel"] == 1.0:
             del new["vel"]
-        if "pres_hz" in tone and new.get("pres"):
+        mine = {k for k in styles.TONE if new.get(k) and k not in own and k not in asked}
+        if "pres_hz" in tone and "pres" in mine:
             new["pres_hz"] = float(tone["pres_hz"])
         keep = float((self.style or {}).get("keep", 0.0))
-        if keep and any(new.get(k) for k in ("pres", "press", "asp")):
+        if keep and mine - {"sib"}:
             new["keep"] = keep
         return {k: v for k, v in new.items() if k not in own and (v or k == "dyn")}
 
@@ -1204,6 +1263,7 @@ class _Engine:
         _add(out, "dynamics", sorted(dict(fades).items()))
         _add(out, "dynamics", sorted(dict(points).items()))
         keys = NOTE_KEYS if self.style is None else (*NOTE_KEYS, *STYLE_KEYS)
+        auto = self.left_free(auto)
         listed = [
             {"beat": round(starts[i], 4), "lyric": rows[i].lyric, **{k: got[k] for k in keys if k in got}}
             for i, got in sorted(auto.items())
@@ -1505,10 +1565,12 @@ class _StyledLine(_Line):
         """The style's vibrato on the notes it holds long enough; every other long note is sung straight (0), not
         with the voice's own late vibrato. At no strength the voice is left alone."""
         depth, (_, beat, dur, _) = self.eng.block("pitch", "vib").get("depth"), self.at(k)
-        out = super().vib(k)
-        if out.get("vib") and depth is not None:
-            size = float(depth) * self.eng.of_style("vibrato", beat) * (1.0 + 0.15 * self.u(k, "depth"))
-            out = {"vib": round(size, 2)} if size >= 0.03 else {}
+        if depth is None or not self.eng.amount("vibrato", beat):
+            out = super().vib(k)
+        else:  # whether there is one is asked of the style's own depth, not of a note's drawn share of it
+            size = float(depth) * self.eng.of_style("vibrato", beat)
+            held = dur >= float(self.eng.m["held"]) and size >= 0.03 - 1e-9
+            out = {"vib": round(size * (1.0 + 0.15 * self.u(k, "depth")), 2)} if held else {}
         return {"vib": 0.0} if not out and dur >= STRAIGHT_FROM and self.eng.strength else out
 
     def arc(self, k: int) -> float:
