@@ -6,6 +6,7 @@ What the style bench has measured on the real voices ([the style meter](../style
 | --- | --- | --- |
 | `calibration_toki-1.5.json` | seed bands, the paired null band and the one-factor responses of Toki 1.5 on bench A | measured |
 | `calibration_toki-1.6.json` | the same of Toki 1.6, with tension | measured |
+| [`styles_rev2.md`](styles_rev2.md) | the eight styles of revision 2 against their targets and guards, both voices, both benches | measured |
 
 The bench reads the file of the voice it sings with: a change smaller than three times its paired noise is not
 counted as one. The one-factor steps are one seed each. Not measured by ear.

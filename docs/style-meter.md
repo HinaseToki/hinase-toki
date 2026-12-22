@@ -193,85 +193,22 @@ of bench B are then named by the nearest centre. Passed when every style is name
 
 ## What the styles read
 
-The eight styles of revision 2, at full strength, against plain. Bench A: the median of seeds 1 to 3; bench B (long
-vowels alone, G3 to A5): the middle of seeds 1 and 2. `*`: a target the style must meet. **Bold**: missed. `-`: nothing
-to read it on. Measured, not judged by ear; the words (CER) and the naturalness (SingMOS) were not measured.
+**[docs/data/styles_rev2.md](data/styles_rev2.md)** holds the whole reading: the eight styles of revision 2 at full
+strength against plain, on Toki 1.5 and 1.6, seeds 1 to 3, bench A dry and after the mix and bench B, with every miss
+seed by seed, the guards, the words and the identification test. Measured, not judged by ear. In short:
 
-| style | measure | wanted | A, Toki 1.5 | A, Toki 1.6 | B, Toki 1.5 | B, Toki 1.6 |
-| --- | --- | --- | --- | --- | --- | --- |
-| lead | `vib_recall` * | 0.7 or more | 1.00 | 1.00 | 1.00 | 1.00 |
-| lead | `vib_cents` (its own) * | 30 to 50 | 38.95 | 39.30 | 35.70 | 35.70 |
-| lead | `vib_rate` (its own) * | 4.7 to 5.6 | 5.26 | 5.25 | 5.25 | 5.25 |
-| lead | `level_range` | 3 or more | 5.74 | 5.52 | **-1.22** | **2.01** |
-| lead | `gesture.scoop.gain` | 0.6 to 1.2 | 0.87 | 0.86 | 0.82 | 0.81 |
-| lead | `presence` | -1.5 to 1.5 | 0.49 | 0.46 | 0.52 | 0.44 |
-| lead | `follows_res` (its own) | 1.5 or less | 0.30 | 0.33 | 1.00 | 0.69 |
-| sweet | `h1h2` * | 2 or more | 2.64 | 3.14 | 2.87 | 3.17 |
-| sweet | `presence` | -3 to -1.5 | -2.64 | -2.41 | -2.05 | -1.79 |
-| sweet | `hnr` | -6 to -2 | -2.68 | -3.14 | -3.80 | -4.58 |
-| sweet | `attack` | 15 or more | 27.85 | 26.47 | **8.92** | 16.52 |
-| sweet | `vib_rate` (its own) | 4.6 to 5.3 | 4.91 | 4.84 | 4.85 | 4.85 |
-| sweet | `release_fade` | 3 or more | 5.23 | 5.04 | 5.95 | 5.79 |
-| bright | `presence` * | 2.5 or more | 3.34 | 3.51 | 2.74 | 2.95 |
-| bright | `h1h2` | -2 or less | -2.65 | -2.84 | -2.16 | -2.38 |
-| bright | `noise_rel` | -1.5 or less | -2.22 | -2.22 | -2.63 | -2.63 |
-| bright | `sibilance` | 0.5 or less | -0.78 | -0.67 | - | - |
-| bright | `vib_rate` (its own) | 5.4 to 6 | 5.66 | 5.64 | 5.58 | 5.58 |
-| rock | `presence` * | 2.5 or more | 3.27 | 3.60 | 2.91 | 2.64 |
-| rock | `sub` * | 10 or more | 16.95 | 15.65 | 16.45 | 15.50 |
-| rock | `am_x` * | 3 or more | 3.93 | 4.17 | 3.83 | 4.40 |
-| rock | `h1h2` | -3 or less | -3.37 | -3.58 | **-2.91** | -3.48 |
-| rock | `level_sd` (its own) | 3 or less | 1.52 | 1.33 | 0.61 | 0.50 |
-| rock | `gesture.drop.gain` | 0.6 to 1.2 | 1.08 | 1.06 | 1.04 | 1.05 |
-| rock | `hnr` | -2 to 2 | 0.75 | 0.74 | 1.15 | 1.54 |
-| rock | `crest_mix` (its own) | 13.5 or less | 12.61 | 12.38 | **14.35** | **14.04** |
-| shout | `presence` * | 3 or more | 4.28 | 4.08 | 3.54 | 3.62 |
-| shout | `level_range` (its own) * | 6 or less | 3.45 | 3.38 | 1.39 | 1.36 |
-| shout | `h1h2` | -2.5 or less | -3.78 | -3.85 | -3.14 | -3.15 |
-| shout | `attack` (its own) | 15 or less | **18.07** | **17.15** | **20.47** | 14.51 |
-| shout | `hnr` (its own) | 15 or more | 24.06 | 23.78 | 21.79 | 22.64 |
-| shout | `noise_rel` | -2 or less | -2.52 | -2.50 | -2.48 | -2.95 |
-| close | `presence` * | -2.5 or less | -4.56 | -4.92 | -3.24 | -3.10 |
-| close | `h1h2` * | 3 or more | 3.84 | 5.21 | 3.85 | 4.68 |
-| close | `hnr` | -8 to -4 | -5.48 | -5.51 | -7.25 | -7.32 |
-| close | `vib_share` (its own) | 0.2 or less | 0.00 | 0.00 | 0.17 | 0.17 |
-| close | `attack` | 20 or more | **12.35** | **16.97** | **6.93** | 22.66 |
-| close | `loudness` | -3 to -1 | -1.97 | -2.40 | -2.06 | -2.32 |
-| clear | `vib_share` (its own) * | 0.1 or less | 0.00 | 0.00 | **0.13** | **0.17** |
-| clear | `onset_sd` (its own) | 10 or less | 3.38 | 3.38 | 2.90 | 2.90 |
-| clear | `noise_rel` | -2 or less | -3.43 | -3.46 | -5.02 | -5.21 |
-| clear | `hnr` | 2 or more | 3.52 | 3.60 | 5.14 | 5.39 |
-| clear | `scoop_share` | 0.05 or less | -0.04 | -0.07 | 0.00 | **0.17** |
-| husky | `hnr` * | -6 or less | -7.21 | -6.93 | -10.05 | -10.42 |
-| husky | `h1h2` | 3 or more | 3.78 | 6.43 | 3.85 | 6.12 |
-| husky | `cpp` | -3 or less | -4.58 | -4.80 | -3.19 | -3.01 |
-| husky | `noise_rel` | 5 or more | 7.60 | 7.41 | 12.70 | 13.03 |
-| husky | `jitter` (its own) | 0.8 to 2 | 1.67 | 1.49 | 1.43 | 1.46 |
-
-On bench A every must target is met on both voices, on every seed, and no guard trips. What is not met:
-
-- **`shout`: `attack`.** Plain takes 13 to 17 ms by itself, and none of the controls tried makes a vowel rise faster on
-  both voices: the growl, the tone, the breath, the consonants (`vel`, `vs`, diction), the timing, the scoops and the
-  voice's `attack` option (which is the pitch's). It needs a control of its own.
-- **`close`: `attack`.** `on` is at its limit of 60 ms. What it adds to a line's start differs from line to
-  line: 30 to 60 ms on some, next to nothing on others, so the median of eight starts moves from seed to seed, 8 to
-  29 ms (`sweet` as well: 15 to 37 ms, met by its median).
-- **Bench B** has no dynamics, three line starts and no sibilant. There `clear` misses a must target: `vib_share`, 2 or
-  3 of 15 notes. It is the voice's own single turn of 40 cents at the end of a note before the next vowel, on the same
-  notes in plain, and read as a vibrato. These miss there too: `lead`'s `level_range`, `rock`'s `crest_mix`, on
-  Toki 1.5 `rock`'s `h1h2` (-2.91, wanted -3 or less) and the `attack` of `sweet`, `shout` and `close` (three line
-  starts; on Toki 1.6 at seed 2 only), on Toki 1.6 `clear`'s `scoop_share` (0.17, wanted 0.05 or less: at seed 1 one
-  note more than plain, of the three it is read on), and `husky`'s `cpp` at seed 2 on both voices, though not in the
-  middle of the two seeds. `husky` on Toki 1.5 has one bad note more than plain at seed 1 (A5: the pitch tracker
-  loses it in the noise, the comb finds it 3 cents off).
-- **After the mix's voice chain** (bench A, seed 1) every must target is still met; the compressor takes back most of
-  `on` (`attack` of `sweet` and `close`), of `lead`'s level range and of `close`'s lower level.
-
-**Telling them apart** (`--identify`'s rule on the same takes): Toki 1.6 passes, every style named on every held-out
-take. Toki 1.5 does not: `bright` is taken for `shout` on one of its three (bench B, seed 1); the other seven are named
-each time. `bright` and `shout` are the nearest two: an audible step apart on three measures.
-The last changes to `bright` (`press`, `asp`, `sib`, `range`) and to `close` (`offset`; on Toki 1.6 `pres`) were made after these
-takes had been read, seed 3 and bench B included, so for those two they are no longer an independent check.
+- **Bench A, dry and after the mix's voice chain:** every must target is met on both voices, and no guard the bench reads
+  trips. `shout`'s and `close`'s `attack` miss; after the mix so do `sweet`'s `attack`, `lead`'s `level_range` and, on
+  Toki 1.5, `close`'s `loudness`.
+- **Bench B** (long vowels alone, G3 to A5): `clear` misses a must target on both voices, `vib_share`: a turn of the
+  voice's own at the end of 2 or 3 of 15 notes, read as a vibrato. `lead`'s `level_range`, `rock`'s `crest_mix`,
+  `shout`'s `attack` and, on one voice only, `sweet`'s and `close`'s `attack`, `rock`'s `h1h2` and `husky`'s `cpp`
+  miss there too. `husky` on Toki 1.5 has one bad note more than plain at two seeds of three (A5).
+- **Words** (CER of two recognisers, bench A): no style loses more than 0.09 against plain. `clear`, which was to lose
+  none, reads 0.03 to 0.05 worse.
+- **Telling them apart** (`--identify`'s rule): Toki 1.6 passes. Toki 1.5 does not: `bright` is taken for `shout` on one
+  of its three takes.
+- **Not measured:** naturalness (SingMOS), and how any of it sounds.
 
 How loud each is against plain (dB, bench A, median of the seeds):
 
