@@ -60,7 +60,9 @@ A note's expression:
 Values are whole numbers in UTAU, so a round trip comes back rounded: dyn to about 0.1 dB near 0 dB (within 1 dB
 down to -26 dB), vel to about 0.7 %, br to 0.24 dB, gen to 0.024, the vibrato's timing to 1 % of the note. A
 value beyond a field's range is clipped, and `save` says so: dyn below about -40 dB (`Intensity=1`; 0 would be
-silence), a port longer than the note (or its first piece), a `vib_in` or `vib_out` longer than the vibrato. `save`
+silence), a port longer than the note (or its first piece), a `vib_in` or `vib_out` longer than the vibrato, a
+`vib` deeper than 2 semitones (`VBR` depth 200), a `vib_rate` outside about 1.95 to 100 Hz (a cycle of 512 to
+10 ms); a `vib` under half a cent is left out, and said. `save`
 also says when a note with both a scoop and a port keeps only the scoop, when a vibrato starts after its note
 ends, when a negative `vib` is written as its size half a cycle on (it reads back positive), when a tempo change
 is at or after the score's end, and when the score has no sung note (a UST of only rests reads back as no notes).
@@ -68,6 +70,8 @@ is at or after the score's end, and when the score has no sung note (a UST of on
 Not written, and named in the warning: the other expression (`ten`, `voi`, `rough`, `rough_type`, `cents`,
 `high`, `center`, `vs`, `flat`, `expr`, `fit`, `tilt`, `art`), phonemes and their lengths, curves, phrase seeds.
 A rest at the very end of a score is written but not read back (a UST's notes end where its last sung note does).
+A lyric that is phonemes (`k a cl`, how a `.ustx` carries a syllable its dictionary has no entry for) is written
+in kana (`かっ`), which a UST reader reads as the same sounds.
 A note `っ` on its own is read back as part of the note before it (`きゃ` then `っ` comes back as one `きゃっ`), as a
 bank's stop sample is.
 

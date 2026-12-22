@@ -118,6 +118,11 @@ the slice lost them.)
   (`ー`); it was joined to the note before, and its pitch was lost.
 - UST, read: a tempo of 0, a negative one, NaN or infinity, and a length that is no whole number of ticks
   (`inf`, negative), raise a `ScoreError` that names the file (`Tempo=0` divided by zero).
+- `Score.save("x.ust")` says when it clips a vibrato: a `vib` deeper than 2 semitones, a `vib_rate` whose cycle is
+  outside 10 to 512 ms, and a `vib` too small to write (left out, where a depth of 0 was written). It said nothing.
+- `Score.save("x.ust")` spells a lyric that is phonemes (`k a cl`, as a `.ustx` gives a note with っ) in kana
+  (`かっ`). Written as it was, the UST reader took its last word for a stop: the note was joined to the note
+  before it, or became a rest. A lyric with no such spelling that a reader would take for a rest is named.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`

@@ -385,11 +385,21 @@ def _vibratos(e: Any, cuts: list[float]) -> tuple[list[list[str]], set[str]]:
     if delay >= secs:
         told.add("vib on a note no longer than its vib_delay")
         return out, told
+    rate = float(e.get("vib_rate", 5.3))
+    if rate <= 0:
+        told.add("vib_rate of 0 or less (the vibrato is left out)")
+        return out, told
+    cycle, depth = round(1000 / rate), round(abs(e["vib"]) * 100)
+    if depth < 1:  # a depth of 0 is no vibrato to a reader
+        told.add("vib too small for the field (left out)")
+        return out, told
     if e["vib"] < 0:
         told.add("vib below 0 (written half a cycle on, read back above 0)")
-    rate = float(e.get("vib_rate", 5.3))
-    cycle = min(max(round(1000 / rate), 10), 512)
-    depth = min(round(abs(e["vib"]) * 100), 200)
+    if not 10 <= cycle <= 512:
+        told.add("vib_rate beyond the field's range (clipped)")
+    if depth > 200:
+        told.add("vib beyond the field's range (clipped)")
+    cycle, depth = min(max(cycle, 10), 512), min(depth, 200)
     for k, (s, t) in enumerate(zip(cuts, cuts[1:])):
         if t <= delay:
             continue
@@ -438,6 +448,52 @@ def _fields(e: Any, cuts: list[float]) -> tuple[list[list[str]], set[str]]:
     return out, told | bent | shaken
 
 
+def _kana(phonemes: Any) -> str | None:
+    """Phonemes spelled in kana a UST reader reads back as the same sounds (k a cl -> かっ), None if there is no
+    such spelling."""
+    from ._text import kana_phonemes
+    from ._ustx import _dictionary
+
+    d = _dictionary()
+    spell: dict[tuple[str, ...], str] = {}
+    for kana, ph in d.items():  # the dictionary lists hiragana before katakana: the first spelling is kept
+        spell.setdefault(tuple(ph), kana)
+    out, i = "", 0
+    phonemes = list(phonemes)
+    while i < len(phonemes):
+        for n in (2, 1):
+            if tuple(phonemes[i : i + n]) in spell and i + n <= len(phonemes):
+                out += spell[tuple(phonemes[i : i + n])]
+                i += n
+                break
+        else:
+            if phonemes[i] != "cl":
+                return None
+            out += "っ"
+            i += 1
+    try:
+        return out if out and kana_phonemes(d, out) == phonemes and syllable(out) == out else None
+    except ValueError:
+        return None
+
+
+def _lyric(n: Any, told: set[str]) -> str:
+    """A sung note's lyric as a UST reader reads it back.  A lyric that is phonemes ("k a cl", how a .ustx carries
+    what its dictionary has no entry for) would be read by its last word, a stop that cuts the note before it: it
+    is spelled in kana.  One that still reads as a rest, a stop, a breath or a hold is said."""
+    from ._text import kata_to_hira
+
+    read = syllable(n.lyric)
+    if read in (n.lyric, kata_to_hira(n.lyric)):
+        return str(n.lyric)
+    kana = _kana(n.phonemes or n.lyric.split())
+    if kana is not None:
+        return kana
+    if read in ("", "っ", "AP", HOLD):
+        told.add(f"the lyric {n.lyric!r} (a UST reader takes it for a rest, a stop, a breath or a hold)")
+    return str(n.lyric)
+
+
 def _bpm(x: float) -> str:
     """A tempo as UTAU writes it (120.00), or with every digit where two decimals would change it."""
     text = f"{x:.2f}"
@@ -469,8 +525,9 @@ def save(score: Any, path: str | Path) -> list[str]:
             told |= {k for k in ("phonemes", "ph_len") if getattr(n, k)}
             fields, more = _fields(n.expr, [score.time_at(t / TICKS) - score.time_at(a / TICKS) for t in cuts])
             told |= more
+        first = _lyric(n, told) if sung else n.lyric
         for k, (x, y) in enumerate(zip(cuts, cuts[1:])):
-            lyric = "R" if not sung and n.lyric != "AP" else "+" if k else n.lyric  # "+": a split note held
+            lyric = "R" if not sung and n.lyric != "AP" else "+" if k else first  # "+": a split note held
             block = [f"Length={y - x}", f"Lyric={lyric}", f"NoteNum={n.midi if sung else 60}", "PreUtterance="]
             if x in changes or not blocks:
                 block.append(f"Tempo={_bpm(changes.get(x, tmap[0][1]))}")

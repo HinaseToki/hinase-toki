@@ -271,3 +271,62 @@ def test_a_ust_tempo_that_is_no_tempo_is_refused_by_name(tmp_path, tempo):
 def test_a_ust_length_that_is_no_length_is_refused_by_name(tmp_path, length):
     with pytest.raises(ScoreError, match=r"l\.ust.*#0000"):
         Score.load(_ust(tmp_path / "l.ust", [(length, 60, "か", {})]))
+
+
+# ---------------------------------------------------------------- UTAU (.ust), written
+@pytest.mark.parametrize(
+    "expr, said, vbr",
+    [
+        ({"vib": 2.5}, "vib beyond the field's range (clipped)", ",200,"),
+        ({"vib": 0.5, "vib_rate": 1.0}, "vib_rate beyond the field's range (clipped)", ",512,50,"),
+        ({"vib": 0.5, "vib_rate": 150}, "vib_rate beyond the field's range (clipped)", ",10,50,"),
+        ({"vib": 0.004}, "vib too small for the field (left out)", None),
+        ({"vib": 0.5, "vib_rate": 0}, "vib_rate of 0 or less (the vibrato is left out)", None),
+    ],
+)
+def test_a_ust_save_says_when_it_clips_a_vibrato(tmp_path, caplog, expr, said, vbr):
+    import logging
+
+    from hinase_toki import _ust
+
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+        told = _ust.save(Score([Note("か", "A4", 2, vib_delay=0.1, **expr)], 120), tmp_path / "v.ust")
+    text = (tmp_path / "v.ust").read_text(encoding="cp932")
+    assert said in told and said in caplog.text
+    assert (vbr in text) if vbr else ("VBR=" not in text)
+
+
+def test_a_ust_save_says_nothing_of_a_vibrato_it_keeps(tmp_path):
+    from hinase_toki import _ust
+
+    assert _ust.save(Score([Note("か", "A4", 2, vib=2.0, vib_rate=100)], 120), tmp_path / "a.ust") == []
+    assert _ust.save(Score([Note("か", "A4", 2, vib=0.006, vib_rate=1.96)], 120), tmp_path / "b.ust") == []
+
+
+def test_a_ust_is_written_with_lyrics_its_reader_reads_as_the_same_notes(tmp_path, caplog):
+    import logging
+
+    from hinase_toki import _ust
+
+    s = Score([Note("かっ", "A4", 1), Note("きゃ", "B4", 1), Note("ー", "B4", 1), Note("ん", "B4", 1)], 120)
+    s.save(tmp_path / "a.ustx")
+    read = Score.load(tmp_path / "a.ustx")  # かっ comes back as the phonemes "k a cl"
+    assert read[0].lyric == "k a cl"
+    assert _ust.save(read, tmp_path / "b.ust") == ["phonemes"]
+    assert "Lyric=かっ" in (tmp_path / "b.ust").read_text(encoding="cp932")
+    back = Score.load(tmp_path / "b.ust")
+    assert [(n.lyric, n.midi, n.beats) for n in back] == [
+        ("かっ", 69, 1.0),
+        ("きゃ", 71, 1.0),
+        ("あ", 71, 1.0),
+        ("ん", 71, 1.0),
+    ]
+    three = Score([Note("か", "A4", 1), Note("かっ", "A4", 1), Note("ー", "A4", 1)], 120)
+    three.save(tmp_path / "p.ustx")
+    Score.load(tmp_path / "p.ustx").save(tmp_path / "p.ust")
+    assert [(n.lyric, n.beats) for n in Score.load(tmp_path / "p.ust")] == [("か", 1.0), ("かっ", 1.0), ("あ", 1.0)]
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):  # no kana for it: said, not lost in silence
+        told = _ust.save(
+            Score([Note("x q", "A4", 1, phonemes=["x", "q"]), Note("か", "A4", 1)], 120), tmp_path / "q.ust"
+        )
+    assert any("lyric" in t and "x q" in t for t in told) and "x q" in caplog.text
