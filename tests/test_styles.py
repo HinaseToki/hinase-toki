@@ -269,10 +269,14 @@ def test_a_saved_file_sings_the_same_again(tmp_path, feel):
 def test_an_edited_line_of_a_saved_file_is_used(tmp_path):
     path = tmp_path / "take.feel.yaml"
     text = sung("shout@2").explain()
-    path.write_text(text.replace("scoop: 1.18, dyn: -0.6, scoop_ms: 90", "scoop: 0.5, dyn: -0.6, scoop_ms: 60"))
+    path.write_text(
+        text.replace("scoop: 1.18, dyn: -0.6, scoop_ms: 90", "scoop: 0.5, dyn: -0.6, scoop_ms: 60"), encoding="utf-8"
+    )
     n = sung(path).score[0]
     assert (n.expr["scoop"], n.expr["scoop_ms"]) == (0.5, 60)
-    path.write_text(text.replace("strength: 1 ", "strength: 0.5 "))  # what was not edited follows the new strength
+    path.write_text(
+        text.replace("strength: 1 ", "strength: 0.5 "), encoding="utf-8"
+    )  # what was not edited follows the new strength
     assert [n.expr for n in sung(path).score] == [n.expr for n in sung("shout:0.5@2").score]
 
 
