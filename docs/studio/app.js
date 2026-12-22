@@ -452,7 +452,7 @@ function scheduleAuto() { // like OpenUtau's pre-render: when editing pauses, th
   }, 600);
 }
 function cancelJob(then = null) { if (!job) return; again = then; if (!job.cancelled) { job.cancelled = true; worker.postMessage({ cmd: "cancel", id: job.id }); } }
-function focusSing() { if (job) worker.postMessage({ cmd: "focus", at: job.take.lead + secs(playhead) }); }
+function focusSing() { if (job) worker.postMessage({ cmd: "focus", at: job.take.lead + secs(startAt()) }); }
 async function render(intent = "render") {
   if (intent === "play") setPending("play"); // pause(), Stop, New and Open clear it: the play is cancellable until it starts
   const quiet = intent === "auto";
@@ -488,7 +488,7 @@ async function sing(intent) { // resolves to the whole take, or null
   mine.ended = new Promise((r) => { done = r; });
   if (intent === "auto") engineText("합성 중"); else if (!downloading) status(intent === "export" ? "내보내는 중 (최고 음질)" : "합성 중");
   progress(true); syncRender();
-  const m = await call({ cmd: "sing", project, focus: take.lead + secs(playhead) });
+  const m = await call({ cmd: "sing", project, focus: take.lead + secs(startAt()) });
   if (me !== worker) { // the engine was restarted meanwhile: startEngine has reset everything
     done(); if (mine.redo) return fullTake(take.no);
     if (mine.intent === "export") alertUser("file", "엔진이 다시 시작되어 내보내기가 중단되었습니다.", ["다시 내보내기", exportWav]); else if (mine.intent === "render" && again !== "render") status("엔진이 다시 시작되어 합성이 중단되었습니다.");
@@ -572,7 +572,7 @@ function takeToPlay() { return current(sung) && sung.steps >= previewSteps() ? s
 function maybeStart() { // an armed play begins as soon as what it needs is sung
   if (pending !== "play" || playing) return;
   const t = takeToPlay(); if (!t) return;
-  const from = t.lead + secs(playhead), f = frontier(t, from); if (f - from < 0.35) return;
+  const from = t.lead + secs(startAt()), f = frontier(t, from); if (f - from < 0.35) return;
   if (stalled && f !== Infinity && job && job.made) { // after running dry once, wait until the rest will keep ahead
     let left = 0; t.segments.forEach((s, i) => { if (s.end > from && !t.audio[i]) left += s.end - s.start; });
     if (((left * job.spent) / 1000 / job.made) > (f - from) * 0.9) return;
@@ -580,20 +580,22 @@ function maybeStart() { // an armed play begins as soon as what it needs is sung
   startPlayback(playSpan, !stalled);
 }
 let playSpan = null; // { a, b } in beats: play just this once
+let rewind = false; // play was pressed at the end: it begins at the start, but the playhead stays, where the next note goes, until the sound does
+const startAt = () => (rewind ? 0 : playhead);
 function play() {
   if (playing) return pause();
-  if (pending === "play") { if (!playhead) playhead = playFrom; setPending(null); draw(); status("재생을 취소했습니다."); return; } // from the end it had gone to the start
-  audio(); follow = true; stalled = false; playSpan = null; playFrom = playhead;
+  if (pending === "play") { setPending(null); status("재생을 취소했습니다."); return; }
+  audio(); follow = true; stalled = rewind = false; playSpan = null; playFrom = playhead;
   if (!proj.notes.length) { if (backing && proj.backing) return startPlayback(null, true); status("음표가 없습니다."); return; }
   const tail = backing && proj.backing ? ((backing.buffer.duration - proj.backing.offset) * proj.tempo) / 60 : 0;
-  if (!loop.on && !proj.notes.some(unread) && playhead >= Math.max(song().end, tail) - NEAR) playhead = 0; // at the end, as after writing notes one by one: from the start again; it goes back to the end afterwards, where the next note goes
+  if (!loop.on && !proj.notes.some(unread) && playhead >= Math.max(song().end, tail) - NEAR) rewind = true; // at the end, as after writing notes one by one: from the start again; it goes back to the end afterwards, where the next note goes
   startOrSing();
 }
 function intoLoop() { if (loop.on && loop.b - loop.a > 1e-3 && (playhead < loop.a - 1e-6 || playhead >= loop.b - 1e-6)) playhead = playFrom = loop.a; }
 function startOrSing() { if (!playSpan) intoLoop(); if (fresh()) startPlayback(playSpan, true); else render("play"); }
 function playRange(a, b) { // the selection, a phrase or the last edit, once
   const back = playSpan && (playing || pending === "play") ? playFrom : playhead; // where the playhead goes back to: not into the preview before this one
-  if (playing) pause(); audio(); follow = true; stalled = false; playFrom = back; playhead = Math.max(0, a); playSpan = { a: playhead, b }; draw(); startOrSing();
+  if (playing) pause(); audio(); follow = true; stalled = rewind = false; playFrom = back; playhead = Math.max(0, a); playSpan = { a: playhead, b }; draw(); startOrSing();
 }
 function stopNodes() { for (const n of nodes) { try { n.stop(); } catch (e) { /* ended */ } n.disconnect(); } nodes = []; }
 function node(buffer, dest, when, offset, dur) {
@@ -609,7 +611,7 @@ function onset(t, from) { // a stretch that begins with a note begins with its c
   return from;
 }
 function startPlayback(span = null, first = true) {
-  const c = audio(); stopNodes(); setPending(null);
+  const c = audio(); stopNodes(); setPending(null); if (rewind) { rewind = false; playFrom = playhead; playhead = 0; }
   const t = (playTake = proj.notes.length ? takeToPlay() : null), T = c.currentTime + 0.06; fed = new Set();
   clock = t ? { lead: t.lead, tempo: t.tempo } : { lead: 0, tempo: proj.tempo };
   if (!span) intoLoop();
@@ -647,7 +649,7 @@ function takeNow() { // where playback is, in seconds of the take
 }
 function halt() { playing = false; stopNodes(); playTake = null; setPending(pending); }
 function pause() { // also calls off a play that is waiting
-  playSpan = null; if (pending === "play") setPending(null);
+  playSpan = null; rewind = false; if (pending === "play") setPending(null);
   if (!playing) return;
   halt(); draw(); if (!fresh()) scheduleAuto();
 }
@@ -1406,10 +1408,13 @@ function cut() { const n = selected.size; if (!n) return; copy(); deleteSelected
 function paste() {
   if (!clipboard) return status("복사한 음표가 없습니다.");
   remember(); blocked = false; selected = new Set(); const base = Math.max(0, snap(playhead)); let end = base;
-  const till = base + Math.max(...clipboard.notes.map((c) => c.start + c.len)), alone = !proj.notes.some((n) => n.start < till + 1 - NEAR && n.start + n.len > base - 1 + NEAR); // joined to a phrase that is there, the notes take on its take
-  for (const c of clipboard.notes) { const n = addNote(base + c.start, c.tone, c.len, c.lyric, c); if (alone && c.take) proj.takes[n.id] = c.take; selected.add(n.id); end = Math.max(end, n.start + n.len); }
+  const here = new Set(proj.notes.map((n) => n.id)), own = [];
+  for (const c of clipboard.notes) { const n = addNote(base + c.start, c.tone, c.len, c.lyric, c); if (c.take) own.push([n.id, c.take]); selected.add(n.id); end = Math.max(end, n.start + n.len); }
   for (const [k, pts] of Object.entries(clipboard.curves)) { const map = (proj.curves[k] ||= {}), put = pts.map(([b, v]) => [Math.round((base + b) / STEP), v]); if (put.every(([i]) => map[i] === undefined)) for (const [i, v] of put) map[i] = v; else blocked = true; curvesVersion++; }
-  trimAround(selected); playhead = end; edited(base); changed(); status(`음표 ${clipboard.notes.length}개를 붙여넣었습니다.` + BLOCKED());
+  trimAround(selected);
+  const run = new Map(); let r = null, stop = 0; for (const n of byTime()) { if (!r || n.start - stop >= 1 - NEAR) r = { old: false }; run.set(n.id, r); if (here.has(n.id)) r.old = true; stop = Math.max(stop, n.start + n.len); }
+  for (const [id, take] of own) if (!run.get(id)?.old) proj.takes[id] = take; // joined to a phrase that is there, the notes take on its take
+  playhead = end; edited(base); changed(); status(`음표 ${clipboard.notes.length}개를 붙여넣었습니다.` + BLOCKED());
 }
 function quantize() {
   const ns = proj.notes.filter((n) => !selected.size || selected.has(n.id)); if (!ns.length) return; if (!snapDiv()) return status("스냅이 꺼져 있습니다. 스냅 간격을 먼저 선택하세요.");
