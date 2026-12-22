@@ -467,8 +467,9 @@ def test_a_ustx_curve_is_written_as_openutau_reads_one(tmp_path):
     s.curves["dynamics"] = Curve([(0.0, 0.0), (0.5, -1.234), (1.0, -30.0)], unit="dB")
     s.curves["pitch"] = Curve([(0.0, 0.0), (0.5, 33.3), (0.5, 5000.0)], unit="cents")
     s.curves["gender"] = Curve([(0.0, 0.5), (1.0, 0.0)])
-    with pytest.warns(UserWarning, match="PITD's range"):
+    with pytest.warns(UserWarning) as said:
         s.save(tmp_path / "c.ustx")
+    assert sorted(str(w.message).split(": ", 1)[1][:16] for w in said) == ["curve 'dynamics'", "curve 'pitch': v"]
     curves = {c["abbr"]: (c["xs"], c["ys"]) for c in _part(tmp_path / "c.ustx")["curves"]}
     assert curves["dyn"] == ([0, 480, 960], [0, -12, -240])  # whole numbers (UCurve's ys are ints), in DYN's range
     assert curves["pitd"] == ([0, 480, 481, 960], [0, 33, 1200, 1200])  # no two points on a tick; held to the end
@@ -553,3 +554,30 @@ def test_a_note_sung_with_fewer_phonemes_than_its_lyric_has_is_written_as_those_
     s.save(tmp_path / "p.ustx")  # an override at index 0 alone would leave か's own a after it: "a a"
     assert [n["lyric"] for n in _part(tmp_path / "p.ustx")["notes"]] == ["a", "か"]
     assert [n.phonemes for n in Score.load(tmp_path / "p.ustx")] == [("a",), ("g", "a")]
+
+
+@pytest.mark.skipif(__import__("os").sep != "/", reason="a Windows path read on another system")
+def test_a_wave_part_named_as_windows_names_it_is_found_on_another_system(tmp_path):
+    from hinase_toki import openutau
+
+    (tmp_path / "audio").mkdir()
+    (tmp_path / "audio" / "inst.wav").write_bytes(b"")
+    doc = {
+        "tracks": [{"track_name": "A"}],
+        "wave_parts": [
+            {"name": "inst.wav", "track_no": 0, "position": 0, "relative_path": "audio\\inst.wav"},
+            {"name": "g.wav", "track_no": 0, "position": 960, "relative_path": "D:\\music\\g.wav"},
+        ],
+    }
+    (tmp_path / "win.ustx").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    song = openutau.Project.load(tmp_path / "win.ustx")
+    inst, far = song.tracks[0].parts
+    assert inst.path == tmp_path / "audio" / "inst.wav" and inst.path.exists()
+    assert far.named == "D:\\music\\g.wav" and "\\" not in str(far.path)
+    (tmp_path / "sub").mkdir()
+    song.save(tmp_path / "sub" / "again.ustx")
+    again = yaml.safe_load((tmp_path / "sub" / "again.ustx").read_text(encoding="utf-8"))["wave_parts"]
+    # a path of another system's drive is written back as the project named it
+    assert [p["relative_path"] for p in again] == ["../audio/inst.wav", "D:\\music\\g.wav"]
+    inst2, far2 = openutau.Project.load(tmp_path / "sub" / "again.ustx").tracks[0].parts
+    assert inst2.path == inst.path and far2.named == far.named

@@ -148,6 +148,9 @@ the slice lost them.)
   `ZeroDivisionError`, a traceback in the command.
 - `openutau.Project.load` reads a project saved before ustx 0.6 at its top-level `bpm` (it was read at 120 and
   saved back at 120), and both readers keep its `beat_per_bar` and `beat_unit` (a 3/4 project became 4/4).
+- `openutau.Project.load` on Linux and macOS reads the wave part paths OpenUtau writes on Windows: `audio\inst.wav`
+  is the file in `audio/` (it was one file name with a backslash in it), and a path on another drive (`D:\...`)
+  is kept as written (`WavePart.named`) and written back so, where it was joined under the project's folder.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
