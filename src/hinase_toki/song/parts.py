@@ -52,7 +52,7 @@ def _range(text, conv) -> tuple[float, float]:
 
 def spans(notes: list[en.Note], beat: float, o: en.Options) -> list[tuple[float, float, str]]:
     """(start s, end s, sung lyrics) of each phrase, as engine.render sings them."""
-    segs, _ = en.phrases(notes, beat, o.split, o.max_seconds)
+    segs, _ = en.phrases(notes, beat, o.split, o.max_seconds, o.breaths)
     out = []
     for s, ns in segs:
         out.append(

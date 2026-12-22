@@ -38,6 +38,7 @@ class Options:
     dyn_timbre: float | None = None  # a note's dyn also on its vowels' voicing (+) and breathiness (-), per dB
     gate: bool = True  # gate(): silent margins, quiet inner rests, softer breaths
     gate_soft: bool = False  # gate()'s inner rests eased in and out (cosine) instead of linear steps
+    breaths: str = "auto"  # where she breathes: auto, few, none or score (_score.BREATHS)
 
 
 @dataclass

@@ -57,7 +57,10 @@ VOICE = {
     "high": None,
     "high_phrases": [],
     "vowel_br": -3.0,
+    "breaths": "auto",
 }
+# breaths: where she breathes (hinase_toki.SingOptions.breaths): auto, few, none or score; `toki cover` writes none
+# with less air in the vowels (vowel_br -6), the post pass without its breaths and rests kept quiet (assemble)
 REMOVED = {"singing", "pitch_from", "blend", "blend_mix", "fast", "fast_note", "fast_sound"}
 # attack .08: long high notes reached 130-150 ms late without it (2026-12-02); with it, none
 TAKES = {
@@ -105,7 +108,8 @@ ASSEMBLE = {
     "post": True,
 }
 # post: the assembled vocal through hinase_toki/song/post.py (a clean note from another take where this one is rough,
-# softened attacks, breaths from the takes, a small booth) before the mix
+# softened attacks, breaths from the takes, a small booth) before the mix; a list names the steps it takes
+# ([splice, attacks, booth]: all but the breaths)
 # sweet and blended (2026-12-02, chosen by ear): the voice warmer (200 Hz body, the boxy 400 Hz down, a little
 # 3 kHz, the top eased) in a longer, wider hall the band shares, the band carved less; tame: harsh s/sh (5-10 kHz)
 # and a shrill edge (2.5-4.5 kHz) turned down only where they stand far above the voice's own balance, phrase levels
@@ -391,6 +395,17 @@ def load(path: Path) -> Spec:
         v = merged["voice"][key]
         if not isinstance(v, int) or isinstance(v, bool) or v < 1:
             raise ValueError(f"{path}: voice.{key} is a whole number of steps, 1 or more, not {v!r}")
+    from .._score import BREATHS
+
+    if not isinstance(merged["voice"]["breaths"], str) or merged["voice"]["breaths"] not in BREATHS:
+        raise ValueError(f"{path}: voice.breaths is one of {', '.join(BREATHS)}, not {merged['voice']['breaths']!r}")
+    if not isinstance(merged["assemble"]["post"], bool):  # the steps by name
+        from .post import chosen
+
+        try:
+            chosen(merged["assemble"]["post"])
+        except ValueError as e:
+            raise ValueError(f"{path}: {e}") from None
     if not 0 < float(merged["takes"]["share"]) <= 1:
         raise ValueError(f"{path}: takes.share is a share of the takes, 0 < share <= 1")
     probe = merged["takes"]["probe"]

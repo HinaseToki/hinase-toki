@@ -523,9 +523,10 @@ def test_listening_scores_none_where_a_take_did_not_sing():
     assert got["r"]["phrases"] == [None, 0.0] and got["r"]["misheard"] == 0.0
 
 
-def _cover_with(tmp_path, monkeypatch, takes: str, off):
+def _cover_with(tmp_path, monkeypatch, takes: str, off, more: str = ""):
     """A stand-in cover of three 4-note phrases; off(tag, seed, note, voice) -> semitones that take sings it off
-    (None: unsung). Returns the report, the sing calls (tag, phrases, seeds, steps) and the spec."""
+    (None: unsung); more: more of song.yaml. Returns the report, the sing calls (tag, phrases, seeds, steps) and the
+    spec."""
     from hinase_toki._audio import write_wav
 
     score = tmp_path / "s.txt"
@@ -533,7 +534,7 @@ def _cover_with(tmp_path, monkeypatch, takes: str, off):
     score.write_text("".join(f"{a} {b} {c}\n" for a, b, c in rows), encoding="utf-8")
     (tmp_path / "m.mid").write_bytes(b"")
     (tmp_path / "song.yaml").write_text(
-        f"name: t\nscore: s.txt\ntempo: 120\nmidi: m.mid\nmelody_track: 1\ntakes: {takes}\n", encoding="utf-8"
+        f"name: t\nscore: s.txt\ntempo: 120\nmidi: m.mid\nmelody_track: 1\ntakes: {takes}\n{more}", encoding="utf-8"
     )
     s = sp.load(tmp_path / "song.yaml")
     calls = []
@@ -541,7 +542,7 @@ def _cover_with(tmp_path, monkeypatch, takes: str, off):
     def fake_sing(voice, sc, tempo, folder, seeds, jobs, threads, tag="s", runner=None, phrases=None):
         folder.mkdir(parents=True, exist_ok=True)
         notes = jd.sung_notes(en.read_score(sc), 60 / tempo)
-        spans = jd.phrase_spans(en.read_score(sc), 60 / tempo)
+        spans = jd.phrase_spans(en.read_score(sc), 60 / tempo, breaths=voice["breaths"])  # as sing-exact sings
         keep = [
             i
             for i, n in enumerate(notes)
@@ -586,6 +587,20 @@ def test_retakes_go_after_what_is_still_wrong_and_sing_less_than_whole_takes(tmp
         and "band: synth" in rep
         and "time taken" in rep
     )
+
+
+def test_the_phrases_are_numbered_by_the_song_s_breaths(tmp_path, monkeypatch):
+    real, asked = jd.phrase_spans, []
+
+    def spans(notes, beat, *a, **kw):
+        asked.append(kw.get("breaths", "auto"))
+        return real(notes, beat, *a, **kw)
+
+    monkeypatch.setattr(jd, "phrase_spans", spans)
+    off = lambda tag, k, i, ns: 1.2 if (tag, k, i) == ("a", 1, 5) else 0  # noqa: E731  phrase 2 off in one take
+    r, calls, s = _cover_with(tmp_path, monkeypatch, "{seeds: [1, 2]}", off, "voice: {breaths: none}\n")
+    assert s.voice["breaths"] == "none" and set(asked) == {"none"}  # the retakes, pieces and listening
+    assert ("b", [2]) in [c[:2] for c in calls] and r["notes"]["over_semitone"] == 0
 
 
 def test_note_faults_add_up_to_the_phrase_faults():

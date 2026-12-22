@@ -85,11 +85,18 @@ lists what a voice takes). A slice (`score[8:20]`) keeps the meta, and the curve
 where it starts (with the time signatures and the phonemes moved by hand in OpenUtau); `a == b` compares notes and
 tempo, `a.same(b)` also the curves, phrase seeds and meta.
 
+Breaths: `SingOptions(breaths=...)`, `--breaths` on `toki sing`, `toki bake` and `toki cover`, `breaths:` in a
+`.toki.yaml`'s options. `auto` (the default of sing, render and bake) breathes before each phrase and in its rests of
+0.25 s or more, `few` only in rests of 0.6 s or more, `none` nowhere (a breath the score writes is a rest), `score`
+only where the score writes `AP`.
+
 ## Files
 
 `Score.load` / `save`: `.txt`, `.toki.yaml` (a whole project), `.ustx` (OpenUtau; `track=` for a track other than the
-first with notes), `.mid` (its own words or `lyrics=`),
-`.ust` (UTAU: sample names read as syllables, breaths and stops; `Score.from_ust` for its options).
+first with notes), `.ust` (UTAU: sample names read as syllables, breaths and stops; `Score.from_ust` for its
+options), `.mid` (read only: its own words or `lyrics=`).
+Only a `.toki.yaml` keeps everything; [docs/formats.md](docs/formats.md) says what each format keeps, and how a
+note's dynamics, velocity, vibrato, scoops and falls go into a `.ust` and come back.
 `toki render song.ustx -o vocal.wav` sings an OpenUtau project with the recommended settings.
 
 ## OpenUtau
@@ -101,6 +108,7 @@ what the engine decides into a project that OpenUtau's own renderer sings with t
 
 ```bash
 toki bake song.ustx -o song_baked.ustx      # or a .txt / .toki.yaml score, or a .mid with --lyrics
+toki bake song.ustx -o song_baked.ustx --breaths none   # no breath notes (auto, few, none, score)
 ```
 
 Written: the score rules and the engine's breaths (notes), its whole pitch line (PITD over notes kept as steps),
@@ -240,7 +248,11 @@ toki cover main.ust --backing short.mp3 --offset -1.4 --feel bright --mix dry --
 
 The song is performed like `toki sing` performs one: `--feel` names the manner (default: chosen from the song;
 `--feel plain`: the voice alone) and is kept in `song.yaml` as `feel: ...`; each run writes its choices to
-`cover/feel.yaml`. `--mix` names the mix, `--no-harmony` leaves the second voice out. A
+`cover/feel.yaml`. `--mix` names the mix, `--no-harmony` leaves the second voice out. A cover keeps breath sounds
+to a minimum: `song.yaml` gets `voice: {breaths: none, vowel_br: -6}` and `assemble: {post: [splice, attacks,
+booth], lead: 0.18}` (no breaths sung or added from the takes, less air in the vowels, rests silent up to the next
+consonant); `--breaths few` or `score` writes only `voice: {breaths: ...}`, and `--breaths auto` none of it (the
+song breathes as covers did in 17.1 and before). A
 backing shorter than the score (a short version): only the notes the recording covers are written, and the
 command says how many. It needs the recording's place: `--offset` (negative when the recording starts after the
 score does), or the place it finds itself when that is sure.

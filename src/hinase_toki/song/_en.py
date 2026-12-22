@@ -32,6 +32,7 @@ from .._pitch import (  # noqa: F401
 )
 from .._render import PHRASE_KEYS, Song, end_cut, phrase_options, render  # noqa: F401
 from .._score import (  # noqa: F401
+    BREATHS,
     CEILING,
     CUT_PAUSE,
     EXPRESSION,
@@ -47,6 +48,7 @@ from .._text import SUNG, VOWELS, kana_phonemes, last_vowel, read_dictionary  # 
 from .._voice import PAD, Options, Phrase, Plan, Voice, fill_rests  # noqa: F401
 
 __all__ = [
+    "BREATHS",
     "CEILING",
     "CUT_PAUSE",
     "EXPRESSION",

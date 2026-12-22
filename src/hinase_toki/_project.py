@@ -4,6 +4,7 @@ the tempo map, curves, phrase seeds, and how to sing it (voice, seed, options, r
     tempo: 120                     # or [[0, 120], [32, 140]]
     voice: toki-1.6
     seed: 1
+    feel: lead:0.7                 # how `toki render` performs it (a manner, plain, or a .feel.yaml)
     options: {vowel_br: -6}
     rules: {devoice: false}
     lyrics: かぜがふいて
@@ -27,7 +28,9 @@ from ._audio import midi_to_note
 from .errors import ScoreError
 from .score import Curve, Note, Score
 
-META = ("voice", "seed", "options", "rules", "lyrics", "time_signatures")
+# how to sing it, and what an OpenUtau project it came from says (its singer and phonemizer, the phoneme starts
+# moved by hand: hinase_toki.openutau keeps them)
+META = ("voice", "seed", "feel", "options", "rules", "lyrics", "time_signatures", "openutau_track", "openutau_offsets")
 
 
 def _note(row: Any, i: int) -> Note:

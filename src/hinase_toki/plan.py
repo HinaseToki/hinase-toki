@@ -142,7 +142,7 @@ def make(
     lanes: dict[str, Any],
 ) -> Plan:
     beat = 60 / tempo
-    segs, beats = _score.phrases(notes, beat, o.split, o.max_seconds)
+    segs, beats = _score.phrases(notes, beat, o.split, o.max_seconds, o.breaths)
     if not segs:
         raise ScoreError("the score has no notes to sing")
     plan = Plan([], tempo, o, lanes, beats * beat)
@@ -336,7 +336,7 @@ def retake(
         beat = 60 / plan.tempo
         mine = target._plan.notes[1:-1]
         if notes is not None:
-            segs, _ = _score.phrases(notes, beat, plan.options.split, plan.options.max_seconds)
+            segs, _ = _score.phrases(notes, beat, plan.options.split, plan.options.max_seconds, plan.options.breaths)
             same = len(segs) == len(plan.phrases) and all(
                 abs(s * beat - p.start) < 1e-6 and len(ns) == len(p._plan.notes) - 2 for (s, ns), p in zip(segs, plan)
             )

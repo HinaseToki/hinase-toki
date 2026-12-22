@@ -5,6 +5,7 @@ harmony (か ら, with a tension curve 0 -> 1.5 logit over its first half second
 the harmony on track 1 a bar later at volume -6 and pan 30.
 """
 
+import logging
 import wave
 from pathlib import Path
 
@@ -140,6 +141,20 @@ def test_the_two_track_fixture_keeps_track_1(tmp_path):
     assert list(toki.Score.load(tmp_path / "again.ustx", track=1)) == list(harmony)
     with pytest.raises(ScoreError, match="no track 2"):
         toki.Score.load(TWO, track=2)
+
+
+def test_a_track_with_a_tension_curve_is_kept_by_a_project_and_named_by_a_ust(tmp_path, caplog):
+    harmony = toki.Score.load(TWO, track=1)
+    harmony.save(tmp_path / "h.toki.yaml")  # everything: the TENC curve and the track's singer
+    again = toki.Score.load(tmp_path / "h.toki.yaml")
+    assert again.same(harmony) and again.curves["tension"] == harmony.curves["tension"]
+    assert again.meta["openutau_track"] == harmony.meta["openutau_track"]
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+        harmony.save(tmp_path / "h.ust")  # a UST has no curves: the save says which it left out
+    assert "curves (tension)" in caplog.text
+    back = toki.Score.from_ust(tmp_path / "h.ust")
+    assert [(n.lyric, n.midi, n.beats) for n in back] == [(n.lyric, n.midi, n.beats) for n in harmony]
+    assert not back.curves
 
 
 def test_the_first_track_with_notes_is_read_by_default(tmp_path):

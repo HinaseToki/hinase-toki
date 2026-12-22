@@ -7,9 +7,11 @@
     toki sing song.ust -o vocal.wav --explain                            vocal.feel.yaml: every choice, to edit
     toki sing song.ust -o vocal.wav --feel vocal.feel.yaml               sung again as edited
     toki sing song.ust --feel plain -o vocal.wav                         the voice alone, as before 17.0
+    toki sing song.ust --breaths none -o vocal.wav                       no breath sounds (auto, few, none, score)
     toki tracks song.mid                                                 its tracks, and the one that is sung
     toki render song.ustx -o vocal.wav [--workers 2]                     a .toki.yaml or OpenUtau project
     toki bake score.txt -o baked.ustx [--lyrics ...] [--no-rules]        the engine's singing written for OpenUtau
+    toki bake score.txt -o baked.ustx --breaths none                     no breaths (AP notes) in the project
     toki voices
     toki download toki-1.6
 
@@ -37,6 +39,12 @@ from typing import Any
 from .errors import DownloadError, MissingExtra, ScoreError, TokiError, VoiceNotFound
 
 EXIT_SCORE, EXIT_VOICE, EXIT_EXTRA = 3, 4, 5
+BREATHS = ("auto", "few", "none", "score")  # where she breathes (SingOptions.breaths)
+BREATHS_HELP = (
+    "where she breathes: auto (before each phrase and in its rests, the default), few (only in rests of 0.6 s or "
+    "more), none (no breath sounds) or score (only the breaths the score writes, AP)"
+)
+OLD_BREATHS = {"keep": "auto", "normal": "auto"}  # toki sing's earlier names (17.1 and before)
 SONG_HELP = """song making (pip install "hinase-toki[song]"), each with its own --help:
   toki cover song.mid|main.ust     a finished song from the file you have (writes the song folder, runs it)
   toki check vocal.wav score.ust   a take measured against its score: squeaks, sound in rests, breaths sung as notes
@@ -101,9 +109,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--set", action="append", default=[], metavar="ELEMENT=VALUE", help=argparse.SUPPRESS)
     s.add_argument("--follow", type=Path, metavar="VOCAL.wav", help=argparse.SUPPRESS)
     s.add_argument("--no-cache", action="store_true", help=argparse.SUPPRESS)
-    s.add_argument(
-        "--breaths", choices=("keep", "none", "few", "normal"), default="keep", help="where she breathes ([song])"
-    )
+    s.add_argument("--breaths", type=_breaths, metavar="|".join(BREATHS), help=BREATHS_HELP)
     s.add_argument(
         "--cut", type=float, default=0.0, metavar="S", help="rests shorter than this stay silent: cuts ([song])"
     )
@@ -139,6 +145,7 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--track", type=int, help="a .mid's melody track")
     b.add_argument("--no-rules", action="store_true", help="plan the score exactly as written")
     b.add_argument("--no-devoice", action="store_true", help="keep every short syllable voiced (rules but devoice)")
+    b.add_argument("--breaths", type=_breaths, metavar="|".join(BREATHS), help=BREATHS_HELP + " (AP notes)")
     t = sub.add_parser("tracks", help="a MIDI file's tracks and the one sung by default")
     t.add_argument("midi", type=Path)
     t.add_argument("--json", action="store_true", help="print the tracks as JSON")
@@ -148,8 +155,16 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _breaths(text: str) -> str:
+    """--breaths: one of BREATHS (keep and normal, the names in 17.1 and before, are auto)."""
+    got = OLD_BREATHS.get(text, text)
+    if got not in BREATHS:
+        raise argparse.ArgumentTypeError(f"one of {', '.join(BREATHS)}, not {text!r}")
+    return got
+
+
 def _load_score(a: argparse.Namespace, lyrics: str | None) -> Any:
-    """The score to sing, at the tempo it will be sung at, breathing as asked."""
+    """The score to sing, at the tempo it will be sung at (--cut: its short rests kept silent)."""
     from .score import Score
 
     is_midi = a.score.suffix.lower() in (".mid", ".midi")
@@ -157,18 +172,26 @@ def _load_score(a: argparse.Namespace, lyrics: str | None) -> Any:
     if a.tempo:  # seconds are counted at the tempo it will be sung at
         score = score._with(list(score))
         score.tempo = a.tempo
-    if a.breaths != "keep" or a.cut:
+    if a.cut:
         from .song import feel as _feel
 
-        score = _feel.breathe(score, a.breaths, a.cut)
+        score = _feel.breathe(score, "keep", a.cut)
     return score
+
+
+def _project_feel(path: Path, meta: Any) -> Any:
+    """The feel a project names; a .feel.yaml named by a relative path is beside the project."""
+    feel = meta.get("feel")
+    if isinstance(feel, str) and feel.lower().endswith((".yaml", ".yml")) and not Path(feel).is_absolute():
+        return path.parent / feel
+    return feel
 
 
 def _perform(a: argparse.Namespace, voice: Any, score: Any) -> tuple[Any, Path | None]:
     """The performance (hinase_toki.perform) and the feel file --explain wrote; one line says what was chosen."""
     from . import perform
 
-    feel = perform.Feel.parse(a.feel).with_set(a.set)
+    feel = perform.Feel.parse(a.feel if a.feel is not None else _project_feel(a.score, score.meta)).with_set(a.set)
     if a.follow:
         feel.follow = str(a.follow)
     done = voice.perform(score, feel, seed=a.seed)
@@ -209,6 +232,7 @@ def _refine(a: argparse.Namespace, voice: Any, score: Any, done: Any, say: Any, 
 
 def _sing(a: argparse.Namespace) -> int:
     from ._eta import Clock
+    from .options import SingOptions
     from .voice import DEFAULT_SEED, load
 
     lyrics = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
@@ -225,13 +249,14 @@ def _sing(a: argparse.Namespace) -> int:
             print(f"\r{line:<40}", end="" if done < total else "\n", file=sys.stderr, flush=True)
 
     say = None if a.quiet else (lambda m: print(m, file=sys.stderr, flush=True))
+    opts = SingOptions(breaths=a.breaths) if a.breaths else None
     refined = reused = None
     if a.refine:
         song, refined = _refine(
-            a, voice, written, done, say, lyrics=lyrics, rules=rules, progress=progress, workers=a.workers
+            a, voice, written, done, say, lyrics=lyrics, rules=rules, progress=progress, workers=a.workers, options=opts
         )
     else:
-        plan = voice.plan(score, lyrics=lyrics, rules=rules, seed=a.seed, feel="plain")  # performed above
+        plan = voice.plan(score, lyrics=lyrics, rules=rules, options=opts, seed=a.seed, feel="plain")  # performed above
         plan.performance = done
         clock.weights = [p.seconds for p in plan]  # a long phrase takes longer than a short one
         clock.start()
@@ -289,6 +314,7 @@ def _render(a: argparse.Namespace) -> int:
         raise ScoreError(f"{a.project}: options: {e}") from None
     song = voice.sing(
         score,
+        feel=_project_feel(a.project, meta),
         lyrics=meta.get("lyrics"),
         rules=rules,
         options=opts,
@@ -336,6 +362,8 @@ def _bake(a: argparse.Namespace) -> int:
         opts = SingOptions(**meta["options"]) if meta.get("options") else None
     except TypeError as e:
         raise ScoreError(f"{a.score}: options: {e}") from None
+    if a.breaths:
+        opts = (opts or SingOptions()).replace(breaths=a.breaths)
     seed = a.seed if a.seed is not None else meta.get("seed")
     report = openutau.bake(
         voice, score, a.out, tempo=a.tempo, lyrics=lyrics or meta.get("lyrics"), rules=rules, options=opts, seed=seed
