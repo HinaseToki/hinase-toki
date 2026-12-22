@@ -100,7 +100,7 @@ function prefetchAll() { // three at a time, the largest first; without a cache 
   return (prefetching ||= (async () => {
     if (!(await openCache())) return;
     const queue = Object.keys(GRAPHS);
-    await Promise.all([0, 1, 2].map(async () => { while (queue.length) await prefetch(queue.shift()); }));
+    let bad = null; await Promise.all([0, 1, 2].map(async () => { while (queue.length && !bad) try { await prefetch(queue.shift()); } catch (e) { bad ||= e; } })); if (bad) throw bad; // told once the others have ended
     tell(true);
   })().catch((e) => { prefetching = null; throw e; }));
 }
@@ -349,7 +349,7 @@ def _make_in_turn(engine, notes, tempo, o, seed, seeds, lanes):
         take = next((job.takes[str(k)] for k in ids if str(k) in job.takes), None)  # a note put in front keeps the phrase's take
         nxt = segs[i + 1][0] * beat if i + 1 < len(segs) else None
         pp = _plan.PhrasePlan(i, start * beat, nxt, int(take) if take is not None else seeds.get(i, seed), None)
-        pp.ids = ids; out.phrases.append(pp)
+        pp.ids = ids; pp.chosen = take is not None; out.phrases.append(pp)
         told.append({"start": pp.start, "end": pp.start + sum(n.beats for n in ns) * beat, "first": ids[0] if ids else None, "take": pp.seed})
     bridge.segments(json.dumps(told))
     left = list(range(len(segs)))
@@ -373,6 +373,12 @@ def _make_in_turn(engine, notes, tempo, o, seed, seeds, lanes):
         bridge.phrase(json.dumps(_told(pp, job)), to_js(part))
     return out
 _plan.make = _make_in_turn
+_voice_was = _plan._voice_for
+def _voice_for(engine, p, plan):
+    v = _voice_was(engine, p, plan)
+    if getattr(p, "chosen", False): v.phrase = 1
+    return v
+_plan._voice_for = _voice_for
 
 def _told(p, job):
     """A phrase as the editor draws it: phonemes with the note each belongs to, the pitch sung, and the voice's own line
@@ -506,6 +512,8 @@ def sing(text):
         return json.dumps({"error": "부를 음표가 없습니다", "notes": [], "dropped": dropped}), None
     unread = [n["id"] for n in project["notes"] if not n.get("phonemes") and _reading(n["lyric"]) is None]
     if unread: return json.dumps({"error": "unread", "notes": unread, "dropped": dropped}), None
+    mute = [n["id"] for n in project["notes"] if n.get("phonemes") and sung_lyric(n["lyric"]) not in (None, "AP") and not any(x in _text.VOWELS for x in n["phonemes"])]
+    if mute: return json.dumps({"error": "no vowel", "notes": mute, "dropped": dropped}), None
     v = voice()
     feel = project.get("feel") or None
     auto = feel is None
@@ -529,10 +537,46 @@ def sing(text):
     return json.dumps({"line": line, "auto": auto, "reused": done.reused, "whispered": done.whispered, "gain": float(song.gain), "sr": song.sample_rate,
                        "lead": lead, "tempo": float(project["tempo"]), "dropped": dropped}), to_js(song.audio.astype(np.float32))
 
+import yaml
+from hinase_toki import _ust, _ustx, _score_io, _text
+class _Yaml12(yaml.SafeLoader):   # OpenUtau writes YAML 1.2: the lyrics no, on, yes and off are words there
+    yaml_implicit_resolvers = {c: [r for r in v if c in "tTfF" or not r[0].endswith(":bool")] for c, v in yaml.SafeLoader.yaml_implicit_resolvers.items()}
+_syllable = _ust.syllable
+_ust.syllable = lambda raw: "ー" if raw.strip() in ("+", "+~", "+*") else _syllable(raw)
+
+def _tidy_ustx(data):
+    """A .ustx as the package's loader reads it right; and how many notes had to go."""
+    raw = yaml.load(data.decode("utf-8-sig"), _Yaml12) or {}
+    line, gone = [], 0
+    for part in raw.get("voice_parts") or []:
+        if int(part.get("track_no", 0)) != 0: continue
+        for n in part.get("notes") or []: line.append((int(part.get("position", 0)) + int(n["position"]), part, n))
+    line.sort(key=lambda x: x[0])
+    for i, (at, part, n) in enumerate(line):
+        if i + 1 < len(line): n["duration"] = min(int(n["duration"]), line[i + 1][0] - at)
+        if int(n["duration"]) <= 0: part["notes"] = [x for x in part["notes"] if x is not n]; gone += 1; continue
+        text = str(n.get("lyric", "a")).strip(); m = re.fullmatch(r"([^\\[\\]]*)\\[([^\\]]*)\\]", text)
+        hint = m[2].split() if m else []
+        n["lyric"] = lyric = (m[1].strip() if m else text) or "a"
+        over = n.get("phoneme_overrides") or []; new = {int(o["index"]): str(o["phoneme"]) for o in over if o.get("phoneme")}
+        if not hint and not new: continue
+        try: ph = hint or _ustx._as_phonemes(lyric) or kana_phonemes(_ustx._dictionary(), sung_lyric(lyric) or "")
+        except ValueError: ph = []
+        ph = [new.get(k, p) for k, p in enumerate(ph)] or [new[k] for k in sorted(new)]
+        n["phoneme_overrides"] = [{"index": o["index"], "offset": o["offset"]} for o in over if o.get("offset")] + [{"index": k, "phoneme": p} for k, p in enumerate(ph)]
+    return yaml.safe_dump(raw, allow_unicode=True, sort_keys=False).encode(), gone
+
 def load(name, data):
-    path = "/work/" + re.sub(r"[^A-Za-z0-9._-]", "_", name)
-    Path(path).write_bytes(bytes(data.to_py()))
-    return json.dumps(from_score(toki.Score.load(path)))
+    data, low, gone = bytes(data.to_py()), name.lower(), 0
+    path = "/work/in.toki.yaml" if low.endswith((".yaml", ".yml")) else "/work/" + re.sub(r"[^A-Za-z0-9._-]", "_", name)
+    if low.endswith(".ustx"): data, gone = _tidy_ustx(data)
+    elif low.endswith(".txt"):
+        data = data.removeprefix(b"\\xef\\xbb\\xbf"); enc = _score_io.text_encoding([data.decode("latin-1")])
+        if enc: data = data.decode(enc).encode()
+    Path(path).write_bytes(data)
+    out = from_score(toki.Score.load(path))
+    if gone: out["lost"].append(f"시작 위치가 겹친 음표 {gone}개 제외")
+    return json.dumps(out)
 
 def save(text, ext):
     project = json.loads(text)
@@ -554,7 +598,16 @@ def save(text, ext):
         if set(score.curves) & {"expr", "roughness"}: lost.append("억양·거칠기 곡선")
         if takes: lost.append("다르게 부르기 설정")
     path = "/work/out." + ext
+    if ext == "ustx":
+        at, whole = 0.0, []
+        for n in score: a = round(at * 480); at += n.beats; whole.append(n.replace(beats=(round(at * 480) - a) / 480))
+        score = score._with(whole)
     score.save(path)
+    if ext == "ustx" and score.curves:
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        for part in raw["voice_parts"]:
+            for c in part["curves"]: c["ys"] = [round(y) for y in c["ys"]]
+        Path(path).write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return json.dumps({"dropped": dropped, "lost": lost}), to_js(Path(path).read_bytes())
 
 def align(notes_json, tempo, rec):

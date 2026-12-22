@@ -43,7 +43,7 @@ svg .fill { fill: currentColor; stroke: none; }
 #topbar .icon:hover:not(:disabled), #tools .icon:hover, .singer:hover { background: var(--panel2) !important; }
 .tiny { padding: 0; width: 24px; height: 24px; flex: none; } .tiny[aria-pressed=true] { background: var(--bad); color: #fff; border-color: var(--bad); }
 .chip.accent, .primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-.chip.accent:hover:not(:disabled), .primary:hover:not(:disabled) { background: color-mix(in srgb, #fff 12%, var(--accent)); }
+.chip.accent:hover:not(:disabled), .primary:hover:not(:disabled) { background: color-mix(in srgb, #000 12%, var(--accent)); }
 
 /* menus */
 #head { display: flex; align-items: center; background: var(--panel); border-bottom: 1px solid var(--line); position: relative; z-index: 30; } #logo { margin: 0 6px 0 10px; flex: none; }
@@ -92,7 +92,7 @@ body.noBacking #tracks { height: 72px; }
 #roll { position: sticky; left: 0; top: 0; display: block; touch-action: none; } #expr, #phonemes { touch-action: none; }
 #spacer { position: absolute; left: 0; top: 0; pointer-events: none; }
 #lyricBox { position: absolute; z-index: 5; padding: 0 5px; border: 2px solid var(--accent2); background: var(--panel); border-radius: 2px; font-size: 14px; }
-#lyricInfo { position: absolute; z-index: 5; max-width: 320px; padding: 3px 8px; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 3px; pointer-events: none; }
+#lyricInfo { position: absolute; width: max-content; z-index: 5; max-width: min(320px, calc(100vw - 90px)); padding: 3px 8px; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 3px; pointer-events: none; }
 #lyricInfo.bad { color: var(--badText); border-color: var(--bad); }
 #emptyHint { position: absolute; transform: translate(-50%, -50%); width: max-content; max-width: calc(100% - 96px); z-index: 2; color: var(--muted); text-align: center; line-height: 1.7; pointer-events: none; }
 #emptyHint b { display: block; color: var(--text); font-size: 15px; font-weight: 600; }
@@ -177,3 +177,4 @@ body.dropping #dropHint { display: grid; }
 }
 @media (prefers-reduced-motion: reduce) { #progress.busy > i { animation: none; width: 100% !important; opacity: .5; } #play.armed .spin { animation: none; } }
 #dlgBody:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--accent2); }
+::placeholder { color: var(--muted); opacity: 1; }

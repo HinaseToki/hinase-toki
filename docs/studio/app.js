@@ -53,7 +53,7 @@ const PROPS = [ // what one note can carry; empty: as the voice and the manner d
   { k: "gen", name: "성별", unit: "−1–1", min: -1, max: 1, step: 0.05 },
   { k: "vel", name: "자음 속도", unit: "배", min: 0.25, max: 4, step: 0.05 },
   { k: "rough", name: "거칠기", unit: "0–1", min: 0, max: 1, step: 0.05 },
-  { k: "tilt", name: "음색 밝기", unit: "dB", min: -12, max: 12, step: 0.5 },
+  { k: "tilt", name: "밝기", unit: "dB", min: -12, max: 12, step: 0.5 },
   { k: "art", name: "첫 자음 강조", unit: "0–1", min: 0, max: 1, step: 0.05 },
 ];
 const PROP = Object.fromEntries(PROPS.map((p) => [p.k, p]));
@@ -237,7 +237,7 @@ function changed(what = "all") { // what: "pitch" when only the pitch curve chan
   saveSoon();
   if (dragging()) return draw();
   if (bannerKind === "sing") clearAlert("sing");
-  $("emptyHint").hidden = proj.notes.length > 0;
+  syncLoop(); $("emptyHint").hidden = proj.notes.length > 0;
   layout(); draw(); syncRender(); scheduleAuto(); checkSoon(); voiceAhead();
 }
 const FULL_STEPS = 40; // toki-1.5's recommended acoustic steps (toki.json): exports always use it
@@ -335,7 +335,7 @@ const HEAR = {
   result(m) { const f = calls.get(m.id); calls.delete(m.id); if (f) f(m); },
 };
 function failed(kind, text, label) {
-  if (engineTries++ === 0 && navigator.onLine !== false) { engineText("다시 연결하는 중…"); const me = worker, p = pending; setTimeout(() => { if (me === worker) { startEngine(); if (p) setPending(p); } }, 2000); return; } // once by itself: most are a passing network fault
+  if (engineTries++ === 0 && navigator.onLine !== false) { engineText("다시 연결하는 중…"); const me = worker; setTimeout(() => { if (me === worker) { const p = pending, a = again; startEngine(); if (p) setPending(p); again = a; } }, 2000); return; } // once by itself: most are a passing network fault
   if (kind === "engine") engineFailed = text; else voiceFailed = text;
   setPending(null); again = null; progress(null); engineText(label); voiceUpDone?.(false); if (kind === "engine") upDone?.(false); engineAlert(); syncRender();
 }
@@ -461,10 +461,10 @@ async function render(intent = "render") {
   if (bad.length) { setPending(null); return cannotRead(bad); }
   if (!quiet) fetchVoice();
   if (busy) {
-    if (job.intent === "export") { status("내보내는 중입니다."); if (intent === "play") maybeStart(); return; }
     if (job.cancelled) { again = intent; return; }
+    if (job.intent === "export") { status("내보내는 중입니다."); if (intent === "play") maybeStart(); return; }
     if (job.key !== keyNow()) return cancelJob(intent);
-    if (job.intent === "auto") { job.intent = intent; syncRender(); } // the same song is already under way
+    if (job.intent === "auto") { job.intent = intent; engineText(""); syncRender(); } // the same song is already under way
     if (intent === "play") { focusSing(); maybeStart(); }
     return;
   }
@@ -485,13 +485,13 @@ async function sing(intent) { // resolves to the whole take, or null
   progress(true); syncRender();
   const m = await call({ cmd: "sing", project, focus: take.lead + secs(playhead) });
   if (me !== worker) { // the engine was restarted meanwhile: startEngine has reset everything
-    done(); if (mine.redo) return fullTake();
+    done(); if (mine.redo) return fullTake(take.no);
     if (mine.intent === "export") alertUser("file", "엔진이 다시 시작되어 내보내기가 중단되었습니다.", ["다시 내보내기", exportWav]); else if (mine.intent === "render" && again !== "render") status("엔진이 다시 시작되어 합성이 중단되었습니다.");
     return null;
   }
   busy = false; job = null; progress(null); engineText(""); intent = mine.intent;
   const next = again === "play" && pending !== "play" ? "auto" : again; again = null; let ok = null;
-  if (m.cancelled) { if (!next && intent !== "auto") status(mine.quietStop || "합성을 중지했습니다."); }
+  if (m.cancelled) { if (!next && intent !== "auto") status(mine.quietStop || "합성을 중지했습니다."); else if (next === "auto" && intent !== "auto" && /^(합성 중|음성 데이터 여는 중|다음 구절을 합성)/.test($("statusText").textContent)) status(""); }
   else if (m.error) singFailed(m, intent, key);
   else {
     const r = m.report; haveVoice = true; autoFailed = "";
@@ -521,7 +521,7 @@ function singFailed(m, intent, key) {
   else if (intent === "auto") status("합성하지 못했습니다. 재생을 누르면 다시 시도합니다.", true);
   else alertUser("sing", "합성하지 못했습니다.", ["다시 시도", () => (intent === "export" ? exportWav() : render(intent))], m.detail || m.error);
 }
-async function fullTake() { // the song at full quality, as it stands now; edits made meanwhile do not disturb it
+async function fullTake(no = songNo) { // the song at full quality, as it stands now; edits made meanwhile do not disturb it
   if (!proj.notes.length) { status("음표가 없습니다."); return null; }
   if (current(sung) && sung.steps >= FULL_STEPS) return sung;
   if (engineAlert()) return null;
@@ -529,6 +529,7 @@ async function fullTake() { // the song at full quality, as it stands now; edits
   fetchVoice();
   if (!voiceReady) { status("엔진 준비 중…"); if (!(await voiceUp)) return null; }
   while (busy) { if (job.intent === "export") { status("이미 내보내는 중입니다."); return null; } const j = job; cancelJob(null); j.quietStop = "내보내는 중 (최고 음질)"; await j.ended; }
+  if (no !== songNo) { status("다른 곡을 열어 내보내기를 중단했습니다."); return null; }
   return sing("export");
 }
 
@@ -600,8 +601,8 @@ function startPlayback(span = null, first = true) {
   const t = (playTake = proj.notes.length ? takeToPlay() : null), T = c.currentTime + 0.06; fed = new Set();
   clock = t ? { lead: t.lead, tempo: t.tempo } : { lead: 0, tempo: proj.tempo };
   if (!span) intoLoop();
-  const at = (b) => clock.lead + (b * 60) / clock.tempo, from = at(playhead), back = backing && proj.backing ? proj.backing.offset - clock.lead : null; // take seconds + back = seconds into the backing
   const looped = !span && loop.on && loop.b - loop.a > 1e-3 && playhead < loop.b - 1e-6 ? loop : null;
+  const at = (b) => clock.lead + (b * 60) / clock.tempo, from = playhead < 1e-6 && !looped && t && t.segments.length ? clamp(t.segments[0].start, 0, clock.lead) : at(playhead), back = backing && proj.backing ? proj.backing.offset - clock.lead : null; // take seconds + back = seconds into the backing
   const vocalEnd = t ? (t.buffer ? t.buffer.duration : t.segments.length ? t.segments[t.segments.length - 1].end + 1 : from + 1) : 0, backEnd = back !== null ? backing.buffer.duration - back : 0;
   playEnd = span ? at(span.b) : looped ? at(looped.b) : Math.max(vocalEnd, backEnd); playLoop = null;
   if (from >= playEnd - 0.02) { status("재생 위치가 노래 끝을 지났습니다."); return; }
@@ -622,7 +623,7 @@ function feed() { // the phrases of a take still being sung go to the output as 
   const now = Math.max(startedT, startedT + ctx.currentTime - startedAt), level = Math.min(1, 0.98 / Math.max(t.peak, 1e-6));
   for (let i = 0; i < t.segments.length; i++) {
     const s = t.segments[i]; if (s.end + PAD < now) continue;
-    if (!t.audio[i]) break; // what comes after a gap waits for the gap
+    if (!t.audio[i]) { if (s.end <= now + 1e-6) continue; break; } // what comes after a gap waits for the gap
     if (fed.has(i)) continue; fed.add(i);
     const a = t.phrases[i].t0, buf = t.audio[i], start = Math.max(a, now + (now > startedT ? 0.02 : 0)); if (start - a >= buf.duration || start >= playEnd) continue;
     const g = ctx.createGain(); g.gain.value = level; g.connect(gain); node(buf, g, startedAt + (start - startedT), start - a, Math.min(buf.duration - (start - a), playEnd - start));
@@ -644,7 +645,7 @@ function tickPlay() {
   if (playTake && !playTake.buffer) {
     const f = frontier(playTake, t);
     if (t >= f - 0.03 && f < playEnd) { // caught up with the singing: go on by itself once there is enough
-      halt(); if (busy) { stalled = true; setPending("play"); focusSing(); status("다음 구절을 합성하는 중입니다."); } draw(); return;
+      halt(); if (busy && (!job.cancelled || again)) { stalled = true; setPending("play"); focusSing(); status("다음 구절을 합성하는 중입니다."); } draw(); return;
     }
   }
   if (t >= playEnd) {
@@ -652,7 +653,7 @@ function tickPlay() {
     playhead = playFrom; playSpan = null; draw(); if (!fresh()) scheduleAuto(); return;
   }
   if (follow) { // the roll glides along once the playhead passes three quarters of it
-    const wrap = $("rollWrap"), w = wrap.clientWidth - KEYS, x = playhead * ppb - wrap.scrollLeft;
+    const wrap = $("rollWrap"), w = wrap.clientWidth - KEYS - beside(), x = playhead * ppb - wrap.scrollLeft;
     if (x < 0) scrollX(Math.max(0, playhead * ppb - 80)); else if (x > w * 0.75) scrollX(calm.matches ? playhead * ppb - 80 : playhead * ppb - w * 0.75);
   }
   draw(); raf = requestAnimationFrame(tickPlay);
@@ -677,7 +678,8 @@ const px = (id, prop, v) => { const s = $(id).style; if (s[prop] !== v + "px") s
 function covered() { // how much of the roll the panel lies over, on a phone
   const p = $("panel"); if (p.hidden || !narrow.matches) return 0; return Math.max(0, $("rollWrap").getBoundingClientRect().bottom - p.getBoundingClientRect().top);
 }
-const narrow = matchMedia("(max-width: 760px)");
+const narrow = matchMedia("(max-width: 760px)"), middle = matchMedia("(min-width: 761px) and (max-width: 999px)");
+const beside = () => (middle.matches && !$("panel").hidden ? $("panel").offsetWidth : 0); // how much of the roll the panel covers from the right
 function layout() {
   const wrap = $("rollWrap"), w = wrap.clientWidth, h = wrap.clientHeight;
   px("roll", "width", w); px("roll", "height", h);
@@ -968,7 +970,7 @@ function announce(n) {
 }
 function reveal(n) { // scroll so the note is in view
   const wrap = $("rollWrap"), x = n.start * ppb, y = (TOP - n.tone) * KEY_H, h = wrap.clientHeight - covered();
-  if (x < wrap.scrollLeft || x > wrap.scrollLeft + wrap.clientWidth - KEYS - 40) wrap.scrollLeft = Math.max(0, x - 80);
+  if (x < wrap.scrollLeft || x > wrap.scrollLeft + wrap.clientWidth - beside() - KEYS - 40) wrap.scrollLeft = Math.max(0, x - 80);
   if (y < wrap.scrollTop || y > wrap.scrollTop + h - RULER - 2 * KEY_H) wrap.scrollTop = Math.max(0, y - h / 2);
 }
 const edited = (beat) => { editedAt = Math.max(0, beat); };
@@ -984,9 +986,9 @@ $("roll").addEventListener("contextmenu", (e) => e.preventDefault());
 const touches = new Map();
 function touchView() { const v = [...touches.values()], x = v.reduce((s, q) => s + q.x, 0) / v.length, y = v.reduce((s, q) => s + q.y, 0) / v.length; return { x, y, w: v.length > 1 ? Math.abs(v[0].x - v[1].x) : 0, h: v.length > 1 ? Math.abs(v[0].y - v[1].y) : 0 }; }
 function abandonDrag() { // a second finger, or Escape: what the drag did so far is taken back
-  const d = drag; drag = null; clearTimeout(holdTimer); if (d && d.before) restore(d.before); else if (d && d.did && undo.length) { const kept = redoWas, s = undo.pop(); restore(s); redo = kept; syncUndo(); }
+  const d = drag; drag = null; clearTimeout(holdTimer); if (d && d.kind === "loop") { Object.assign(loop, d.was); syncLoop(); } if (d && d.before) restore(d.before); else if (d && d.did && undo.length) { const kept = redoWas, s = undo.pop(); restore(s); redo = kept; syncUndo(); }
 }
-let holdTimer = 0, lastMove = null;
+let holdTimer = 0, lastMove = null, pressed = null; // pressed: where the drag began
 function eraseAt(p) { const hit = noteAt(p.beat, p.tone); if (!hit) return; if (!drag.did) { remember(); drag.did = true; } edited(hit.start); removeNotes(new Set([hit.id])); changed(); }
 function beginNote(p) {
   remember();
@@ -999,7 +1001,7 @@ $("roll").addEventListener("pointerdown", (e) => {
   $("rollWrap").focus({ preventScroll: true }); closeLyric(true);
   const p = at(e), wrap = $("rollWrap"), touch = e.pointerType === "touch";
   try { $("roll").setPointerCapture(e.pointerId); } catch (err) { /* a synthetic event */ }
-  lastMove = e;
+  lastMove = pressed = e;
   if (touch) {
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touches.size >= 2) { abandonDrag(); const m = touchView(); drag = { kind: "pinch", ...m, sl: wrap.scrollLeft, st: wrap.scrollTop, ppb, row: KEY_H }; return; }
@@ -1015,9 +1017,9 @@ $("roll").addEventListener("pointerdown", (e) => {
   const hit = noteAt(p.beat, p.tone);
   if (tool === "bend") return beginBend(p, e.button === 2);
   if (e.button === 2) { // right button: delete with the pen and the eraser (OpenUtau's pen-plus), nothing else
-    if (tool === "pen" || tool === "eraser") { drag = { kind: "erase", did: false }; eraseAt(p); } return;
+    if (tool === "pen" || tool === "eraser") { drag = { kind: "erase", did: false, last: p }; eraseAt(p); } return;
   }
-  if (tool === "eraser") { drag = { kind: "erase", did: false }; return eraseAt(p); }
+  if (tool === "eraser") { drag = { kind: "erase", did: false, last: p }; return eraseAt(p); }
   if (tool === "knife") {
     const cut = snap(p.beat, p.free);
     if (hit && cut > hit.start + NEAR && cut < hit.start + hit.len - NEAR) { remember(); const n = addNote(cut, hit.tone, hit.start + hit.len - cut, "ー"); if (hit.expr) { n.expr = { ...hit.expr }; delete n.expr.scoop; delete hit.expr.fall; if (!Object.keys(n.expr).length) delete n.expr; if (!Object.keys(hit.expr).length) delete hit.expr; } hit.len = cut - hit.start; edited(hit.start); changed(); }
@@ -1060,7 +1062,10 @@ function dragMove(e) { // also called while the view scrolls under a pointer hel
     wrap.scrollLeft = drag.sl - (e.clientX - drag.x); wrap.scrollTop = drag.st - (e.clientY - drag.y);
   } else if (drag.kind === "scrub") { playhead = Math.max(0, snap(p.beat, p.free)); draw(); }
   else if (drag.kind === "loop") { const b = Math.max(0, snap(p.beat, false)); loop.a = Math.min(b, drag.from); loop.b = Math.max(b, drag.from); loop.on = loop.b > loop.a; syncLoop(); draw(); }
-  else if (drag.kind === "erase") eraseAt(p);
+  else if (drag.kind === "erase") { // all the way from the last point: a quick sweep skips nothing
+    const q = drag.last, k = Math.max(1, Math.ceil(Math.hypot(p.x - q.x, p.y - q.y) / 4)); drag.last = p;
+    for (let i = 1; i <= k; i++) eraseAt({ beat: q.beat + ((p.beat - q.beat) * i) / k, tone: Math.round(q.fine + ((p.fine - q.fine) * i) / k) });
+  }
   else if (drag.kind === "bend") bendTo(p);
   else if (drag.kind === "new") {
     const n = drag.note, tone = clamp(p.tone, BOTTOM, TOP), g = gridStep(); drag.at = p;
@@ -1095,7 +1100,8 @@ let edgeRaf = 0;
 function edgeScroll() { // a drag held at the edge of the roll scrolls it
   edgeRaf = 0; if (!drag || !lastMove || !/^(new|move|resize|resizeStart|marquee|scrub|loop|bend)$/.test(drag.kind)) return;
   const r = $("rollWrap").getBoundingClientRect(), wrap = $("rollWrap"), x = lastMove.clientX - r.left, y = lastMove.clientY - r.top, by = (d) => Math.sign(d) * Math.min(18, 2 + Math.abs(d) / 3);
-  const dx = x > VW - 24 ? by(x - VW + 24) : x < KEYS + 12 && SL > 0 ? by(x - KEYS - 12) : 0, dy = /^(scrub|loop|bend)$/.test(drag.kind) ? 0 : y > VH - 20 ? by(y - VH + 20) : y < RULER + 12 ? by(y - RULER - 12) : 0;
+  let dx = x > VW - 24 ? by(x - VW + 24) : x < KEYS + 12 && SL > 0 ? by(x - KEYS - 12) : 0, dy = /^(scrub|loop|bend)$/.test(drag.kind) ? 0 : y > VH - 20 ? by(y - VH + 20) : y < RULER + 12 ? by(y - RULER - 12) : 0;
+  const mx = lastMove.clientX - pressed.clientX, my = lastMove.clientY - pressed.clientY; if (dx * mx <= 0 || Math.abs(mx) < 12) dx = 0; if (dy * my <= 0 || Math.abs(my) < 12) dy = 0; // only the way the hand went: a note drawn in the last row stays there
   if (!dx && !dy) return;
   const was = [wrap.scrollLeft, wrap.scrollTop]; wrap.scrollLeft += dx; wrap.scrollTop += dy;
   if (wrap.scrollLeft !== was[0] || wrap.scrollTop !== was[1]) dragMove(lastMove);
@@ -1132,6 +1138,7 @@ function endDrag(e) {
   else if (d.kind === "bend") endBend(d);
   else if (d.was) {
     if (!d.did) { if (e && e.type === "pointerup") { if (d.again) editLyric(d.again); else if (d.was.length > 1) { selected = new Set([d.was[0].n.id]); announce(d.was[0].n); } } return draw(); } // touch: a second tap on a note opens its lyric
+    if (d.copy && !d.db && !d.dt) { drag = d; abandonDrag(); return draw(); } // Alt+drag there and back: no copy
     blocked = false; if (d.kind === "move" && d.db) moveCurves(d.was.map((o) => [o.start, o.start + o.len]), d.db, d.copy);
     if (undo.length && same(undo[undo.length - 1], snapshot())) { forget(); version++; } // back where it was: nothing to undo
     edited(Math.min(...d.was.map((o) => Math.min(o.start, o.n.start)))); changed(); announce(d.was[0].n); if (blocked) status(BLOCKED().trim());
@@ -1196,7 +1203,13 @@ function readLyric(text) { // "か", "か[k a]" or "[k a]": a lyric, and the pho
   const m = /^([^[\]]*)\[([^\]]*)\]?\s*$/.exec(text.trim()); if (!m) return { lyric: text.replace(/[\s[\]]+/g, ""), phonemes: null };
   const phonemes = m[2].trim().split(/[\s,]+/).filter(Boolean); return { lyric: m[1].replace(/\s+/g, ""), phonemes: phonemes.length ? phonemes : null };
 }
-function placeLyric() {
+function placeLyric() { // and kept within the roll that can be seen
+  hintLyric(); if (editing === null) return;
+  const wrap = $("rollWrap"), box = $("lyricBox"), info = $("lyricInfo"), left = parseFloat(box.style.left), right = wrap.scrollLeft + wrap.clientWidth - beside() - 4;
+  box.style.left = Math.min(left, right - box.offsetWidth) + "px"; info.style.left = Math.max(wrap.scrollLeft + KEYS, Math.min(left, right - info.offsetWidth)) + "px";
+  if (info.offsetTop + info.offsetHeight > wrap.scrollTop + wrap.clientHeight - covered()) info.style.top = Math.max(wrap.scrollTop + RULER, box.offsetTop - info.offsetHeight - 4) + "px";
+}
+function hintLyric() {
   if (editing === null) return;
   const n = byId(editing), box = $("lyricBox"), wrap = $("rollWrap"), info = $("lyricInfo"); if (!n) return closeLyric(false);
   const left = Math.max(KEYS + n.start * ppb, wrap.scrollLeft + KEYS), top = Math.max(RULER + (TOP - n.tone) * KEY_H - 2, wrap.scrollTop + RULER);
@@ -1360,7 +1373,7 @@ function selectNeighbour(dir) { // keyboard: the note before or after the select
   selected = new Set([next.id]); lastTone = next.tone; reveal(next); announce(next); draw();
 }
 function insertNote() { // keyboard: a note at the playhead on the last used pitch, in the first free place (never over a note)
-  let start = Math.max(0, snap(playhead)), m; while ((m = proj.notes.find((x) => x.start <= start + NEAR && x.start + x.len > start + NEAR))) start = m.start + m.len;
+  let start = Math.max(0, snap(playhead)), m; while ((m = proj.notes.find((x) => x.start < start + STEP - NEAR && x.start + x.len > start + NEAR))) start = m.start + m.len;
   const next = Math.min(Infinity, ...proj.notes.filter((x) => x.start > start + NEAR).map((x) => x.start)), len = Math.min(Math.max(gridStep(), Math.min(1, next - start)), next - start);
   remember(); coachStep(0); const n = addNote(start, lastTone, len); selected = new Set([n.id]); playhead = start + n.len; edited(start); changed(); reveal(n); announce(n);
 }
@@ -1370,7 +1383,7 @@ function copy() {
   for (const [k, map] of Object.entries(proj.curves)) for (const n of ns) for (let i = Math.ceil(n.start / STEP - NEAR); i * STEP < n.start + n.len - NEAR; i++) if (map[i] !== undefined) (curves[k] ||= []).push([i * STEP - base, map[i]]);
   clipboard = { notes: ns.map((n) => ({ ...structuredClone(n), start: n.start - base })), curves }; status(`음표 ${ns.length}개를 복사했습니다. 재생 위치에 붙여넣습니다.`);
 }
-function cut() { if (!selected.size) return; copy(); deleteSelected(); }
+function cut() { const n = selected.size; if (!n) return; copy(); deleteSelected(); status(`음표 ${n}개를 잘라냈습니다. 재생 위치에 붙여넣습니다.`); }
 function paste() {
   if (!clipboard) return status("복사한 음표가 없습니다.");
   remember(); blocked = false; selected = new Set(); const base = Math.max(0, snap(playhead)); let end = base;
@@ -1391,6 +1404,7 @@ function fixOverlap() {
   remember(before); edited(0); changed(); status(`겹친 음표를 정리했습니다${gone.size ? ` (${gone.size}개 삭제)` : ""}.`);
 }
 function freshProject(p, text) { // New, Example and Open: the work before it can be brought back, by undo or from the File menu
+  if ($("dlg").open) $("dlg").close("cancel"); // it is about the song before
   keepPrevious(); remember(); pause(); clearAlert("sing"); if (proj.backing) keepMixer(proj.backing); songNo++; lastDrawn = 0; proj = p; curvesVersion++; selected = new Set(); playhead = playFrom = editedAt = 0; loop.on = false; loop.a = loop.b = 0; syncLoop(); autoFailed = "";
   syncHeader(); changed(); saveNow(); restoreBacking(); $("rollWrap").scrollLeft = 0; const { lo, hi } = song(); if (proj.notes.length) $("rollWrap").scrollTop = Math.max(0, (TOP - (hi + lo) / 2) * KEY_H - ($("rollWrap").clientHeight - RULER) / 2);
   draw(); if (text) status(text);
@@ -1427,6 +1441,11 @@ function phraseAround(beat) { // the phrase the voice sings around this beat: it
   if (t) for (const s of t.segments) { const a = ((s.start - t.lead) * t.tempo) / 60, b = ((s.end - t.lead) * t.tempo) / 60; if (beat >= a - NEAR && beat < b + 0.5 && byId(s.first)) return { first: s.first, ids: inside(a, b), a: Math.max(0, a), b }; }
   const order = byTime(); let run = []; // not sung yet: rests of a beat or more part the phrases
   for (const n of order) { if (run.length && n.start - (run[run.length - 1].start + run[run.length - 1].len) >= 1 - NEAR) { if (beat < n.start) break; run = []; } run.push(n); }
+  const last = run[run.length - 1]; if (run.length && sung && sung.no === songNo && ((last.start + last.len - run[0].start) * 60) / proj.tempo > 11.5) { // the voice cuts a long passage in two: where it did the last time
+    const starts = new Set(sung.segments.map((x) => x.first)); let i = 0, j = run.length;
+    for (let k = 1; k < run.length; k++) if (starts.has(run[k].id) && run[k].start - run[k - 1].start - run[k - 1].len > NEAR) { if (run[k].start <= beat + NEAR) i = k; else { j = k; break; } }
+    run = run.slice(i, j);
+  }
   return run.length ? { first: run[0].id, ids: run.map((n) => n.id), a: run[0].start, b: run[run.length - 1].start + run[run.length - 1].len } : null;
 }
 function anotherTake(reset = false) {
@@ -1456,6 +1475,7 @@ function dialog(title, body, onOk, okText = "확인", info = false) {
   $("dlg").returnValue = ""; $("dlg").showModal(); $("dlgBody").scrollTop = 0;
 }
 $("dlgCancel").onclick = () => $("dlg").close("cancel");
+$("dlg").addEventListener("invalid", (e) => { const d = e.target.closest("details"); if (d) d.open = true; }, true); // a wrong value in the folded part can be seen
 function el(tag, props = {}, ...kids) { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k !== null)); return n; }
 function field(text, input, unit = "") { if (!input.id) input.id = "field" + ++fieldId; return el("div", { className: "field" }, el("label", { htmlFor: input.id, textContent: text }), el("span", {}, input, unit ? el("small", { textContent: " " + unit }) : null)); }
 function check(text, on, note = "") { const input = el("input", { type: "checkbox", checked: on, id: "field" + ++fieldId }); return [input, el("p", { className: "check" }, input, el("label", { htmlFor: input.id }, text, note ? el("small", { textContent: note }) : null))]; }
@@ -1464,12 +1484,12 @@ const para = (textContent, className = "muted") => el("p", { className, textCont
 function lyricsDialog() {
   const order = byTime(), only = selected.size === 1 ? order.findIndex((n) => selected.has(n.id)) : -1, target = only >= 0 ? order.slice(only) : order.filter((n) => !selected.size || selected.has(n.id)); if (!target.length) return songFromLyrics(); // one note: from there on
   const start = target.map(lyricText).join("\n"), area = el("textarea", { value: start, id: "lyricsArea", spellcheck: false }), count = el("p", { id: "lyricsCount" }), chips = el("div", { className: "chips", id: "lyricsPreview" });
-  const [more, moreRow] = check("남는 가사만큼 음표 추가", target[target.length - 1] === order[order.length - 1]), warn = unreadLine(), rows0 = start.split("\n"); let timer = 0;
+  const [more, moreRow] = check("남는 가사만큼 음표 추가", target[target.length - 1] === order[order.length - 1]), tail = target[target.length - 1], after = order[order.indexOf(tail) + 1], extraLen = Math.max(gridStep(), Math.min(1, tail.len)), room = after ? after.start - tail.start - tail.len : Infinity, warn = unreadLine(), rows0 = start.split("\n"); let timer = 0;
   area.setAttribute("aria-describedby", "lyricsHelp lyricsCount");
   const byLine = () => { const rows = area.value.replace(/\s+$/, "").split("\n"); return rows.length === target.length && rows.some((r, i) => r === rows0[i]) ? rows.map((r) => (/\[/.test(r) ? r : r.replace(/\s+/g, ""))) : null; }; // the list as it was, with some lines changed: a long lyric stays on its note
   const parts = () => byLine() || (/\[/.test(area.value) ? area.value.replace(/\s+$/, "").split("\n") : target.length === 1 && !/\s/.test(area.value.trim()) && splitLyrics(area.value).length <= 1 ? [area.value.trim()] : splitLyrics(area.value));
   const show = () => {
-    const p = parts(), n = p.filter(Boolean).length, over = p.length - target.length; count.textContent = `가사 ${n}개, 음표 ${target.length}개` + (over > 0 ? ` (가사 ${over}개 남음)` : ""); moreRow.hidden = over <= 0; warn.tell(p.slice(0, more.checked ? undefined : target.length).filter((t) => t && !/\[/.test(t)));
+    const p = parts(), n = p.filter(Boolean).length, over = p.length - target.length; count.textContent = `가사 ${n}개, 음표 ${target.length}개` + (over > 0 ? ` (가사 ${over}개 남음)` : ""); moreRow.hidden = over <= 0 || p.slice(target.length).filter(Boolean).length * extraLen > room + NEAR; if (moreRow.hidden && after) more.checked = false; warn.tell(p.slice(0, more.checked ? undefined : target.length).filter((t) => t && !/\[/.test(t)));
     chips.replaceChildren(...p.slice(0, 200).map((t, i) => { const c = el("span", { textContent: t || "·" }); if (i >= target.length) c.className = "over"; else if (t && !/\[/.test(t) && readings.get(t) === null) { c.className = "bad"; c.title = WHY_UNREAD(t); } return c; }));
     clearTimeout(timer); timer = setTimeout(async () => { const ask = p.filter((t) => t && !/\[/.test(t) && !readings.has(t)); if (ask.length && voiceReady) { await checkLyrics(ask); if (area.isConnected) show(); } }, 250);
   };
@@ -1480,7 +1500,7 @@ function lyricsDialog() {
     if (area.value === start) return;
     const p = parts(); if (!p.some(Boolean)) return;
     const before = snapshot(); let n = 0; target.forEach((note, i) => { if (p[i] && setLyric(byId(note.id) || note, p[i])) n++; });
-    let made = 0; if (more.checked && p.length > target.length) { const last = target[target.length - 1]; let b = last.start + last.len; const len = Math.max(gridStep(), Math.min(1, last.len)); for (const t of p.slice(target.length)) { if (!t) continue; const m = addNote(b, last.tone, len, t); setLyric(m, t); selected.add(m.id); b += len; made++; } trimAround(new Set(selected)); }
+    let made = 0; if (more.checked && p.length > target.length) { let b = tail.start + tail.len; for (const t of p.slice(target.length)) { if (!t) continue; const m = addNote(b, tail.tone, extraLen, t); setLyric(m, t); selected.add(m.id); b += extraLen; made++; } trimAround(new Set(selected)); }
     if (!n && !made) return; const left = more.checked ? 0 : Math.max(0, p.length - target.length); remember(before); edited(target[0].start); changed(); coachStep(1); status(`가사 ${n}개를 바꿨습니다${made ? `. 음표 ${made}개를 추가했습니다` : ""}.${left ? ` 남은 가사 ${left}개는 넣지 않았습니다.` : ""}${redNotes()}`);
   });
   setTimeout(() => { area.focus(); area.select(); }, 0);
@@ -1512,7 +1532,7 @@ function tempoDialog() {
   setTimeout(() => input.select(), 0);
 }
 function sigDialog() {
-  const n = el("input", { type: "number", min: 1, max: 32, step: 1, value: proj.sig[0] }), u = select([2, 4, 8, 16].map((x) => [String(x), String(x)]), String(proj.sig[1]));
+  const n = el("input", { type: "number", min: 1, max: 32, step: 1, value: proj.sig[0] }), u = select([1, 2, 4, 8, 16, 32].map((x) => [String(x), String(x)]), String(proj.sig[1]));
   dialog("박자", [field("마디당 박 수", n), field("박 단위", u), para("곡 전체에 적용됩니다. 소리는 바뀌지 않습니다.")], () => { const v = Math.round(Number(n.value)); if (!(v >= 1 && v <= 32)) return status("마디당 박 수는 1–32로 입력하세요.", true); if (v === proj.sig[0] && Number(u.value) === proj.sig[1]) return; remember(); proj.sig = [v, Number(u.value)]; changed(); status(`박자 ${proj.sig.join("/")}`); });
 }
 function propsDialog() { // one note or many: only what is typed over is changed
@@ -1535,14 +1555,14 @@ function propsDialog() { // one note or many: only what is typed over is changed
     el("details", {}, el("summary", { textContent: "더 보기" }), ...PROPS.filter((p) => !p.main).map(prop), field("거칠기 종류", kind)),
     para("비워 두면 창법에 따라 자동으로 정해집니다.")].filter(Boolean), () => {
     const before = snapshot(), wrong = [];
-    for (const { input, v0, set, o } of inputs) { if (input.value === v0) continue; const v = input.value.trim() === "" ? null : Number(input.value); if (v !== null && !(v >= o.min && v <= o.max)) { wrong.push(`${o.name} ${o.min}–${o.max}`); continue; } for (const n of ns) set(n, v); }
-    if (kind.value !== kind0) for (const n of ns) { n.expr ||= {}; if (kind.value) n.expr.rough_type = Number(kind.value); else delete n.expr.rough_type; if (!Object.keys(n.expr).length) delete n.expr; }
+    for (const { input, v0, set, o } of inputs) { if (input.value === v0 && !(input.cleared && v0 === "")) continue; const v = input.value.trim() === "" ? null : Number(input.value); if (v !== null && !(v >= o.min && v <= o.max)) { wrong.push(`${o.name} ${o.min}–${o.max}`); continue; } for (const n of ns) set(n, v); }
+    if (kind.value !== kind0 || (kind.cleared && !kind.value)) for (const n of ns) { n.expr ||= {}; if (kind.value) n.expr.rough_type = Number(kind.value); else delete n.expr.rough_type; if (!Object.keys(n.expr).length) delete n.expr; }
     if (tone.value.trim() !== tone0) { const t = toneOf(tone.value); if (t === null) wrong.push("높이 (예: A4)"); else for (const n of ns) n.tone = t; }
-    if (one && start.value + "/" + beat.value !== pos0) { const b = (Number(start.value) - 1) * bar + (Number(beat.value) - 1) * unit; if (b >= 0 && Number.isFinite(b)) { const was = one.start; one.start = b; moveCurves([[was, was + one.len]], b - was); } else wrong.push("시작"); }
+    if (one && start.value + "/" + beat.value !== pos0) { const b = (Number(start.value) - 1) * bar + (beat.value === pos0.split("/")[1] ? one.start - Math.floor(one.start / bar + NEAR) * bar : (Number(beat.value) - 1) * unit); if (b >= 0 && Number.isFinite(b)) { const was = one.start; one.start = b; moveCurves([[was, was + one.len]], b - was); } else wrong.push("시작"); }
     if (same(before, snapshot())) return wrong.length && status(`범위를 벗어난 값: ${wrong.join(", ")}`, true);
     remember(before); if (one) trimAround(new Set([one.id])); edited(Math.min(...ns.map((n) => n.start))); changed(); status(`음표 ${ns.length}개의 속성을 바꿨습니다.` + (wrong.length ? ` 범위를 벗어나 제외한 값: ${wrong.join(", ")}` : ""), wrong.length > 0);
   });
-  const reset = el("button", { type: "button", textContent: "초기화" }); reset.onclick = () => { for (const { input, o } of inputs) if (o.name !== "길이") input.value = ""; kind.value = ""; }; $("dlgExtra").replaceChildren(reset);
+  const reset = el("button", { type: "button", textContent: "초기화" }); reset.onclick = () => { for (const { input, o } of inputs) if (o.name !== "길이") { input.value = ""; input.cleared = true; } kind.value = ""; kind.cleared = true; }; $("dlgExtra").replaceChildren(reset);
 }
 function curveDialog() {
   const L = LANE[lane], s = spanChosen(); if (!s) return status(NEED_SPAN);
@@ -1601,17 +1621,18 @@ function wav(channels, sr) { // 16-bit
   for (let k = 0; k < c; k++) { const d = channels[k]; for (let i = 0, o = k; i < n; i++, o += c) out[o] = Math.round(clamp(d[i], -1, 1) * 32767); }
   return buf;
 }
-const fromBar1 = (t) => t.pcm.subarray(Math.min(t.pcm.length, Math.round(t.lead * t.buffer.sampleRate))); // beat 0 at the file's start
+const early = (t) => t.segments.length > 0 && t.segments[0].start < t.lead - 1e-6; // the first consonant sounds before beat 0: the file then begins one beat early
+const fromBar1 = (t) => (early(t) ? t.pcm : t.pcm.subarray(Math.min(t.pcm.length, Math.round(t.lead * t.buffer.sampleRate)))); // beat 0 at the file's start
 async function exportWav() {
   const name = fileName("wav"), t = await fullTake(); if (!t) return; // named before the wait: another song may be open by then
-  download(name, wav([fromBar1(t)], t.buffer.sampleRate), "audio/wav"); status(`내보냈습니다: ${name}`);
+  download(name, wav([fromBar1(t)], t.buffer.sampleRate), "audio/wav"); status(`내보냈습니다: ${name}${early(t) ? " (첫 자음이 잘리지 않도록 한 박 앞에서 시작)" : ""}`);
 }
 async function exportMix() {
   if (!backing || !proj.backing) return status("반주가 없습니다.");
   const name = fileName("wav", "_mix"), b = { ...proj.backing }, tape = backing, volume = Number($("volume").value), quiet = muted(), t = proj.notes.length ? await fullTake() : null; if (proj.notes.length && !t) return;
-  const sr = 44100, vocal = t ? fromBar1(t) : new Float32Array(0), start = Math.min(0, -b.offset), len = Math.ceil((Math.max(vocal.length / sr, tape.buffer.duration - b.offset) - start) * sr); // the mix starts where the earlier of the two does
+  const sr = 44100, vocal = t ? fromBar1(t) : new Float32Array(0), pre = t && early(t) ? t.lead : 0, start = Math.min(-pre, -b.offset), len = Math.ceil((Math.max(vocal.length / sr - pre, tape.buffer.duration - b.offset) - start) * sr); // the mix starts where the earlier of the two does
   const off = new OfflineAudioContext(2, Math.max(1, len), sr), put = (buffer, level, when, from) => { const s = off.createBufferSource(), g = off.createGain(); s.buffer = buffer; g.gain.value = level; s.connect(g).connect(off.destination); s.start(when, from); };
-  if (vocal.length && !quiet) put(bufferOf(vocal, sr), volume, -start, 0);
+  if (vocal.length && !quiet) put(bufferOf(vocal, sr), volume, -pre - start, 0);
   if (!b.muted) put(tape.buffer, b.gain, Math.max(0, -b.offset - start), Math.max(0, b.offset + start));
   status("반주와 합치는 중"); progress(true); const out = await off.startRendering(); progress(busy ? true : null);
   const L = out.getChannelData(0), R = out.getChannelData(1); let peak = 0; for (let i = 0; i < L.length; i++) peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i]));
@@ -1740,7 +1761,7 @@ async function alignBacking() {
   if (proj.notes.length < 12) return status("자동 정렬은 음표가 12개 이상일 때 쓸 수 있습니다.");
   status("반주 분석 중…"); progress(true); $("backAlign").disabled = true; if (!(await voiceUp)) return;
   const id = backing.id, rec = await resampled(backing.buffer, 44100), spb = 60 / proj.tempo, notes = byTime().map((n) => [n.start * spb, n.len * spb, n.tone]);
-  const m = await call({ cmd: "align", notes, tempo: proj.tempo, rec }, [rec.buffer]); progress(busy ? true : null); $("backAlign").disabled = !backing; if (!backing || backing.id !== id) return;
+  const m = await call({ cmd: "align", notes, tempo: proj.tempo, rec }, [rec.buffer]); progress(busy ? true : null); if (!busy) engineText(""); $("backAlign").disabled = !backing; if (!backing || backing.id !== id) return;
   if (m.error) return alertUser("file", "반주를 정렬하지 못했습니다.", ["다시 시도", alignBacking], m.detail || m.error);
   const r = m.result; if (!r.confidence) return status("노래와 맞는 위치를 찾지 못했습니다. 파형을 드래그해 맞추세요.", true);
   setOffset(r.offset); status(r.confidence >= 4 ? `반주를 정렬했습니다 (시작 ${r.offset.toFixed(2)}초).` : `반주를 정렬했습니다 (시작 ${r.offset.toFixed(2)}초). 정확하지 않을 수 있으니 들어 보고 조정하세요.`, r.confidence < 4);
@@ -1786,8 +1807,12 @@ function buildPanel() {
     const put = (v) => { for (const n of selectedNotes()) setExpr(n, S.k, v); version++; notesVersion++; syncPanel(true); };
     input.oninput = () => { if (!sliding || sliding.k !== S.k) { commit(true); sliding = { k: S.k, before: snapshot() }; } put(Number(input.value)); drawRoll(); };
     const commit = (other = false) => { if (!sliding || (sliding.k !== S.k && other !== true)) return; const b = sliding.before; sliding = null; if (b && !same(b, snapshot())) finishPanel(b, `${S.name}: ${out.textContent}`); else if (b) draw(); };
-    input.onchange = () => commit(); for (const t of ["pointerup", "pointercancel", "blur"]) input.addEventListener(t, () => setTimeout(() => commit(), 0)); // each closes only its own. Brought back to where it began, a slider tells of no change
-    back.onclick = () => { const b = snapshot(); put(null); if (!same(b, snapshot())) finishPanel(b, `${S.name}: 자동`); input.focus({ preventScroll: true }); };
+    input.onchange = () => commit(); for (const t of ["pointerup", "blur"]) input.addEventListener(t, () => setTimeout(() => commit(), 0));
+    input.addEventListener("pointercancel", () => { // the touch became a scroll of the panel: the value is taken back
+      if (!sliding || sliding.k !== S.k) return; const was = new Map(JSON.parse(sliding.before.head).notes.map((n) => [n.id, n.expr])); sliding = null;
+      for (const n of selectedNotes()) { const x = was.get(n.id); if (x) n.expr = x; else delete n.expr; } version++; notesVersion++; syncPanel(true); draw();
+    }); // each closes only its own. Brought back to where it began, a slider tells of no change
+    back.onclick = () => { const b = snapshot(); put(null); if (!same(b, snapshot())) finishPanel(b, `${S.name}: 자동`); (byPointer ? $("rollWrap") : input).focus({ preventScroll: true }); };
     $("sliders").append(row);
   }
 }
@@ -1811,9 +1836,9 @@ function showPanel(on) { $("panel").hidden = !on; $("panelBtn").setAttribute("ar
 function songSwitch(key, on, text) { remember(); proj[key] = on; edited(0); changed(); status(`${text}: ${on ? "켬" : "끔"}`); }
 buildPanel();
 $("sWhisper").onchange = () => songSwitch("whisper", $("sWhisper").checked, "모음 무성화"); $("sVibrato").onchange = () => songSwitch("vibrato", $("sVibrato").checked, "긴 음에 비브라토");
-$("panelBtn").onclick = () => { showPanel($("panel").hidden); saveView(); }; $("panelClose").onclick = () => { showPanel(false); saveView(); $("panelBtn").focus(); };
+$("panelBtn").onclick = () => { showPanel($("panel").hidden); saveView(); }; $("panelClose").onclick = () => { showPanel(false); saveView(); (byPointer ? $("rollWrap") : $("panelBtn")).focus({ preventScroll: true }); };
 $("panel").addEventListener("keydown", (e) => { if (e.key !== "Escape") return; e.preventDefault(); e.stopPropagation(); if (matchMedia("(max-width: 999px)").matches) { showPanel(false); saveView(); } $("rollWrap").focus({ preventScroll: true }); });
-$("feelBtn").onclick = $("panelBack").onclick = () => { selected = new Set(); showPanel(true); saveView(); draw(); $("feels").querySelector("[aria-pressed=true]")?.focus(); };
+$("feelBtn").onclick = $("panelBack").onclick = () => { selected = new Set(); showPanel(true); saveView(); draw(); (byPointer ? $("rollWrap") : $("feels").querySelector("[aria-pressed=true]"))?.focus({ preventScroll: byPointer }); };
 $("hearBtn").onclick = () => hearPhrase(); $("panelTake").onclick = () => anotherTake(); $("panelMore").onclick = propsDialog; $("panelDelete").onclick = () => { deleteSelected(); $("rollWrap").focus({ preventScroll: true }); }; $("panelReset").onclick = () => applyPreset("초기화했습니다.", {}); $("hearNow").onchange = () => saveView();
 $("panelLyric").addEventListener("keydown", (e) => {
   if (saveKey(e)) return e.target.blur();
@@ -1822,7 +1847,7 @@ $("panelLyric").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); const n = byId(+$("panelLyric").dataset.id); if (!n) return; const last = applyLyric(n, $("panelLyric").value, e.shiftKey) || n, order = byTime(), next = order[order.findIndex((x) => x.id === last.id) + 1]; if (next) { selected = new Set([next.id]); reveal(next); } syncPanelLyric(); draw(); }
 });
 function syncPanelLyric() { $("panelLyric").dataset.id = ""; syncPanel(true); $("panelLyric").select(); }
-$("panelLyric").addEventListener("change", () => { const n = byId(+$("panelLyric").dataset.id); if (n) applyLyric(n, $("panelLyric").value); });
+$("panelLyric").addEventListener("change", () => { const n = byId(+$("panelLyric").dataset.id); if (n) applyLyric(n, $("panelLyric").value); $("panelLyric").dataset.id = ""; syncPanel(true); }); // the note's own text again
 
 // ---------------------------------------------------------------- the simple and the full editor
 let full = true;
@@ -1862,7 +1887,7 @@ function buildMenus() {
   const bar = $("menubar"), heads = [], lists = [], checks = [], items = (ul) => [...ul.querySelectorAll("button[role=menuitem]")];
   const close = (focusHead) => lists.forEach((u, i) => { if (!u.hidden) { u.hidden = true; heads[i].setAttribute("aria-expanded", "false"); if (focusHead) heads[i].focus(); } });
   const open = (i, focus) => {
-    close(false); const u = lists[i]; for (const f of checks[i]) f(); u.hidden = false; heads[i].setAttribute("aria-expanded", "true"); u.style.marginLeft = "0"; const over = u.getBoundingClientRect().right - innerWidth + 4; if (over > 0) u.style.marginLeft = -over + "px";
+    close(false); const u = lists[i]; for (const f of checks[i]) f(); u.hidden = false; heads[i].setAttribute("aria-expanded", "true"); u.style.marginLeft = "0"; const over = u.getBoundingClientRect().right - document.documentElement.clientWidth + 4; if (over > 0) u.style.marginLeft = -over + "px";
     heads.forEach((h, j) => { h.tabIndex = j === i ? 0 : -1; }); if (focus) items(u)[focus === "last" ? items(u).length - 1 : 0].focus();
   };
   MENUS.forEach(([title, list], i) => {
@@ -1878,7 +1903,7 @@ function buildMenus() {
       const li = el("li", {}, b); li.setAttribute("role", "none"); ul.append(li);
     }
     head.onclick = (e) => { e.stopPropagation(); ul.hidden ? open(i, false) : close(false); };
-    head.onmouseenter = () => { if (lists.some((u) => !u.hidden) && ul.hidden) open(i, false); };
+    head.onpointerenter = (e) => { if (e.pointerType === "mouse" && lists.some((u) => !u.hidden) && ul.hidden) { open(i, false); head.focus(); } }; // a tap also enters: that is the click's
     head.onkeydown = (e) => {
       if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") { e.preventDefault(); open(i, "first"); } else if (e.key === "ArrowUp") { e.preventDefault(); open(i, "last"); }
       else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); const j = (i + (e.key === "ArrowRight" ? 1 : heads.length - 1)) % heads.length; heads.forEach((h, k) => { h.tabIndex = k === j ? 0 : -1; }); heads[j].focus(); }
@@ -1892,6 +1917,7 @@ function buildMenus() {
     heads.push(head); lists.push(ul); const wrap = el("div", {}, head, ul); wrap.setAttribute("role", "none"); bar.append(wrap);
   });
   bar.setAttribute("role", "menubar"); bar.setAttribute("aria-label", "메뉴"); document.addEventListener("click", (e) => { if (!e.target.closest("#menubar ul")) close(false); });
+  document.addEventListener("pointerdown", (e) => { if (lists.every((u) => u.hidden) || e.target.closest("#menubar")) return; close(false); if (e.target.closest("canvas, #rollWrap")) e.stopPropagation(); }, true); // beside an open menu a click only closes it
   return () => lists.some((u) => !u.hidden);
 }
 function buildLanes() {
@@ -1922,7 +1948,7 @@ document.addEventListener("keydown", (e) => {
     if (k === "y") return run(doRedo);
     if (e.key === "Enter") return run(() => render());
     if (!inEditor) return;
-    const f = { a: selectAll, c: copy, x: cut, v: paste, l: lyricsDialog, ArrowUp: () => transpose(12), ArrowDown: () => transpose(-12), ArrowLeft: () => nudge(-gridStep()), ArrowRight: () => nudge(gridStep()) }[k]; if (f) run(f);
+    const f = { a: selectAll, c: copy, x: cut, v: paste, l: lyricsDialog, ArrowUp: () => transpose(12), ArrowDown: () => transpose(-12), ArrowLeft: () => nudge(-gridStep()), ArrowRight: () => nudge(gridStep()) }[k]; if (f) run(idle() ? f : () => {}); // not in the middle of a drag
     return;
   }
   if (!inEditor || menuOpen()) return;
@@ -1960,7 +1986,7 @@ $("exprValue").onclick = curveDialog;
 $("mute").onclick = () => { $("mute").setAttribute("aria-pressed", String(!muted())); setGain(); saveView(); }; $("volume").oninput = () => { setGain(); saveView(); };
 for (const bar of ["topbar", "tools", "panel", "trackHead", "backHead", "exprSel", "exprTools"]) // a mouse click on a control hands the keys back to the roll (the click still reaches it)
   $(bar).addEventListener("pointerup", (e) => { if (e.pointerType === "mouse" && e.target.closest("button, label, input[type=checkbox], input[type=range]")) $("rollWrap").focus({ preventScroll: true }); });
-$("snap").onchange = () => { saveView(); draw(); $("rollWrap").focus({ preventScroll: true }); };
+$("snap").onchange = () => { saveView(); draw(); if (byPointer) $("rollWrap").focus({ preventScroll: true }); };
 const VIEW = ["showPitch", "showPhonemes", "showExpr", "showBacking"];
 function saveView() { try { localStorage.setItem("toki-view", JSON.stringify({ snap: $("snap").value, volume: Number($("volume").value), muted: muted(), full, panel: !$("panel").hidden, hear: $("hearNow").checked, ...Object.fromEntries(VIEW.map((k) => [k, $(k).checked])) })); } catch (e) { /* only for this visit */ } }
 function applyView() { document.body.classList.toggle("noPhonemes", !full || !$("showPhonemes").checked); document.body.classList.toggle("noExpr", !full || !$("showExpr").checked); }
@@ -1994,7 +2020,7 @@ if (!blank && !isExample()) first = false; // someone who already works here is 
 if (!blank && first === false && !localStorageHas("toki-view")) full = true; // work from before there was a simple view
 setMode(full, false); showPanel(!$("panel").hidden); setTool("pen"); syncHeader(); syncUndo(); syncLoop(); $("emptyHint").hidden = proj.notes.length > 0;
 layout(); { const { hi } = song(); $("rollWrap").scrollTop = (TOP - Math.max(hi, 72) - 6) * KEY_H; } draw();
-try { const c = localStorage.getItem("toki-coach"); if (first || /^[01]{4}$/.test(c || "")) coachDone = /^[01]{4}$/.test(c || "") ? [...c].map((x) => x === "1") : [false, false, false, false]; } catch (e) { /* no guide */ }
+try { const c = localStorage.getItem("toki-coach"); if (first || /^(?!1111)[01]{4}$/.test(c || "")) coachDone = /^(?!1111)[01]{4}$/.test(c || "") ? [...c].map((x) => x === "1") : [false, false, false, false]; } catch (e) { /* no guide */ }
 drawCoach();
 if (broken) status("저장된 작업을 읽지 못했습니다.", true);
 if (touchy) for (const e of document.querySelectorAll("[data-touch]")) e.textContent = e.dataset.touch;
