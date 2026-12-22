@@ -406,7 +406,8 @@ def sung_lyric(lyric):
     if t in HOLD: return "ー"
     if t in ("R", "r", "SP"): return None
     if t == "AP": return "AP"
-    if t.isascii() and t.isalpha(): return romaji_to_kana(re.sub("[lL]", "r", t))   # la, as many MIDI files have it, is ra
+    if t.isascii() and t.isalpha():   # la, as many MIDI files have it, is ra; a word that is no romaji stays as it is written
+        kana = romaji_to_kana(re.sub("[lL]", "r", t)); return t if kana.isascii() else kana
     return t
 
 def to_score(project, lead=True, bare=False):
@@ -569,16 +570,19 @@ def _tidy_ustx(data):
 def _midi_sig(path, lost):
     """The time signature of a MIDI file, which the package does not read."""
     import mido
-    sigs = []
+    sigs, end = [], 0
     for track in mido.MidiFile(path).tracks:
         at = 0
         for m in track:
             at += m.time
             if m.type == "time_signature": sigs.append((at, m.numerator, m.denominator))
+        end = max(end, at)
     sigs.sort(key=lambda s: s[0])
     changes = sum(a[1:] != b[1:] for a, b in zip(sigs, sigs[1:]))
     if changes: lost.append(f"박자 변화 {changes}곳")
-    return [sigs[0][1], sigs[0][2]] if sigs else None
+    long = {}   # the one most of the song is in: a pickup bar often has one of its own
+    for a, b in zip(sigs, sigs[1:] + [(end,)]): long[a[1:]] = long.get(a[1:], 0) + b[0] - a[0]
+    return list(max(long, key=long.get)) if long else None
 
 def load(name, data):
     data, low, gone = bytes(data.to_py()), name.lower(), 0

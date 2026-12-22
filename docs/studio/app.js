@@ -242,7 +242,9 @@ function changed(what = "all") { // what: "pitch" when only the pitch curve chan
   layout(); draw(); syncRender(); scheduleAuto(); checkSoon(); voiceAhead();
 }
 const FULL_STEPS = 40; // toki-1.5's recommended acoustic steps (toki.json): exports always use it
+let unsavedConfig = null; // chosen in this visit where the browser keeps nothing
 function readEngineConfig() {
+  if (unsavedConfig) return { ...unsavedConfig };
   const d = { device: "auto", threads: Math.min(navigator.hardwareConcurrency || 4, 8), preview: 10, auto: true };
   try {
     const c = JSON.parse(localStorage.getItem("toki-engine") || "{}");
@@ -278,15 +280,17 @@ function startEngine() {
   if (!voiceUpDone) voiceUp = new Promise((r) => { voiceUpDone = (ok) => { voiceUpDone = null; r(ok); }; }); // what already waits goes on waiting through a restart
   if (!canSing) { engineText("재생 미지원 브라우저"); progress(null); voiceUpDone?.(false); engineAlert(); return; }
   if (!upDone) up = new Promise((r) => { upDone = (ok) => { upDone = null; r(ok); }; });
+  const fetching = downloading; if (/^(합성 중|내보내는 중|엔진 준비 중|음성 데이터 (받는|여는) 중|다음 구절을 합성)/.test($("statusText").textContent)) status(""); // what the engine before this one was doing
   const cfg = readEngineConfig(), wheels = new URLSearchParams(location.search).get("wheels"); // honoured by the worker only on localhost
   if (worker) { worker.terminate(); failCalls("엔진을 다시 시작했습니다."); }
   if (playing) pause();
   engineReady = voiceReady = downloading = false; engineFailed = voiceFailed = ""; busy = false; job = null; again = null; setPending(null); sung = null; clearAlert("engine");
   progress(true); engineText("엔진 준비 중…"); syncRender();
-  worker = new Worker(`engine.mjs?v=14&device=${cfg.device}&threads=${cfg.threads}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
+  worker = new Worker(`engine.mjs?v=15&device=${cfg.device}&threads=${cfg.threads}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
   const me = worker;
   worker.onmessage = (e) => { if (me === worker) (HEAR[e.data.type] || (() => {}))(e.data); }; // not from an engine that was replaced
   worker.onerror = (e) => { if (me === worker) { e.preventDefault(); const why = e.message || "알 수 없는 오류"; HEAR.fatal({ text: why }); failCalls(engineFailed || why); } };
+  if (fetching) fetchVoice(!asked); // the download ended with the engine before: it goes on where it was
 }
 const HEAR = {
   status(m) { if (busy) status(m.text); else engineText(m.text); },
@@ -578,11 +582,11 @@ function maybeStart() { // an armed play begins as soon as what it needs is sung
 let playSpan = null; // { a, b } in beats: play just this once
 function play() {
   if (playing) return pause();
-  if (pending === "play") { setPending(null); status("재생을 취소했습니다."); return; }
+  if (pending === "play") { if (!playhead) playhead = playFrom; setPending(null); draw(); status("재생을 취소했습니다."); return; } // from the end it had gone to the start
   audio(); follow = true; stalled = false; playSpan = null; playFrom = playhead;
   if (!proj.notes.length) { if (backing && proj.backing) return startPlayback(null, true); status("음표가 없습니다."); return; }
   const tail = backing && proj.backing ? ((backing.buffer.duration - proj.backing.offset) * proj.tempo) / 60 : 0;
-  if (!loop.on && playhead >= Math.max(song().end, tail) - NEAR) playhead = playFrom = 0; // at the end, as after writing notes one by one: from the start again
+  if (!loop.on && !proj.notes.some(unread) && playhead >= Math.max(song().end, tail) - NEAR) playhead = 0; // at the end, as after writing notes one by one: from the start again; it goes back to the end afterwards, where the next note goes
   startOrSing();
 }
 function intoLoop() { if (loop.on && loop.b - loop.a > 1e-3 && (playhead < loop.a - 1e-6 || playhead >= loop.b - 1e-6)) playhead = playFrom = loop.a; }
@@ -1065,7 +1069,7 @@ function dragMove(e) { // also called while the view scrolls under a pointer hel
     if (!touches.has(e.pointerId)) return; touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (touches.size < 2) return;
     const m = touchView(), left = wrap.getBoundingClientRect().left + KEYS, beat = (drag.x - left + drag.sl) / drag.ppb;
     const top = wrap.getBoundingClientRect().top + RULER, row = (drag.y - top + drag.st) / drag.row;
-    if (drag.w > 40) ppb = clamp(drag.ppb * (m.w / drag.w), PPB[0], PPB[1]); if (drag.h > 40) KEY_H = clamp(drag.row * (m.h / drag.h), ROW[0], ROW[1]); layout();
+    if (drag.w > 40) ppb = clamp(drag.ppb * (m.w / drag.w), ppbMin(), PPB[1]); if (drag.h > 40) KEY_H = clamp(drag.row * (m.h / drag.h), ROW[0], ROW[1]); layout();
     wrap.scrollLeft = beat * ppb - (m.x - left); wrap.scrollTop = row * KEY_H - (m.y - top); draw();
   } else if (drag.kind === "newWait") {
     if (Math.hypot(p.x - drag.p.x, p.y - drag.p.y) > 4) beginNote(drag.p);
@@ -1195,11 +1199,11 @@ function endBend(d) {
 }
 
 // ---- zoom
-const PPB = [6, 480], ROW = [8, 36];
-function zoomX(f, x = (VW - KEYS) / 2) { const wrap = $("rollWrap"), beat = (x + wrap.scrollLeft) / ppb, to = clamp(ppb * f, PPB[0], PPB[1]); if (to === ppb) return; ppb = to; layout(); wrap.scrollLeft = Math.max(0, beat * ppb - x); placeLyric(); draw(); }
+const PPB = [6, 480], ROW = [8, 36], ppbMin = () => Math.min(PPB[0], ppb, Math.max(1, $("rollWrap").clientWidth - beside() - KEYS - 24) / Math.max(1, song().end)); // out until the whole song shows
+function zoomX(f, x = (VW - KEYS) / 2) { const wrap = $("rollWrap"), beat = (x + wrap.scrollLeft) / ppb, to = clamp(ppb * f, ppbMin(), PPB[1]); if (to === ppb) return; ppb = to; layout(); wrap.scrollLeft = Math.max(0, beat * ppb - x); placeLyric(); draw(); }
 function zoomY(f, y = VH / 2) { const wrap = $("rollWrap"), row = (y + wrap.scrollTop) / KEY_H, to = clamp(KEY_H * f, ROW[0], ROW[1]); if (to === KEY_H) return; KEY_H = to; layout(); wrap.scrollTop = Math.max(0, row * KEY_H - y); placeLyric(); draw(); }
 function zoomFit() { // the whole song across the roll, its notes in the middle
-  const wrap = $("rollWrap"), { end, lo, hi } = song(); if (!proj.notes.length) { ppb = 80; KEY_H = 18; } else { ppb = clamp((wrap.clientWidth - beside() - KEYS - 24) / end, PPB[0], 160); KEY_H = clamp((wrap.clientHeight - covered() - RULER) / (hi - lo + 7), touchy ? 18 : 10, 22); }
+  const wrap = $("rollWrap"), { end, lo, hi } = song(); if (!proj.notes.length) { ppb = 80; KEY_H = 18; } else { ppb = clamp((wrap.clientWidth - beside() - KEYS - 24) / end, ppbMin(), 160); KEY_H = clamp((wrap.clientHeight - covered() - RULER) / (hi - lo + 7), touchy ? 18 : 10, 22); }
   layout(); wrap.scrollLeft = 0; if (proj.notes.length) wrap.scrollTop = Math.max(0, (TOP - (hi + lo) / 2) * KEY_H - (wrap.clientHeight - covered() - RULER) / 2); placeLyric(); draw();
 }
 let ctrlHeld = false; for (const t of ["keydown", "keyup"]) window.addEventListener(t, (e) => { ctrlHeld = e.ctrlKey || e.metaKey; }, true); window.addEventListener("blur", () => { ctrlHeld = false; });
@@ -1213,8 +1217,9 @@ for (const id of ["rollWrap", "expr", "phonemes", "overview"]) $(id).addEventLis
 
 // ---------------------------------------------------------------- lyrics on a note: double click or Enter, Tab to the next note
 const lyricText = (n) => (n.phonemes ? `${n.lyric}[${n.phonemes.join(" ")}]` : n.lyric);
+const written = (t) => t.replace(/[\uff01-\uff9f]+/g, (x) => x.normalize("NFKC")).normalize("NFC").replace(/[\p{Extended_Pictographic}\u{1f1e6}-\u{1f1ff}\u{1f3fb}-\u{1f3ff}\u200d\ufe0e\ufe0f]/gu, ""); // half and full width as usual, letters written in pieces as one, no emoji
 function readLyric(text) { // "か", "か[k a]" or "[k a]": a lyric, and the phonemes to sing instead of its reading
-  const m = /^([^[\]]*)\[([^\]]*)\]?\s*$/.exec(text.trim()); if (!m) return { lyric: text.replace(/[\s[\]]+/g, ""), phonemes: null };
+  text = written(text); const m = /^([^[\]]*)\[([^\]]*)\]?\s*$/.exec(text.trim()); if (!m) return { lyric: text.replace(/[\s[\]]+/g, ""), phonemes: null };
   const phonemes = m[2].trim().split(/[\s,]+/).filter(Boolean); return { lyric: m[1].replace(/\s+/g, ""), phonemes: phonemes.length ? phonemes : null };
 }
 function placeLyric() { // and kept within the roll that can be seen
@@ -1395,13 +1400,14 @@ function copy() {
   const ns = byTime().filter((n) => selected.has(n.id)); if (!ns.length) return;
   const base = ns[0].start, curves = {};
   for (const [k, map] of Object.entries(proj.curves)) for (const n of ns) for (let i = Math.ceil(n.start / STEP - NEAR); i * STEP < n.start + n.len - NEAR; i++) if (map[i] !== undefined) (curves[k] ||= []).push([i * STEP - base, map[i]]);
-  clipboard = { notes: ns.map((n) => ({ ...structuredClone(n), start: n.start - base })), curves }; status(`음표 ${ns.length}개를 복사했습니다. 재생 위치에 붙여넣습니다.`);
+  clipboard = { notes: ns.map((n) => ({ ...structuredClone(n), start: n.start - base, take: proj.takes[n.id] })), curves }; status(`음표 ${ns.length}개를 복사했습니다. 재생 위치에 붙여넣습니다.`);
 }
 function cut() { const n = selected.size; if (!n) return; copy(); deleteSelected(); status(`음표 ${n}개를 잘라냈습니다. 재생 위치에 붙여넣습니다.`); }
 function paste() {
   if (!clipboard) return status("복사한 음표가 없습니다.");
   remember(); blocked = false; selected = new Set(); const base = Math.max(0, snap(playhead)); let end = base;
-  for (const c of clipboard.notes) { const n = addNote(base + c.start, c.tone, c.len, c.lyric, c); selected.add(n.id); end = Math.max(end, n.start + n.len); }
+  const till = base + Math.max(...clipboard.notes.map((c) => c.start + c.len)), alone = !proj.notes.some((n) => n.start < till + 1 - NEAR && n.start + n.len > base - 1 + NEAR); // joined to a phrase that is there, the notes take on its take
+  for (const c of clipboard.notes) { const n = addNote(base + c.start, c.tone, c.len, c.lyric, c); if (alone && c.take) proj.takes[n.id] = c.take; selected.add(n.id); end = Math.max(end, n.start + n.len); }
   for (const [k, pts] of Object.entries(clipboard.curves)) { const map = (proj.curves[k] ||= {}), put = pts.map(([b, v]) => [Math.round((base + b) / STEP), v]); if (put.every(([i]) => map[i] === undefined)) for (const [i, v] of put) map[i] = v; else blocked = true; curvesVersion++; }
   trimAround(selected); playhead = end; edited(base); changed(); status(`음표 ${clipboard.notes.length}개를 붙여넣었습니다.` + BLOCKED());
 }
@@ -1419,7 +1425,7 @@ function fixOverlap() {
 }
 function freshProject(p, text) { // New, Example and Open: the work before it can be brought back, by undo or from the File menu
   if ($("dlg").open) $("dlg").close("cancel"); // it is about the song before
-  keepPrevious(); remember(); pause(); clearAlert("sing"); if (proj.backing) keepMixer(proj.backing); songNo++; lastDrawn = 0; proj = p; curvesVersion++; selected = new Set(); playhead = playFrom = editedAt = 0; loop.on = false; loop.a = loop.b = 0; syncLoop(); autoFailed = "";
+  keepPrevious(); remember(); pause(); clearAlert("sing"); if (proj.backing) keepMixer(proj.backing); songNo++; lastDrawn = 0; proj = p; if (ppb < PPB[0]) ppb = PPB[0]; curvesVersion++; selected = new Set(); playhead = playFrom = editedAt = 0; loop.on = false; loop.a = loop.b = 0; syncLoop(); autoFailed = "";
   syncHeader(); changed(); saveNow(); restoreBacking(); $("rollWrap").scrollLeft = 0; const { lo, hi } = song(); if (proj.notes.length) $("rollWrap").scrollTop = Math.max(0, (TOP - (hi + lo) / 2) * KEY_H - ($("rollWrap").clientHeight - covered() - RULER) / 2);
   draw(); if (text) status(text);
 }
@@ -1432,7 +1438,7 @@ function previousProject() {
   try { const raw = JSON.parse(localStorage.getItem("toki-studio-prev") || "null"); if (!raw) return status("이전 작업이 없습니다."); const p = cleanProject(raw); for (const n of p.notes) nextId = Math.max(nextId, n.id + 1); freshProject(p, `이전 작업을 열었습니다 (음표 ${p.notes.length}개).`); } catch (e) { status("이전 작업을 읽지 못했습니다.", true); }
 }
 function splitLyrics(text) {
-  const body = text.replace(/\s+$/, ""); // a trailing newline from a paste does not switch to one-per-line
+  const body = written(text).replace(/\s+$/, ""); // a trailing newline from a paste does not switch to one-per-line
   if (body.includes("\n")) { // one lyric per line; an empty line keeps the old. Verses (several to a line) are read through
     const rows = body.split("\n"); return rows.some((l) => /\S\s+\S/.test(l) || splitLyrics(l).length > 2) ? rows.flatMap((l) => splitLyrics(l)) : rows.map((l) => l.replace(/\s+/g, ""));
   }
@@ -1598,8 +1604,8 @@ function settingsDialog() {
     field("합성 장치", where, voiceReady ? `(현재 ${device === "gpu" ? "그래픽 카드" : "CPU"})` : ""), field("CPU 스레드", threads, `/ ${navigator.hardwareConcurrency || "?"}`),
     self.crossOriginIsolated ? null : para("이 창에서는 스레드를 하나만 쓸 수 있습니다. 새로고침하세요.")].filter(Boolean), () => {
     const t = Math.round(Number(threads.value)), next = { device: where.value, threads: t >= 1 && t <= 16 ? t : cfg.threads, preview: Number(preview.value), auto: auto.checked };
-    try { localStorage.setItem("toki-engine", JSON.stringify(next)); } catch (e) { /* storage blocked: defaults next time */ }
-    if (next.device !== cfg.device || next.threads !== cfg.threads) startEngine(); else { syncRender(); status("설정을 저장했습니다."); if (!next.auto) clearTimeout(autoTimer); }
+    unsavedConfig = null; try { localStorage.setItem("toki-engine", JSON.stringify(next)); } catch (e) { unsavedConfig = next; }
+    if (next.device !== cfg.device || next.threads !== cfg.threads) startEngine(); else { syncRender(); status(unsavedConfig ? "설정을 바꿨습니다. 브라우저에 저장하지 못해 다음에 다시 정해야 합니다." : "설정을 저장했습니다."); if (!next.auto) clearTimeout(autoTimer); }
   });
 }
 function singerDialog() {
@@ -1614,7 +1620,7 @@ function help() {
     ["편집", [["Ctrl+Z, Ctrl+Y", "되돌리기, 다시 하기"], ["Ctrl+C X V A", "복사, 잘라내기, 붙여넣기, 모두 선택"], ["Ctrl+L", "가사 입력"], ["Ctrl+S, Ctrl+O", "저장, 열기"]]]];
   dialog("단축키", groups.flatMap(([t, rows]) => [el("h3", { textContent: t }), el("dl", { className: "keys" }, ...rows.flatMap(([k, v]) => [el("dt", {}, el("kbd", { textContent: k })), el("dd", { textContent: v })]))]), null, "닫기", true);
 }
-function welcome() { $("welcomeLoad").hidden = haveVoice; $("welcomeLoad").textContent = `음성 데이터 ${VOICE_MB} MB를 처음 한 번 받습니다.`; $("welcomeBad").hidden = canSing; $("welcomeGo").hidden = !canSing; $("welcome").showModal(); }
+function welcome() { $("welcomeLoad").hidden = haveVoice || !canSing; $("welcomeLoad").textContent = `음성 데이터 ${VOICE_MB} MB를 처음 한 번 받습니다.`; $("welcomeBad").hidden = canSing; $("welcomeGo").hidden = !canSing; $("welcome").showModal(); }
 $("welcome").addEventListener("close", () => {
   try { localStorage.setItem("toki-welcome", "1"); } catch (e) { /* shown again next time */ }
   const v = $("welcome").returnValue; $("welcome").returnValue = ""; $("rollWrap").focus({ preventScroll: true });
@@ -1658,7 +1664,8 @@ async function exportMix() {
 async function exportProject(ext) {
   const name = fileName(ext === "json" ? "toki.json" : ext), project = engineProject(), { feel, whisper, vibrato, backing: back } = proj, no = songNo;
   if (ext === "json") { download(name, JSON.stringify({ format: "toki-studio", v: 2, ...proj }, null, 1), "application/json"); return status(`저장했습니다: ${name}${proj.backing ? " (반주 파일은 포함되지 않습니다)" : ""}`); }
-  if (!canSing || engineFailed) return void engineAlert(); if (!engineReady) { status("엔진 준비 중…"); if (!(await up)) return; } // reading and writing files needs no voice
+  if (!canSing) return alertUser("file", ONLY_JSON, ["작업 파일로 저장", () => exportProject("json")]);
+  if (engineFailed) return void engineAlert(); if (!engineReady) { status("엔진 준비 중…"); if (!(await up)) return; } // reading and writing files needs no voice
   const m = await call({ cmd: "save", project, ext }); if (m.error) return alertUser("file", "저장하지 못했습니다.", ["작업 파일로 저장", () => exportProject("json")], m.detail || m.error);
   download(name, m.bytes, "application/octet-stream"); const lost = [...(m.lost || [])]; if (feel) lost.push("창법"); if (!whisper || !vibrato) lost.push("노래 설정"); if (back) lost.push("반주");
   if (m.dropped && m.dropped.length) { if (no === songNo) { badNotes = new Set(m.dropped); draw(); } lost.unshift(`시작 위치가 겹친 음표 ${m.dropped.length}개(빨간색)`); }
@@ -1689,6 +1696,7 @@ function loadProject(p, name, text) {
   if (!next.title) next.title = name.replace(/\.[^.]+$/, "").replace(/_\d{8}-\d{4}(\.toki)?( ?\(\d+\))?$/, "").replace(/\.toki$/, "");
   freshProject(next, text);
 }
+const ONLY_JSON = "이 브라우저에서는 작업 파일(.json)만 열고 저장할 수 있습니다. 다른 형식은 PC의 최신 Chrome이나 Edge를 쓰세요.";
 const OPENABLE = /\.(ustx|ust|mid|midi|ya?ml|txt|json)$/i, AUDIO = /\.(wav|mp3|ogg|oga|opus|flac|m4a|aac|webm)$/i;
 const handsOff = async () => { while (!idle()) await new Promise((r) => setTimeout(r, 50)); }; // what arrives in the middle of a drag waits for its end
 let opening = 0; // only the file chosen last is opened
@@ -1700,7 +1708,8 @@ async function openFile(f) { // the engine reads score files with its own loader
     try { const p = JSON.parse(await f.text()); if (!isObj(p) || !Array.isArray(p.notes)) throw new Error("notes가 없습니다"); await handsOff(); if (mine !== opening) return; loadProject(p, f.name); return status(`열었습니다: ${f.name} (음표 ${proj.notes.length}개)`); }
     catch (e) { return alertUser("file", `토키 스튜디오 작업 파일이 아닙니다: ${f.name}`, null, String(e.message)); }
   }
-  if (!canSing || engineFailed) return void engineAlert(); status(`여는 중: ${f.name}`);
+  if (!canSing) return alertUser("file", ONLY_JSON, ["주소 복사", copyAddress]);
+  if (engineFailed) return void engineAlert(); status(`여는 중: ${f.name}`);
   if ((!engineReady && !(await up)) || mine !== opening) return;
   const bytes = new Uint8Array(await f.arrayBuffer()), m = await call({ cmd: "load", name: f.name, bytes }, [bytes.buffer]); if (mine !== opening) return;
   if (m.error) return alertUser("file", `열지 못했습니다: ${f.name}. 파일이 손상되었거나 지원하지 않는 형식입니다.`, null, m.detail || m.error);
@@ -1736,6 +1745,7 @@ function peaksOf(buffer) {
   for (let i = 0; i < n; i++) out[i] /= top; return out; // drawn against its own loudest moment
 }
 const tapeId = (b) => b.id || b.name;
+function previousTape() { try { const b = JSON.parse(localStorage.getItem("toki-studio-prev") || "null")?.backing; return b ? tapeId(b) : ""; } catch (e) { return ""; } } // the backing of the work that can still be brought back
 function syncBacking() { // the header follows the project's backing settings
   const b = proj.backing, has = !!(b && backing), was = $("backHead").hidden;
   $("backHead").hidden = !b; $("backAdd").hidden = !!b; document.body.classList.toggle("noBacking", !b); document.querySelector("label[for=showBacking]").hidden = !b;
@@ -1756,9 +1766,9 @@ async function loadBacking(file, again = null) { // again: the id the project al
     if (mine !== backSeq || (again && (!proj.backing || tapeId(proj.backing) !== again))) return false; // something else was chosen meanwhile
     loadingBack = false; const was = again && playing; if (!again) pause(); if (!again && !found) { remember(); if (proj.backing) keepMixer(proj.backing); proj.backing = { name: file.name, id, offset: 0, gain: proj.backing ? proj.backing.gain : 0.8, muted: false }; }
     backing = { id, buffer, peaks: peaksOf(buffer) }; tapes.delete(id); tapes.set(id, backing); if (tapes.size > 2) tapes.delete(tapes.keys().next().value); syncBacking(); draw();
-    if (!again) try { await idbDo("readwrite", (st) => { const q = st.getAllKeys(); q.onsuccess = () => { for (const k of q.result) if (!tapes.has(k)) st.delete(k); st.put({ name: file.name, type: file.type, bytes }, id); }; return q; }); } catch (e) { status("브라우저 저장 공간이 부족해 반주를 보관하지 못했습니다.", true); }
+    let stays = true; if (!again) try { await idbDo("readwrite", (st) => { const q = st.getAllKeys(), before = previousTape(); q.onsuccess = () => { for (const k of q.result) if (!tapes.has(k) && k !== before) st.delete(k); st.put({ name: file.name, type: file.type, bytes }, id); }; return q; }); } catch (e) { stays = false; }
     if (was) { const p = playhead; pause(); playhead = p; play(); }
-    syncBacking(); if (!again) saveSoon(); draw(); syncRender(); if (!again) { clearAlert("file"); status(`반주를 불러왔습니다: ${file.name}`); }
+    syncBacking(); if (!again) saveSoon(); draw(); syncRender(); if (!again) { clearAlert("file"); status(stays ? `반주를 불러왔습니다: ${file.name}` : "반주를 불러왔지만 브라우저에 보관하지 못했습니다. 다음에 열 때 파일을 다시 선택하세요.", !stays); }
     return true;
   } catch (e) { if (mine !== backSeq) return false; loadingBack = false; syncBacking(); alertUser("file", `반주를 읽지 못했습니다: ${file.name}. WAV나 MP3로 변환해 다시 시도하세요.`); return false; }
 }
@@ -2028,7 +2038,7 @@ try {
 } catch (e) { /* defaults */ }
 let blank = true;
 try {
-  const raw = localStorage.getItem("toki-studio");
+  let raw = null; try { raw = localStorage.getItem("toki-studio"); } catch (e) { /* storage blocked: nothing was kept */ }
   if (raw) { const saved = JSON.parse(raw); proj = cleanProject(saved); blank = false; if (Number.isInteger(saved.nextId) && saved.nextId > 0) nextId = saved.nextId; }
 } catch (e) { proj = emptyProject(); broken = true; try { localStorage.setItem("toki-studio-broken", localStorage.getItem("toki-studio")); } catch (err) { /* cannot be kept */ } }
 for (const n of proj.notes) nextId = Math.max(nextId, n.id + 1);
@@ -2038,6 +2048,7 @@ if (!blank && first === false && !localStorageHas("toki-view")) full = true; // 
 setMode(full, false); showPanel(!$("panel").hidden); setTool("pen"); syncHeader(); syncUndo(); syncLoop(); $("emptyHint").hidden = proj.notes.length > 0;
 layout(); { const { hi } = song(); $("rollWrap").scrollTop = (TOP - Math.max(hi, 72) - 6) * KEY_H; } draw();
 try { const c = localStorage.getItem("toki-coach"); if (first || /^(?!1111)[01]{4}$/.test(c || "")) coachDone = /^(?!1111)[01]{4}$/.test(c || "") ? [...c].map((x) => x === "1") : [false, false, false, false]; } catch (e) { /* no guide */ }
+if (coachDone && !canSing) { coachDone[2] = true; if (!coachDone.includes(false)) coachDone = null; } // nothing can be played here: that step is left out
 drawCoach();
 if (broken) status("저장된 작업을 읽지 못했습니다.", true);
 if (touchy) for (const e of document.querySelectorAll("[data-touch]")) e.textContent = e.dataset.touch;
