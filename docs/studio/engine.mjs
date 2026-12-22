@@ -406,7 +406,7 @@ def sung_lyric(lyric):
     if t in HOLD: return "ー"
     if t in ("R", "r", "SP"): return None
     if t == "AP": return "AP"
-    if t.isascii() and t.isalpha(): return romaji_to_kana(t)
+    if t.isascii() and t.isalpha(): return romaji_to_kana(re.sub("[lL]", "r", t))   # la, as many MIDI files have it, is ra
     return t
 
 def to_score(project, lead=True, bare=False):
@@ -566,6 +566,20 @@ def _tidy_ustx(data):
         n["phoneme_overrides"] = [{"index": o["index"], "offset": o["offset"]} for o in over if o.get("offset")] + [{"index": k, "phoneme": p} for k, p in enumerate(ph)]
     return yaml.safe_dump(raw, allow_unicode=True, sort_keys=False).encode(), gone
 
+def _midi_sig(path, lost):
+    """The time signature of a MIDI file, which the package does not read."""
+    import mido
+    sigs = []
+    for track in mido.MidiFile(path).tracks:
+        at = 0
+        for m in track:
+            at += m.time
+            if m.type == "time_signature": sigs.append((at, m.numerator, m.denominator))
+    sigs.sort(key=lambda s: s[0])
+    changes = sum(a[1:] != b[1:] for a, b in zip(sigs, sigs[1:]))
+    if changes: lost.append(f"박자 변화 {changes}곳")
+    return [sigs[0][1], sigs[0][2]] if sigs else None
+
 def load(name, data):
     data, low, gone = bytes(data.to_py()), name.lower(), 0
     path = "/work/in.toki.yaml" if low.endswith((".yaml", ".yml")) else "/work/" + re.sub(r"[^A-Za-z0-9._-]", "_", name)
@@ -575,6 +589,7 @@ def load(name, data):
         if enc: data = data.decode(enc).encode()
     Path(path).write_bytes(data)
     out = from_score(toki.Score.load(path))
+    if low.endswith((".mid", ".midi")): out["sig"] = _midi_sig(path, out["lost"])
     if gone: out["lost"].append(f"시작 위치가 겹친 음표 {gone}개 제외")
     return json.dumps(out)
 
