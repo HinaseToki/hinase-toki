@@ -63,7 +63,9 @@ ends, when a negative `vib` is written as its size half a cycle on (it reads bac
 is at or after the score's end, and when the score has no sung note (a UST of only rests reads back as no notes).
 
 Not written, and named in the warning: the other expression (`ten`, `voi`, `rough`, `rough_type`, `cents`,
-`high`, `center`, `vs`, `flat`, `expr`, `fit`, `tilt`, `art`), phonemes and their lengths, curves, phrase seeds.
+`high`, `center`, `vs`, `flat`, `expr`, `fit`, `tilt`, `art`, the pitch gestures `kobushi`, `kobushi_n`, `flip`,
+`ovs`, `drop`, `drop_ms`, the vibrato's shape `vib_grow`, `vib_ramp`, `vib_at`, and `lvib`, `on`, `rough_len`),
+phonemes and their lengths, curves, phrase seeds.
 A rest at the very end of a score is written but not read back (a UST's notes end where its last sung note does).
 A note `っ` on its own is read back as part of the note before it (`きゃ` then `っ` comes back as one `きゃっ`), as a
 bank's stop sample is.
