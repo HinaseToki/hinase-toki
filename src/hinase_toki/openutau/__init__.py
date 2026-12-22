@@ -240,6 +240,7 @@ def bake_part(
     by_hand: dict[str, dict[str, int]] = score.meta.get("openutau_offsets") or {}
     notes: list[dict[str, Any]] = []
     spans: list[tuple[int, int, int]] = []  # (start tick, end tick, tone) of every note written
+    sung_tones: list[int] = []  # the tone of every note written that is sung (a breath takes its neighbour's)
     frames: list[tuple[np.ndarray, dict[str, np.ndarray]]] = []  # per phrase: frame times, what to draw there
     moved = cut_voicing = 0
     lost = 0.0
@@ -322,6 +323,8 @@ def bake_part(
                 item["phoneme_overrides"] = [over_ph[j] for j in sorted(over_ph)]
             notes.append(item)
             spans.append((a, b, int(mids[i])))
+            if n.sung:
+                sung_tones.append(int(mids[i]))
 
     # OpenUtau's base pitch at a tick: the tone of the first note that has not ended yet
     end_tick = max((b for _, b, _ in spans), default=0)
@@ -349,7 +352,7 @@ def bake_part(
     )
     if name.startswith("toki-") and singer != "HinaseToki_" + name.split("-", 1)[1]:
         comment += f" {name} has no OpenUtau voicebank: {singer} sings these notes, in its own timbre."
-    high = _too_high(name, singer, [tone for _, _, tone in spans])
+    high = _too_high(name, singer, sung_tones)
     report = {
         "voice": name,
         "singer": singer,

@@ -52,6 +52,40 @@ def test_only_what_was_added_to_the_voice_s_own_curve_is_out_of_range():
     assert _limits.beyond("tension", ten + 3.0, ten) == (3.0, 3.0) and _limits.beyond("tension", ten - 4.5, ten)
 
 
+def test_the_voice_s_own_extremes_elsewhere_hide_nothing_the_score_did():
+    """Toki 1.6 predicts about -7.8 and +7.3 logit of tension in a phrase's silent margins: each frame is held
+    against the voice's own value at that frame, not against the phrase's lowest and highest."""
+    own = np.array([[-7.83] * 26 + [1.0] * 200 + [7.28] * 26], np.float32)
+    fed = own.copy()
+    fed[0, 26:226] += 3.0
+    assert _limits.beyond("tension", fed, own) == (4.0, 4.0)  # every sung frame at 4, the top is 2.5
+    fed[0, 26:226] -= 9.0
+    assert _limits.beyond("tension", fed, own) == (-5.0, -5.0)
+    loud = np.array([[-30.0] * 50 + [-16.0] * 10 + [-30.0] * 50], np.float32)  # its own highest on a consonant
+    asked = loud.copy()
+    asked[0, :50] += 12.0
+    assert _limits.beyond("breathiness", asked, loud) == (-18.0, -18.0)
+
+
+def test_only_the_frames_the_score_changed_and_asked_about_are_looked_at():
+    own = np.array([[9.0] * 10 + [0.0] * 30 + [-9.0] * 10], np.float32)  # outside by itself at both ends
+    assert _limits.beyond("tension", own, own) is None
+    fed = own + 1.0  # a curve over the whole phrase: the margins move too
+    assert _limits.beyond("tension", fed, own) == (-8.0, 10.0)
+    sung = np.array([False] * 10 + [True] * 30 + [False] * 10)
+    assert _limits.beyond("tension", fed, own, sung) is None  # on the sung frames it is 1: inside
+    assert _limits.beyond("tension", own + 3.0, own, sung) == (3.0, 3.0)  # what is said is what the notes got
+
+
+def test_a_value_that_is_no_number_is_outside_every_range():
+    own = np.full((1, 40), -30.0, np.float32)
+    fed = own.copy()
+    fed[0, 10:20] = np.nan
+    low, high = _limits.beyond("breathiness", fed, own)
+    assert np.isnan(low) and np.isnan(high)
+    assert _limits.beyond("breathiness", fed, fed) is None  # the voice's own NaN is not the score's
+
+
 def _warned(caplog):
     return [r.getMessage() for r in caplog.records if "trained" in r.getMessage()]
 
@@ -87,6 +121,86 @@ def test_a_curve_over_the_song_that_leaves_the_range_is_warned_of_too(voice, cap
     with caplog.at_level(logging.WARNING, logger="hinase_toki"):
         voice.sing(score)
     assert [m.split()[0] for m in _warned(caplog)] == ["voicing"]
+
+
+def _lines():
+    one = [N("か", 60, 1), N("ら", 62, 1), N("と", 64, 1), N("な", 65, 0.5), N("て", 67, 0.5), N("あ", 69, 3)]
+    two = [N("す", 67, 0.5), N("く", 69, 0.5), N("わ", 71, 1), N("ぼ", 64, 1), N("か", 72, 0.5), N("ぜ", 74, 3.5)]
+    return toki.Score([*one, N.rest(2), *two, N.rest(2), *one, N.rest(2), *two, N.rest(2)], 120)
+
+
+def test_what_the_performance_and_the_rules_write_is_not_the_score_s(performer, caplog):
+    """A score in which nobody wrote br, voi or ten says nothing, however it is performed: the engine's own air on
+    a note and the devoice rule's +6 dB on a whispered す take the stand-in's breathiness over the table's top."""
+    score = _lines()
+    done = performer.perform(score, "rock:1")
+    assert any("br" in n.expr for n in done.score) and not any("br" in n.expr for n in score)
+    StandIn.calls = []
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+        performer.sing(score, feel="rock:1")
+        performer.sing(score)  # the manner chosen from the song
+        performer.sing(done.score, feel="plain")  # the performed score, sung as it is
+        performer.sing(score, feel="plain")  # the rules alone
+    assert _warned(caplog) == []
+    given = [f["breathiness"] for k, f in StandIn.calls if k == "acoustic"]
+    assert max(float(g.max()) for g in given) > -20.0  # it did leave the range: by the engine's hand
+
+
+def test_what_a_person_wrote_is_still_warned_of_under_a_performance(performer, caplog):
+    notes = list(_lines())
+    notes[5] = notes[5].replace(br=30)
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+        performer.sing(toki.Score(notes, 120), feel="rock:1")
+    said = _warned(caplog)
+    assert len(said) == 1 and said[0].startswith("breathiness reaches") and "in phrase 1" in said[0]
+
+
+def test_a_person_who_changes_what_the_engine_wrote_owns_it(performer, caplog):
+    done = performer.perform(_lines(), "rock:1")
+    k = next(i for i, n in enumerate(done.score) if "br" in n.expr and n.beats >= 2)
+    assert "br" in done.score[k]._auto and done.score[k].replace(beats=1)._auto == done.score[k]._auto
+    notes = list(done.score)
+    notes[k] = notes[k].replace(br=30)
+    assert "br" not in notes[k]._auto and notes[k] == done.score[k].replace(br=30)  # the mark is no part of a note
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+        performer.sing(done.score._with(notes), feel="plain")
+    assert [m.split()[0] for m in _warned(caplog)] == ["breathiness"]
+
+
+def test_a_value_in_the_score_that_is_no_number_is_warned_of(voice, caplog):
+    score = toki.Score([N("か", 69, 2, br=float("nan")), N("ら", 71, 2), N.rest(1)], 120)
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+        voice.sing(score)
+    said = _warned(caplog)
+    assert len(said) == 1 and said[0].startswith("breathiness is not a number where the score sets it in phrase 1")
+
+
+def test_a_curve_is_held_against_the_range_on_the_sung_vowels(voice, caplog):
+    """The stand-in is at -20 dB on every frame and the vowels are sung 3 dB under it: 2 dB more over the whole
+    song leaves the range on the consonants only, where no voice's own curve says much; 4 dB leaves it on the
+    vowels, and the line gives their value."""
+    score = toki.Score([N("か", 69, 2), N("ら", 71, 2), N.rest(1)], 120)
+    score.curves["breathiness"] = toki.Curve([(0.0, 2.0)], unit="dB")
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+        voice.sing(score)
+    assert _warned(caplog) == []
+    score.curves["breathiness"] = toki.Curve([(0.0, 4.0)], unit="dB")
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+        voice.sing(score)
+    said = _warned(caplog)
+    assert len(said) == 1 and said[0].startswith("breathiness reaches -19.0 to -19.0 dB where the score sets it")
+
+
+def test_what_a_score_rule_writes_is_marked_as_the_engine_s_and_a_person_s_own_is_not(voice):
+    rows = [N("す", 67, 0.25), N("か", 69, 2), N("く", 69, 0.25, voi=-12), N("と", 71, 2), N.rest(1)]
+    ruled = voice.apply_rules(toki.Score(rows, 120))
+    assert ruled[0].expr["voi"] == -30 and {"voi", "br"} <= ruled[0]._auto  # the devoice rule's whisper
+    assert ruled[2].expr["voi"] == -12 and "voi" not in ruled[2]._auto  # the person's own: the rule left it
+    engine = ruled[0]._engine()
+    assert engine.auto == ruled[0]._auto and N._from_engine(engine)._auto == ruled[0]._auto
+    assert ruled[0].replace(voi=-20)._auto == ruled[0]._auto - {"voi"} and ruled[0].replace(voi=None)._auto <= {"br"}
+    assert N("か", 69, 1, br=2)._auto == frozenset() and repr(ruled[0]) == repr(N("す", 67, 0.25, **ruled[0].expr))
+    assert engine == type(engine)(engine.lyric, engine.midi, engine.beats, dict(engine.expr))  # no part of a note
 
 
 def _named(root, name):

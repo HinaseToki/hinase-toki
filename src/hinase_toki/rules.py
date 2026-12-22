@@ -127,8 +127,10 @@ def apply(
     lyrics: str | None = None,
 ) -> dict[str, int]:
     """The rules turned on in settings (sokuon, devoice with devoice_br and devoice_top, center_long, flat_long), in
-    place. read: kana -> phonemes; lyrics: the song's lyrics in kana (sokuon needs them)."""
+    place. read: kana -> phonemes; lyrics: the song's lyrics in kana (sokuon needs them). What a rule writes on a
+    note is marked as the engine's (`Note.auto`), not a person's."""
     info: dict[str, int] = {}
+    was = [set(n.expr) for n in notes]
     if settings.get("sokuon") and lyrics:
         info["sokuon"] = len(restore_sokuon(notes, lyrics))
     if settings.get("devoice") is not None:
@@ -146,4 +148,7 @@ def apply(
         info["centred"], info["held_level"] = long_notes(
             notes, beat, settings.get("center_long"), settings.get("flat_long")
         )
+    for n, old in zip(notes, was):
+        if len(n.expr) != len(old):
+            n.auto = n.auto | (set(n.expr) - old)
     return info

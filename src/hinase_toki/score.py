@@ -35,13 +35,14 @@ class Note:
     True
     """
 
-    __slots__ = ("_expr", "beats", "lyric", "midi", "ph_len", "phonemes")
+    __slots__ = ("_auto", "_expr", "beats", "lyric", "midi", "ph_len", "phonemes")
     lyric: str
     midi: int | None
     beats: float
     phonemes: tuple[str, ...] | None
     ph_len: tuple[float | None, ...] | None
     _expr: Mapping[str, float]
+    _auto: frozenset[str]  # the expression the engine wrote (the performance, a score rule), not a person
 
     def __init__(
         self,
@@ -78,6 +79,7 @@ class Note:
         object.__setattr__(self, "_expr", MappingProxyType({k: float(v) for k, v in expr.items()}))
         object.__setattr__(self, "phonemes", tuple(phonemes) if phonemes else None)
         object.__setattr__(self, "ph_len", tuple(ph_len) if ph_len else None)
+        object.__setattr__(self, "_auto", frozenset())
 
     @classmethod
     def rest(cls, beats: float) -> Note:
@@ -101,6 +103,7 @@ class Note:
     def replace(self, **changes: Any) -> Note:
         """A copy with lyric, pitch, beats or expression values changed (``None`` removes an expression)."""
         expr = dict(self._expr)
+        mine = self._auto - set(changes)  # what is changed here is the caller's
         for k in list(changes):
             if k in EXPRESSION:
                 v = changes.pop(k)
@@ -115,7 +118,14 @@ class Note:
         ph_len = changes.pop("ph_len", self.ph_len)
         if changes:
             raise TypeError(f"unknown fields {sorted(changes)}")
-        return Note(lyric, pitch, beats, phonemes=phonemes, ph_len=ph_len, **expr)
+        return Note(lyric, pitch, beats, phonemes=phonemes, ph_len=ph_len, **expr)._by_engine(mine)
+
+    def _by_engine(self, keys: Iterable[str]) -> Note:
+        """The note with these keys of its expression also marked as written by the engine (the performance, a
+        score rule) and not by a person (in place: for a note just made). Nothing sung or saved reads the mark: a
+        score that leaves the range the voices were trained on is warned of only for what a person wrote."""
+        object.__setattr__(self, "_auto", frozenset(k for k in {*self._auto, *keys} if k in self._expr))
+        return self
 
     def __setattr__(self, name: str, value: object) -> None:
         raise AttributeError("Note is immutable; use .replace()")
@@ -152,11 +162,12 @@ class Note:
             dict(self._expr),
             list(self.phonemes) if self.phonemes else None,
             list(self.ph_len) if self.ph_len else None,
+            self._auto,
         )
 
     @classmethod
     def _from_engine(cls, n: _score.Note) -> Note:
-        return cls(n.lyric, n.midi, n.beats, phonemes=n.phonemes, ph_len=n.ph_len, **n.expr)
+        return cls(n.lyric, n.midi, n.beats, phonemes=n.phonemes, ph_len=n.ph_len, **n.expr)._by_engine(n.auto)
 
 
 class Curve:

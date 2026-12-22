@@ -396,6 +396,33 @@ def test_a_bake_warns_of_notes_the_voicebank_cannot_hold(voice_dir, tmp_path, ca
     assert "too_high" not in low
 
 
+def test_a_breath_before_a_high_note_is_no_note_the_voicebank_fails_on(voice_dir, tmp_path, caplog):
+    """A breath is written as a note at its neighbour's tone: the notes counted at C6 are the sung ones, with or
+    without breaths, and as many as `Voice.plan` counts."""
+    import json
+    import logging
+
+    from fakes import StandIn
+    from hinase_toki.voice import Voice
+
+    rows = [("か", "C6", 2), ("ら", "A5", 2), None, ("と", "C6", 2), ("あ", "A4", 2), None]
+    score = toki.Score([toki.Note(*r) if r else toki.Note.rest(3) for r in rows], tempo=120)
+    raw = json.loads((voice_dir / "toki.json").read_text(encoding="utf-8"))
+    for name, said_by in (("toki-1.6", "HinaseToki_1.5 sings them"), ("toki-1.5", "toki-1.5 loses its pitch")):
+        (voice_dir / "toki.json").write_text(json.dumps({**raw, "name": name}), encoding="utf-8")
+        v = Voice(voice_dir, feel="plain", _session=StandIn)
+        for breaths in ("auto", "none"):
+            caplog.clear()
+            with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+                report = openutau.bake(
+                    v, score, tmp_path / "b.ustx", rules=False, options=toki.SingOptions(breaths=breaths)
+                )
+            assert report["breaths"] == (1 if breaths == "auto" else 0) and report["notes"] == 4  # before と
+            assert report["too_high"] == {"notes": 2, "from": "C6", "highest": "C6"}, (name, breaths)
+            said = [r.getMessage() for r in caplog.records if "C6" in r.getMessage()]
+            assert len(said) == 1 and said[0].startswith("2 notes at C6 or above") and said_by in said[0]
+
+
 def test_bake_from_the_command_takes_a_feel_and_single_elements(tmp_path, voice, monkeypatch, capsys):
     import json
 

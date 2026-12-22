@@ -1,10 +1,12 @@
-"""The engine's own steps after the vocoder stay cheap (tools/bench_speed.py on the stand-in voice)."""
+"""The engine's own work in a render stays cheap (tools/bench_speed.py on the stand-in voice)."""
 
 import importlib.util
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 import hinase_toki as toki
 from hinase_toki import _finish, _render, _rough, _voice
@@ -43,15 +45,53 @@ def test_timing_changes_no_sample(tmp_path):
     assert (plain.audio == timed.audio).all() and spent["rough"] > 0
 
 
-def test_the_engine_s_own_steps_stay_under_the_limit(tmp_path):
-    """Counted in a fixed piece of numpy work timed beside it, so a slow machine is not a slow engine. Today the
-    steps take about 1 unit per second of audio; POST_LIMIT is several times that: what fails is a step that got
-    several times slower (or one added that costs as much as all the others)."""
+def test_the_engine_s_own_work_stays_under_the_limits(tmp_path):
+    """Counted in a fixed piece of numpy work timed beside it, so a slow machine is not a slow engine. All the
+    render's time outside the graphs is counted, not only the steps the tool names: today about 1 unit per second
+    of audio (nearly all of it the rough voice and the finish), of which about 0.02 outside the named steps. Both
+    limits are several times that."""
     bench = _tool()
     voice = bench.stand_in(tmp_path / "v")
     got = bench.measure(voice, bench.score(4), feel="rock:1", repeats=3)
-    assert got["units_per_second"] < bench.POST_LIMIT, got
+    assert got["units_per_second"] < bench.OWN_LIMIT, got
+    assert got["other_units_per_second"] < bench.OTHER_LIMIT, got
+    assert got["own_s"] >= got["post_total_s"] and got["own_s"] <= got["total_s"]
+    assert got["other_s"] == pytest.approx(got["own_s"] - got["post_total_s"])
     assert bench.unit() > 0
+
+
+@pytest.mark.parametrize("where", ["roughness", "_ranges"])
+def test_a_cost_added_outside_the_named_steps_fails_the_limit(tmp_path, monkeypatch, where):
+    """`Voice.roughness` is called between two timed steps and the range check before the graphs: time lost in
+    either is in none of the named steps, and still counts."""
+    bench = _tool()
+    voice = bench.stand_in(tmp_path / "v")
+    real, wait = getattr(_voice.Voice, where), 5 * bench.unit()
+
+    def slow(self, *a, **k):
+        time.sleep(wait)  # per phrase: 20 units over the 4 phrases, about 1.1 per second of audio
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(_voice.Voice, where, slow)
+    got = bench.measure(voice, bench.score(4), feel="rock:1", repeats=1)
+    assert got["other_s"] > 3.9 * wait and got["own_s"] > got["post_total_s"] + 3.9 * wait
+    assert got["other_units_per_second"] > bench.OTHER_LIMIT, got
+
+
+def test_a_named_step_that_got_several_times_slower_fails_the_limit(tmp_path, monkeypatch):
+    bench = _tool()
+    voice = bench.stand_in(tmp_path / "v")
+    real = _rough.apply
+
+    def slow(*a, **k):
+        t = time.perf_counter()
+        out = real(*a, **k)
+        time.sleep(19 * (time.perf_counter() - t))
+        return out
+
+    monkeypatch.setattr(_rough, "apply", slow)
+    got = bench.measure(voice, bench.score(2), feel="rock:1", repeats=1)
+    assert got["units_per_second"] > bench.OWN_LIMIT, got
 
 
 def test_the_tail_fade_costs_nothing_to_speak_of(tmp_path):

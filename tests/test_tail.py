@@ -80,10 +80,68 @@ def test_a_retake_with_tail_leaves_every_other_sample(voice):
     assert not again.audio[a + FADE : a + int(0.25 * SR)].any()
 
 
-def test_phrases_sung_side_by_side_and_from_the_cache_fade_the_same(voice, tmp_path):
-    opts = toki.SingOptions(tail=True)
-    plan = voice.plan(_score(), options=opts)
+def _noise_voice(root):
+    """A voice whose graphs take their noise as an input: the only kind sung side by side and kept in a cache."""
+    from fakes import TOKI_JSON, make_voice_dir
+    from hinase_toki.voice import Voice
+    from test_seeds import NoisySession
+
+    return Voice(make_voice_dir(root, {**TOKI_JSON, "noise_inputs": True}), feel="plain", _session=NoisySession)
+
+
+def test_phrases_sung_side_by_side_and_from_the_cache_fade_the_same(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from hinase_toki import plan as _plan
+
+    pools, tails = [], []
+
+    class Pool(ThreadPoolExecutor):
+        def __init__(self, workers):
+            pools.append(workers)
+            super().__init__(workers)
+
+    real = _render.place
+
+    def place(mix, wav, start, next_start, sign=1.0, tail=None):
+        tails.append(tail)
+        real(mix, wav, start, next_start, sign, tail)
+
+    monkeypatch.setattr(_plan, "ThreadPoolExecutor", Pool)
+    monkeypatch.setattr(_render, "place", place)
+    voice = _noise_voice(tmp_path / "v")
+    plan = voice.plan(_score(), options=toki.SingOptions(tail=True))
     one = voice.render(plan)
-    two = voice.render(plan, workers=2, cache=tmp_path / "cache")
-    three = voice.render(plan, cache=tmp_path / "cache")
+    assert pools == [] and not (tmp_path / "cache").exists()
+    two = voice.render(plan, workers=2, cache=tmp_path / "cache")  # the branch with a thread pool, filling the cache
+    assert pools == [2] and two.reused == 0 and len(list((tmp_path / "cache").glob("*.npy"))) == 2
+    three = voice.render(plan, cache=tmp_path / "cache")  # both phrases from the cache
+    assert pools == [2] and three.reused == 2
+    ends = [_render.sung_end(ph.ph, ph.durs) for ph in one.phrases]
+    assert tails == ends * 3 and None not in ends  # every branch fades from the phrase's last sung frame
     assert (one.audio == two.audio).all() and (one.audio == three.audio).all()
+    for song in (two, three):
+        for ph, end in zip(song.phrases, ends):
+            a = int((ph.start - _render.PAD) * SR) + end
+            assert not song.audio[a + FADE : a + int(0.25 * SR)].any()
+
+
+def test_turning_the_tail_on_or_off_sings_no_phrase_again(tmp_path):
+    """The fade is made where a phrase is put into the song, after the cache: a phrase kept there is the same audio
+    with and without it (the A/B of a whole song costs one singing, not two)."""
+    from hinase_toki import plan as _plan
+
+    voice = _noise_voice(tmp_path / "v")
+    tailed = voice.plan(_score(), options=toki.SingOptions(tail=True))
+    plain = voice.plan(_score())
+    for a, b in zip(tailed.phrases, plain.phrases):
+        assert _plan.phrase_key(voice._engine, a, tailed) == _plan.phrase_key(voice._engine, b, plain)
+    first = voice.render(tailed, cache=tmp_path / "cache")
+    second = voice.render(plain, cache=tmp_path / "cache")
+    assert first.reused == 0 and second.reused == 2 and len(list((tmp_path / "cache").glob("*.npy"))) == 2
+    assert all((a.wav == b.wav).all() for a, b in zip(first.phrases, second.phrases))
+    assert not (first.audio == second.audio).all()  # the songs differ: only in the rests after the phrases
+    other = voice.plan(_score(), options=toki.SingOptions(tail=True, vowel_br=-9))  # an option the phrase is sung with
+    assert _plan.phrase_key(voice._engine, other.phrases[0], other) != _plan.phrase_key(
+        voice._engine, tailed.phrases[0], tailed
+    )

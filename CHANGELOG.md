@@ -54,14 +54,25 @@ the slice lost them.)
   30 ms from its last sung frame and is silent after, so a voice that hums on into the rest is not heard there
   (`toki check`'s "sound in rests" after a phrase). Off by default: a take with the defaults is the same sample for
   sample; with it on, only the samples after each phrase's last sung frame change. Checked on the stand-in voice of
-  the test suite, which hums through every rest (2 leaks without, 0 with); not yet on a real take, not by ear.
-- One warning per render when a score takes breathiness, voicing or tension out of the range the voices were
-  trained on (-96..-20 dB, -96..-12 dB, -4..2.5 logit) further than the voice's own prediction goes. Nothing is
-  clamped: a score is sung as written. `hinase_toki._limits` holds those ranges, the limits a style may write
-  within and their clamp (used by the styles to come; nothing calls it on a score).
+  the test suite, which hums through every rest (2 leaks without, 0 with); not yet on a real take, not by ear. The
+  fade is made where a phrase is put into the song, so a `cache=` folder serves the same phrases with and without it.
+- One warning per render when what a person wrote (a note's `br`, `voi` or `ten`, a breathiness, voicing or
+  tension curve over the song) takes one of those curves on a sung vowel out of the range the voices were trained
+  on (-96..-20 dB, -96..-12 dB, -4..2.5 logit) and further out than it would be there without. Each frame is held
+  against the same frame without the score's own values, so what a voice predicts in its silent margins or on a
+  consonant neither hides a note nor is reported, and what the performance, a score rule or the options wrote is
+  never the score's: a score with none of those keys says nothing, however it is performed. The line gives the
+  values on the vowels the score wrote on; a value that is no number (NaN) is said as that. Nothing is clamped: a
+  score is sung as written. Who wrote a value is known while a score is in memory (`Voice.sing`, `toki sing`,
+  `toki bake`); a performed score saved to a file is a score like any other when it is read again, so what it
+  holds then counts as written (the takes of `toki cover` sing such a file: their logs may name the engine's own
+  values). `hinase_toki._limits` holds those ranges, the limits a style may write within and their
+  clamp (used by the styles to come; nothing calls it on a score). The three ranges are the design's first
+  values, not yet checked against a voice's training data.
 - A warning for notes at C6 or above when the voice is Toki 1.5, which loses its pitch there: from `Voice.plan`
   (so `toki sing` and `toki render`), from `toki song` / `toki cover` for a song whose voice is Toki 1.5, and from
-  `toki bake` with any voice, because Toki 1.5's voicebank sings the baked project (the report's `too_high`).
+  `toki bake` with any voice, because Toki 1.5's voicebank sings the baked project (the report's `too_high`; it
+  counts the sung notes, not the breaths written beside them).
 - `toki bake --feel NAME[:STRENGTH]` and `--set ELEMENT=VALUE`: a performance baked (the default stays `plain`,
   byte for byte as before). `toki bake`'s report gains `dropped`: every key the score asks for that OpenUtau's
   renderer has no place for (`tilt`, `fit`, `art`, `rough`, `ten`, the tone keys of the styles to come, a voicing
@@ -69,11 +80,14 @@ the slice lost them.)
   unit, and says them in one line on stderr (`--quiet`: not). In Python: `openutau.bake(..., dropped=True)` and
   `bake_part(...).dropped`; without `dropped=True` the report of `bake` has the keys it had.
 - `audit.guards(audio, score)`: the faults no take may have and its level as one row (sound in rests, clicks,
-  breaths sung as notes, squeaks, faulted notes, the noise in the rests, peak, what the ceiling turned it down by,
-  LUFS); `tools/perform_report.py` prints it for every take.
-- `tools/bench_speed.py`: the time of the engine's own steps after the vocoder against the model's graphs, on the
-  test suite's stand-in voice or a real one; a test holds the stand-in number under a limit, so a step that grows
-  slow fails the suite.
+  breaths sung as notes, squeaks, faulted notes, samples that are no number, the noise in the rests, peak, what the
+  ceiling turned it down by, LUFS); `tools/perform_report.py` prints it for every take. It reads one channel or
+  two and float or whole-number samples, refuses a take with no samples by name, and every value of the row is a
+  finite number or None.
+- `tools/bench_speed.py`: the time of everything the engine does itself in a render (all of it outside the model's
+  graphs, with the steps after the vocoder also one by one), on the test suite's stand-in voice or a real one. A
+  test holds the stand-in numbers under two limits (all of the engine's own time; the part outside the named
+  steps), so a cost added anywhere in the render fails the suite, and tests show that it does.
 
 ### Changed
 - A `.ustx` is read from the first track that has notes (before: always track 0, so a project whose first track

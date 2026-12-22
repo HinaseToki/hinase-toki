@@ -1,8 +1,8 @@
 """The ranges a voice's inputs stay in: what a style may write on a note, what the voices were trained on, and the
 note from which a voice no longer holds its pitch.
 
-A style's values are clamped (`clamp`); what a person writes in a score never is: `beyond` only says where a curve
-left the trained range, for one warning.
+A style's values are clamped (`clamp`); what a person writes in a score never is: `beyond` only says where what
+they wrote took a curve out of the trained range, for one warning.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ TRAINED: dict[str, tuple[float, float]] = {
     "tension": (-4.0, 2.5),
 }
 UNITS = {"breathiness": "dB", "voicing": "dB", "tension": "logit"}
+KEYS = {"breathiness": "br", "voicing": "voi", "tension": "ten"}  # the note expression added to each curve
 # what a style may write on a note at most (a person's own score is not held to these)
 STYLE: dict[str, tuple[float, float]] = {
     "br": (-6.0, 6.0),
@@ -59,15 +60,27 @@ def clamp(values: Mapping[str, float]) -> dict[str, float]:
     return out
 
 
-def beyond(name: str, given: Array, own: Array) -> tuple[float, float] | None:
-    """Where the curve the graph is given leaves the range the voices were trained on further than the voice's own
-    prediction does: (its lowest, its highest), or None when it stays inside. What the voice predicts by itself is
-    never reported, only what was added to it."""
+def beyond(name: str, given: Array, base: Array, where: Array | None = None) -> tuple[float, float] | None:
+    """Where what a score added to a curve takes it out of the range the voices were trained on. given: the curve
+    the graph is given; base: the same curve without what the score added (the voice's own prediction and the
+    engine's shaping); where: the frames looked at (the sung vowels; None: all). Only the frames the score changed
+    count, each against the base at that same frame: a frame is out when it lies outside `TRAINED` and further
+    out than the base does there, so neither what the voice predicts by itself (in a silent margin, on a
+    consonant) nor what the engine wrote is ever reported, and neither hides what the score did. Returns the
+    lowest and highest value on the frames the score changed, (nan, nan) when it gave the graph a value that is
+    no number, or None when it stays inside."""
     lo, hi = TRAINED[name]
-    low, high = float(np.min(given)), float(np.max(given))
-    if low < min(lo, float(np.min(own))) - 1e-6 or high > max(hi, float(np.max(own))) + 1e-6:
-        return low, high
-    return None
+    g, b = np.ravel(np.asarray(given, np.float64)), np.ravel(np.asarray(base, np.float64))
+    changed = (g != b) & ~(np.isnan(g) & np.isnan(b))
+    if where is not None:
+        changed &= np.ravel(where)[: len(g)]
+    x, y = g[changed], b[changed]
+    inside = (x <= np.maximum(hi, y) + 1e-6) & (x >= np.minimum(lo, y) - 1e-6)  # a NaN is inside nothing
+    if inside.all():
+        return None
+    if np.isnan(x).any():
+        return float("nan"), float("nan")
+    return float(x.min()), float(x.max())
 
 
 def note_name(midi: int) -> str:

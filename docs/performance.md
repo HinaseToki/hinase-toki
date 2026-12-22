@@ -311,17 +311,26 @@ It is off by default: with it on, the release after every phrase is shorter, whi
 before a phrase's last sung frame is the same samples either way.
 
 **Ranges.** The voices were trained on breathiness from -96 to -20 dB, voicing from -96 to -12 dB and tension
-from -4 to 2.5 logit. A score is sung as written, but when a note's `br`, `voi` or `ten` or a curve over the song
-takes one of them out of that range (further than the voice's own prediction goes), one warning per render names
-the curve, how far it went and the first phrase where it did: out there the tone is a guess. The values a style
+from -4 to 2.5 logit (the design's first values, not yet checked against a voice's training data). A score is sung
+as written, but when a note's `br`, `voi` or `ten` or a curve over the song takes one of them on a sung vowel out of
+that range, and further out than it would be there without, one warning per render names the curve, the values on
+the vowels the score wrote on and the first phrase where it happened: out there the tone is a guess. Only what a
+person wrote counts. A voice predicts outside these ranges by itself (Toki 1.6: tension about -7.8 and +7.3 in a
+phrase's silent margins, voicing above -12 dB on its loudest vowels), and the performance, the score rules and the
+options write `br`, `voi` and `ten` of their own: none of that is reported, and none of it hides what a note asks,
+because each frame is compared with the same frame without the score's own values. A value that is no number is
+warned of too. Who wrote a value is known while a score is in memory; a performed score saved to a file and read
+again is a score like any other, and what it holds then counts as written. The values a style
 may write on a note are narrower and are clamped (`hinase_toki._limits`: `br` within 6 dB, `voi` and `ten` never
 raised, the gains on the harmonics within 6 dB together); nothing a person writes is clamped.
 
-**Speed.** `python tools/bench_speed.py` times the engine's own steps after the vocoder (a note's level, tone and
-consonants; the dynamics; the rough voice; the gate; placing the phrase) against the model's graphs. Without a
-voice it sings with the test suite's stand-in graphs, and the test suite holds the result under a limit counted in
-a fixed piece of numpy work timed beside it, so a step that grows several times slower fails a test; `--voice` and
-`--max-post-share` measure a real voice.
+**Speed.** `python tools/bench_speed.py` splits a render's time into the model's graphs and everything the engine
+does itself, and of that times the steps after the vocoder one by one (a note's level, tone and consonants; the
+dynamics; the rough voice; the gate; placing the phrase). Without a voice it sings with the test suite's stand-in
+graphs, and the test suite holds two numbers under limits, counted in a fixed piece of numpy work timed beside
+them: all of the engine's own time, and the part of it outside the named steps (the curves the graphs are given,
+the checks, the mix). A named step that grows several times slower fails the first, a cost added anywhere else
+the second; `--voice`, `--max-post-share` and `--max-own-share` measure a real voice.
 
 ## Measuring without ears
 
@@ -337,4 +346,4 @@ follows the level asked of each note and how much brighter a louder note is. `to
 measures the take again after the mix's voice chain and says what is left.
 `python tools/perform_report.py` sings a short score in every manner and every kind of rough voice and prints
 those numbers with `toki check`'s findings and the guards no take may fail (`audit.guards`: sound in rests, clicks,
-breaths sung as notes, the noise in the rests, the peak, what the ceiling turned the take down by, LUFS). Nothing in it hears whether a take is beautiful.
+breaths sung as notes, samples that are no number, the noise in the rests, the peak, what the ceiling turned the take down by, LUFS). Nothing in it hears whether a take is beautiful.

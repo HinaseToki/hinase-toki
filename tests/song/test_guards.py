@@ -59,6 +59,47 @@ def test_each_fault_moves_its_own_guard():
     assert au.guards(_clean(), score, report=rep) == au.guards(_clean(), score)  # the audit already made: reused
 
 
+def test_two_channels_and_a_wav_s_whole_numbers_are_the_same_take():
+    score, y = _score(), _clean()
+    want = au.guards(y, score, gain=1.0)
+    assert au.guards(np.stack([y, y], 1), score, gain=1.0) == want  # (samples, channels)
+    assert au.guards(np.stack([y, y], 0), score, gain=1.0) == want  # (channels, samples)
+    pcm = au.guards(np.round(y * 32767).astype(np.int16), score, gain=1.0)
+    assert pcm["peak_db"] == pytest.approx(want["peak_db"], abs=0.01) and pcm["peak_db"] < 0
+    assert pcm["lufs"] == pytest.approx(want["lufs"], abs=0.1) and pcm["leaks"] == 0
+    assert au.guards(list(y), score, gain=1.0) == want
+
+
+def test_a_take_with_no_samples_is_refused_by_name():
+    for nothing in (np.zeros(0, np.float32), np.zeros((0, 2), np.float32), np.zeros((2, 3, 4), np.float32)):
+        with pytest.raises(ValueError, match="guards: a take is samples in one or two channels"):
+            au.guards(nothing, _score())
+
+
+@pytest.mark.parametrize("what", [np.nan, np.inf, -np.inf])
+def test_a_sample_that_is_no_number_is_counted_and_the_row_stays_numbers(what):
+    y = _clean()
+    y[1000] = y[30000] = what
+    got = au.guards(y, _score(), gain=1.0)
+    assert got["not_finite"] == 2 and au.guards(_clean(), _score())["not_finite"] == 0
+    json.dumps(got, allow_nan=False)  # every value finite or None
+    assert got["peak_db"] == pytest.approx(-8.3, abs=0.6) and -25 < got["lufs"] < -8  # the rest of it, measured
+
+
+@pytest.mark.parametrize("gain", [float("nan"), float("inf"), 0.0, -1.0])
+def test_a_gain_that_is_none_gives_no_ceiling_gain(gain):
+    got = au.guards(_clean(), _score(), gain=gain)
+    assert got["ceiling_gain_db"] is None
+    json.dumps(got, allow_nan=False)
+
+
+def test_a_report_that_is_not_audit_s_is_measured_again():
+    assert au.guards(_clean(), _score(), report={}) == au.guards(_clean(), _score())
+    silent = au.guards(np.zeros(len(_clean()), np.float32), _score(), gain=1.0)
+    assert silent["peak_db"] is None and silent["lufs"] is None and silent["rest_noise_db"] is None
+    json.dumps(silent, allow_nan=False)
+
+
 def test_the_hum_a_voice_leaves_after_a_phrase_is_a_leak_and_the_tail_fade_cures_it(voice):
     """The stand-in vocoder sings a tone through every frame it is given, so each phrase hums on into its rest:
     the stored case of the leak that Options.tail is for."""

@@ -13,7 +13,7 @@ import hashlib
 import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -209,12 +209,15 @@ def _word_frames(words: list[list[str]], durs: list[int]) -> list[int]:
 
 KEPT = 600  # phrases a cache folder holds at most (the oldest go first)
 _CODE: list[str] = []  # the engine's own code, hashed once: another version sings again
+# the options read only where a phrase is put into the song (_render.place), after the cache: a phrase's audio is
+# the same whatever they say, so they are no part of its name
+PLACED: dict[str, Any] = {"tail": False}
 
 
 def phrase_key(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> str:
-    """What a planned phrase sounds like, as a name: its notes, lengths, pitch and curves, the options, its seed
-    and place, the song's curves, the voice's files and the engine's code. The same key is the same audio (with an
-    export that takes its noise as an input)."""
+    """What a planned phrase sounds like, as a name: its notes, lengths, pitch and curves, the options it is sung
+    with (not `PLACED`), its seed and place, the song's curves, the voice's files and the engine's code. The same
+    key is the same audio (with an export that takes its noise as an input)."""
     if not _CODE:
         here = Path(__file__).parent
         _CODE.append(hashlib.sha256(b"".join(f.read_bytes() for f in sorted(here.glob("_*.py")))).hexdigest())
@@ -224,7 +227,7 @@ def phrase_key(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> str:
     said = [
         _CODE[0],
         [(str(f.relative_to(engine.dir)), f.stat().st_size, f.stat().st_mtime_ns) for f in files],
-        repr(plan.options),
+        repr(replace(plan.options, **PLACED)),
         (p.seed, p.index, round(p.start, 6), p.next_start),
         [(n.lyric, n.midi, n.beats, sorted(n.expr.items()), n.phonemes, n.ph_len) for n in pl.notes],
         pl.ph,

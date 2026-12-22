@@ -1,14 +1,23 @@
-"""Where the time of singing goes: the model's graphs against the engine's own steps after the vocoder.
+"""Where the time of singing goes: the model's graphs against everything the engine does itself.
 
 python tools/bench_speed.py [--voice NAME|DIR] [--feel rock:1] [--repeats 3] [--max-post-share 0.03]
+                            [--max-own-share 0.1]
+
+A render's time is the graphs' (`model_s`: what `Voice.run` spends inside them) and the engine's own (`own_s`:
+all the rest of `Voice.render`, wherever it is spent). Of the engine's own time the steps after the vocoder are
+also timed one by one (`post_s`); `other_s` is what is left: the curves the graphs are given, the checks, the
+cache, the mix.
 
 Without --voice it sings with the stand-in graphs of the test suite (tests/fakes.py), which answer at once: what
 is left is the engine's own work, in seconds per second of audio, and in `units`: the same time counted in a
 fixed piece of numpy work timed on the same machine at the same moment (`unit`), so that a slow or busy machine
-does not read as a slow engine. That number is what the test suite holds under `POST_LIMIT` (tests/test_speed.py),
-so a step that grows slow fails there and needs no model. With --voice the
-same score is sung by a real voice and each post step is also given as a share of the whole render;
---max-post-share makes the tool fail (exit 1) when the post steps together take more than that share.
+does not read as a slow engine. That number counts the whole of `own_s`, so a cost added anywhere in the render
+(in a listed step or not) shows in it; the test suite holds it under `OWN_LIMIT`, and the part of it outside the
+listed steps under `OTHER_LIMIT` (tests/test_speed.py), and needs no model.
+
+With --voice the same score is sung by a real voice and each post step is also given as a share of the whole
+render; --max-post-share makes the tool fail (exit 1) when the post steps together take more than that share,
+--max-own-share when the engine's own time does.
 
 Steps timed (each one where `Voice.voice_phrase` and `place` call it; a step a version does not have is left out):
 finish (a note's level, tone and consonants), tone, dynamics (the dyn gain), rough, gate, place.
@@ -41,7 +50,10 @@ STEPS = (
     ("gate", "hinase_toki._voice", "gate"),
     ("place", "hinase_toki._render", "place"),
 )
-POST_LIMIT = 5.0  # units of the engine's own steps per second of audio on the stand-in voice, at most
+OWN_LIMIT = 5.0  # units of the engine's own time per second of audio sung by the stand-in voice, at most
+# and of that, outside the steps timed one by one (today about 0.02: the curves, the checks, the mix): a cost added
+# there is small beside a rough voice's, so it is held on its own
+OTHER_LIMIT = 0.3
 
 N = toki.Note
 
@@ -99,7 +111,8 @@ def timed() -> Iterator[dict[str, float]]:
 
 
 def measure(voice: toki.Voice, written: toki.Score, *, feel: Any = "rock:1", repeats: int = 3) -> dict[str, Any]:
-    """`written` performed and sung `repeats` times: the fastest run's seconds in each graph and each post step."""
+    """`written` performed and sung `repeats` times: the fastest run's seconds in the graphs, in everything else
+    the engine does (`own_s`) and, of that, in each post step."""
     done = voice.perform(written, feel)
     plan = voice.plan(done.score, feel="plain")
     best: dict[str, Any] | None = None
@@ -110,22 +123,31 @@ def measure(voice: toki.Voice, written: toki.Score, *, feel: Any = "rock:1", rep
             t = time.perf_counter()
             song = voice.render(plan)
             total = time.perf_counter() - t
-        model = {k: v for k, v in voice._engine.timing.items() if k in ("acoustic", "vocoder")}
+        model = dict(voice._engine.timing)  # every graph run while it sang
         post = sum(spent.values())
+        own = max(total - sum(model.values()), 0.0)  # all the rest of the render, in a listed step or not
+        sung = max(sum(p.seconds for p in plan), 1e-9)
         got = {
             "seconds": round(len(song.audio) / SR, 2),
-            "sung_seconds": round(sum(p.seconds for p in plan), 2),
+            "sung_seconds": round(sung, 2),
             "total_s": total,
-            "model_s": dict(model),
+            "model_s": model,
+            "own_s": own,
             "post_s": dict(spent),
             "post_total_s": post,
+            "other_s": max(own - post, 0.0),
             "post_share": post / total if total else 0.0,
-            "post_per_second": post / max(sum(p.seconds for p in plan), 1e-9),
+            "own_share": own / total if total else 0.0,
+            "post_per_second": post / sung,
+            "own_per_second": own / sung,
             "unit_s": one,
-            "units_per_second": post / one / max(sum(p.seconds for p in plan), 1e-9),
+            "units_per_second": own / one / sung,
+            "other_units_per_second": max(own - post, 0.0) / one / sung,
         }
+        least = min(got["other_units_per_second"], best["other_units_per_second"] if best else float("inf"))
         if best is None or got["units_per_second"] < best["units_per_second"]:
             best = got
+        best["other_units_per_second"] = least  # each number from the run where it was lowest
     assert best is not None
     return best
 
@@ -154,17 +176,29 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--lines", type=int, default=4, help="lines of 6 s in the score")
     ap.add_argument("--max-post-share", type=float, help="fail when the post steps take more of the render than this")
+    ap.add_argument(
+        "--max-own-share", type=float, help="fail when all the engine does itself takes more of the render than this"
+    )
     a = ap.parse_args(argv)
     with tempfile.TemporaryDirectory() as tmp:
         voice = toki.load(a.voice) if a.voice else stand_in(Path(tmp) / "voice")
         got = measure(voice, score(a.lines), feel=a.feel, repeats=a.repeats)
     got["voice"] = voice.info.name if a.voice else "stand-in"
     print(json.dumps(_round(got), ensure_ascii=False))
-    if not a.voice and got["units_per_second"] > POST_LIMIT:
-        print(f"the engine's own steps take {got['units_per_second']:.2f} units per second (limit {POST_LIMIT})")
+    if not a.voice and got["units_per_second"] > OWN_LIMIT:
+        print(f"the engine's own work takes {got['units_per_second']:.2f} units per second (limit {OWN_LIMIT})")
+        return 1
+    if not a.voice and got["other_units_per_second"] > OTHER_LIMIT:
+        print(
+            f"outside the timed steps the engine takes {got['other_units_per_second']:.2f} units per second "
+            f"(limit {OTHER_LIMIT})"
+        )
         return 1
     if a.max_post_share is not None and got["post_share"] > a.max_post_share:
         print(f"the post steps take {got['post_share']:.1%} of the render (limit {a.max_post_share:.1%})")
+        return 1
+    if a.max_own_share is not None and got["own_share"] > a.max_own_share:
+        print(f"the engine's own work takes {got['own_share']:.1%} of the render (limit {a.max_own_share:.1%})")
         return 1
     return 0
 

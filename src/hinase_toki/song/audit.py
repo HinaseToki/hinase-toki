@@ -299,6 +299,31 @@ def audit(
     return _words(rep, audio, score, sr, plan)
 
 
+GUARDED = ("leaks", "sung_breaths", "squeaks", "bad_notes")  # what `guards` counts from `audit`'s report
+
+
+def _take(audio: Any) -> tuple[np.ndarray, int]:
+    """A take as `guards` measures it: one channel of samples at full scale 1, and how many of its samples were
+    no number (NaN, infinite: counted, then read as silence). Whole-number samples are a wav's own (int16: 32768
+    is full scale); two channels, in either layout, are averaged."""
+    a = np.asarray(audio)
+    if a.ndim not in (1, 2) or not a.size:
+        raise ValueError(f"guards: a take is samples in one or two channels, not an array of shape {a.shape}")
+    y = a.astype(np.float64)
+    if a.dtype.kind in "iu":
+        full = float(2 ** (8 * a.dtype.itemsize - 1))
+        y = (y - full if a.dtype.kind == "u" else y) / full
+    if y.ndim == 2:
+        y = y.mean(axis=int(np.argmin(y.shape)))
+    bad = ~np.isfinite(y)
+    return (np.where(bad, 0.0, y) if bad.any() else y), int(bad.sum())
+
+
+def _plain(x: float | None, digits: int) -> float | None:
+    """A number a bench can print (rounded), or None when there is none (not measured, not finite)."""
+    return None if x is None or not np.isfinite(x) else round(float(x), digits)
+
+
 def guards(
     audio: np.ndarray,
     score: Score,
@@ -309,16 +334,19 @@ def guards(
     plan: Any = None,
 ) -> dict[str, Any]:
     """The faults no take may have and its level, as one row of numbers for a bench: sound in rests (`leaks`),
-    `clicks`, breaths sung as notes (`sung_breaths`), `squeaks` and `bad_notes` (counts); `rest_noise_db`, the
-    level of the rests against the sung notes (None: no rest long enough to measure); `peak_db` (dBFS),
-    `ceiling_gain_db` (what the render's ceiling turned the take down by; None when `gain`, `Song.gain`, is not
-    given) and `lufs`. report: what `audit` said of this take (measured here when not given)."""
+    `clicks`, breaths sung as notes (`sung_breaths`), `squeaks` and `bad_notes` (counts); `not_finite`, the samples
+    that are no number (they are read as silence by the rest); `rest_noise_db`, the level of the rests against
+    the sung notes (None: no rest long enough to measure); `peak_db` (dBFS), `ceiling_gain_db` (what the
+    render's ceiling turned the take down by; None when `gain`, `Song.gain`, is not given or is no gain) and
+    `lufs`. Every value is a whole number, a finite number or None. audio: one channel or two, float (full scale
+    1) or a wav's whole numbers; a take with no samples is a ValueError. report: what `audit` said of this take
+    (measured here when not given)."""
     from . import master as ms
 
-    rep = report if report is not None else audit(audio, score, sr, plan=plan)
-    y = np.asarray(audio, np.float64)
-    if y.ndim > 1:
-        y = y.mean(axis=1)
+    y, bad = _take(audio)
+    rep = report if report is not None and all(k in report for k in GUARDED) else None
+    if rep is None:
+        rep = audit(np.asarray(y, np.float32), score, sr, plan=plan)
     sung, rest = np.zeros(len(y), bool), np.ones(len(y), bool)
     for a, e, lyric, midi in spans(score):
         rest[max(0, int((a - 0.12) * sr)) : int((e + 0.15) * sr)] = False  # its consonant before, its release after
@@ -327,18 +355,20 @@ def guards(
     noise = None
     if rest.sum() >= 0.1 * sr and sung.any() and float(np.mean(y[sung] ** 2)) > 0:
         noise = 10 * np.log10(max(float(np.mean(y[rest] ** 2)), 1e-12) / float(np.mean(y[sung] ** 2)))
-    peak = float(np.abs(y).max()) if len(y) else 0.0
+    peak = float(np.abs(y).max())
     loud = ms.lufs(y) if sr == SR else None  # the meter's filters are made for the library's rate
+    turned = gain is not None and bool(np.isfinite(gain)) and gain > 0
     return {
         "leaks": len(rep["leaks"]),
         "clicks": jd.clicks(np.asarray(y, np.float32), sr),
         "sung_breaths": len(rep["sung_breaths"]),
         "squeaks": len(rep["squeaks"]),
         "bad_notes": len(rep["bad_notes"]),
-        "rest_noise_db": None if noise is None else round(float(noise), 1),
-        "peak_db": round(float(20 * np.log10(peak)), 2) if peak > 0 else None,
-        "ceiling_gain_db": None if gain is None else round(20 * float(np.log10(max(gain, 1e-9))), 2),
-        "lufs": None if loud is None or not np.isfinite(loud) else round(float(loud), 1),
+        "not_finite": bad,
+        "rest_noise_db": _plain(noise, 1),
+        "peak_db": _plain(20 * np.log10(peak), 2) if peak > 0 else None,
+        "ceiling_gain_db": _plain(20 * np.log10(float(gain)), 2) if turned and gain is not None else None,
+        "lufs": _plain(loud, 1),
     }
 
 

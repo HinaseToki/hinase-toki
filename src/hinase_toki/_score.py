@@ -53,6 +53,8 @@ class Note:
     expr: dict[str, float] = field(default_factory=dict)
     phonemes: list[str] | None = None  # sung instead of the lyric's reading
     ph_len: list[float | None] | None = None  # seconds per phoneme (None: as the model says)
+    # the expression the engine wrote on it (the performance, a score rule), not a person: never warned of
+    auto: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
 
     def copy(self, **changes: object) -> Note:
         """A copy (its own expression and lists), with these fields changed."""
