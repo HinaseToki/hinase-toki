@@ -35,3 +35,8 @@ Toki 1.6 ships no OpenUtau voicebank. **The OpenUtau voicebank is Toki 1.5's**, 
 the library writes names that singer, and `toki bake` with Toki 1.6 writes Toki 1.6's decisions (pitch line,
 dynamics, breathiness, ...) for Toki 1.5's voicebank to sing, in Toki 1.5's timbre and without tension; the
 project's comment says so. To bake for exactly the voice OpenUtau sings with, bake with `--voice toki-1.5`.
+
+Because Toki 1.5 loses its pitch from C6, planning a score with notes at C6 or above for Toki 1.5 logs a warning
+(`Voice.plan`, so `toki sing`, `toki render`; `toki song` and `toki cover` print it when the song's voice is
+Toki 1.5), and so does `toki bake` with any voice, since the voicebank that sings the project is Toki 1.5's (the
+report's `too_high` counts the sung notes; a breath written beside one is none). The notes are sung all the same.

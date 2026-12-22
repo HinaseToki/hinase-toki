@@ -335,6 +335,40 @@ Deciding the performance takes milliseconds. The rough voice is made per phrase,
 in phrases that have a rough note; it adds a few percent to the render. The measured numbers are in the
 CHANGELOG entry for 17.0.
 
+## Guards: phrase ends, ranges, speed
+
+**Phrase ends.** A voice may hum on for a moment after a phrase's last note, into the rest (`toki check` lists it
+under sound in rests). `SingOptions(tail=True)` (`options: {tail: true}` in a `.toki.yaml`, `"tail": true` in a
+voice's `toki.json` defaults) fades each phrase out over 30 ms from its last sung frame and keeps it silent after.
+Its value is true or false (anything else is an error). It is off by default: with it on, the release after every phrase is shorter, which is a change of sound. Everything
+before a phrase's last sung frame is the same samples either way.
+
+**Ranges.** The voices were trained on breathiness from -96 to -20 dB, voicing from -96 to -12 dB and tension
+from -4 to 2.5 logit (the design's first values, not yet checked against a voice's training data). A score is sung
+as written, but when a note's `br`, `voi` or `ten` or a curve over the song takes one of them on a sung vowel out of
+that range, and further out than it would be there without, one warning per render names the curve, the values on
+the vowels the score wrote on and the first phrase where it happened: out there the tone is a guess. Only what a
+person wrote counts. A voice predicts outside these ranges by itself (Toki 1.6: tension about -7.8 and +7.3 in a
+phrase's silent margins, voicing above -12 dB on its loudest vowels), and the performance, the score rules and the
+options write `br`, `voi` and `ten` of their own: none of that is reported, and none of it hides what a note asks,
+because each frame is compared with the same frame without the score's own values. A value that is no number is
+warned of too. A render whose phrases come from the phrase cache says it like the render that sang them, and a
+retake says what its own phrase does. Sung side by side (`workers=`), the line is the same and is said when all phrases
+are sung. Who wrote a value is known while a score is in memory and in a `.toki.yaml` (a note keeps
+`auto: [ten]` for the `br`, `voi` and `ten` the performance wrote; take a key out of the list when you change its
+value by hand); a performed score read back from any other format is a score like any other, and what it holds
+then counts as written. The values a style
+may write on a note are narrower and are clamped (`hinase_toki._limits`: `br` within 6 dB, `voi` and `ten` never
+raised, the gains on the harmonics within 6 dB together); nothing a person writes is clamped.
+
+**Speed.** `python tools/bench_speed.py` splits a render's time into the model's graphs and everything the engine
+does itself, and of that times the steps after the vocoder one by one (a note's level, tone and consonants; the
+dynamics; the rough voice; the gate; placing the phrase). Without a voice it sings with the test suite's stand-in
+graphs, and the test suite holds two numbers under limits, counted in a fixed piece of numpy work timed beside
+them: all of the engine's own time, and the part of it outside the named steps (the curves the graphs are given,
+the checks, the mix). A named step that grows several times slower fails the first, a cost added anywhere else
+the second; `--voice`, `--max-post-share` and `--max-own-share` measure a real voice.
+
 ## Measuring without ears
 
 `hinase_toki.song.human` measures a take: jitter, shimmer, harmonics-to-noise ratio, the level's modulation and
@@ -348,4 +382,5 @@ of the notes' levels, the sung-out parts against the soft ones, and for a perfor
 follows the level asked of each note and how much brighter a louder note is. `toki check vocal.wav score --chain`
 measures the take again after the mix's voice chain and says what is left.
 `python tools/perform_report.py` sings a short score in every manner and every kind of rough voice and prints
-those numbers with `toki check`'s findings. Nothing in it hears whether a take is beautiful.
+those numbers with `toki check`'s findings and the guards no take may fail (`audit.guards`: sound in rests, clicks,
+breaths sung as notes, samples that are no number, the noise in the rests, the peak, what the ceiling turned the take down by, LUFS). Nothing in it hears whether a take is beautiful.

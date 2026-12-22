@@ -4,6 +4,54 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+### Added
+- `SingOptions(tail=True)` (`tail:` in a `.toki.yaml`'s options or `toki.json` defaults): each phrase fades out over
+  30 ms from its last sung frame and is silent after, so a voice that hums on into the rest is not heard there
+  (`toki check`'s "sound in rests" after a phrase). Off by default: a take with the defaults is the same sample for
+  sample; with it on, only the samples after each phrase's last sung frame change. Checked on the stand-in voice of
+  the test suite, which hums through every rest (2 leaks without, 0 with); not yet on a real take, not by ear. Its
+  value is true or false: anything else (a quoted "false", a number) is an error, not a fade turned on. The
+  fade is made where a phrase is put into the song, so a `cache=` folder serves the same phrases with and without it.
+- One warning per render when what a person wrote (a note's `br`, `voi` or `ten`, a breathiness, voicing or
+  tension curve over the song) takes one of those curves on a sung vowel out of the range the voices were trained
+  on (-96..-20 dB, -96..-12 dB, -4..2.5 logit) and further out than it would be there without. Each frame is held
+  against the same frame without the score's own values, so what a voice predicts in its silent margins or on a
+  consonant neither hides a note nor is reported, and what the performance, a score rule or the options wrote is
+  never the score's: a score with none of those keys says nothing, however it is performed. The line gives the
+  values on the vowels the score wrote on; a value that is no number (NaN) is said as that. Nothing is clamped: a
+  score is sung as written. A phrase taken from the phrase cache (`cache=`, the default of `toki sing`) is the
+  same take and is warned of like one sung, and every `retake` says what its own phrase does (the phrase cache
+  of the takes of `toki cover` is another: a phrase it serves is not looked at again). Who wrote a value is known while a score is in memory (`Voice.sing`, `toki sing`,
+  `toki bake`) and in a `.toki.yaml`: a note whose `br`, `voi` or `ten` the performance wrote is saved with
+  `auto: [ten]` beside them, so a performance saved and sung again is as quiet as it was from memory (a value
+  changed in the file is a person's once its key is taken out of that list; a score nobody performed is written
+  as before; a file with `auto` is not read by 17.2 or earlier). No other format keeps the mark: a performed
+  score read back from a `.txt`, `.ust` or `.ustx` is a score like any other, and what it holds counts as
+  written. Sung side by side (`workers=`), the line is still one per curve and names the same first phrase: it
+  is then said when all phrases are sung. `hinase_toki._limits` holds those ranges, the limits a style may write within and their
+  clamp (used by the styles to come; nothing calls it on a score; a style's value that is no number is left
+  out, not written). The three ranges are the design's first
+  values, not yet checked against a voice's training data.
+- A warning for notes at C6 or above when the voice is Toki 1.5, which loses its pitch there: from `Voice.plan`
+  (so `toki sing` and `toki render`), from `toki song` / `toki cover` for a song whose voice is Toki 1.5, and from
+  `toki bake` with any voice, because Toki 1.5's voicebank sings the baked project (the report's `too_high`; it
+  counts the sung notes, not the breaths written beside them).
+- `toki bake --feel NAME[:STRENGTH]` and `--set ELEMENT=VALUE`: a performance baked (the default stays `plain`,
+  byte for byte as before). `toki bake`'s report gains `dropped`: every key the score asks for that OpenUtau's
+  renderer has no place for (`tilt`, `fit`, `art`, `rough`, `ten`, the tone keys of the styles to come, a voicing
+  the engine raised, a roughness or tension curve), with the notes it is on, its median and its largest size (the median of the
+  sizes: a key written up on some notes and down on others does not cancel) and its unit, and says them in one line on stderr (`--quiet`: not). In Python: `openutau.bake(..., dropped=True)` and
+  `bake_part(...).dropped`; without `dropped=True` the report of `bake` has the keys it had.
+- `audit.guards(audio, score)`: the faults no take may have and its level as one row (sound in rests, clicks,
+  breaths sung as notes, squeaks, faulted notes, samples that are no number, the noise in the rests, peak, what the
+  ceiling turned it down by, LUFS); `tools/perform_report.py` prints it for every take. It reads one channel or
+  two and float or whole-number samples, refuses a take with no samples or more than two channels by name, measures a take of any
+  length from one sample on, and every value of the row is a finite number or None.
+- `tools/bench_speed.py`: the time of everything the engine does itself in a render (all of it outside the model's
+  graphs, with the steps after the vocoder also one by one), on the test suite's stand-in voice or a real one. A
+  test holds the stand-in numbers under two limits (all of the engine's own time; the part outside the named
+  steps), so a cost added anywhere in the render fails the suite, and tests show that it does.
+
 ## [17.2] - 2026-12-22
 
 17.1 was not published on its own: coming from 17.0, this release also brings what 17.1 lists below, above all

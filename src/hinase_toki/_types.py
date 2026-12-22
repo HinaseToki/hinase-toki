@@ -39,6 +39,7 @@ class Options:
     gate: bool = True  # gate(): silent margins, quiet inner rests, softer breaths
     gate_soft: bool = False  # gate()'s inner rests eased in and out (cosine) instead of linear steps
     breaths: str = "auto"  # where she breathes: auto, few, none or score (_score.BREATHS)
+    tail: bool = False  # a phrase is silent 30 ms after its last sung frame (_render.place): no hum left in the rest
 
 
 @dataclass

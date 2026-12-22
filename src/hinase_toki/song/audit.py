@@ -299,6 +299,85 @@ def audit(
     return _words(rep, audio, score, sr, plan)
 
 
+GUARDED = ("leaks", "sung_breaths", "squeaks", "bad_notes")  # what `guards` counts from `audit`'s report
+
+
+def _take(audio: Any) -> tuple[np.ndarray, int]:
+    """A take as `guards` measures it: one channel of samples at full scale 1, and how many of its samples were
+    no number (NaN, infinite: counted, then read as silence). Whole-number samples are a wav's own (int16: 32768
+    is full scale) in an array of the wav's width: a wider one (int64, a list of Python ints) does not say its
+    full scale and is a ValueError. Two channels, in either layout, are averaged."""
+    a = np.asarray(audio)
+    if a.ndim not in (1, 2) or not a.size or (a.ndim == 2 and min(a.shape) > 2):
+        raise ValueError(f"guards: a take is samples in one or two channels, not an array of shape {a.shape}")
+    if a.dtype.kind in "iu" and a.dtype.itemsize > 4:  # full scale is the width's, and no wav is this wide
+        raise ValueError(
+            f"guards: whole-number samples in {a.dtype} have no full scale (a wav's are int16 or int32: "
+            "audio.astype(np.int16) if they are a 16-bit wav's, or give floats at full scale 1)"
+        )
+    y = a.astype(np.float64)
+    if a.dtype.kind in "iu":
+        full = float(2 ** (8 * a.dtype.itemsize - 1))
+        y = (y - full if a.dtype.kind == "u" else y) / full
+    if y.ndim == 2:
+        y = y.mean(axis=int(np.argmin(y.shape)))
+    bad = ~np.isfinite(y)
+    return (np.where(bad, 0.0, y) if bad.any() else y), int(bad.sum())
+
+
+def _plain(x: float | None, digits: int) -> float | None:
+    """A number a bench can print (rounded), or None when there is none (not measured, not finite)."""
+    return None if x is None or not np.isfinite(x) else round(float(x), digits)
+
+
+def guards(
+    audio: np.ndarray,
+    score: Score,
+    sr: int = SR,
+    *,
+    gain: float | None = None,
+    report: dict[str, Any] | None = None,
+    plan: Any = None,
+) -> dict[str, Any]:
+    """The faults no take may have and its level, as one row of numbers for a bench: sound in rests (`leaks`),
+    `clicks`, breaths sung as notes (`sung_breaths`), `squeaks` and `bad_notes` (counts); `not_finite`, the samples
+    that are no number (they are read as silence by the rest); `rest_noise_db`, the level of the rests against
+    the sung notes (None: no rest long enough to measure); `peak_db` (dBFS), `ceiling_gain_db` (what the
+    render's ceiling turned the take down by; None when `gain`, `Song.gain`, is not given or is no gain) and
+    `lufs`. Every value is a whole number, a finite number or None. audio: one channel or two, float (full scale
+    1) or a wav's whole numbers; a take with no samples, more channels or whole numbers wider than a wav's (int64) is a ValueError, one of a
+    few samples is measured like any other. report: what `audit` said of this take (measured here when not given)."""
+    from . import master as ms
+
+    y, bad = _take(audio)
+    rep = report if report is not None and all(k in report for k in GUARDED) else None
+    if rep is None:
+        rep = audit(np.asarray(y, np.float32), score, sr, plan=plan)
+    sung, rest = np.zeros(len(y), bool), np.ones(len(y), bool)
+    for a, e, lyric, midi in spans(score):
+        rest[max(0, int((a - 0.12) * sr)) : int((e + 0.15) * sr)] = False  # its consonant before, its release after
+        if midi is not None and lyric != "AP":
+            sung[max(0, int(a * sr)) : int(e * sr)] = True
+    noise = None
+    if rest.sum() >= 0.1 * sr and sung.any() and float(np.mean(y[sung] ** 2)) > 0:
+        noise = 10 * np.log10(max(float(np.mean(y[rest] ** 2)), 1e-12) / float(np.mean(y[sung] ** 2)))
+    peak = float(np.abs(y).max())
+    loud = ms.lufs(y) if sr == SR else None  # the meter's filters are made for the library's rate
+    turned = isinstance(gain, (int, float, np.number)) and bool(np.isfinite(gain)) and gain > 0
+    return {
+        "leaks": len(rep["leaks"]),
+        "clicks": jd.clicks(np.asarray(y, np.float32), sr),
+        "sung_breaths": len(rep["sung_breaths"]),
+        "squeaks": len(rep["squeaks"]),
+        "bad_notes": len(rep["bad_notes"]),
+        "not_finite": bad,
+        "rest_noise_db": _plain(noise, 1),
+        "peak_db": _plain(20 * np.log10(peak), 2) if peak > 0 else None,
+        "ceiling_gain_db": _plain(20 * np.log10(float(gain)), 2) if turned and gain is not None else None,
+        "lufs": _plain(loud, 1),
+    }
+
+
 def _words(rep: dict[str, Any], audio: np.ndarray, score: Score, sr: int, plan: Any = None) -> dict[str, Any]:
     """The report with the take's diction and dynamics (hinase_toki.song.diction)."""
     y = np.asarray(audio, np.float32)

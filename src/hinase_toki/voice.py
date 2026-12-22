@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from . import _voice
+from . import _limits, _voice
 from . import perform as _perform
 from . import plan as _plan
 from . import rules as _rules
@@ -258,6 +258,15 @@ class Voice:
             raise ScoreError("the score has no notes to sing")
         self._check_lyrics(score)
         self._check_controls(score)
+        high = _limits.too_high(self.info.name, [n.midi for n in score if n.lyric not in ("", "AP")])
+        if high:
+            _voice.log.warning(
+                "%d notes at %s or above (the highest %s): %s loses its pitch there",
+                high["notes"],
+                high["from"],
+                high["highest"],
+                self.info.name,
+            )
         done = self.perform(score, feel, tempo=tempo, seed=seed, options=options)
         score = done.score
         beat_tempo, notes = score._for_engine(tempo)

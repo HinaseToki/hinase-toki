@@ -90,3 +90,13 @@ def test_song_explain_lists_the_settings(capsys):
 def test_song_tools_have_help(capsys):
     for args in (["song", "--help"], ["score", "ust", "--help"], ["master", "--help"], ["song", "compare", "--help"]):
         assert cli.main(args) == 0, args
+
+
+def test_bake_offers_a_feel_and_single_elements(capsys):
+    import pytest
+
+    with pytest.raises(SystemExit) as e:
+        cli.main(["bake", "--help"])
+    said = capsys.readouterr().out
+    assert e.value.code == 0 and "--feel NAME[:STRENGTH]" in said and "--set ELEMENT=VALUE" in said
+    assert "dropped" in said  # the report says what OpenUtau cannot carry

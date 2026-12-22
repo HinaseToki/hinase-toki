@@ -31,6 +31,7 @@ from __future__ import annotations
 from typing import Any
 
 import argparse
+import json
 import time
 from pathlib import Path
 
@@ -58,6 +59,31 @@ def reader(s: sp.Spec):
     return lambda text, prev="a": en.kana_phonemes(dic, text, prev)
 
 
+def voice_name(s: sp.Spec) -> str:
+    """The name of the song's voice: its toki.json's, else its folder's ("" when it is nowhere)."""
+    d = sp.model_dir(s.voice["timbre"])
+    if d is None:
+        return ""
+    try:
+        return str(json.loads((d / "toki.json").read_text(encoding="utf-8")).get("name", d.name))
+    except (OSError, ValueError):
+        return d.name
+
+
+def too_high(s: sp.Spec, notes: list) -> str | None:
+    """One line when the score has notes the song's voice does not hold its pitch on (Toki 1.5 from C6)."""
+    from .. import _limits
+
+    name = voice_name(s)
+    high = _limits.too_high(name, [n.midi for n in notes if n.lyric not in ("", "AP")])
+    if not high:
+        return None
+    return (
+        f"{high['notes']} notes at {high['from']} or above (the highest {high['highest']}): {name} loses its pitch "
+        "there (voice: {timbre: latest} holds it higher)"
+    )
+
+
 def build(s: sp.Spec, listen: bool | None = None, version: str | None = None) -> dict:
     lacking = s.missing()
     if lacking:  # before a take is sung
@@ -70,6 +96,9 @@ def build(s: sp.Spec, listen: bool | None = None, version: str | None = None) ->
     # 2. whole takes (with a probe: cheap ones, only to find the habit)
     probe, timing = t.get("probe"), {}
     notes1 = en.read_score(score1)
+    high = too_high(s, notes1)
+    if high:
+        print(high, flush=True)
     sung = jd.sung_notes(notes1, beat)
     clock = time.perf_counter()
     if probe:

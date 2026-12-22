@@ -846,8 +846,8 @@ class _Engine:
             dur = when[i + 1] - when[i]
             try:
                 new = self.expression(i, got, asked)
-                if new:
-                    out_rows[i] = n.replace(**new)
+                if new:  # what no person decided is marked as the engine's (Note._by_engine)
+                    out_rows[i] = n.replace(**new)._by_engine(set(new) - pinned.get(i, set()))
                     touched[i] = dict(new)
             except (ScoreError, TypeError, ValueError) as e:
                 raise ScoreError(f"feel notes, beat {starts[i]:g}: {e}") from None
@@ -1142,7 +1142,7 @@ def _follow(done: Performance, recording: str) -> Performance:
         if i in levels and "dyn" not in done.pinned.get(i, set()):
             new["dyn"] = round(old.expr.get("dyn", 0.0) + 0.5 * levels[i], 1)
         if new:
-            rows[i] = rows[i].replace(**new)
+            rows[i] = rows[i].replace(**new)._by_engine(new)
             done.touched.setdefault(i, {}).update(new)
     done.score = score._with(rows)
     done.followed, done.plain = f"{Path(recording).name} (fit {fit:.0%})", False

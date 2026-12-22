@@ -20,6 +20,12 @@ the model's (VOIC only lowers, by 12 dB at most: the floor on sung vowels and a 
 short), the gate on rests and breaths, and the engine's own phrase edges. `steps` and `depth` are OpenUtau
 preferences: the project's comment names the values to set.
 
+A performance (`feel=`) also asks for what only Toki's own renderer does after or beside the model: the tone and
+level of each note (`tilt`, `fit`, `art`, the tone keys), a rough voice, tension. None of it reaches OpenUtau, so
+the baked project sounds plainer (often darker) than the library's take. `VoicePart.dropped` (and the report of
+`bake(..., dropped=True)`, which `toki bake` prints) names each of them with the notes it was on and its size, so
+that this is never silent.
+
     from hinase_toki import openutau
     openutau.bake(voice, score, "song.ustx")
 
@@ -34,7 +40,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import _ustx, _voice
+from .. import _limits, _ustx, _voice
 from .. import plan as _plan
 from .._audio import FT
 from .._text import VOWELS, last_vowel
@@ -55,6 +61,26 @@ __all__ = [
     "bake",
     "bake_part",
 ]
+
+# what a performed note may carry that OpenUtau's renderer has no place for: key -> unit (the tone keys of the
+# styles are listed before the engine writes them, so that none is ever lost without a row in the report)
+DROPPED = {
+    "tilt": "dB",
+    "fit": "share",
+    "art": "share",
+    "rough": "amount",
+    "ten": "logit",
+    "pres": "dB",
+    "press": "dB",
+    "asp": "dB",
+    "sib": "dB",
+    "body": "dB",
+    "shine": "dB",
+    "fmt": "%",
+    "drive": "amount",
+    "atk": "amount",
+}
+DROPPED_CURVES = {"roughness": "amount", "tension": "logit"}
 
 PITCH_TICKS = 5  # OpenUtau samples its pitch and curves every 5 ticks
 BREATH_STEP = 0.12  # dB a step of BREC / VOIC (DiffSingerUtils.VarianceDeltaFunctions: 100 is 12 dB)
@@ -112,6 +138,58 @@ def _draw(
     return curves
 
 
+def _not_carried(pl: _voice.Plan, voic: np.ndarray, sung: np.ndarray, sizes: dict[str, list[float]]) -> None:
+    """Adds to `sizes` what one phrase asks for that the project has no place for: each note's DROPPED keys, and
+    the dB by which the engine raised a note's voicing over the model's (VOIC only lowers)."""
+    owner = np.repeat(pl.ph_note, pl.durs)[: len(voic)]
+    up = np.where(sung[: len(voic)], np.clip(voic - 100, 0, None) * BREATH_STEP, 0.0)
+    for i in np.unique(owner[up > BREATH_STEP]):
+        sizes.setdefault("voicing_raise", []).append(float(up[owner == i].max()))
+    for n in pl.notes[1:-1]:
+        if n.midi is None or n.lyric == "AP":
+            continue
+        for key in DROPPED:
+            if n.expr.get(key):
+                sizes.setdefault(key, []).append(float(n.expr[key]))
+
+
+def _dropped(sizes: dict[str, list[float]], plan: Plan) -> dict[str, dict[str, Any]]:
+    """The report's `dropped`: per key the notes it was on, its median size (how much a note loses, whichever
+    way it was written: a key written up on some notes and down on others does not cancel to nothing), its
+    largest size (signed: which way the largest went), its unit;
+    and the song's curves that OpenUtau's renderer does not take."""
+    dropped: dict[str, dict[str, Any]] = {}
+    for key, got in sizes.items():
+        most: float = max(got, key=abs)
+        dropped[key] = {
+            "notes": len(got),
+            "median": round(float(np.median(np.abs(got))), 2),
+            "most": round(most, 2),
+            "unit": "dB" if key == "voicing_raise" else DROPPED[key],
+        }
+    for lane, unit in DROPPED_CURVES.items():
+        if lane in plan.lanes:
+            vals = [v for _, v in plan.lanes[lane].points]
+            dropped[f"{lane}_curve"] = {"points": len(vals), "most": round(float(max(vals, key=abs)), 2), "unit": unit}
+    return dropped
+
+
+def _too_high(name: str, singer: str, tones: list[int]) -> dict[str, Any] | None:
+    """The notes the voicebank that sings the project does not hold its pitch on (Toki 1.5's, whatever voice
+    planned them, fails from C6), with a warning unless the voice is the bank's own (`Voice.plan` said so)."""
+    bank = "toki-" + singer.split("_", 1)[1] if singer.startswith("HinaseToki_") else ""
+    high = _limits.too_high(bank, tones)
+    if high and bank != name:
+        _voice.log.warning(
+            "%d notes at %s or above (the highest %s): %s sings them in OpenUtau and loses its pitch there",
+            high["notes"],
+            high["from"],
+            high["highest"],
+            singer,
+        )
+    return high
+
+
 def bake(
     voice: Voice,
     score: Score,
@@ -123,18 +201,20 @@ def bake(
     options: SingOptions | None = None,
     seed: int | None = None,
     feel: Any = "plain",
+    dropped: bool = False,
 ) -> dict[str, Any]:
     """Plans `score` with the engine (same arguments as :meth:`Voice.plan`) and writes it as an OpenUtau project.
     Returns what was written and what had to be cut short: notes, breaths, curve points, consonants moved, and
     the dB of voicing OpenUtau cannot carry. feel: a performance (hinase_toki.perform) written into the project
     with the rest; the default bakes the voice alone, and a rough voice is never baked (OpenUtau's renderer has
-    none)."""
+    none). dropped=True: the report also has `dropped`, every key the score asks for that OpenUtau's renderer has
+    no place for (`VoicePart.dropped`; `toki bake` prints it)."""
     part = bake_part(voice, score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, feel=feel)
     sigs = score.meta.get("time_signatures") or [[0, 4, 4]]
     song = Project(part.tempo_map or [], time_signatures=sigs, comment=part.comment)
     song.add_voice(part)
     song.save(path)
-    return {"path": str(path), **part.report}
+    return {"path": str(path), **part.report, **({"dropped": part.dropped} if dropped else {})}
 
 
 def bake_part(
@@ -149,7 +229,8 @@ def bake_part(
     feel: Any = "plain",
 ) -> VoicePart:
     """`score` baked as :func:`bake` bakes it, as one voice part at tick 0 to place in a :class:`Project` (its
-    ticks counted in the score's tempo, or `tempo`). The part's `report` is what :func:`bake` returns."""
+    ticks counted in the score's tempo, or `tempo`). The part's `report` is what :func:`bake` returns; its
+    `dropped` is what the score asks for that the project cannot hold (see the module's notes)."""
     score = voice.perform(score, feel, tempo=tempo, seed=seed, options=options).score
     plan = voice.plan(score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, feel="plain")
     beat = 60 / plan.tempo
@@ -161,9 +242,12 @@ def bake_part(
     by_hand: dict[str, dict[str, int]] = score.meta.get("openutau_offsets") or {}
     notes: list[dict[str, Any]] = []
     spans: list[tuple[int, int, int]] = []  # (start tick, end tick, tone) of every note written
+    sung_tones: list[int] = []  # the tone of every note written that is sung (a breath takes its neighbour's)
     frames: list[tuple[np.ndarray, dict[str, np.ndarray]]] = []  # per phrase: frame times, what to draw there
     moved = cut_voicing = 0
     lost = 0.0
+    sizes: dict[str, list[float]] = {}  # what is not carried, by key: its size on every note that has it
+    voice._engine._ranged.clear()  # a curve outside the trained range is said once per bake
     prev = "a"
     for p in plan.phrases:
         engine = _plan._voice_for(voice._engine, p, plan)
@@ -185,6 +269,7 @@ def bake_part(
         lost = max(lost, float((over * BREATH_STEP)[sung_frames[: len(over)]].max(initial=0.0)))
         cut_voicing += int((over[sung_frames[: len(over)]] > 1).sum())
         frames.append((t, draw))
+        _not_carried(pl, draw["voic"], sung_frames, sizes)
 
         # where the engine's limits moved each phoneme from where the duration model had it (s)
         raw = pl.raw_durs or pl.durs
@@ -240,6 +325,8 @@ def bake_part(
                 item["phoneme_overrides"] = [over_ph[j] for j in sorted(over_ph)]
             notes.append(item)
             spans.append((a, b, int(mids[i])))
+            if n.sung:
+                sung_tones.append(int(mids[i]))
 
     # OpenUtau's base pitch at a tick: the tone of the first note that has not ended yet
     end_tick = max((b for _, b, _ in spans), default=0)
@@ -267,6 +354,7 @@ def bake_part(
     )
     if name.startswith("toki-") and singer != "HinaseToki_" + name.split("-", 1)[1]:
         comment += f" {name} has no OpenUtau voicebank: {singer} sings these notes, in its own timbre."
+    high = _too_high(name, singer, sung_tones)
     report = {
         "voice": name,
         "singer": singer,
@@ -275,6 +363,7 @@ def bake_part(
         "curves": {str(c["abbr"]): len(c["xs"]) for c in curves},
         "consonants_moved": moved,
         "voicing_cut_short": {"frames": cut_voicing, "most_db": round(lost, 1)},
+        **({"too_high": high} if high else {}),
         "set_in_openutau": {"steps": o.steps, "depth": o.depth, "pitch_and_variance_steps": o.vsteps},
     }
     return VoicePart(
@@ -285,4 +374,5 @@ def bake_part(
         comment=comment,
         tempo_map=timed.tempo_map,
         report=report,
+        dropped=_dropped(sizes, plan),
     )

@@ -70,6 +70,8 @@ class Note:
     expr: dict[str, float] = field(default_factory=dict)
     phonemes: list[str] | None = None  # sung instead of the lyric's reading
     ph_len: list[float | None] | None = None  # seconds per phoneme (None: as the model says)
+    # the expression the engine wrote on it (the performance, a score rule), not a person: never warned of
+    auto: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     # the beats the score gives the note, where a performance has moved its start (hinase_toki.perform's timing;
     # None: `beats`): what a gesture that depends on the note's length is decided by (_pitch.gesture_pitch)
     written: float | None = None

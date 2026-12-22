@@ -17,6 +17,11 @@ text score into them: `voice.sing(score).save("vocal.wav")` sings a score into a
 A `.txt` is UTF-8 (a byte order mark is skipped). A lyric with spaces in it, which is how a `.ustx` carries
 phonemes (`k a cl`), is written in double quotes: `"k a cl" A4 1 ph=k,a,cl`.
 
+A note of a performed score keeps which of its `br`, `voi` and `ten` the performance wrote, not a person
+(`[あ, D5, 2, {ten: -1.5, auto: [ten]}]`): the warning of a score that leaves the range the voices were trained on
+(docs/performance.md) is for what a person wrote only. Take a key out of `auto` when you change its value by hand.
+Nothing sung reads it, and no other format keeps it.
+
 A `.toki.yaml` can name how it is sung:
 
 ```yaml
