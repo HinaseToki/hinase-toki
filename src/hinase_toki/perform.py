@@ -757,6 +757,8 @@ def _pins(want: Feel, base: Performance) -> Feel:
         for gesture, length in LENGTH_OF.items() if want.rev >= styles.REV else ():
             if gesture in kept and length in n:  # a gesture changed: the length on its line is the person's as well
                 kept[length] = n[length]
+        if want.rev >= styles.REV and n.get("vib") == 0 and set(SHAKEN) & set(kept):
+            kept["vib"] = n["vib"]  # straight beside a vibrato's shape: said, not left to the engine (_Engine.shaken)
         if kept:
             notes.append({"beat": n["beat"], **kept})
     return Feel(
@@ -830,6 +832,12 @@ class _Engine:
         self.pins: dict[float, dict[str, Any]] = {}
         self.middle = 0.0
         self.gets: list[float] = []  # how much of a style's model and tone each part gets
+
+    def length(self, i: int) -> float:
+        """Row i's length in seconds. At revision 2 to the microsecond: the times are sums, and equal notes must fall
+        on the same side of a length a style names (a quarter at 100 bpm is 0.6 s, wherever in the song it is)."""
+        dur = self.when[i + 1] - self.when[i]
+        return dur if self.style is None else round(dur, 6)
 
     # ---- the song's parts
     def find_parts(self) -> None:
@@ -906,6 +914,8 @@ class _Engine:
                     **line.dyn(k),
                     **line.rough(k),
                 }
+                if got.get("vib") == 0 and self.shaken(i):
+                    del got["vib"]
                 if got:
                     auto[i] = got
         for i, b in enumerate(self.starts[:-1]):  # a person's lines over the engine's
@@ -914,10 +924,19 @@ class _Engine:
                 auto[i] = {**auto.get(i, {}), **mine}
         return auto
 
+    def shaken(self, i: int) -> bool:
+        """Whether a style's "straight" is not for row i: a person shaped a vibrato on it without saying how deep, so
+        the voice's own is meant. Unless they asked for none, in the whole song or in this part of it."""
+        beat = self.starts[i]
+        if self.style is None or not set(SHAKEN) & {*self.rows[i].expr, *self.pins.get(round(beat, 4), {})}:
+            return False
+        said = "vibrato" in self.want.elements or "vibrato" in self.part(beat)
+        return not (said and self.amount("vibrato", beat) == 0)
+
     # ---- written into the score
     def expression(self, i: int, got: Mapping[str, Any], asked: Mapping[str, Any]) -> dict[str, float]:
         """What row i gets written on it: the choices (got) that the note's own expression leaves free."""
-        n, beat, dur = self.rows[i], self.starts[i], self.when[i + 1] - self.when[i]
+        n, beat, dur = self.rows[i], self.starts[i], self.length(i)
         own, s = set(n.expr), self.part(beat)
         new: dict[str, float] = {}
         for key in ("scoop", "fall", "vib", "rough"):
@@ -941,8 +960,6 @@ class _Engine:
         if self.style is not None:
             if "drop" in own | set(asked) and "fall" not in asked:  # it lets go as the person wrote
                 new.pop("fall", None)
-            if new.get("vib") == 0 and "vib" not in asked and set(SHAKEN) & (own | set(asked)):
-                del new["vib"]  # the person shaped a vibrato without saying how deep: the voice's own is meant
             new.update(self.gestures(i, got, own, asked, new))
             new.update(self.styled(i, float(got.get("dyn", 0.0)), own, asked))
         elif "dyn" not in own:
@@ -957,7 +974,7 @@ class _Engine:
         """A note's level (its part's, growing, and its own share of the line) and what goes with it: how far the
         sung level is brought to it (fit), and the timbre: louder is brighter (tilt), less breathy, more voiced, the
         formants a little up; softer is less tense (ten, a voice that takes it; louder more only if the voice says)."""
-        beat, dur = self.starts[i], self.when[i + 1] - self.when[i]
+        beat, dur = self.starts[i], self.length(i)
         s, d, many = self.part(beat), self.amount("dynamics", beat), len(self.parts) > 1
         rise = RISE * d * (beat - s["from"]) / max(s["to"] - s["from"], 1e-9) if many else 0.0
         new: dict[str, float] = {}
@@ -1034,7 +1051,7 @@ class _Engine:
                 out = {k: v for k, v in out.items() if k not in ours or k in asked}
         if "drop" in gone and "drop" not in asked:
             out.pop("drop_ms", None)
-        shape, dur = self.block("pitch", "vib"), self.when[i + 1] - self.when[i]
+        shape, dur = self.block("pitch", "vib"), self.length(i)
         said: dict[str, Any] = {
             **self.rows[i].expr,
             **asked,
@@ -1076,7 +1093,7 @@ class _Engine:
         inside the style's limits. A level the person wrote on the note is the level. What goes with a tone key
         (pres_hz with pres, keep with any of them) is written only where the style wrote that key (asked: what a
         feel file's line says of the note)."""
-        beat, dur = self.starts[i], self.when[i + 1] - self.when[i]
+        beat, dur = self.starts[i], self.length(i)
         s, d, many = self.part(beat), self.amount("dynamics", beat), len(self.parts) > 1
         new: dict[str, float] = {"rev": float(styles.REV)}
         if "dyn" in own:
@@ -1171,7 +1188,7 @@ class _Engine:
     def words(self, i: int, own: set[str]) -> dict[str, float]:
         """diction on a note: how much its first consonant is articulated (short notes most), and on a short note
         the share of it the vowel keeps."""
-        beat, dur = self.starts[i], self.when[i + 1] - self.when[i]
+        beat, dur = self.starts[i], self.length(i)
         q = self.amount("diction", beat)
         more = self.gotten(beat) * float(self.block("model").get("vs", 0.0))  # a style's: added to the vowel's share
         more = _limits.clamp({"vs": more})["vs"]
@@ -1192,13 +1209,13 @@ class _Engine:
     def swell(self, i: int, last: bool) -> list[tuple[float, float]]:
         """Points (s, dB) of a held note's own shape: it starts under its level, swells past it and decays (a
         line's last note is left to its release)."""
-        a, e = self.when[i], self.when[i + 1]
+        a, e, dur = self.when[i], self.when[i + 1], self.length(i)
         d = self.amount("dynamics", self.starts[i])
-        if not d or e - a < SWELL_FROM or "dyn" in self.rows[i].expr:
+        if not d or dur < SWELL_FROM or "dyn" in self.rows[i].expr:
             return []
         size = d * min(1.0, (e - a) / 0.9)
         pts = [(a - 0.03, 0.0), (a + 0.01, -1.5 * size), (a + 0.4 * (e - a), 1.5 * size)]
-        return pts + ([(e - 0.31, 0.0)] if last and e - a > 0.6 else [(e - 0.01, -2.5 * size), (e + 0.03, 0.0)])
+        return pts + ([(e - 0.31, 0.0)] if last and dur > 0.6 else [(e - 0.01, -2.5 * size), (e + 0.03, 0.0)])
 
     def run(self) -> Performance:
         rows, starts, when, want = self.rows, self.starts, self.when, self.want
@@ -1264,11 +1281,13 @@ class _Engine:
         _add(out, "dynamics", sorted(dict(points).items()))
         keys = NOTE_KEYS if self.style is None else (*NOTE_KEYS, *STYLE_KEYS)
         auto = self.left_free(auto)
-        listed = [
-            {"beat": round(starts[i], 4), "lyric": rows[i].lyric, **{k: got[k] for k in keys if k in got}}
-            for i, got in sorted(auto.items())
-            if any(k in got for k in keys)
-        ]
+        listed = []
+        for i, got in sorted(auto.items()):
+            line = {k: got[k] for k in keys if k in got}
+            if self.style is not None:  # and what else a person's line says of the note (its vib_rate, its br)
+                line.update({k: v for k, v in self.pins.get(round(starts[i], 4), {}).items() if k not in line})
+            if line:
+                listed.append({"beat": round(starts[i], 4), "lyric": rows[i].lyric, **line})
         shown = [
             {
                 "from": round(s["from"], 4),
@@ -1317,7 +1336,7 @@ class _Line:
         self.mids = [int(rows[i].midi) for i in ln]  # type: ignore[arg-type]
         self.lo, self.hi = min(self.mids), max(self.mids)
         self.a, self.e = when[ln[0]], when[ln[-1] + 1]
-        self.top = max(ln, key=lambda i: (int(rows[i].midi), when[i + 1] - when[i]))  # type: ignore[arg-type]
+        self.top = max(ln, key=lambda i: (int(rows[i].midi), eng.length(i)))  # type: ignore[arg-type]
         self.after = _rest_after(rows, when, ln[-1])
         self.before = _rest_before(rows, when, ln[0])
         self.shares: list[float] | None = None  # each note's share of the dynamics, once asked for
@@ -1328,7 +1347,7 @@ class _Line:
         return (
             i,
             self.eng.starts[i],
-            self.eng.when[i + 1] - self.eng.when[i],
+            self.eng.length(i),
             self.mids[k] - self.mids[k - 1] if k else 0,
         )
 
@@ -1474,6 +1493,8 @@ class _StyledLine(_Line):
     def __init__(self, eng: _Engine, ln: list[int], high: int) -> None:
         super().__init__(eng, ln, high)
         self.time = eng.block("time")
+        self.rest = self.before  # as it is timed: what a late line adds to it is weighed against the phrases' edges
+        self.before, self.after = round(self.before, 6), round(self.after, 6)  # as a note's length (_Engine.length)
         self.scooped = self._scoops()
 
     def _scoops(self) -> set[int]:
@@ -1513,7 +1534,7 @@ class _StyledLine(_Line):
         while j and not _sung(eng.rows[j - 1]):
             j -= 1
         end, per = eng.score.time_at(eng.starts[i] + eng.moved(i, by)), eng.score.tempo_map[0][1] / 60
-        rest, more = self.before, by / 1000
+        rest, more = self.rest, by / 1000
         if any(rest < edge <= rest + more + eps for edge in (0.25, CUT_PAUSE, 0.6)):
             return {}
         if any((eng.when[i] - a) * per < 1.0 <= (end - a) * per + eps for a in (eng.when[i - 1], eng.when[j])):

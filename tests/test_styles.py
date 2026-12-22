@@ -459,6 +459,49 @@ def test_a_vibrato_shaped_by_hand_is_not_taken_away():
     assert "vib" not in a.expr and b.expr["vib"] == 0.0
 
 
+@pytest.mark.parametrize("name", ["lead@2", "clear@2"])
+def test_no_vibrato_asked_for_is_none_on_a_note_with_a_vibratos_shape_too(name):
+    s = toki.Score([N("か", 60, 1), N("ら", 62, 4, vib_rate=6.0), N("あ", 65, 6)], 120)
+    feel = perform.Feel.parse(name).with_set(["vibrato=0"])
+    assert [n.expr.get("vib") for n in notes(sung(feel, s))][1:] == [0.0, 0.0]
+    part = {"feel": name, "sections": [{"from": 0, "to": 5, "vibrato": 0}, {"from": 5, "to": 11}]}
+    assert notes(sung(part, s))[1].expr["vib"] == 0.0
+
+
+@pytest.mark.parametrize("own", [{"vib_delay": 0.3}, {"vib_rate": 6.0}, {}])
+@pytest.mark.parametrize("name", ["lead@2", "rock@2", "shout@2", "clear@2", "close:0.2@2"])
+@pytest.mark.parametrize(
+    "more",
+    [
+        {},
+        {"elements": {"vibrato": 0}},
+        {"elements": {"vibrato": 0.01}},
+        {"elements": {"vibrato": 1}},
+        {"sections": [{"from": 0, "to": 3, "vibrato": 0}, {"from": 3, "to": 6, "vibrato": 1}]},
+        {"sections": [{"from": 0, "to": 3, "vibrato": 1}, {"from": 3, "to": 6, "scale": 0}]},
+    ],
+)
+def test_a_saved_file_lists_the_vibrato_that_was_sung(tmp_path, name, own, more):
+    s = toki.Score([N("か", 69, 1), N("ら", 72, 2, **own), N("と", 71, 1), N("あ", 69, 2, **own)], 120)
+    done = sung({"feel": name, **more}, s)
+    listed = {n["beat"]: n.get("vib") for n in done.notes}
+    assert [listed.get(b) for b in (0, 1, 3, 4)] == [n.expr.get("vib") for n in notes(done)]
+    again = sung(done.save(tmp_path / "x.feel.yaml"), s)
+    assert [n.expr for n in again.score] == [n.expr for n in done.score]
+
+
+@pytest.mark.parametrize(
+    "line", [{"vib_rate": 6.0}, {"vib_delay": 0.3}, {"br": 2.0}, {"vib": 0}, {"vib": 0, "vib_rate": 6.0}]
+)
+@pytest.mark.parametrize("name", ["lead@2", "clear@2"])
+def test_a_saved_file_keeps_every_key_of_a_persons_line(tmp_path, name, line):
+    s = toki.Score([N("か", 69, 1), N("ら", 72, 2), N("と", 71, 1, vib_rate=6.0), N("あ", 69, 2, vib_delay=0.3)], 120)
+    done = sung({"feel": name, "notes": [{"beat": b, **line} for b in (1, 3, 4)]}, s)
+    again = sung(done.save(tmp_path / "x.feel.yaml"), s)
+    assert [n.expr for n in again.score] == [n.expr for n in done.score]
+    assert all(notes(done)[i].expr[k] == v for i in (1, 2, 3) for k, v in line.items())
+
+
 def test_auto_that_sings_plain_takes_a_style_too(tmp_path):
     s = toki.Score([N("か", 60, 1, dyn=-3), N("ら", 62, 1, br=2), N("と", 64, 1), N("あ", 65, 2)], 120)
     feel = {"feel": "auto", "rev": 2, "style": {"tone": {"pres": 2}}}
@@ -771,6 +814,40 @@ def test_every_long_note_gets_the_vibrato_the_style_asks(feel, deep):
     for seed in (1, 2, 3):
         got = [n.expr["vib"] for n in notes(sung(feel, HELD, seed))]
         assert min(got) >= 0.84 * deep - 0.005 and max(got) <= 1.16 * deep + 0.005
+
+
+def equal(bpm, beats):
+    """Four lines of four notes as long as each other, a beat of rest after each line."""
+    line = [N("ら", 60 + 5 * k % 9, beats) for k in range(4)]
+    return toki.Score([*line, N.rest(1)] * 4, bpm)
+
+
+@pytest.mark.parametrize(
+    "name, bpm, beats",
+    [("rock", 100, 1), ("sweet", 100, 1), ("close", 100, 1), ("shout", 75, 1), ("shout", 150, 2), ("lead", 180, 1.5)],
+)
+def test_a_note_just_as_long_as_the_style_holds_one_from_gets_the_vibrato(name, bpm, beats):
+    assert min(n.expr["vib"] for n in notes(sung(f"{name}@2", equal(bpm, beats)))) > 0
+
+
+@pytest.mark.parametrize("bpm, beats", [(80, 1 / 3), (180, 0.75), (120, 0.5)])
+def test_every_note_of_a_quarter_second_is_told_the_same(bpm, beats):
+    for n in notes(sung("clear@2", equal(bpm, beats))):
+        assert "center" in n.expr and "br" not in n.expr
+    for n in notes(sung("husky@2", equal(bpm, beats))):
+        assert not {"br", "voi", "gen"} & set(n.expr)
+
+
+@pytest.mark.parametrize("name", list(styles.STYLES))
+@pytest.mark.parametrize("seconds", [0.18, 0.25, 0.3, 0.45, 0.5, 0.6, 0.8])
+def test_equal_notes_get_the_same_keys_from_the_lengths_of_a_style(name, seconds):
+    """What is not drawn or placed is on all of them or on none, at every tempo."""
+    for bpm in (72, 90, 100, 133, 180):
+        got = [
+            set(n.expr) & {"vib", "center", "voi", "gen", "vs"}
+            for n in notes(sung(name + "@2", equal(bpm, seconds * bpm / 60)))
+        ]
+        assert all(g == got[0] for g in got), (bpm, got)
 
 
 def test_a_vibrato_too_small_to_sing_is_none_on_every_note():
