@@ -1,0 +1,1 @@
+voice_clip.npz: 2.6 s of Toki 1.5 singing "せんせいにいえな" from one of the project's own test sentences (plain, no performance), mono 44.1 kHz 16-bit, with its pitch per 512-sample frame (measured from the audio) and its phonemes' frames (the two s measured, the rest from the note grid); used by tests/test_tone.py.
