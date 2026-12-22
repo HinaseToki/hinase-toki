@@ -13,12 +13,15 @@ import numpy as np
 from . import _finish, _rough
 from ._audio import FT, Array
 from ._curves import (
+    LEVEL_KEYS,
     clamp_durations,
     dynamics_gain,
     fast_velocity,
     floor_vowels,
     gate,
+    head_window,
     high_notes,
+    level_shape,
     phoneme_curve,
     scale_durations,
     set_lengths,
@@ -26,7 +29,18 @@ from ._curves import (
 )
 from ._lanes import Lane, frame_times, per_note
 from ._lanes import apply as apply_lane
-from ._pitch import add_vibrato, center_notes, flatten_notes, lift_attacks, shape_pitch, sing_long, steady_notes
+from ._pitch import (
+    GESTURES,
+    add_vibrato,
+    center_notes,
+    flatten_notes,
+    gesture_pitch,
+    lift_attacks,
+    own_vibrato,
+    shape_pitch,
+    sing_long,
+    steady_notes,
+)
 from ._score import Note, frame_counts
 from ._session import (  # noqa: F401
     NOISE_GRAPHS,
@@ -267,8 +281,9 @@ class Voice:
 
     def shape(self, pitch: Array, base: Array, notes: list[Note], nf: list[int], o: Options) -> Array:
         """The pitch model's line [1, n] as it is sung: notes kept on pitch, held level, vibrato, each note's own
-        scoop / fall / cents / portamento, then the song's pitch lane. One chain for a first plan and for every
-        prediction after it (replan, retake), so a phrase predicted again is shaped like the rest."""
+        scoop / fall / cents / portamento and gestures (kobushi, flip, ovs, drop), then the song's pitch lane. One
+        chain for a first plan and for every prediction after it (replan, retake), so a phrase predicted again is
+        shaped like the rest."""
         limits = [n.expr.get("center") for n in notes]
         if o.center is not None or any(x is not None for x in limits):
             pitch = center_notes(
@@ -294,6 +309,8 @@ class Voice:
         if o.hold_late:
             pitch = steady_notes(pitch, nf, notes, o.attack, o.hold)
         pitch = shape_pitch(pitch, nf, notes)
+        if any(n.expr.keys() & GESTURES for n in notes):  # kobushi, flip, ovs, drop
+            pitch = gesture_pitch(pitch, nf, notes)
         lane = self.lanes.get("pitch")
         shaped: Array = apply_lane(
             pitch,
@@ -348,6 +365,8 @@ class Voice:
             sung = np.concatenate([np.full(d, float(p in SUNG), np.float32) for p, d in zip(ph, durs)])
             amount = apply_lane(amount, lane, frame_times(self.t0, n, FT)) * sung
         amount = np.clip(amount[0], 0.0, 1.0)
+        if any("rough_len" in n.expr for n in notes):  # rough over the note's first rough_len seconds alone
+            amount = amount * head_window(ph, durs, ph_note, notes, "rough_len")
         if not amount.any():
             return {}
         default = _rough.code(_rough.DEFAULT)
@@ -432,7 +451,11 @@ class Voice:
             "depth": np.array(o.depth, np.float32),
             "steps": np.array(o.steps, np.int64),
         }
-        return feeds, apply_lane(curve("dyn"), self.lanes.get("dynamics"), times)
+        dyn = apply_lane(curve("dyn"), self.lanes.get("dynamics"), times)
+        if any(n.expr.keys() & LEVEL_KEYS for n in notes):  # a soft onset (on), a level that follows the vibrato (lvib)
+            wave = own_vibrato(nf, notes, o.vib_jitter) if any(n.expr.get("lvib") for n in notes) else None
+            dyn = (dyn + level_shape(ph, durs, ph_note, notes, wave)[None]).astype(dyn.dtype)
+        return feeds, dyn
 
     def acoustic(self, plan: Plan, o: Options) -> tuple[Array, Array, Array]:
         """The mel spectrogram, f0 [1, n] (Hz) and the dynamics (dB per frame) of a plan (its notes' br, dyn, gen and

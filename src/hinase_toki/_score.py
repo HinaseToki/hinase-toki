@@ -36,6 +36,23 @@ EXPRESSION = (
     # since 17.0: a rough voice on the note's vowels (0..1) and its kind (hinase_toki._rough.TYPES, as a number)
     "rough",
     "rough_type",
+    # pitch gestures (cents; hinase_toki._pitch.gesture_pitch): quick turns and how many, a break at the note's edge,
+    # an overshoot after a leap, a fall at the note's end and its length (ms)
+    "kobushi",
+    "kobushi_n",
+    "flip",
+    "ovs",
+    "drop",
+    "drop_ms",
+    # the vibrato's shape: its depth and its rate at the note's end (x), where in the note it starts (0..1)
+    "vib_grow",
+    "vib_ramp",
+    "vib_at",
+    # the level's shape (hinase_toki._curves.level_shape): with the vibrato (dB), a soft onset (ms)
+    "lvib",
+    "on",
+    # rough over the note's first seconds alone
+    "rough_len",
     # since 17.0: made from the sung audio (hinase_toki._finish): the note's level brought to its phrase's (0..1),
     # its tone brighter or darker (dB), its first consonant articulated (0..1)
     "fit",

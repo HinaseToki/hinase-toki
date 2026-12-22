@@ -184,3 +184,133 @@ def test_what_is_asked_is_what_is_sung(performer):
     assert np.abs(song.audio).max() <= 0.98 + 1e-6  # the ceiling: louder is never clipped
     plain = performer.sing(_song(), feel="plain")
     assert diction.evenness(plain.audio, score)["note_sd"] < 0.5  # the voice alone: every note alike
+
+
+# ---------------------------------------------------------------- the level's shape: a soft onset, a level vibrato
+
+
+def _phrase(voice, notes, breaths="none", **experimental):
+    """The plan of a score's first phrase (its notes between two margins), and the whole plan."""
+    plan = voice.plan(toki.Score(notes, 120), options=toki.SingOptions(breaths=breaths), _experimental=experimental)
+    return plan.phrases[0]._plan, plan
+
+
+def _frames_of(pl, lyric_index, sung=True):
+    """The frames of a note's vowels (or, sung=False, of its consonants) in a phrase's plan."""
+    from hinase_toki._text import SUNG as VOICED
+
+    pos, out = 0, []
+    for p, d, k in zip(pl.ph, pl.durs, pl.ph_note):
+        if k == lyric_index and (p in VOICED) == sung:
+            out += range(pos, pos + d)
+        pos += d
+    return np.array(out)
+
+
+def test_a_soft_onset_rises_from_6_db_under_to_the_note_s_level_over_the_time_asked(voice):
+    from hinase_toki._audio import FT
+    from hinase_toki._curves import level_shape
+
+    pl, _ = _phrase(voice, [N("か", "A4", 2, on=40), N("ら", "A4", 2), N.rest(2)])
+    got = level_shape(pl.ph, pl.durs, pl.ph_note, pl.notes)
+    vowel, consonant = _frames_of(pl, 1), _frames_of(pl, 1, sung=False)
+    assert got[vowel[0]] == pytest.approx(-6.0)  # not from -12: that is a fader
+    t = (vowel - vowel[0]) * FT
+    assert np.all(got[vowel[t >= 0.04]] == 0) and np.all(np.diff(got[vowel]) >= 0)
+    half = np.interp(-3.0, got[vowel[:6]], t[:6])  # a raised cosine: half the way at half the time
+    assert half == pytest.approx(0.02, abs=0.003)
+    assert len(consonant) and not got[consonant].any()  # the k before it is as loud as ever
+    assert not np.delete(got, vowel).any()
+
+
+def test_a_soft_onset_is_at_most_60_ms_and_is_not_read_inside_a_line():
+    from hinase_toki._audio import FT
+    from hinase_toki._curves import level_shape
+    from hinase_toki._score import Note
+
+    soft = {"on": 40.0}
+    notes = [
+        Note("", None, 1),
+        Note("か", 69, 2, {"on": 500.0}),  # the line's first note
+        Note("ら", 69, 2, dict(soft)),  # inside the line
+        Note("AP", None, 1, dict(soft)),  # a breath has no onset
+        Note("と", 69, 2, dict(soft)),  # after the breath: a line starts
+        Note("", None, 1, dict(soft)),
+        Note("あ", 69, 2, dict(soft)),  # after a rest
+        Note("", None, 1),
+    ]
+    ph = ["SP", "k", "a", "r", "a", "AP", "t", "o", "SP", "a", "SP"]
+    ph_note = [0, 1, 1, 2, 2, 3, 4, 4, 5, 6, 7]
+    durs = [20, 6, 40, 6, 40, 20, 6, 40, 20, 40, 20]
+    got = level_shape(ph, durs, ph_note, notes)
+    at = np.cumsum([0, *durs])
+    ka, ra, to, a = (got[at[k] : at[k + 1]] for k in (2, 4, 7, 9))
+    t = np.arange(40) * FT
+    assert ka[0] == pytest.approx(-6.0) and np.all(ka[t >= 0.06] == 0) and ka[t < 0.05].max() < 0  # 60 ms, not 500
+    assert not ra.any()
+    for onset in (to, a):
+        assert onset[0] == pytest.approx(-6.0) and np.all(onset[t >= 0.04] == 0) and onset[1] < 0
+    assert not np.concatenate([got[at[k] : at[k + 1]] for k in (0, 1, 3, 5, 6, 8, 10)]).any()
+    assert not level_shape(ph, durs, ph_note, [n.copy(expr={}) for n in notes]).any()
+    assert not level_shape(ph, durs, ph_note, [n.copy(expr={"on": 0.0}) for n in notes]).any()
+
+
+def test_a_level_vibrato_moves_with_the_pitch_vibrato_by_the_db_asked(voice):
+    from hinase_toki._curves import level_shape
+    from hinase_toki._pitch import own_vibrato
+
+    shape = dict(vib=0.3, vib_rate=5.5, vib_at=0.3, vib_grow=1.6, vib_ramp=1.1)
+    for jitter in (False, True):
+        notes = [N("か", "A4", 2), N("ら", "A4", 6, lvib=1.5, **shape), N.rest(2)]
+        pl, plan = _phrase(voice, notes, vib_jitter=jitter)
+        still, _ = _phrase(voice, [notes[0], notes[1].replace(vib=0.0), notes[2]], vib_jitter=jitter)
+        wave = own_vibrato(pl.nf, pl.notes, jitter)
+        got = level_shape(pl.ph, pl.durs, pl.ph_note, pl.notes, wave)
+        vowel = _frames_of(pl, 2)[6:-6]  # away from the vowel's edges, where the level eases in
+        pitch = (pl.pitch[0] - still.pitch[0])[vowel]  # the vibrato as it is sung, semitones
+        assert np.abs(pitch).max() == pytest.approx(0.3 * 1.6, abs=0.1)
+        assert np.allclose(got[vowel], 1.5 * pitch / 0.3, atol=0.01)  # in phase, same start, growth and rate
+        assert np.corrcoef(got[vowel], pitch)[0, 1] > 0.999
+        assert not got[_frames_of(pl, 1)].any() and not got[_frames_of(pl, 2, sung=False)].any()
+        # without the wave, or without a vibrato of its own, the note's level stays where it is
+        assert not level_shape(pl.ph, pl.durs, pl.ph_note, pl.notes).any()
+        none = own_vibrato(still.nf, still.notes)
+        assert not none.any() and not level_shape(still.ph, still.durs, still.ph_note, still.notes, none).any()
+
+
+def test_the_level_s_shape_is_part_of_the_dynamics_the_voice_sings_and_bakes(voice, tmp_path):
+    import yaml
+
+    from hinase_toki import openutau
+
+    plain = [N("か", "A4", 2, dyn=-3), N("ら", "A4", 6, vib=0.3, vib_rate=5.0, vib_delay=0.5), N.rest(2)]
+    shaped = [plain[0].replace(on=60), plain[1].replace(lvib=2.0), plain[2]]
+    (a, pa), (b, pb) = _phrase(voice, plain), _phrase(voice, shaped)
+    (fa, da), (fb, db) = voice._engine.conditions(a, pa.options), voice._engine.conditions(b, pb.options)
+    assert all(np.array_equal(fa[k], fb[k]) for k in fa)  # the level alone: what the model is given stays
+    assert db.dtype == da.dtype and db.shape == da.shape
+    from hinase_toki._curves import level_shape
+    from hinase_toki._pitch import own_vibrato
+
+    want = level_shape(b.ph, b.durs, b.ph_note, b.notes, own_vibrato(b.nf, b.notes))
+    assert np.allclose(db[0] - da[0], want, atol=1e-5) and np.abs(want).max() == pytest.approx(6.0, abs=0.01)
+    vowel = _frames_of(b, 2)
+    assert (db[0] - da[0])[vowel].max() == pytest.approx(2.0, abs=0.1)
+    assert (db[0] - da[0])[vowel].min() == pytest.approx(-2.0, abs=0.1)
+    # sung: quieter at the soft onset, louder and quieter with the vibrato
+    loud, soft = (voice._engine.voice_phrase(x, pa.options).wav for x in (a, b))
+    onset = _frames_of(b, 1)[0] * 512
+    first = slice(onset + 256, onset + 512)  # a frame's level is reached at its middle
+    assert np.abs(soft[first]).max() < 0.6 * np.abs(loud[first]).max()
+    later = slice(onset + 8 * 512, onset + 16 * 512)
+    assert np.array_equal(soft[later], loud[later])
+    held = slice(vowel[60] * 512, vowel[-20] * 512)
+    assert np.abs(soft[held]).max() > 1.2 * np.abs(loud[held]).max()
+    # baked: DYN (0.1 dB) carries it with no change to the bake
+    openutau.bake(voice, toki.Score(shaped, 120), tmp_path / "s.ustx")
+    part = yaml.safe_load((tmp_path / "s.ustx").read_text(encoding="utf-8"))["voice_parts"][0]
+    dyn = next(c for c in part["curves"] if c["abbr"] == "dyn")
+    on_ka = [y for x, y in zip(dyn["xs"], dyn["ys"]) if x < 2 * 480]
+    on_ra = [y for x, y in zip(dyn["xs"], dyn["ys"]) if 3 * 480 < x < 7 * 480]
+    assert min(on_ka) == pytest.approx(-90, abs=6)  # -3 dB and the onset's -6 dB
+    assert max(on_ra) == pytest.approx(20, abs=2) and min(on_ra) == pytest.approx(-20, abs=2)

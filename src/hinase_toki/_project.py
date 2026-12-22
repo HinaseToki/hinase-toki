@@ -38,6 +38,8 @@ def _note(row: Any, i: int) -> Note:
         raise ScoreError(f"notes[{i}]: [lyric, NOTE, beats, {{expression}}]")
     lyric, pitch, beats = str(row[0]), row[1], float(row[2])
     extra = dict(row[3]) if len(row) > 3 and row[3] else {}
+    if True in extra:  # a bare `on:` is YAML's true: the soft onset is meant
+        extra["on"] = extra.pop(True)
     if lyric in ("-", "R"):
         return Note.rest(beats)
     if lyric == "AP":

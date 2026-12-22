@@ -1,0 +1,347 @@
+"""Pitch gestures a note asks for (kobushi, flip, ovs, drop) and the shape of its vibrato (vib_grow, vib_ramp,
+vib_at): each curve's size and timing, that it comes back to the note, and that it is sung and baked as written."""
+
+import numpy as np
+import pytest
+import yaml
+
+import hinase_toki as toki
+from hinase_toki import _pitch, _ustx, _voice, openutau
+from hinase_toki._audio import FT
+from hinase_toki._score import Note, frame_counts
+
+N = toki.Note
+NO_BREATHS = toki.SingOptions(breaths="none")  # the phrase's notes are the score's: no breath before them
+CENTS = 5.0  # a gesture's size is within this of what was asked
+SECONDS = 0.010  # and its timing within this
+
+
+def _curve(*notes, beat=0.5, fn=_pitch.gesture_pitch):
+    """The cents a function of _pitch adds over each note of a line (a beat is `beat` s), and the notes' frames."""
+    frames = frame_counts([n.beats * beat for n in notes])
+    added = fn(np.zeros((1, sum(frames)), np.float32), frames, list(notes))[0] * 100
+    edges = np.cumsum([0, *frames])
+    return [added[a:b].astype(float) for a, b in zip(edges, edges[1:])], frames
+
+
+def _crossing(y, level, last=False):
+    """The time (s) a curve first (or last) crosses `level`, between frames."""
+    over = np.flatnonzero((y[:-1] - level) * (y[1:] - level) <= 0)
+    i = int(over[-1] if last else over[0])
+    return float((i + (level - y[i]) / (y[i + 1] - y[i])) * FT)
+
+
+def _tops(y):
+    return [i for i in range(1, len(y) - 1) if y[i] > y[i - 1] and y[i] >= y[i + 1] and y[i] > 1.0]
+
+
+# ---------------------------------------------------------------- kobushi
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_a_kobushi_is_that_many_turns_of_the_size_asked_and_comes_back_to_the_note(count):
+    (y,), (n,) = _curve(Note("ら", 69, 2, {"kobushi": 80, "kobushi_n": count}))
+    tops = _tops(y)
+    assert len(tops) == count
+    for j, i in enumerate(tops):
+        assert y[i] == pytest.approx(80, abs=CENTS)
+        assert i * FT == pytest.approx(0.35 * n * FT + 0.045 + 0.12 * j, abs=SECONDS)  # 90 ms each, 30 ms apart
+    first, last = tops[0] * FT - 0.045, tops[-1] * FT + 0.045
+    t = np.arange(n) * FT
+    assert np.all(y[(t < first - SECONDS) | (t > last + SECONDS)] == 0)  # the note itself everywhere else
+    assert y[0] == 0 and y[-1] == 0 and y.min() >= 0
+    if count > 1:  # between two turns the pitch is back on the note
+        between = y[tops[0] : tops[1]]
+        assert between.min() == pytest.approx(0, abs=CENTS)
+
+
+def test_a_kobushi_alone_is_one_turn_and_downward_when_asked_so():
+    (y,), _ = _curve(Note("ら", 69, 2, {"kobushi": -60}))
+    assert len(_tops(-y)) == 1 and y.min() == pytest.approx(-60, abs=CENTS) and y.max() == 0
+
+
+def test_a_kobushi_is_left_out_of_a_short_note_and_fits_inside_one_just_long_enough():
+    (short,), _ = _curve(Note("ら", 69, 0.8, {"kobushi": 80}))  # 0.4 s
+    assert not short.any()
+    (y,), _ = _curve(Note("ら", 69, 0.92, {"kobushi": 80, "kobushi_n": 3}))  # 0.46 s
+    assert len(_tops(y)) == 3 and y[0] == 0 and y[-1] == 0
+
+
+def test_more_than_three_turns_are_three():
+    (y,), _ = _curve(Note("ら", 69, 4, {"kobushi": 80, "kobushi_n": 9}))
+    assert len(_tops(y)) == 3
+
+
+# ---------------------------------------------------------------- flip
+def test_a_flip_breaks_upward_over_the_note_s_last_40_ms():
+    (y,), (n,) = _curve(Note("ら", 69, 2, {"flip": 150}))
+    end = (n - 1) * FT
+    assert y[-1] == pytest.approx(150, abs=CENTS)
+    assert np.all(y[np.arange(n) * FT < end - 0.04 - SECONDS] == 0)
+    assert _crossing(y, 75) == pytest.approx(end - 0.02, abs=SECONDS)  # halfway up, halfway through
+    assert np.all(np.diff(y) >= 0)
+
+
+def test_a_flip_below_zero_enters_from_above_over_the_note_s_first_30_ms():
+    (y,), (n,) = _curve(Note("ら", 69, 2, {"flip": -150}))
+    assert y[0] == pytest.approx(150, abs=CENTS)
+    assert np.all(y[np.arange(n) * FT > 0.03 + SECONDS] == 0)
+    assert _crossing(y, 75) == pytest.approx(0.015, abs=SECONDS)
+    assert np.all(np.diff(y) <= 0)
+
+
+# ---------------------------------------------------------------- overshoot
+@pytest.mark.parametrize("before, sign", [(64, 1), (76, -1)])
+def test_an_overshoot_goes_past_the_note_in_the_leap_s_direction_and_dies_away(before, sign):
+    (_, y), (_, n) = _curve(Note("か", before, 2), Note("ら", 69, 2, {"ovs": 40}))
+    top = int(np.argmax(sign * y))
+    assert sign * y[top] == pytest.approx(40, abs=CENTS)
+    assert top * FT == pytest.approx(_pitch.OVS_RISE, abs=SECONDS)
+    t = np.arange(n) * FT
+    assert np.all(y[t > top * FT + 0.12 + SECONDS] == 0)  # a raised cosine over 120 ms, then the note
+    assert _crossing(sign * y[top:], 20) + top * FT == pytest.approx(top * FT + 0.06, abs=SECONDS)
+    assert y[0] == 0 and np.all(sign * y >= 0)  # no step where the note starts
+    assert np.abs(np.diff(y)).max() < 25  # and none inside
+
+
+def test_an_overshoot_needs_a_leap():
+    for line in (
+        [Note("ら", 69, 2, {"ovs": 40})],  # no note before
+        [Note("か", 69, 2), Note("ら", 69, 2, {"ovs": 40})],  # the same pitch again
+        [Note("か", 64, 2), Note("", None, 1), Note("ら", 69, 2, {"ovs": 40})],  # after a rest
+    ):
+        ys, _ = _curve(*line)
+        assert not ys[-1].any()
+
+
+# ---------------------------------------------------------------- drop
+@pytest.mark.parametrize("ms", [None, 60, 250])
+def test_a_drop_falls_by_the_cents_asked_over_the_note_s_last_stretch(ms):
+    (y,), (n,) = _curve(Note("ら", 69, 2, {"drop": 200, **({"drop_ms": ms} if ms else {})}))
+    took = (ms or 130) / 1000
+    end = (n - 1) * FT
+    assert y[-1] == pytest.approx(-200, abs=CENTS)
+    assert np.all(y[np.arange(n) * FT < end - took - SECONDS] == 0)
+    assert _crossing(y, -100) == pytest.approx(end - took / 2, abs=SECONDS)  # a cosine: half the fall at half time
+    assert np.all(np.diff(y) <= 0)
+
+
+def test_a_drop_takes_at_most_half_of_a_short_note():
+    (y,), (n,) = _curve(Note("ら", 69, 0.3, {"drop": 200}))  # 0.15 s
+    assert y[-1] == pytest.approx(-200, abs=CENTS) and np.all(y[: n // 2 - 1] == 0)
+
+
+def test_gestures_add_up_and_leave_the_other_notes_alone():
+    both = {"ovs": 40, "kobushi": 50, "flip": 100}
+    line = [Note("か", 64, 2, {"drop": 100}), Note("ら", 69, 2, both), Note("", None, 1)]
+    ys, _ = _curve(*line)
+    alone = [
+        _curve(line[0], Note("ら", 69, 2, {key: line[1].expr[key]}), line[2])[0][1]
+        for key in ("ovs", "kobushi", "flip")
+    ]
+    assert np.allclose(ys[1], np.sum(alone, axis=0), atol=1e-3)
+    assert ys[0][-1] == pytest.approx(-100, abs=CENTS) and not ys[2].any()
+    rest, _ = _curve(Note("", None, 2, {"drop": 100, "kobushi": 50, "flip": 100}))
+    assert not rest[0].any()  # a rest has no pitch to bend
+
+
+def test_zero_asks_for_nothing():
+    (y,), _ = _curve(Note("ら", 69, 2, {"kobushi": 0, "flip": 0, "ovs": 0, "drop": 0}))
+    assert not y.any()
+
+
+# ---------------------------------------------------------------- vibrato shape
+def _vib(**expr):
+    """A 2 s note's vibrato (cents per frame) with a square envelope, so that only the keys under test shape it."""
+    e = {"vib": 0.5, "vib_rate": 5.0, "vib_delay": 0.4, "vib_in": 0.001, "vib_out": 0.001, **expr}
+    (y,), (n,) = _curve(Note("ら", 69, 4, e), fn=_pitch.add_vibrato)
+    return y, np.arange(n) * FT
+
+
+def _zeros(y, t):
+    """The times the vibrato crosses the note upward."""
+    return np.array([t[i] + FT * -y[i] / (y[i + 1] - y[i]) for i in range(len(y) - 1) if y[i] < 0 <= y[i + 1]])
+
+
+def test_vib_grow_scales_the_depth_from_one_at_the_vibrato_s_start_to_the_factor_at_the_note_s_end():
+    base, t = _vib()
+    grown, _ = _vib(vib_grow=1.8)
+    on = np.abs(base) > 5
+    ratio = grown[on] / base[on]
+    want = 1 + 0.8 * (t[on] - 0.4) / (2.0 - 0.4)
+    assert np.allclose(ratio, want, atol=0.01)
+    assert np.abs(grown[t > 1.8]).max() == pytest.approx(50 * 1.8, abs=CENTS)  # +-90 cents by the end
+    assert np.abs(grown[(t > 0.4) & (t < 0.6)]).max() == pytest.approx(50, abs=CENTS + 5)
+    assert not grown[t < 0.4 - FT].any()
+
+
+def test_vib_ramp_speeds_the_vibrato_up_to_the_factor_at_the_note_s_end():
+    y, t = _vib(vib_ramp=1.15)
+    z = _zeros(y, t)
+    rate, at = 1 / np.diff(z), (z[:-1] + z[1:]) / 2
+    want = 5.0 * (1 + 0.15 * (at - 0.4) / (2.0 - 0.4))
+    assert np.allclose(rate, want, atol=0.2)  # Hz
+    assert rate[-1] == pytest.approx(5.0 * 1.15, abs=0.2) and rate[0] == pytest.approx(5.0, abs=0.2)
+    assert np.abs(y[t > 0.5]).max() == pytest.approx(50, abs=CENTS)  # the depth is as asked
+    plain, _ = _vib()
+    assert len(_zeros(plain, t)) < len(z)
+
+
+def test_vib_at_starts_the_vibrato_at_that_share_of_the_note_whatever_its_delay():
+    y, t = _vib(vib_at=0.6)
+    assert not y[t < 1.2 - FT].any()
+    assert _zeros(y, t)[0] == pytest.approx(1.2 + 1 / 5.0, abs=SECONDS)  # one cycle in: it started on the note
+    assert np.flatnonzero(np.abs(y) > 5)[0] * FT == pytest.approx(1.2, abs=2 * SECONDS)
+    assert np.abs(y[t > 1.3]).max() == pytest.approx(50, abs=CENTS)
+    moved, _ = _vib(vib_delay=0.6 * len(t) * FT)
+    assert np.allclose(y, moved, atol=0.01)
+
+
+def test_the_three_shape_one_vibrato_together_also_with_a_drifting_one():
+    for jitter in (False, True):
+        frames = frame_counts([2.0])
+        note = Note("ら", 69, 4, {"vib": 0.3, "vib_at": 0.25, "vib_grow": 1.5, "vib_ramp": 1.1})
+        y = _pitch.add_vibrato(np.zeros((1, frames[0]), np.float32), frames, [note], jitter=jitter)[0] * 100
+        t = np.arange(frames[0]) * FT
+        assert not y[t < 0.5 - FT].any() and np.abs(y).max() == pytest.approx(45, abs=10 if jitter else CENTS)
+        z = _zeros(y, t)
+        assert 1 / np.diff(z)[-1] > 1 / np.diff(z)[0]
+
+
+def test_a_long_note_s_own_vibrato_takes_the_same_shape_under_the_natural_option():
+    frames = frame_counts([2.0])
+
+    def sung(**expr):
+        y = _pitch.sing_long(np.zeros((1, frames[0]), np.float32), frames, [Note("ら", 69, 4, expr), Note("", None, 1)])
+        return y[0, : frames[0]] * 100
+
+    t = np.arange(frames[0]) * FT
+    plain, late, grown, fast = sung(), sung(vib_at=0.5), sung(vib_grow=2.0), sung(vib_ramp=1.2)
+    held = t < 1.6  # before the phrase's last note falls
+    assert not late[t < 1.0 - FT].any() and np.abs(late[held]).max() == pytest.approx(25, abs=CENTS)
+    assert np.abs(grown[held]).max() > np.abs(plain[held]).max() * 1.5
+    assert _zeros(fast[held], t[held])[-1] < _zeros(plain[held], t[held])[-1] - 0.05  # the cycles come sooner
+
+
+# ---------------------------------------------------------------- sung and baked
+def _line(**expr):
+    return toki.Score([N("か", "E4", 2), N("ら", "A4", 2, **expr), N("と", "A4", 2), N.rest(2)], 120)
+
+
+def _sung_pitch(voice, score):
+    """The pitch line (MIDI per frame) the voice plans for the score's first phrase, and the phrase."""
+    p = voice.plan(score, options=NO_BREATHS).phrases[0]
+    return np.asarray(p.pitch, float), p
+
+
+@pytest.mark.parametrize(
+    "size, expr",
+    [
+        (80, {"kobushi": 80, "kobushi_n": 2}),
+        (150, {"flip": 150}),
+        (150, {"flip": -150}),
+        (40, {"ovs": 40}),
+        (200, {"drop": 200, "drop_ms": 100}),
+    ],
+    ids=lambda e: "+".join(e) if isinstance(e, dict) else "",
+)
+def test_the_voice_sings_the_gesture_on_the_pitch_line(voice, size, expr):
+    plain, _ = _sung_pitch(voice, _line())
+    bent, p = _sung_pitch(voice, _line(**expr))
+    pl = p._plan
+    got = (bent - plain) * 100
+    a = pl.nf[0] + pl.nf[1]  # the margin and か
+    (_, want, _, _), _ = _curve(*(Note(n.lyric, n.midi, n.beats, dict(n.expr)) for n in _line(**expr)))
+    assert len(want) == pl.nf[2]
+    assert np.allclose(got[a : a + pl.nf[2]], want, atol=0.05)  # float32 on a line around MIDI 69
+    assert np.abs(want).max() == pytest.approx(size, abs=CENTS)
+    assert not got[:a].any() and not got[a + pl.nf[2] :].any()  # the notes around it sing as before
+
+
+def test_a_score_without_the_keys_never_reaches_the_new_code(voice, monkeypatch):
+    score = toki.Score([N("か", "E4", 2, scoop=0.3), N("ら", "A4", 4, vib=0.3, fall=0.5, dyn=-2), N.rest(2)], 120)
+    want = voice.plan(score)
+    feeds, dyn = voice._engine.conditions(want.phrases[0]._plan, want.options)
+
+    def never(*a, **k):
+        raise AssertionError("read without its key")
+
+    monkeypatch.setattr(_voice, "gesture_pitch", never)
+    monkeypatch.setattr(_voice, "level_shape", never)
+    monkeypatch.setattr(_voice, "own_vibrato", never)
+    got = voice.plan(score)
+    again, dyn2 = voice._engine.conditions(got.phrases[0]._plan, got.options)
+    assert np.array_equal(got.phrases[0].pitch, want.phrases[0].pitch)
+    assert np.array_equal(again["f0"], feeds["f0"]) and np.array_equal(dyn2, dyn)
+
+
+def test_a_pitch_predicted_again_keeps_the_gestures(voice):
+    score = _line(drop=200, kobushi=80)
+    bent = voice.replan(voice.plan(score), keep="durations").phrases[0]
+    plain = voice.replan(voice.plan(_line()), keep="durations").phrases[0]
+    got = (np.asarray(bent.pitch, float) - np.asarray(plain.pitch, float)) * 100
+    # (the stand-in pitch graph answers with the line it is given, so what it is shaped from holds them already)
+    assert got.min() <= -200 + CENTS and got.max() >= 80 - CENTS
+
+
+def test_a_baked_gesture_reads_back_within_a_cent(voice, tmp_path):
+    """OpenUtau's pitch (the notes as steps plus PITD, on its 5-tick grid) against the line the engine sings."""
+    from test_openutau import openutau_pitch
+
+    score = toki.Score(
+        [
+            N("か", "E4", 2, drop=120, drop_ms=160),
+            N("ら", "A4", 3, ovs=40, kobushi=80, kobushi_n=3),
+            N("と", "A4", 2, flip=-100, vib=0.3, vib_at=0.4, vib_grow=1.5, vib_ramp=1.12),
+            N("あ", "G4", 2, flip=120),
+            N.rest(2),
+        ],
+        100,
+    )
+    openutau.bake(voice, score, tmp_path / "g.ustx")
+    part = yaml.safe_load((tmp_path / "g.ustx").read_text(encoding="utf-8"))["voice_parts"][0]
+    p = voice.plan(score).phrases[0]
+    t = p.start - 0.3 + np.arange(len(p.pitch)) * FT
+    sung = np.asarray(p.pitch, float)
+    # on OpenUtau's own grid: what it computes is the engine's line there, to the cent PITD is written in
+    grid = np.arange(0, 9 * 480, 5)
+    there = np.interp(grid / 480 * 0.6, t, sung)
+    assert np.abs(openutau_pitch(part, 100, grid) - there).max() < 0.01
+    assert (np.abs(there - np.round(there - 0.2) - 0.2) > 0.3).sum() > 40  # and the gestures are on it
+    # at the engine's frames, between OpenUtau's points: within the 5 cents a gesture may be off
+    inside = (t > p.start + 0.02) & (t < p.start + 9 * 0.6 - 0.02)
+    ticks = np.array([_ustx._ticks_at(score, float(x)) for x in t[inside]])
+    fine = np.arange(ticks.min() // 5 * 5, ticks.max() + 10, 5)
+    got = np.interp(ticks, fine, openutau_pitch(part, 100, fine))
+    want = sung[inside]
+    # where the stand-in steps from note to note within a frame the two grids read different sides of the step
+    jump = np.abs(np.diff(want, prepend=want[0])) > 0.5
+    steady = ~(jump | np.roll(jump, 1) | np.roll(jump, -1) | np.roll(jump, 2) | np.roll(jump, -2))
+    assert steady.mean() > 0.9
+    assert np.abs(got - want)[steady].max() < CENTS / 100
+
+
+# ---------------------------------------------------------------- the keys
+KEYS = ("kobushi", "kobushi_n", "flip", "ovs", "drop", "drop_ms", "vib_grow", "vib_ramp", "vib_at", "lvib", "on")
+
+
+def test_the_keys_are_note_expression_every_voice_has(voice, tmp_path):
+    assert set(KEYS) | {"rough_len"} <= set(toki.score.EXPRESSION)
+    assert set(KEYS) | {"rough_len"} <= set(voice.info.controls)
+    note = N("ら", "A4", 2, **dict.fromkeys(KEYS, 1.0), rough_len=0.2)
+    score = toki.Score([note, N.rest(1)], 120)
+    for name in ("s.toki.yaml", "s.txt"):
+        score.save(tmp_path / name)
+        assert toki.Score.load(tmp_path / name)[0] == note
+
+
+def test_the_performance_keeps_the_keys_a_note_carries(performer):
+    written = dict(kobushi=80.0, drop=200.0, vib=0.3, vib_grow=1.5, vib_at=0.4, lvib=1.0, rough_len=0.2)
+    score = toki.Score([N("か", "E4", 2, on=40), N("ら", "A4", 4, **written), N.rest(2)], 120)
+    for feel in (None, "lead", "shout"):
+        ka, ra = (n for n in performer.perform(score, feel).score if n.lyric in ("か", "ら"))
+        assert ka.expr["on"] == 40 and {k: ra.expr[k] for k in written} == written
+
+
+def test_on_written_bare_in_a_yaml_file_is_the_key_not_true(tmp_path):
+    path = tmp_path / "s.toki.yaml"
+    path.write_text("tempo: 120\nnotes:\n  - [ら, A4, 2, {on: 40, lvib: 1}]\n", encoding="utf-8")
+    assert dict(toki.Score.load(path)[0].expr) == {"on": 40.0, "lvib": 1.0}

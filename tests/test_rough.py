@@ -158,3 +158,40 @@ def test_a_roughness_curve_is_rough_on_the_vowels_it_covers(voice):
         if p in ("SP", "AP", "r"):
             assert got["hoarse"][pos : pos + d].max() == 0.0  # rests, breaths and consonants: never
         pos += d
+
+
+def test_rough_len_keeps_the_rough_voice_to_the_note_s_first_seconds(voice):
+    from hinase_toki._audio import FT
+    from hinase_toki._text import SUNG
+
+    notes = [N("か", "A4", 2, rough=0.8, rough_len=0.3), N("ら", "A4", 2, rough=0.8), N.rest(2)]
+    quiet = toki.SingOptions(breaths="none")
+    pl = voice.plan(toki.Score(notes, 120), options=quiet).phrases[0]._plan
+    got = voice._engine.roughness(pl)["hoarse"]
+    all_along = toki.Score([notes[0].replace(rough_len=None), *notes[1:]], 120)
+    whole = voice._engine.roughness(voice.plan(all_along, options=quiet).phrases[0]._plan)
+    spans, pos = {}, 0
+    for p, d, k in zip(pl.ph, pl.durs, pl.ph_note):
+        if p in SUNG:
+            spans[k] = (pos, pos + d)
+        pos += d
+    (a, b), (c, d) = spans[1], spans[2]
+    t = (np.arange(a, b)) * FT - a * FT
+    assert np.allclose(got[a:b][t <= 0.3 - 0.04 - FT], whole["hoarse"][a:b][t <= 0.3 - 0.04 - FT])  # as rough as asked
+    assert got[a:b][t <= 0.2].max() == pytest.approx(0.8, abs=0.01)
+    assert np.all(got[a:b][t >= 0.3] == 0)  # then clean
+    eased = got[a:b][(t > 0.26) & (t < 0.3)]
+    assert len(eased) >= 2 and np.all(np.diff(eased) < 0) and 0 < eased[-1] < eased[0] < 0.8  # over 40 ms, no step
+    assert np.array_equal(got[c:d], whole["hoarse"][c:d])  # the note beside it is rough all along
+    # sung: the note's later part is the clean take's, its start is not
+    clean = voice.sing(toki.Score([notes[0].replace(rough=None, rough_len=None), *notes[1:]], 120), options=quiet)
+    short = voice.sing(toki.Score(notes, 120), options=quiet)
+    lo, hi = (a + int(0.1 / FT)) * HOP, (a + int(0.2 / FT)) * HOP
+    late = slice((a + int(0.4 / FT)) * HOP, (b - 2) * HOP)
+    assert not np.allclose(short.phrases[0].wav[lo:hi], clean.phrases[0].wav[lo:hi], atol=1e-3)
+    assert np.allclose(short.phrases[0].wav[late], clean.phrases[0].wav[late], atol=1e-4)
+
+
+def test_a_rough_len_of_zero_is_no_rough_voice_and_no_key_changes_nothing(voice):
+    notes = [N("か", "A4", 2, rough=0.8, rough_len=0), N.rest(2)]
+    assert voice._engine.roughness(voice.plan(toki.Score(notes, 120)).phrases[0]._plan) == {}

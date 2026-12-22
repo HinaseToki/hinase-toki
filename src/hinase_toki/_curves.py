@@ -209,6 +209,65 @@ def phoneme_curve(
     return v.astype("float32")
 
 
+LEVEL_KEYS = frozenset({"on", "lvib"})  # the note keys level_shape reads
+ON_DB = -6.0  # where a soft onset starts (deeper sounds like a fader)
+ON_MAX = 60.0  # ms: the longest soft onset
+
+
+def _first_sung(ph: list[str], ph_note: list[int], i: int) -> int | None:
+    """The index of note i's first sung phoneme (None: it has none)."""
+    return next((k for k, (p, own) in enumerate(zip(ph, ph_note)) if own == i and p in SUNG), None)
+
+
+def level_shape(
+    ph: list[str], durs: list[int], ph_note: list[int], notes: list[Note], f0_shape: Array | None = None
+) -> Array:
+    """The level (dB per frame, added to the dynamics) of what notes ask for beside their `dyn`:
+
+    on    ms (at most 60): a soft onset. The note's first vowel rises from -6 dB to 0 over `on` ms, a raised
+          cosine. Only where a line starts (the first note, or one after a rest or a breath): inside a line it is
+          not read. The consonants before the vowel are not touched.
+    lvib  dB: the level moves with the note's own vibrato (`vib`), louder as the pitch goes up, by `lvib` dB where
+          the vibrato is fully grown. f0_shape is that vibrato per frame as a share of its depth
+          (hinase_toki._pitch.own_vibrato), so the level has its start, growth and rate. On the note's vowels
+          only; a note without `vib` has none.
+    """
+    out = np.zeros(int(sum(durs)))
+    starts = np.cumsum([0, *durs])
+    for i, note in enumerate(notes):
+        ms = min(float(note.expr.get("on", 0)), ON_MAX)
+        if ms <= 0 or not note.sung or (i and notes[i - 1].sung):
+            continue
+        k = _first_sung(ph, ph_note, i)
+        if k is not None:
+            x = np.arange(durs[k]) * FT / (ms / 1000)
+            out[starts[k] : starts[k + 1]] += ON_DB * (0.5 + 0.5 * np.cos(np.pi * np.clip(x, 0.0, 1.0)))
+    if f0_shape is not None and any(n.expr.get("lvib") for n in notes):
+        out += phoneme_curve(ph, durs, ph_note, notes, "lvib", True) * np.asarray(f0_shape, float)[: len(out)]
+    return out.astype("float32")
+
+
+def head_window(ph: list[str], durs: list[int], ph_note: list[int], notes: list[Note], key: str) -> Array:
+    """1 per frame, and on the notes that carry `key` (seconds) 1 only over that long from the start of their
+    first vowel, eased to 0 over its last 40 ms, 0 on the rest of the note (`rough_len`: a note rough at its
+    start alone)."""
+    out = np.ones(int(sum(durs)), "float32")
+    starts = np.cumsum([0, *durs])
+    for i, note in enumerate(notes):
+        k = _first_sung(ph, ph_note, i)
+        if key not in note.expr or k is None:
+            continue
+        secs = max(float(note.expr[key]), 0.0)
+        ease = min(0.04, secs)
+        for j in range(k, len(ph)):
+            if ph_note[j] != i:
+                continue
+            t = (np.arange(starts[j], starts[j + 1]) - starts[k]) * FT
+            x = np.clip((t - (secs - ease)) / ease, 0.0, 1.0) if ease > 0 else np.ones(len(t))
+            out[starts[j] : starts[j + 1]] = 0.5 + 0.5 * np.cos(np.pi * x)
+    return out
+
+
 HIGH_HOLD = 0.3
 
 
