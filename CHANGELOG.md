@@ -19,10 +19,53 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   A performed score saved as a `.toki.yaml` keeps the voice's options its style asked for (`style_options`), and
   `retake(score=, feel="shout@2")` sings its phrase with them.
 - `toki style check SCORE --feel NAME@2`: the score sung plain and in the style, and the style's targets on the
-  difference (met, missed, not measured). It needs the meter `hinase_toki._measure`, which is not in this
-  version yet, and says so.
+  difference (met, missed, not measured).
 - Note expression `scoop_ms` (how long a scoop takes, 160 ms where it is left out), and `keep` and `rev`, which the
   styles write (how much of the loudness the tone changes stays; the order the phrase is finished in).
+- Four note expressions for the tone of the sung audio (`hinase_toki/_tone.py`; docs/performance.md, "The tone of
+  a note"): `pres` (dB: the harmonics around 3 kHz; `pres_hz` moves the bell's top), `press` (dB: the first
+  harmonic against the second, a pressed or a slack voice), `asp` (dB: the noise between the harmonics of a
+  vowel) and `sib` (dB: the hiss of s, sh, ts, ch, z, j, f, h). Vowel keys leave every consonant as sung, a note
+  stays as loud as it was sung, and a phrase that asks for none is the same samples. No manner writes them:
+  nothing sings differently unless a score or a feel file asks. `voice.info.controls` lists them; a UST names
+  them as left out.
+- `hinase_toki/_hn.py`: the split of a sung phrase into its harmonics and the noise between them, shared by the
+  rough voices (moved from `_rough.py`, which sings the same samples) and the tone keys, with the voice's
+  envelope read at its harmonics (`harmonic_envelope`), the steadiness of the pitch (`stability`), the bins
+  clear of every harmonic (`noise_mask`), and a spectrum whose frames follow a pitch that moves
+  (`_stft_following`): a frame on the flank of a vibrato is read so that its pitch stands still, so its harmonics
+  stay as narrow as a held note's and apart from the breath between them. A frame whose pitch moves faster than
+  is followed (a semitone a frame: the step to the next note) has harmonic lobes as wide as its harmonics lie
+  smeared, so `pres` and `press` are all there through a note change.
+- `tests/data/voice_clip.npz`: 2.6 s of Toki 1.5 singing one of the project's own test lines, with its pitch and
+  phoneme frames, so that what is made from sung audio is tested on a voice and not only on a made-up tone.
+- Note expression for a singer's gestures, read only where a note carries it (a score without these keys sings
+  the same samples): `kobushi` and `kobushi_n` (quick turns, cents and how many), `flip` (a break upward at the
+  note's end, or an entry from above), `ovs` (an overshoot after a leap), `drop` and `drop_ms` (a fall at the
+  note's end); the vibrato's shape `vib_grow`, `vib_ramp` (depth and rate at the note's end, as factors) and
+  `vib_at` (where in the note it starts); the level's shape `lvib` (the level moves with the note's own vibrato,
+  dB) and `on` (a soft onset from -6 dB at a line's start, ms); `rough_len` (rough over the note's first seconds
+  only). The pitch keys are in the pitch line and `lvib` and `on` in the dynamics, so `toki bake` writes them as
+  PITD and DYN. `on` can be written bare (`on: 40`) in a `.toki.yaml`, a feel file's note line and a `song.yaml`:
+  a mapping key written exactly so is the word there, not YAML's true (`yes:`, `true:` and `1:` are refused as
+  before). The sizes and times are first settings, measured on synthetic curves and the test suite's
+  stand-in voice only: not yet rendered with a real voice or heard. The manners do not write these keys yet.
+  docs/performance.md lists them.
+- A meter for ways of singing, with no change to how anything is sung (docs/style-meter.md). `hinase_toki._measure`
+  (numpy only, no model) measures a take note by note beside the pitch that was asked, and a styled take against the
+  plain take of the same score and seed: presence, harmonic and noise level by band, H1-H2, H1-A3,
+  harmonics-to-noise ratio, cepstral peak prominence, attack and release, the notes' level spread and how they
+  follow what was asked, loudness, vibrato (rate, extent, start, the level's swing), scoops, how much of an asked
+  gesture was sung, the formant shift, onsets, leaks, clicks and whether a note at A5 or above stands on its pitch.
+  Every measure reads back a value planted in a made-up signal (tests/test_measure.py).
+- `tools/style_bench.py`: sings a score plain and styled with the same seed and gives every target a status (met,
+  at_bound, guard, below_noise, missed); `--mix` measures after the mix's voice chain, `--identify` asks whether
+  styles can be told apart, `--calibrate` makes the calibration's renders one at a time, `--offline` and `--ablate`
+  check tilt and the shout kind. Two bench scores (tests/data/bench_a.toki.yaml, bench_b.toki.yaml).
+  Its calibration on Toki 1.5 and 1.6 is in docs/data: how much each measure moves by chance, and what one step of
+  each input changes (`gen` moves neither voice's formants; tension is Toki 1.6's strongest tone control).
+- `tools/style_listen.py`: a blind listening page a way of singing (plain and styled as A and B), and the verdict
+  from the saved answers.
 - **`toki check --ear`: are the words understood?** A speech recogniser (faster-whisper, `medium` unless another
   model is named; `pip install "hinase-toki[listen]"`, which now also brings pykakasi) writes down each line of the
   take, and the letters it gets wrong are counted against the score's lyrics as they sound (hiragana, particles as
@@ -169,23 +212,6 @@ Changed); bakes with the defaults are byte for byte as before. (A slice of a sco
 as the whole score does; before, the slice lost them.)
 
 ### Added
-- Four note expressions for the tone of the sung audio (`hinase_toki/_tone.py`; docs/performance.md, "The tone of
-  a note"): `pres` (dB: the harmonics around 3 kHz; `pres_hz` moves the bell's top), `press` (dB: the first
-  harmonic against the second, a pressed or a slack voice), `asp` (dB: the noise between the harmonics of a
-  vowel) and `sib` (dB: the hiss of s, sh, ts, ch, z, j, f, h). Vowel keys leave every consonant as sung, a note
-  stays as loud as it was sung, and a phrase that asks for none is the same samples. No manner writes them:
-  nothing sings differently unless a score or a feel file asks. `voice.info.controls` lists them; a UST names
-  them as left out.
-- `hinase_toki/_hn.py`: the split of a sung phrase into its harmonics and the noise between them, shared by the
-  rough voices (moved from `_rough.py`, which sings the same samples) and the tone keys, with the voice's
-  envelope read at its harmonics (`harmonic_envelope`), the steadiness of the pitch (`stability`), the bins
-  clear of every harmonic (`noise_mask`), and a spectrum whose frames follow a pitch that moves
-  (`_stft_following`): a frame on the flank of a vibrato is read so that its pitch stands still, so its harmonics
-  stay as narrow as a held note's and apart from the breath between them. A frame whose pitch moves faster than
-  is followed (a semitone a frame: the step to the next note) has harmonic lobes as wide as its harmonics lie
-  smeared, so `pres` and `press` are all there through a note change.
-- `tests/data/voice_clip.npz`: 2.6 s of Toki 1.5 singing one of the project's own test lines, with its pitch and
-  phoneme frames, so that what is made from sung audio is tested on a voice and not only on a made-up tone.
 - `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where
   the engine makes its phrases (`plan`, `render`, `retake`, `toki song`'s takes, and where `toki song` numbers
   them for retakes, `--jobs` and `high_phrases`). `OFF` (or `null` in the defaults) is `none`.
@@ -211,18 +237,6 @@ as the whole score does; before, the slice lost them.)
 - `openutau.bake_part()`: a baked voice part to place in a project (its `report` is what `bake` returns).
   `openutau.bake()` writes a project of one such part, byte for byte as before.
 - `Score.load(path, track=n)` reads any track of a `.ustx`.
-- Note expression for a singer's gestures, read only where a note carries it (a score without these keys sings
-  the same samples): `kobushi` and `kobushi_n` (quick turns, cents and how many), `flip` (a break upward at the
-  note's end, or an entry from above), `ovs` (an overshoot after a leap), `drop` and `drop_ms` (a fall at the
-  note's end); the vibrato's shape `vib_grow`, `vib_ramp` (depth and rate at the note's end, as factors) and
-  `vib_at` (where in the note it starts); the level's shape `lvib` (the level moves with the note's own vibrato,
-  dB) and `on` (a soft onset from -6 dB at a line's start, ms); `rough_len` (rough over the note's first seconds
-  only). The pitch keys are in the pitch line and `lvib` and `on` in the dynamics, so `toki bake` writes them as
-  PITD and DYN. `on` can be written bare (`on: 40`) in a `.toki.yaml`, a feel file's note line and a `song.yaml`:
-  a mapping key written exactly so is the word there, not YAML's true (`yes:`, `true:` and `1:` are refused as
-  before). The sizes and times are first settings, measured on synthetic curves and the test suite's
-  stand-in voice only: not yet rendered with a real voice or heard. The manners do not write these keys yet.
-  docs/performance.md lists them.
 - A `tension` curve lane (logit, added to the tension a voice that takes it sings), read from and written to a
   `.ustx` as TENC (100 = 5 logit, as OpenUtau's DiffSinger renderer adds it).
 - `Score.save("song.ust")` writes a UTAU score: cp932 (UTF-8 with `Charset=UTF-8` when a lyric needs it), 480

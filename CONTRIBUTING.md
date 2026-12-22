@@ -36,3 +36,10 @@ in the CHANGELOG under **Sound changes**, with what moved and how to get the old
 - What a voice from Hugging Face sings is pinned per platform and onnxruntime (`tests/golden/hub/`), checked with
   `TOKI_HUB_GOLDEN=1 pytest tests/test_hub_golden.py`; `python tools/pin_voice.py --voice NAME --write` records
   this platform's hashes.
+
+## Ways of singing
+
+A change to how a manner sounds is measured before it is believed: `python tools/style_bench.py NAME --voice VOICE`
+sings the bench score plain and styled with the same seed and says what moved, against thresholds that count the
+voice's own noise ([docs/style-meter.md](docs/style-meter.md)). A measure added to the meter
+(`hinase_toki._measure`) first reads back a value planted in a made-up signal (`tests/test_measure.py`).
