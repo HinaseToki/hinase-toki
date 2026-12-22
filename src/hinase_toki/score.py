@@ -31,7 +31,7 @@ PLACED_META = ("openutau_offsets", "time_signatures")  # meta placed by tick or 
 
 def _is_midi(pitch: object) -> bool:
     """Whether this is a MIDI note number (0..127; True and False are not numbers here)."""
-    return isinstance(pitch, numbers.Real) and not isinstance(pitch, bool) and 0 <= pitch <= 127
+    return isinstance(pitch, numbers.Real) and not isinstance(pitch, bool) and 0 <= float(pitch) <= 127
 
 
 def _is_tempo(bpm: float) -> bool:

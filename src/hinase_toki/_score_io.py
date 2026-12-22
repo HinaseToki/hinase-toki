@@ -104,8 +104,9 @@ def midi_tracks(path: str | Path) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     enc = _file_encoding(mid)
     for i, tr in enumerate(mid.tracks):
-        tick, notes, name, words = 0, [], "", 0
+        tick, name, words = 0, "", 0
         on: dict[int, list[int]] = {}
+        notes: list[tuple[int, int, int]] = []
         mixed = _mixed(tr)  # drums and other instruments on one track (a type-0 file): the drums are not the tune
         for m in tr:
             tick += m.time
