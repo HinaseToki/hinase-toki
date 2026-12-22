@@ -151,7 +151,7 @@ calibration. A target whose range holds zero ("within 1.5 dB") and an absolute o
 
 The guards the bench checks by itself: every note within 50 cents of where the plain take has it on its steady
 part, the gesture asked of the note taken out (`pitch_cents`: a drop asked on a short line end is no pitch that
-is off); every note the plain take sings read in the styled take as well (`pitch_read`); `high_ok`, no clicks,
+is off; a note whispered on purpose, a devoiced す, has no pitch and none is read of it); every note the plain take sings read in the styled take as well (`pitch_read`); `high_ok`, no clicks,
 no leaks, no squeaks, no sung breaths, no more bad notes than plain, the render's ceiling gain no more than 1 dB
 under plain's, the true peak under -0.1 dBFS. Words (CER) and naturalness (SingMOS) need a recogniser and a
 judge, and squeaks, sung breaths and bad notes the [song] extra: a guard that was not measured is printed as

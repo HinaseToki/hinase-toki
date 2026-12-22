@@ -12,7 +12,8 @@ import pytest
 
 import hinase_toki as toki
 from fakes import StandIn
-from hinase_toki._audio import SR, write_wav
+from hinase_toki import _measure as ms
+from hinase_toki._audio import HOP, SR, write_wav
 
 ROOT = Path(__file__).resolve().parents[1]
 N = toki.Note
@@ -1092,3 +1093,20 @@ def test_a_vibrato_rate_no_voice_sings_does_not_end_the_bench(performer):
     )
     got = sb.pair(performer, score, "lead", 1)
     assert got["styled"]["notes"][1]["vib_asked"] is True and got["styled"]["notes"][1]["vib"] is False
+
+
+def test_the_pitch_guard_passes_over_a_note_both_takes_whisper_and_not_over_one_that_is_lost():
+    def take(seed, whispered, voiced=True):
+        t = np.arange(SR) / SR
+        breath = 0.05 * np.random.default_rng(seed).standard_normal(SR)
+        tone = 0.3 * sum(np.sin(2 * np.pi * 440 * k * t) / k for k in range(1, 9)) if voiced else 0.0 * t
+        rows = [
+            ms.Span(0, 0.0, 1.0, 69, "か", 0.0, True, False, 0.0),
+            ms.Span(1, 1.0, 2.0, 69, "す", 1.0, False, True, 0.0, whispered=whispered),
+        ]
+        guide = np.full(2 * SR // HOP + 2, 440.0)
+        return ms.measure(np.r_[tone, breath], None, guide, None, notes=rows)["notes"]
+
+    worst, unread = sb.pitch_off(take(1, True), take(2, True))
+    assert worst < 1.0 and unread == 0
+    assert sb.pitch_off(take(1, True, voiced=False), take(2, True))[1] == 1  # a note plain sings and this one lost

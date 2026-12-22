@@ -17,7 +17,8 @@ checked in tests/test_measure.py on a signal with the value planted.
 Levels are dB of the mean square (a full-scale sine reads -3.0). A note's measures are taken on its vowel, over
 30-90 % of the note, unless said otherwise. With a plan the vowel ends where the plan says: the next note's
 consonant lies inside the end of the note before it, and nothing of a vowel is read there or within 30 ms of
-the consonants on either side (nor is a pitch). Without a plan (a score alone) the vowel's end is not known and
+the consonants on either side (nor is a pitch). A note the plan whispers on purpose (`voi` of -10 or under: a
+devoiced す) has no pitch, and none is read of it. Without a plan (a score alone) the vowel's end is not known and
 the note's own 30-90 % is read, the consonant after it included.
 
 Per note (`notes`; nan where a measure has nothing to read):
@@ -81,6 +82,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from ._audio import HOP, SR, Array
+from ._finish import WHISPER
 from ._hn import NFFT, harmonic_mask
 from ._text import SUNG
 
@@ -248,7 +250,8 @@ class Span:
     start without a plan). first, last: it starts, ends a line. asked: the level its `dyn` asks, dB.
     vowel_end: where the vowel ends, when the plan says (the next note's consonant lies inside the end of this
     note); None: not known, the note's end is taken. grid: where the note starts as it was written, when the
-    score is a performed one (`late` is read against it); None: its own start."""
+    score is a performed one (`late` is read against it); None: its own start. whispered: it is whispered on
+    purpose (`voi` of `WHISPER` or under, the plan's when there is one: the devoice rule's are only in it)."""
 
     index: int  # its place in the score
     start: float
@@ -262,6 +265,13 @@ class Span:
     sound: str = ""  # its vowel (the plan's phoneme; the lyric without a plan)
     vowel_end: float | None = None
     grid: float | None = None
+    whispered: bool = False
+
+
+def _whispers(plan: Any) -> list[bool]:
+    """Of each sung note of a song's plan, in order: whether it is whispered on purpose."""
+    inner = [getattr(p, "_plan", None) for p in getattr(plan, "phrases", None) or []]
+    return [float(n.expr.get("voi", 0.0)) <= WHISPER for p in inner if p is not None for n in p.notes if n.sung]
 
 
 def phones(plan: Any) -> list[tuple[str, float, float, int]]:
@@ -312,6 +322,7 @@ def spans(score: Any, plan: Any = None, grid: Any = None) -> list[Span]:
     written = [n.start for n in spans(grid)] if grid is not None else []
     if len(written) != count:  # the written score holds other notes: nothing to read against
         written = []
+    whispers = _whispers(plan) if vowel else []
     out = []
     k = 0
     for j, (i, a, e, n, sung) in enumerate(rows):
@@ -332,6 +343,7 @@ def spans(score: Any, plan: Any = None, grid: Any = None) -> list[Span]:
                 sound=sound.get(k, n.lyric) if vowel else n.lyric,
                 vowel_end=max(until[k], starts + 0.01) if vowel and k in until else None,
                 grid=written[k] if written else None,
+                whispered=whispers[k] if k < len(whispers) else float(n.expr.get("voi", 0.0)) <= WHISPER,
             )
         )
         k += 1
@@ -1194,9 +1206,12 @@ def _pitch(ctx: _Context, n: Span, want: Mapping[str, Any], below: bool) -> dict
     stop = (n.end if n.vowel_end is None else min(n.end, n.vowel_end)) - n.start
     reach = 0.025 if note_hz < 200.0 else 0.015
     trace = np.where((t <= stop - reach) & (ctx.share[lo:hi] >= 0.3), trace, np.nan)
+    if n.whispered:  # breath alone, asked for: what the comb finds in it is no pitch
+        trace[:] = np.nan
     body = (t >= 0.3 * dur) & (t <= 0.9 * dur) & np.isfinite(trace)
     out: dict[str, Any] = {"trace": trace, "off": NAN, "scoop": NAN, "glide": bool(below), "vib_asked": "vib" in want}
-    out["high_ok"] = False if n.midi >= HIGH else None  # a high note with nothing to read was not sung
+    # a high note with nothing to read was not sung (one whispered on purpose has nothing to be read)
+    out["high_ok"] = False if n.midi >= HIGH and not n.whispered else None
     out.update(vibrato(np.full(1, np.nan)))
     if not body.any():
         return out

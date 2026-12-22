@@ -1093,3 +1093,18 @@ def test_the_paired_extent_is_none_where_a_kobushi_and_no_vibrato_was_sung():
     styled, plain = take(True), take(False)
     assert styled["notes"][0]["vib"] is False and styled["notes"][0]["vib_cents"] < 5.0
     assert ms.paired(styled, plain)["vib_cents"] == pytest.approx(0.0, abs=5.0)
+
+
+def test_no_pitch_is_read_of_a_note_whispered_on_purpose(voice):
+    """A devoiced す is breath: the comb found a pitch in it, 1300 cents off on one take and 40 on the next, and
+    the pitch guard read the difference (every style on Toki 1.5's bench A)."""
+    N = toki.Note
+    score = toki.Score([N("か", "A4", 1), N("ら", "B4", 1, voi=-30.0), N("か", "C6", 1, voi=-30.0)], tempo=120)
+    song = voice.sing(score)
+    assert [n.whispered for n in ms.spans(score, song.plan)] == [False, True, True]
+    assert [n.whispered for n in ms.spans(score)] == [False, True, True]  # a note's own voi needs no plan
+    sung, breath, high = ms.measure(song.audio, song.plan, None, score)["notes"]
+    assert np.isfinite(sung["off"]) and np.isfinite(sung["trace"]).any()
+    for n in (breath, high):
+        assert np.isnan(n["off"]) and np.isnan(n["scoop"]) and not np.isfinite(n["trace"]).any() and not n["vib"]
+    assert high["high_ok"] is None  # not a high note that failed: one that was not to be sung
