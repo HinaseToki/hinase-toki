@@ -1087,6 +1087,19 @@ class _Engine:
             out[i] = {k: v for k, v in got.items() if k not in gone}
         return out
 
+    def listed(self, auto: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+        """The notes' lines of a feel file; at revision 2 with whatever else a person's line says of the note (its
+        vib_rate, its br)."""
+        keys = NOTE_KEYS if self.style is None else (*NOTE_KEYS, *STYLE_KEYS)
+        out = []
+        for i, got in sorted(self.left_free(auto).items()):
+            line = {k: got[k] for k in keys if k in got}
+            if self.style is not None:
+                line.update({k: v for k, v in self.pins.get(round(self.starts[i], 4), {}).items() if k not in line})
+            if line:
+                out.append({"beat": round(self.starts[i], 4), "lyric": self.rows[i].lyric, **line})
+        return out
+
     def styled(self, i: int, arc: float, own: set[str], asked: Collection[str] = ()) -> dict[str, float]:
         """`level` at revision 2: the note's level and how far the sung one is brought to it, what the model is told
         and the tone, each `amount x the style's value + slope x how far the note is over the song's middle level`,
@@ -1279,15 +1292,7 @@ class _Engine:
         _add(out, "dynamics", _sum([s for s in swells if s]))
         _add(out, "dynamics", sorted(dict(fades).items()))
         _add(out, "dynamics", sorted(dict(points).items()))
-        keys = NOTE_KEYS if self.style is None else (*NOTE_KEYS, *STYLE_KEYS)
-        auto = self.left_free(auto)
-        listed = []
-        for i, got in sorted(auto.items()):
-            line = {k: got[k] for k in keys if k in got}
-            if self.style is not None:  # and what else a person's line says of the note (its vib_rate, its br)
-                line.update({k: v for k, v in self.pins.get(round(starts[i], 4), {}).items() if k not in line})
-            if line:
-                listed.append({"beat": round(starts[i], 4), "lyric": rows[i].lyric, **line})
+        listed = self.listed(auto)
         shown = [
             {
                 "from": round(s["from"], 4),
