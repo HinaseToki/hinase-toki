@@ -2,7 +2,8 @@
 
     toki check vocal.wav score.ust [--json]         (.txt, .ustx, .ust, .mid, .toki.yaml)
 
-  squeaks       voiced frames more than 2.5 semitones from the note being sung, for 30 ms or longer
+  squeaks       voiced frames more than 2.5 semitones from the note being sung, for 30 ms or longer; where the note
+                itself asks its pitch to move (a drop, a fall, a scoop ...), from all it is asked to pass through
   leaks         sound in a rest (no note, no breath) within 30 dB of the singing, for 40 ms or longer
   sung breaths  breaths that came out as notes (voiced for more than 40 % of their length)
   notes         per note (hinase_toki.song.judge): off pitch, unvoiced, too quiet, rough
@@ -56,7 +57,8 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from .. import rules as _rules
-from .._audio import SR
+from .._audio import FT, SR
+from .._pitch import GESTURES, consonant_tails, gesture_pitch, shape_pitch
 from ..score import Note, Score
 from . import diction as dc
 from . import judge as jd
@@ -151,8 +153,47 @@ def roughened(score: Score) -> list[tuple[float, str]]:
     return out
 
 
+MOVES = GESTURES | {"scoop", "fall", "port"}  # what a note asks its own pitch to do (`cents` puts the voice right)
+
+
+def asked_moves(score: Score, plan: Any = None) -> list[tuple[np.ndarray, np.ndarray]]:
+    """For each sung note of the score, how far under and over itself its own gestures take its pitch (semitones,
+    (0 or under, 0 or over) every FT s from its start), as the engine makes them of a level pitch: the range asked
+    around each moment, as wide in time as the pitch is read over. Nothing the model does by itself is in it.
+    plan: the song's plan, which knows where a note ends for the next one's consonant (a drop lies before it)."""
+    bpm, rows = score._for_engine()
+    beat = 60 / bpm
+    rows = [n.copy(expr={k: v for k, v in n.expr.items() if k != "cents"}) for n in rows]
+    frames = [max(0, round(n.beats * beat / FT)) for n in rows]
+    sung = [i for i, n in enumerate(score) if n.midi is not None and n.lyric not in ("", "AP")]
+    if not any(rows[i].expr.keys() & MOVES for i in sung):
+        return [(np.zeros(1), np.zeros(1))] * len(sung)
+    tails = [0] * len(rows)
+    inner = [getattr(p, "_plan", None) for p in getattr(plan, "phrases", None) or []]
+    held = [
+        (n, tail)
+        for p in inner
+        if p is not None
+        for n, tail in zip(p.notes, consonant_tails(p.words, p.durs, p.ph_note))
+        if n.sung
+    ]
+    if len(held) == len(sung):  # the plan is of this score
+        for i, (_, tail) in zip(sung, held):
+            tails[i] = tail
+    level = np.concatenate([np.full(d, float(n.midi or 0), np.float32) for n, d in zip(rows, frames)])[None]
+    moved = (gesture_pitch(shape_pitch(level, frames, rows), frames, rows, beat, tails) - level)[0]
+    ends = np.cumsum(frames)
+    reach = int(np.ceil(jd.WIN / 2 / SR / FT)) + 1  # frames either side that one reading of the pitch hears
+    out = []
+    for i in sung:
+        part = moved[ends[i] - frames[i] : ends[i]] if frames[i] else np.zeros(1)
+        seen = np.lib.stride_tricks.sliding_window_view(np.pad(part, reach, mode="edge"), 2 * reach + 1)
+        out.append((np.minimum(seen.min(axis=1), 0.0), np.maximum(seen.max(axis=1), 0.0)))
+    return out
+
+
 def _measure(
-    audio: np.ndarray, score: Score, sr: int, whisper: Sequence[bool]
+    audio: np.ndarray, score: Score, sr: int, whisper: Sequence[bool], plan: Any = None
 ) -> tuple[dict[str, Any], list[jd.Sung], np.ndarray, list[int]]:
     """(the report, the sung notes, their judge rows, each one's place in the score)."""
     y = np.asarray(audio, np.float32)
@@ -171,9 +212,13 @@ def _measure(
         w = (t >= a) & (t < e)
         kind[w] = 2 if ly == "AP" else 1
         edge |= (t >= a - 0.12) & (t < e + 0.15)
-    for n in sung:  # a whispered note has no pitch to be off
+    least, most = np.zeros(len(t)), np.zeros(len(t))  # how far from the note its own gestures ask the pitch to go
+    for n, (under, over) in zip(sung, asked_moves(score, plan)):  # a whispered note has no pitch to be off
         if not n.whisper:
-            want[(t >= n.start) & (t < n.start + n.dur)] = n.midi
+            w = (t >= n.start) & (t < n.start + n.dur)
+            want[w] = n.midi
+            at = np.clip(((t[w] - n.start) / FT).astype(int), 0, len(under) - 1)
+            least[w], most[w] = under[at], over[at]
 
     def describe(span: tuple[float, float]) -> dict[str, Any]:
         a, e = span
@@ -187,7 +232,7 @@ def _measure(
             "level": round(float(db[w].max() - ref), 1),
         }
 
-    off = np.abs(m - want)
+    off = np.maximum(np.maximum(m - want - most, want + least - m), 0.0)  # past all the note was asked to pass through
     found = [describe(s) for s in _runs((kind == 1) & voiced & (off > 2.5), t, 0.03)]
     squeaks: list[dict[str, Any]] = []
     doubtful: list[dict[str, Any]] = []
@@ -298,7 +343,7 @@ def audit(
     """The take measured against its score (see the module's notes). plan: the song's plan (`song.plan`), which
     knows the notes that were whispered; without it the devoice rule is applied to the score (devoice=False: the
     take was sung with the rule off; devoice_top: the rule's top, a MIDI number or None)."""
-    rep = _measure(audio, score, sr, whispered(score, plan, devoice=devoice, devoice_top=devoice_top))[0]
+    rep = _measure(audio, score, sr, whispered(score, plan, devoice=devoice, devoice_top=devoice_top), plan)[0]
     return _words(rep, audio, score, sr, plan)
 
 
@@ -548,7 +593,7 @@ def refine(
         mine = [k for k, n in enumerate(sung) if phrase_of(n.start) == p]
         return jd.faults(rows, mine) + len(troubles(rep, a, e))
 
-    rep, sung, rows, index = _measure(song.audio, timed, sr, whisper)
+    rep, sung, rows, index = _measure(song.audio, timed, sr, whisper, song.plan)
     before = rep["notes"]
     dead: set[int] = set()  # notes whose change did not help
     softened: set[int] = set()  # notes whose engine-made scoop, fall or vibrato was taken back
@@ -588,7 +633,7 @@ def refine(
             for i, new in changes.items():
                 trial[i] = new
             took = voice.retake(song, phrase=p, score=timed._with(trial), **again)
-            rep2, sung2, rows2, _ = _measure(took.audio, timed, sr, whisper)
+            rep2, sung2, rows2, _ = _measure(took.audio, timed, sr, whisper, took.plan)
             was, now = faults(rep, sung, rows, p), faults(rep2, sung2, rows2, p)
             say(f"round {r}, phrase {p + 1}: {len(changes)} notes changed in the score, faults {was:.1f} -> {now:.1f}")
             if now < was - 1e-9:
