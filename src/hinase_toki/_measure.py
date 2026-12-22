@@ -48,6 +48,9 @@ Of two takes (`paired`): each numeric note measure's median difference, `formant
 harmonic envelope lies up the frequency axis from the plain one's, %) and, for the notes a gesture was asked of,
 `gesture_gain` and `gesture_r` (the sung pitch difference against the gesture asked).
 
+The function `hnr` is the autocorrelation one `roughness` uses (it reads low past 25 dB); a note's `hnr` is the
+spectral one above. A take costs about 5 MB a second while it is measured: a whole song is better measured in parts.
+
 This module reads `harmonic_mask` from `_rough`; a later change moves it to `_hn` and `_rough` keeps the name, so
 the import stays valid.
 """
