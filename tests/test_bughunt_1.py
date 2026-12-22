@@ -134,3 +134,43 @@ def test_lyrics_saved_with_a_byte_order_mark_start_on_the_first_note(tmp_path, v
     with pytest.raises(ZeroDivisionError):
         cli.main(args)
     assert seen == [["か", "ぜ", "が"]]
+
+
+# ---------------------------------------------------------------- MIDI
+def _midi(path, events, tpb=480, tempo=None):
+    """events: [(tick, "on" | "off", pitch)]."""
+    import mido
+
+    mid = mido.MidiFile(ticks_per_beat=tpb)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    if tempo is not None:
+        track.append(mido.MetaMessage("set_tempo", tempo=tempo, time=0))
+    now = 0
+    for tick, kind, pitch in events:
+        track.append(mido.Message(f"note_{kind}", note=pitch, velocity=80 if kind == "on" else 0, time=tick - now))
+        now = tick
+    mid.save(str(path))
+    return path
+
+
+def test_a_midi_note_struck_again_while_it_sounds_is_two_notes(tmp_path):
+    again = [(0, "on", 60), (480, "on", 60), (960, "off", 60), (960, "off", 60), (960, "on", 62), (1440, "off", 62)]
+    back = Score.from_midi(_midi(tmp_path / "re.mid", again))
+    assert [(n.midi, n.beats) for n in back] == [(60, 1.0), (60, 1.0), (62, 1.0)]
+    assert Score.midi_tracks(tmp_path / "re.mid")[0]["notes"] == 3
+    legato = [(0, "on", 60), (470, "on", 60), (480, "off", 60), (960, "off", 60)]  # the second starts 10 ticks early
+    back = Score.from_midi(_midi(tmp_path / "leg.mid", legato))
+    assert [(n.midi, round(n.beats * 480)) for n in back] == [(60, 470), (60, 490)]
+
+
+def test_a_midi_file_with_a_tempo_of_zero_or_no_ticks_a_beat_is_refused_by_name(tmp_path):
+    one = [(0, "on", 60), (480, "off", 60)]
+    _midi(tmp_path / "t0.mid", one, tempo=0)
+    with pytest.raises(ScoreError, match=r"t0\.mid.*tempo"):
+        Score.from_midi(tmp_path / "t0.mid")
+    data = bytearray(_midi(tmp_path / "ok.mid", one).read_bytes())
+    data[12:14] = b"\x00\x00"  # the header's ticks a beat
+    (tmp_path / "tpb0.mid").write_bytes(bytes(data))
+    with pytest.raises(ScoreError, match=r"tpb0\.mid.*ticks"):
+        Score.from_midi(tmp_path / "tpb0.mid")

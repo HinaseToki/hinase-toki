@@ -104,7 +104,8 @@ def midi_tracks(path: str | Path) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     enc = _file_encoding(mid)
     for i, tr in enumerate(mid.tracks):
-        tick, on, notes, name, words = 0, {}, [], "", 0
+        tick, notes, name, words = 0, [], "", 0
+        on: dict[int, list[int]] = {}
         mixed = _mixed(tr)  # drums and other instruments on one track (a type-0 file): the drums are not the tune
         for m in tr:
             tick += m.time
@@ -114,10 +115,8 @@ def midi_tracks(path: str | Path) -> list[dict[str, Any]]:
                 words += 1
             elif mixed and m.type in ("note_on", "note_off") and m.channel == 9:
                 continue
-            elif m.type == "note_on" and m.velocity:
-                on[m.note] = tick
-            elif m.type in ("note_off", "note_on") and m.note in on:
-                notes.append((on.pop(m.note), tick, m.note))
+            elif m.type in ("note_on", "note_off"):
+                _strike(on, notes, m, tick)
         drums = not mixed and any(m.type == "note_on" and m.velocity and m.channel == 9 for m in tr)
         if not notes:
             continue
@@ -168,18 +167,28 @@ def _mixed(tr: Any) -> bool:
 
 def _track(tr: Any, enc: str | None) -> tuple[list[tuple[int, int, int]], list[tuple[int, str]]]:
     """A track's notes (start, end, pitch in ticks) and its own lyric events (tick, text)."""
-    tick, on, notes, words, mixed = 0, {}, [], [], _mixed(tr)
+    tick, words, mixed = 0, [], _mixed(tr)
+    on: dict[int, list[int]] = {}
+    notes: list[tuple[int, int, int]] = []
     for m in tr:
         tick += m.time
         if m.type == "lyrics":
             words.append((tick, meta_text(str(m.text), enc)))
         elif mixed and m.type in ("note_on", "note_off") and m.channel == 9:
             continue  # a type-0 file's drums are not the tune
-        elif m.type == "note_on" and m.velocity:
-            on[m.note] = tick
-        elif m.type in ("note_off", "note_on") and m.note in on:
-            notes.append((on.pop(m.note), tick, m.note))
+        elif m.type in ("note_on", "note_off"):
+            _strike(on, notes, m, tick)
     return notes, words
+
+
+def _strike(on: dict[int, list[int]], notes: list[tuple[int, int, int]], m: Any, tick: int) -> None:
+    """A note_on or note_off at `tick`: `on` holds where each pitch's sounding notes started, `notes` takes
+    (start, end, pitch) as they end. A pitch struck again while it sounds is another note, and each note_off ends
+    the one struck first (one_voice then ends a note where the next starts)."""
+    if m.type == "note_on" and m.velocity:
+        on.setdefault(m.note, []).append(tick)
+    elif on.get(m.note):
+        notes.append((on[m.note].pop(0), tick, m.note))
 
 
 def from_midi(cls: Any, Note: Any, path: str | Path, track: int | None, lyrics: str | None) -> Any:
@@ -198,12 +207,16 @@ def from_midi(cls: Any, Note: Any, path: str | Path, track: int | None, lyrics: 
     mid = mido.MidiFile(str(path))
     tr = mid.tracks[track]
     tpb = mid.ticks_per_beat
+    if tpb <= 0:
+        raise ScoreError(f"{path}: {tpb} ticks a beat in its header (a file timed in beats has 1 or more)")
     tempos: list[tuple[float, float]] = []
     for tr2 in mid.tracks:
         t2 = 0
         for m in tr2:
             t2 += m.time
             if m.type == "set_tempo":
+                if m.tempo <= 0:
+                    raise ScoreError(f"{path}: a tempo of {m.tempo} microseconds a beat at tick {t2}")
                 tempos.append((t2 / tpb, mido.tempo2bpm(m.tempo)))
     enc = _file_encoding(mid)
     notes_t, words = _track(tr, enc)

@@ -103,6 +103,10 @@ the slice lost them.)
   it was read as 140 from the start.
 - `Score.save("x.txt")` writes a lyric that has spaces (the phonemes a `.ustx` gives for っ, `k a cl`) in double
   quotes, and `Score.load` reads it; it wrote a file that `Score.load` refused.
+- MIDI: a note struck again while the same pitch still sounds is a note of its own. Its start replaced the first
+  note's, so the first note was read as a rest (and both were lost where the second started a few ticks early).
+- MIDI: a tempo of 0 or a header with 0 ticks a beat raises a `ScoreError` that names the file; both divided by
+  zero.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
