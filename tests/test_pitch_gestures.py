@@ -16,10 +16,10 @@ CENTS = 5.0  # a gesture's size is within this of what was asked
 SECONDS = 0.010  # and its timing within this
 
 
-def _curve(*notes, beat=0.5, fn=_pitch.gesture_pitch):
+def _curve(*notes, beat=0.5, fn=_pitch.gesture_pitch, **more):
     """The cents a function of _pitch adds over each note of a line (a beat is `beat` s), and the notes' frames."""
     frames = frame_counts([n.beats * beat for n in notes])
-    added = fn(np.zeros((1, sum(frames)), np.float32), frames, list(notes))[0] * 100
+    added = fn(np.zeros((1, sum(frames)), np.float32), frames, list(notes), **more)[0] * 100
     edges = np.cumsum([0, *frames])
     return [added[a:b].astype(float) for a, b in zip(edges, edges[1:])], frames
 
@@ -249,6 +249,95 @@ def test_a_drop_takes_at_most_half_of_a_short_note():
     assert y[-1] == pytest.approx(-200, abs=CENTS) and np.all(y[: n // 2 - 1] == 0)
 
 
+# ---------------------------------------------------------------- the next note's consonant
+def test_the_frames_at_a_note_s_end_that_hold_the_next_note_s_consonants_are_counted():
+    words = [["SP", "k"], ["a", "r"], ["a", "N", "t"], ["o"], ["SP"]]  # か ら(n) と, as the engine lays them out
+    ph_note = [0, 1, 1, 2, 2, 2, 3, 3, 4]
+    assert _pitch.consonant_tails(words, [13, 13, 72, 14, 60, 12, 14, 86, 26], ph_note) == [13, 14, 14, 0, 0]
+
+
+@pytest.mark.parametrize("tail", [14, 4])
+def test_a_flip_and_a_drop_end_where_the_next_note_s_consonant_starts(tail):
+    """A note's last frames hold the consonant of the note after it: the break and the fall are sung on the vowel
+    before it, whole, and the consonant stays where they end."""
+    for key, size, took in (("flip", 150, 0.04), ("drop", -200, 0.13)):
+        line = [Note("ら", 69, 2, {key: abs(size)}), Note("と", 69, 2)]
+        (y, after), (n, _) = _curve(*line, tails=[tail, 0])
+        (alone,), _ = _curve(Note("ら", 69, 2, {key: abs(size)}))
+        vowel = n - tail
+        assert y[vowel - 1] == pytest.approx(size, abs=CENTS)  # all of it by the vowel's last frame
+        assert np.allclose(y[:vowel], alone[tail:], atol=1e-3)  # the same curve, that much earlier
+        assert np.all(y[np.arange(n) * FT < (vowel - 1) * FT - took - SECONDS] == 0)
+        assert np.all(y[vowel:] == y[vowel - 1]) and not after.any()  # no step inside the note, none after it
+
+
+def test_turns_that_fit_before_the_next_note_s_consonant_are_sung_before_it():
+    (y, _), (n, _) = _curve(Note("ら", 69, 0.92, {"kobushi": 80, "kobushi_n": 3}), Note("と", 69, 2), tails=[4, 0])
+    assert len(_tops(y)) == 3 and not y[n - 4 - 2 :].any()
+    # where they do not fit there (a long consonant after a note just long enough) they have the whole note
+    (y, _), (n, _) = _curve(Note("ら", 69, 0.92, {"kobushi": 80, "kobushi_n": 3}), Note("と", 69, 2), tails=[14, 0])
+    assert len(_tops(y)) == 3 and y[-1] == 0
+
+
+@pytest.mark.parametrize("expr", [{"flip": 150}, {"drop": 200}], ids=lambda e: "+".join(e))
+def test_the_voice_sings_a_note_s_last_gesture_on_its_own_vowel(voice, expr):
+    plain, _ = _sung_pitch(voice, _line())
+    bent, p = _sung_pitch(voice, _line(**expr))
+    pl = p._plan
+    assert pl.ph[3:6] == ["r", "a", "t"]  # ら's vowel, then と's consonant inside ら's frames
+    a = sum(pl.durs[:4])
+    vowel, cons = slice(a, a + pl.durs[4]), slice(a + pl.durs[4], a + pl.durs[4] + pl.durs[5])
+    assert cons.stop == sum(pl.nf[:3])
+    got = np.abs(bent - plain) * 100
+    size = max(expr.values())
+    assert got[vowel][-1] == pytest.approx(size, abs=CENTS)
+    assert (got[vowel] > 1).sum() >= 3 and np.all(np.diff(got[vowel]) >= -1e-3)
+    assert np.allclose(got[cons], got[vowel][-1], atol=0.05)
+    assert not got[: vowel.start].any() and not got[cons.stop :].any()
+    # and where the pitch is predicted again around the lengths kept
+    again = voice.replan(voice.plan(_line(**expr), options=NO_BREATHS), keep="durations").phrases[0]
+    still = voice.replan(voice.plan(_line(), options=NO_BREATHS), keep="durations").phrases[0]
+    redone = np.abs(np.asarray(again.pitch, float) - np.asarray(still.pitch, float)) * 100
+    assert redone[vowel][-1] >= size - CENTS
+
+
+# ---------------------------------------------------------------- written long, sung short
+@pytest.mark.parametrize("frames, turns", [(31, 3), (30, 2), (21, 2), (20, 1), (10, 1), (9, 0), (3, 0)])
+def test_a_note_written_long_and_sung_short_gets_the_turns_that_fit_and_none_is_cut_off(frames, turns):
+    """A start or an end moved by hand (the feel file's `late`) leaves the note its written length, which decides
+    whether it has a kobushi; the turns are then laid out on what is sung, and only whole ones."""
+    beat = 0.6
+    note = Note("ら", 69, frames * FT / beat, {"kobushi": 80, "kobushi_n": 3}, written=0.75)
+    line = [note, Note("ら", 69, 2)]
+    counts = [frames, frame_counts([2 * beat])[0]]
+    added = _pitch.gesture_pitch(np.zeros((1, sum(counts)), np.float32), counts, line, beat)[0] * 100
+    y = added[:frames]
+    assert len(_tops(y)) == turns and (not turns or y.max() == pytest.approx(80, abs=CENTS))
+    assert y[0] == 0 and y[-1] == 0 and not added[frames:].any()  # back on the note before it ends
+
+
+@pytest.mark.parametrize("late, turns", [(-35, 3), (-150, 2), (-250, 1)])
+def test_a_kobushi_on_a_note_a_feel_file_cuts_short_is_over_before_the_note_ends(performer, tmp_path, late, turns):
+    score = toki.Score([N("ら", "A4", 1), N("ら", "A4", 0.75), N("ら", "A4", 2), N.rest(2)], 100)
+    moved = f"  - {{beat: 1.75, late: {late}}}\n"
+    (tmp_path / "k.feel.yaml").write_text(
+        f"feel: lead\nnotes:\n  - {{beat: 1, kobushi: 80, kobushi_n: 3}}\n{moved}", encoding="utf-8"
+    )
+    (tmp_path / "plain.feel.yaml").write_text(f"feel: lead\nnotes:\n{moved}", encoding="utf-8")
+    bent, still = (
+        performer.plan(score, feel=str(tmp_path / name), options=NO_BREATHS).phrases[0]
+        for name in ("k.feel.yaml", "plain.feel.yaml")
+    )
+    pl = bent._plan
+    assert pl.nf == still._plan.nf and pl.notes[2].written == 0.75
+    assert pl.nf[2] * FT < 0.45 - (0.02 if late < -100 else 0)  # sung shorter than a kobushi's shortest note
+    added = (np.asarray(bent.pitch, float) - np.asarray(still.pitch, float)) * 100
+    a = sum(pl.nf[:2])
+    y = added[a : a + pl.nf[2]]
+    assert len(_tops(y)) == turns and y.max() == pytest.approx(80, abs=CENTS)
+    assert y[0] == 0 and y[-1] == 0 and not added[:a].any() and not added[a + pl.nf[2] :].any()
+
+
 def test_gestures_add_up_and_leave_the_other_notes_alone():
     both = {"ovs": 40, "kobushi": 50, "flip": 100}
     line = [Note("か", 64, 2, {"drop": 100}), Note("ら", 69, 2, both), Note("", None, 1)]
@@ -369,7 +458,9 @@ def test_the_voice_sings_the_gesture_on_the_pitch_line(voice, size, expr):
     pl = p._plan
     got = (bent - plain) * 100
     a = pl.nf[0] + pl.nf[1]  # the margin and か
-    (_, want, _, _), _ = _curve(*(Note(n.lyric, n.midi, n.beats, dict(n.expr)) for n in _line(**expr)))
+    tails = _pitch.consonant_tails(pl.words, pl.durs, pl.ph_note)  # ら's last frames hold と's consonant
+    assert tails[2] > 0
+    (_, want, _, _), _ = _curve(*(Note(n.lyric, n.midi, n.beats, dict(n.expr)) for n in _line(**expr)), tails=tails[1:])
     assert len(want) == pl.nf[2]
     assert np.allclose(got[a : a + pl.nf[2]], want, atol=0.05)  # float32 on a line around MIDI 69
     assert np.abs(want).max() == pytest.approx(size, abs=CENTS)

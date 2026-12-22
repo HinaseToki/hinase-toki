@@ -10,6 +10,7 @@ import numpy as np
 from ._audio import FT, Array
 from ._lanes import apply as apply_lane
 from ._lanes import frame_times, per_note
+from ._pitch import consonant_tails
 from ._types import Options, Plan
 
 
@@ -62,7 +63,8 @@ def repredict(v: Voice, plan: Plan, o: Options, pitch: Array | None, curves: Arr
         fits = base.shape == got.shape
         shaped, again = got, None
         if fits:  # with the vibratos of the line shaped just now
-            shaped, again = v.shaped(np.array(got, copy=True), base, plan.notes, plan.nf, o, plan.beat)
+            tails = consonant_tails(plan.words, plan.durs, plan.ph_note)
+            shaped, again = v.shaped(np.array(got, copy=True), base, plan.notes, plan.nf, o, plan.beat, tails)
         new_pitch[0, pitch] = shaped[0, pitch]
         if again is not None:  # (a level that follows the vibrato follows the new pitch on these frames)
             if vib is None or vib.shape != again.shape:

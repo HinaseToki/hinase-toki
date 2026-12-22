@@ -192,10 +192,10 @@ use them), and a score without them sings exactly as before:
 
 | Key | Unit | What is sung |
 |---|---|---|
-| `kobushi`, `kobushi_n` | cents, 1..3 | `kobushi_n` quick turns (one where it is left out) of 90 ms each, 30 ms apart, upward (below 0: downward), the first from 35 % of the note, earlier where they would not fit. Not on a note under 0.45 s (the length written in the score: notes written alike are treated alike, whichever way their frames were rounded and wherever the performance's timing has moved their starts; a performed score that is saved to a file and read again holds the lengths as performed) |
-| `flip` | cents | above 0: the voice breaks upward over the note's last 40 ms. Below 0: the note is entered from that far above, over its first 30 ms |
+| `kobushi`, `kobushi_n` | cents, 1..3 | `kobushi_n` quick turns (one where it is left out) of 90 ms each, 30 ms apart, upward (below 0: downward), the first from 35 % of the note, earlier where they would not fit. Not on a note under 0.45 s (the length written in the score: notes written alike are treated alike, whichever way their frames were rounded and wherever the performance's timing has moved their starts; a performed score that is saved to a file and read again holds the lengths as performed). The turns are sung before the next note's consonant where they fit there. A note written that long that a feel file's `late` makes shorter gets the turns there is room for, each of them whole |
+| `flip` | cents | above 0: the voice breaks upward over the last 40 ms of the note's own sound (its vowel: the next note's consonant, which is sung before that note starts, comes after the break). Below 0: the note is entered from that far above, over its first 30 ms |
 | `ovs` | cents | after a leap from the note just before it, the pitch goes past the note in the leap's direction (at its most after 60 ms) and is back on it 120 ms later. Nothing after a rest or the same pitch |
-| `drop`, `drop_ms` | cents, ms | the pitch falls that far over the note's last `drop_ms` (130; at most half the note), a cosine's shape |
+| `drop`, `drop_ms` | cents, ms | the pitch falls that far over the last `drop_ms` (130; at most half of that stretch) of the note's own sound, before the next note's consonant, a cosine's shape |
 | `vib_grow` | x | the vibrato's depth grows (or shrinks) in a straight line from 1 x where it starts to this at the note's end |
 | `vib_ramp` | x | its rate does: 1.10 to 1.15 is the speed-up at the end that singers' vibratos have |
 | `vib_at` | 0..1 | the vibrato starts at this share of the note (and `vib_delay` is not read) |

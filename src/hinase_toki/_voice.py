@@ -33,6 +33,7 @@ from ._pitch import (
     GESTURES,
     add_vibrato,
     center_notes,
+    consonant_tails,
     flatten_notes,
     gesture_pitch,
     lift_attacks,
@@ -229,7 +230,7 @@ class Voice:
             },
         )[0]
         raw_pitch = np.array(pitch, copy=True)
-        pitch, vib = self.shaped(pitch, base, notes, nf, o, beat)
+        pitch, vib = self.shaped(pitch, base, notes, nf, o, beat, consonant_tails(words, durs, ph_note))
         z = np.zeros((1, n_frames), np.float32)
         kinds = self._kinds()
         curves = dict(
@@ -290,14 +291,21 @@ class Voice:
         return (got + self.ten_bias).astype(np.float32)
 
     def shaped(
-        self, pitch: Array, base: Array, notes: list[Note], nf: list[int], o: Options, beat: float | None = None
+        self,
+        pitch: Array,
+        base: Array,
+        notes: list[Note],
+        nf: list[int],
+        o: Options,
+        beat: float | None = None,
+        tails: list[int] | None = None,
     ) -> tuple[Array, Array | None]:
         """The pitch model's line as it is sung (`shape`), and with it the notes' own vibratos as they are in that
         line (`vibratos`; None where no note asks for a level that follows its vibrato): what a plan keeps as
         Plan.vib."""
         wave = self.vibratos(notes, nf, o)
         left = [] if wave is None else [wave]
-        line = self.shape(pitch, base, notes, nf, o, beat, left)
+        line = self.shape(pitch, base, notes, nf, o, beat, left, tails)
         return line, left[0] if left else None
 
     def shape(
@@ -309,13 +317,15 @@ class Voice:
         o: Options,
         beat: float | None = None,
         left: list[Array] | None = None,
+        tails: list[int] | None = None,
     ) -> Array:
         """The pitch model's line [1, n] as it is sung: notes kept on pitch, held level, vibrato, each note's own
         scoop / fall / cents / portamento and gestures (kobushi, flip, ovs, drop), then the song's pitch lane. One
         chain for a first plan and for every prediction after it (replan, retake), so a phrase predicted again is
         shaped like the rest. beat: the seconds of a beat (the notes' written lengths, for the gestures). left:
         the notes' own vibratos (`vibratos`) in a list, where a level follows them; the list is given what a hold
-        that comes after the vibrato (hold_late) leaves of them instead."""
+        that comes after the vibrato (hold_late) leaves of them instead. tails: the frames at each note's end that hold
+        the next note's consonants (consonant_tails), where the gestures at a note's end stop."""
         limits = [n.expr.get("center") for n in notes]
         if o.center is not None or any(x is not None for x in limits):
             pitch = center_notes(
@@ -347,7 +357,7 @@ class Voice:
             pitch = held
         pitch = shape_pitch(pitch, nf, notes)
         if any(n.expr.keys() & GESTURES for n in notes):  # kobushi, flip, ovs, drop
-            pitch = gesture_pitch(pitch, nf, notes, beat)
+            pitch = gesture_pitch(pitch, nf, notes, beat, tails)
         lane = self.lanes.get("pitch")
         shaped: Array = apply_lane(
             pitch,

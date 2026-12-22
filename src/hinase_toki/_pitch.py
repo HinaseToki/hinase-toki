@@ -314,34 +314,58 @@ def _written(note: Note, n: int, beat: float | None) -> float:
     return n * FT
 
 
-def gesture_pitch(pitch: Array, frames: list[int], notes: list[Note], beat: float | None = None) -> Array:
+def consonant_tails(words: list[list[str]], durs: list[int], ph_note: list[int]) -> list[int]:
+    """The frames at each note's end that are not its own: the consonants of the note after it, which are sung
+    before that note starts (words: each note's phonemes as they lie in its frames)."""
+    out, k = [], 0
+    for i, word in enumerate(words):
+        own = [ph_note[j] == i for j in range(k, k + len(word))]
+        last = max((j for j, mine in enumerate(own) if mine), default=-1)
+        out.append(int(sum(durs[k + last + 1 : k + len(word)])))
+        k += len(word)
+    return out
+
+
+def gesture_pitch(
+    pitch: Array, frames: list[int], notes: list[Note], beat: float | None = None, tails: list[int] | None = None
+) -> Array:
     """The pitch gestures notes ask for, added to the pitch curve [1, n] (MIDI). All in cents, upward above 0:
 
     kobushi   `kobushi_n` (1..3, 1 where left out) quick turns of 90 ms each, 30 ms apart, the first from 35 % of
               the note (earlier where they would not fit); not on notes under 0.45 s (as written, where `beat`,
-              the seconds of a beat, is given: see _written)
-    flip      above 0: a break upward over the note's last 40 ms; below 0: the note enters from |flip| cents
-              above over its first 30 ms
+              the seconds of a beat, is given: see _written). Where a note written that long is sung shorter
+              (its start or end moved by hand), only the turns that fit are sung: none is cut off
+    flip      above 0: a break upward over the last 40 ms the note itself sounds; below 0: the note enters
+              from |flip| cents above over its first 30 ms
     ovs       after a leap from the note just before: past the note in the leap's direction, at its most after
               60 ms, back on the note over the next 120 ms
-    drop      a fall over the note's last `drop_ms` (130), at most half the note, a cosine's shape
+    drop      a fall over the last `drop_ms` (130) the note itself sounds, at most half of that stretch, a
+              cosine's shape
 
-    Each turn's and overshoot's top sits on a frame, so its size is the size asked; the ones at a note's edge are
-    measured from that edge. Every gesture is over inside its note: the notes around it are not touched."""
+    tails: the frames at each note's end that hold the next note's consonants (consonant_tails; None: none). A
+    note sounds up to them: a break upward and a drop end where they start and stay through them, and the turns
+    are laid out before them where they fit there. Each turn's and overshoot's top sits on a frame, so its size is
+    the size asked; the ones at a note's edge are measured from that edge. Every gesture is over inside its note:
+    the notes around it are not touched."""
     p = np.array(pitch, dtype="float32", copy=True)
     pos, prev = 0, None
-    for n, note in zip(frames, notes):
+    for i, (n, note) in enumerate(zip(frames, notes)):
         a = pos
         pos += n
         e, before, prev = note.expr, prev, note.midi  # before: the note just before, where it is sung
         if note.midi is None or n < 2 or not e.keys() & GESTURES:
             continue
-        t, secs, y = np.arange(n) * FT, n * FT, np.zeros(n)
-        end = secs - FT  # the note's last frame
+        t, y = np.arange(n) * FT, np.zeros(n)
+        secs = max(n - (tails[i] if tails else 0), 2) * FT  # what the note itself sounds
+        end = secs - FT  # its last frame
         if e.get("kobushi") and _written(note, n, beat) >= KOBUSHI_MIN - 1e-9:  # 0.75 x 0.6 is not quite 0.45
             count = _turns(e.get("kobushi_n", 1))
             room = count * KOBUSHI_LEN + (count - 1) * KOBUSHI_GAP
-            first = max(min(KOBUSHI_AT * secs, secs - room - 2 * FT), 0.0)
+            space = secs if room <= secs - 2 * FT else n * FT  # before the next note's consonants, where they fit
+            while count and room > space - 2 * FT:  # sung shorter than written: the turns there is room for
+                count -= 1
+                room = count * KOBUSHI_LEN + (count - 1) * KOBUSHI_GAP
+            first = min(KOBUSHI_AT * n * FT, space - room - 2 * FT)
             for j in range(count):
                 top = round((first + j * (KOBUSHI_LEN + KOBUSHI_GAP) + KOBUSHI_LEN / 2) / FT) * FT
                 y += e["kobushi"] / 100 * (1 - _half(np.abs(t - top) / (KOBUSHI_LEN / 2)))
@@ -353,7 +377,7 @@ def gesture_pitch(pitch: Array, frames: list[int], notes: list[Note], beat: floa
             y -= flip / 100 * (1 - _half(t / min(FLIP_IN, secs / 2)))
         if e.get("ovs") and before is not None and before != note.midi and n >= 6:
             up = max(1, min(round(OVS_RISE / FT), n // 3)) * FT
-            back = min(OVS_FALL, end - up)
+            back = min(OVS_FALL, (n - 1) * FT - up)
             way = 1.0 if note.midi > before else -1.0
             y += way * e["ovs"] / 100 * np.where(t < up, _half(t / up), 1 - _half((t - up) / back))
         if e.get("drop"):
