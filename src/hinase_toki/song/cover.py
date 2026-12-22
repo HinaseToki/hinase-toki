@@ -59,7 +59,7 @@ def load(
         return Score.from_ust(path, through=through, breath=breath)
     if name.endswith((".mid", ".midi")):
         return Score.from_midi(path, track=track, lyrics=lyrics)
-    return Score.load(path)
+    return Score.load(path, track=track if name.endswith(".ustx") else None)  # a .ustx has tracks too
 
 
 def one_tempo(score: Score) -> tuple[Score, float]:

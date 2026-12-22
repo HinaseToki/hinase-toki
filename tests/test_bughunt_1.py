@@ -688,6 +688,10 @@ def test_the_command_sings_the_track_of_a_ustx_it_is_asked_for(tmp_path, voice_d
         assert cli.main(args) == 3 and "--track" in capsys.readouterr().err
     with pytest.raises(ScoreError, match="track"):
         Score.load(tmp_path / "two.txt", track=0)
+    from hinase_toki.song import cover
+
+    assert [n.midi for n in cover.load(multi, track=1)] == [72, 74]  # toki cover song.ustx --track 1
+    assert [n.midi for n in cover.load(multi)] == [60]
 
 
 def test_an_output_that_cannot_be_written_is_said_before_anything_is_sung(tmp_path, voice_dir, monkeypatch, capsys):

@@ -224,7 +224,7 @@ def _number(owner: dict[str, Any], key: str, what: str, low: float | None = None
     if x is None and not need:
         return
     if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or (low is not None and x < low):
-        least = "" if low is None else f" of {low:g} or more"
+        least = "" if low is None else " above 0" if 0 < low < 1e-6 else f" of {low:g} or more"
         raise ScoreError(f"{what}: {key} is {x!r} (a number{least})")
 
 
