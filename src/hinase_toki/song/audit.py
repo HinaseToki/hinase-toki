@@ -299,6 +299,49 @@ def audit(
     return _words(rep, audio, score, sr, plan)
 
 
+def guards(
+    audio: np.ndarray,
+    score: Score,
+    sr: int = SR,
+    *,
+    gain: float | None = None,
+    report: dict[str, Any] | None = None,
+    plan: Any = None,
+) -> dict[str, Any]:
+    """The faults no take may have and its level, as one row of numbers for a bench: sound in rests (`leaks`),
+    `clicks`, breaths sung as notes (`sung_breaths`), `squeaks` and `bad_notes` (counts); `rest_noise_db`, the
+    level of the rests against the sung notes (None: no rest long enough to measure); `peak_db` (dBFS),
+    `ceiling_gain_db` (what the render's ceiling turned the take down by; None when `gain`, `Song.gain`, is not
+    given) and `lufs`. report: what `audit` said of this take (measured here when not given)."""
+    from . import master as ms
+
+    rep = report if report is not None else audit(audio, score, sr, plan=plan)
+    y = np.asarray(audio, np.float64)
+    if y.ndim > 1:
+        y = y.mean(axis=1)
+    sung, rest = np.zeros(len(y), bool), np.ones(len(y), bool)
+    for a, e, lyric, midi in spans(score):
+        rest[max(0, int((a - 0.12) * sr)) : int((e + 0.15) * sr)] = False  # its consonant before, its release after
+        if midi is not None and lyric != "AP":
+            sung[max(0, int(a * sr)) : int(e * sr)] = True
+    noise = None
+    if rest.sum() >= 0.1 * sr and sung.any() and float(np.mean(y[sung] ** 2)) > 0:
+        noise = 10 * np.log10(max(float(np.mean(y[rest] ** 2)), 1e-12) / float(np.mean(y[sung] ** 2)))
+    peak = float(np.abs(y).max()) if len(y) else 0.0
+    loud = ms.lufs(y) if sr == SR else None  # the meter's filters are made for the library's rate
+    return {
+        "leaks": len(rep["leaks"]),
+        "clicks": jd.clicks(np.asarray(y, np.float32), sr),
+        "sung_breaths": len(rep["sung_breaths"]),
+        "squeaks": len(rep["squeaks"]),
+        "bad_notes": len(rep["bad_notes"]),
+        "rest_noise_db": None if noise is None else round(float(noise), 1),
+        "peak_db": round(float(20 * np.log10(peak)), 2) if peak > 0 else None,
+        "ceiling_gain_db": None if gain is None else round(20 * float(np.log10(max(gain, 1e-9))), 2),
+        "lufs": None if loud is None or not np.isfinite(loud) else round(float(loud), 1),
+    }
+
+
 def _words(rep: dict[str, Any], audio: np.ndarray, score: Score, sr: int, plan: Any = None) -> dict[str, Any]:
     """The report with the take's diction and dynamics (hinase_toki.song.diction)."""
     y = np.asarray(audio, np.float32)
