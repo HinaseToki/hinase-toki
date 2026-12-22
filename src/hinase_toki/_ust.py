@@ -101,34 +101,57 @@ def _bend(kv: dict[str, str]) -> dict[str, float]:
     return out
 
 
-def _expression(kv: dict[str, str], secs: float) -> dict[str, float]:
-    """What a note's Intensity, Velocity, VBR, pitch points and g and B flags mean to Toki (secs: its length)."""
+# UTAU's flags: a name, then a number where the flag takes one (g-10, B80, N, e).  A name is one letter, but for
+# these (BRE of the breathiness flags; Moresampler's M and a letter): BRE0 is not B, Mt50 is not t.
+_FLAG = re.compile(r"(BRE|M[A-Za-z]|[A-Za-z])([+-]?\d+(?:\.\d+)?)?")
+
+
+def _flags(text: str) -> dict[str, float]:
+    """gen and br from a note's Flags (g and B); every other flag is another resampler's business."""
     out: dict[str, float] = {}
-    try:
-        level = _number(kv.get("Intensity", "100") or "100")
-        if level != 100:
-            out["dyn"] = round(20 * math.log10(max(level, 1.0) / 100), 1)
-        speed = _number(kv.get("Velocity", "100") or "100")
-        if speed != 100:
-            out["vel"] = round(2 ** ((speed - 100) / 100), 3)
-        for name, value in re.findall(r"([A-Za-z]+)(-?\d+)", kv.get("Flags", "")):
-            if name == "g" and int(value):
-                out["gen"] = round(-int(value) * 12 / 5 / 100, 3)
-            elif name == "B" and int(value) != 50:
-                out["br"] = round((int(value) - 50) * 0.24, 2)
-        vbr = _numbers(kv.get("VBR", "")) + [0.0] * 5
-        if vbr[0] > 0 and vbr[2] > 0 and secs > 0:
-            span = secs * min(vbr[0], 100) / 100
-            out.update(
-                vib=round(vbr[2] / 100, 3),
-                vib_rate=round(1000 / max(vbr[1], 1.0), 3),
-                vib_delay=round(secs - span, 3),
-                vib_in=round(max(span * vbr[3] / 100, 0.01), 3),
-                vib_out=round(max(span * vbr[4] / 100, 0.01), 3),
-            )
-        out.update(_bend(kv))
-    except ValueError:
-        return out  # a field a tool wrote some other way: the note is sung without it
+    for name, value in _FLAG.findall(text):
+        if name == "g" and value and float(value):
+            out["gen"] = round(-float(value) * 12 / 5 / 100, 3)
+        elif name == "B" and value and float(value) != 50:
+            out["br"] = round((float(value) - 50) * 0.24, 2)
+    return out
+
+
+def _level(kv: dict[str, str]) -> dict[str, float]:
+    level = _number(kv.get("Intensity", "100") or "100")
+    return {"dyn": round(20 * math.log10(max(level, 1.0) / 100), 1)} if level != 100 else {}
+
+
+def _speed(kv: dict[str, str]) -> dict[str, float]:
+    speed = _number(kv.get("Velocity", "100") or "100")
+    return {"vel": round(2 ** ((speed - 100) / 100), 3)} if speed != 100 else {}
+
+
+def _vibrato(kv: dict[str, str], secs: float) -> dict[str, float]:
+    vbr = _numbers(kv.get("VBR", "")) + [0.0] * 5
+    if not (vbr[0] > 0 and vbr[2] > 0 and secs > 0):
+        return {}
+    span = secs * min(vbr[0], 100) / 100
+    return {
+        "vib": round(vbr[2] / 100, 3),
+        "vib_rate": round(1000 / max(vbr[1], 1.0), 3),
+        "vib_delay": round(secs - span, 3),
+        "vib_in": round(max(span * vbr[3] / 100, 0.01), 3),
+        "vib_out": round(max(span * vbr[4] / 100, 0.01), 3),
+    }
+
+
+def _expression(kv: dict[str, str], secs: float) -> dict[str, float]:
+    """What a note's Intensity, Velocity, VBR, pitch points and g and B flags mean to Toki (secs: its length).
+    A field a tool wrote some other way is left out, and only that field: the note is sung without it."""
+    out: dict[str, float] = {}
+    for field in (_level, _speed, lambda kv: _flags(kv.get("Flags", "")), lambda kv: _vibrato(kv, secs), _bend):
+        try:
+            got = field(kv)
+        except (ValueError, OverflowError):
+            continue
+        if all(math.isfinite(v) for v in got.values()):
+            out.update(got)
     return out
 
 
@@ -145,41 +168,103 @@ def _held(e: dict[str, float], more: dict[str, float], before: float) -> dict[st
     return out
 
 
+# Syllables that make up most of written and sung Korean (a few hundred of the 2350 in EUC-KR), for _decode.
+_KOREAN = frozenset(
+    "가각간갈감갑값강갖같개거걱건걸검것게겠겨격견결경계고곡곤골곳공과관광괜교구국군굴궁권귀그극근글금급기긴길김깊까깨꺼께꼭꽃꿈끝"
+    "나난날남낮내너널넘네녀년념노녹논놀높놓누눈눌느는늘능니님다단달담답당대더던덕데도독돈돌동돼되된될두둘뒤드든들듯등디따딱때떠떤또뜨"
+    "라락란람랑래러런럼렇레려력련렬령로록론롭료루류르른를름리린림립마막만많말맘망맞매머먹먼멀며면명모목몸못무문물뭐미민믿밀및"
+    "바박반받발밝밤방배백버번벌법변별병보복본볼봄부북분불비빛빠빨뿐사산살삶삼상새색생서석선설성세셔소속손송수순술숨쉬스슬습시식신실심싶"
+    "싸써쓰씨아악안않알았앞애야약양어억언얼엄없었에여역연열영예오온올와완왔왜외요용우운울움워원월위유으은을음의이인일읽잃입있잊"
+    "자작잔잘잠장재저적전절점정제져조족존종좋죠주죽준줄중즐지직진질집짜째쪽차착참창찾채처천철첫청체쳐초추춤충취치친침"
+    "카커코크키타터테토통트티파편포표프피하학한할함합항해했행향허험혀현형호혼화확환활회후흐흔흘희히힘"
+)
+
+
+def _decode(data: bytes) -> str | None:
+    """A UST's text: UTF-8 (a byte order mark is not part of it), else Shift-JIS (what UTAU writes), else Korean
+    (cp949).  Korean bytes are almost always valid Shift-JIS too (Hangul reads as half-width katakana), so one
+    that also reads as Korean of the standard set (EUC-KR; Japanese text does not) with Hangul in it is Korean
+    when the Shift-JIS reading is not clean Japanese: the test the MIDI reader makes (_score_io.text_encoding).
+    Where the Shift-JIS reading is half-width katakana and nothing else the bytes alone do not tell (ｶﾞ is 뜅, ｶｷ
+    is 떱), and the file is Korean only if the Korean reading is Korean as it is written: Hangul only, two in
+    three of its syllables among the common ones."""
+    from ._score_io import _clean_japanese
+
+    def reads(enc: str) -> str | None:
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            return None
+
+    text = reads("utf-8")
+    if text is not None:
+        return text.removeprefix("\ufeff")
+    jp, ko = reads("cp932"), reads("euc_kr")
+    if ko is None or not any("가" <= c <= "힣" for c in ko) or (jp is not None and _clean_japanese(jp)):
+        return jp if jp is not None else reads("cp949")
+    if jp is not None and all(c < "\x80" or "\uff61" <= c <= "\uff9f" for c in jp):
+        found = {c for c in ko if c >= "\x80"}
+        if any(not "가" <= c <= "힣" for c in found) or 3 * len(found & _KOREAN) < 2 * len(found):
+            return jp
+    return ko
+
+
+_SECTION = re.compile(r"[ \t]*\[#([^\]]+)\][ \t]*")
+
+
+def _sections(text: str) -> list[tuple[str, dict[str, str]]]:
+    """A UST's sections [(name, {key: value})]: a section starts at a line that is "[#NAME]" and nothing else, so
+    a bracket in a value (a lyric "か [k a]", a ProjectName "song[#1]") is part of the value."""
+    out: list[tuple[str, dict[str, str]]] = []
+    for line in text.splitlines():
+        m = _SECTION.fullmatch(line)
+        if m:
+            out.append((m[1], {}))
+        elif out and "=" in line:
+            key, value = line.split("=", 1)
+            out[-1][1][key] = value
+    return out
+
+
+def _tempo(text: str, path: str | Path) -> float:
+    try:
+        bpm = float(text.replace(",", "."))
+    except ValueError:
+        bpm = math.nan
+    if not 0 < bpm < math.inf:
+        raise ScoreError(f"{path}: bad tempo {text!r}")
+    return bpm
+
+
 def read(path: str | Path) -> tuple[list[Row], list[tuple[float, float]]]:
     """A UST's sung notes [(start tick, ticks, pitch, syllable, expression)] and its tempo changes [(beat, bpm)].
     expression: what the note's own fields mean to Toki (the table in this module's doc)."""
-    data = Path(path).read_bytes()
-    text = None
-    for enc in ("utf-8", "cp932", "cp949"):
-        try:
-            text = data.decode(enc)
-            break
-        except UnicodeDecodeError:
-            continue
+    text = _decode(Path(path).read_bytes())
     if text is None or "[#" not in text:
         raise ScoreError(f"{path}: not a UST")
     notes: list[Row] = []
     tempos: list[tuple[float, float]] = []
     now, bpm = 0, 120.0
     sung = 0.0  # seconds of the last note so far (its held pieces join it)
-    for tag, body in re.findall(r"\[#([^\]]+)\]([^\[]*)", text):
-        kv = dict(line.split("=", 1) for line in body.splitlines() if "=" in line)
+    for tag, kv in _sections(text):
         if "Tempo" in kv and (tag == "SETTING" or tag.isdigit()):
-            try:
-                bpm = float(kv["Tempo"].replace(",", "."))
-            except ValueError:
-                raise ScoreError(f"{path}: bad tempo {kv['Tempo']!r}") from None
+            bpm = _tempo(kv["Tempo"], path)
             tempos.append((now / TICKS, bpm))
         if not tag.isdigit():
             continue
         try:
             length, pitch = int(float(kv["Length"])), int(kv.get("NoteNum", 60))
-        except (KeyError, ValueError):
+            if length < 0:
+                raise ValueError(length)
+        except (KeyError, ValueError, OverflowError):
             raise ScoreError(f"{path}: note #{tag} has no length or pitch") from None
-        ly, secs = syllable(kv.get("Lyric", "")), length * 60 / TICKS / bpm
+        lyric = kv.get("Lyric", "").strip()
+        ly, secs = syllable(lyric), length * 60 / TICKS / bpm
         joined = bool(notes) and notes[-1][0] + notes[-1][1] == now
-        if joined and notes[-1][3] == "AP" and kv.get("Lyric", "").strip() not in _HELD:
+        if joined and notes[-1][3] == "AP" and lyric not in _HELD:
             joined = False  # only "+" holds a breath; a stop or a CVVC tail after one is not part of it
+        if ly == HOLD and joined and lyric in _HELD and notes[-1][3] != "AP" and notes[-1][2] != pitch:
+            ly = "ー"  # an extender at another pitch (a slur): the vowel held on a note of its own, as in a .ustx
         if ly == HOLD:
             if joined:
                 s0, n0, p0, l0, e0 = notes[-1]
@@ -319,11 +404,21 @@ def _vibratos(e: Any, cuts: list[float]) -> tuple[list[list[str]], set[str]]:
     if delay >= secs:
         told.add("vib on a note no longer than its vib_delay")
         return out, told
+    rate = float(e.get("vib_rate", 5.3))
+    if rate <= 0:
+        told.add("vib_rate of 0 or less (the vibrato is left out)")
+        return out, told
+    cycle, depth = round(1000 / rate), round(abs(e["vib"]) * 100)
+    if depth < 1:  # a depth of 0 is no vibrato to a reader
+        told.add("vib too small for the field (left out)")
+        return out, told
     if e["vib"] < 0:
         told.add("vib below 0 (written half a cycle on, read back above 0)")
-    rate = float(e.get("vib_rate", 5.3))
-    cycle = min(max(round(1000 / rate), 10), 512)
-    depth = min(round(abs(e["vib"]) * 100), 200)
+    if not 10 <= cycle <= 512:
+        told.add("vib_rate beyond the field's range (clipped)")
+    if depth > 200:
+        told.add("vib beyond the field's range (clipped)")
+    cycle, depth = min(max(cycle, 10), 512), min(depth, 200)
     for k, (s, t) in enumerate(zip(cuts, cuts[1:])):
         if t <= delay:
             continue
@@ -372,6 +467,52 @@ def _fields(e: Any, cuts: list[float]) -> tuple[list[list[str]], set[str]]:
     return out, told | bent | shaken
 
 
+def _kana(phonemes: Any) -> str | None:
+    """Phonemes spelled in kana a UST reader reads back as the same sounds (k a cl -> かっ), None if there is no
+    such spelling."""
+    from ._text import kana_phonemes
+    from ._ustx import _dictionary
+
+    d = _dictionary()
+    spell: dict[tuple[str, ...], str] = {}
+    for kana, ph in d.items():  # the dictionary lists hiragana before katakana: the first spelling is kept
+        spell.setdefault(tuple(ph), kana)
+    out, i = "", 0
+    phonemes = list(phonemes)
+    while i < len(phonemes):
+        for n in (2, 1):
+            if tuple(phonemes[i : i + n]) in spell and i + n <= len(phonemes):
+                out += spell[tuple(phonemes[i : i + n])]
+                i += n
+                break
+        else:
+            if phonemes[i] != "cl":
+                return None
+            out += "っ"
+            i += 1
+    try:
+        return out if out and kana_phonemes(d, out) == phonemes and syllable(out) == out else None
+    except ValueError:
+        return None
+
+
+def _lyric(n: Any, told: set[str]) -> str:
+    """A sung note's lyric as a UST reader reads it back.  A lyric that is phonemes ("k a cl", how a .ustx carries
+    what its dictionary has no entry for) would be read by its last word, a stop that cuts the note before it: it
+    is spelled in kana.  One that still reads as a rest, a stop, a breath or a hold is said."""
+    from ._text import kata_to_hira
+
+    read = syllable(n.lyric)
+    if read in (n.lyric, kata_to_hira(n.lyric)):
+        return str(n.lyric)
+    kana = _kana(n.phonemes or n.lyric.split())
+    if kana is not None:
+        return kana
+    if read in ("", "っ", "AP", HOLD):
+        told.add(f"the lyric {n.lyric!r} (a UST reader takes it for a rest, a stop, a breath or a hold)")
+    return str(n.lyric)
+
+
 def _bpm(x: float) -> str:
     """A tempo as UTAU writes it (120.00), or with every digit where two decimals would change it."""
     text = f"{x:.2f}"
@@ -403,8 +544,9 @@ def save(score: Any, path: str | Path) -> list[str]:
             told |= {k for k in ("phonemes", "ph_len") if getattr(n, k)}
             fields, more = _fields(n.expr, [score.time_at(t / TICKS) - score.time_at(a / TICKS) for t in cuts])
             told |= more
+        first = _lyric(n, told) if sung else n.lyric
         for k, (x, y) in enumerate(zip(cuts, cuts[1:])):
-            lyric = "R" if not sung and n.lyric != "AP" else "+" if k else n.lyric  # "+": a split note held
+            lyric = "R" if not sung and n.lyric != "AP" else "+" if k else first  # "+": a split note held
             block = [f"Length={y - x}", f"Lyric={lyric}", f"NoteNum={n.midi if sung else 60}", "PreUtterance="]
             if x in changes or not blocks:
                 block.append(f"Tempo={_bpm(changes.get(x, tmap[0][1]))}")

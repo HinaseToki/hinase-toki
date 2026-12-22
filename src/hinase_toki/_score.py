@@ -91,11 +91,38 @@ class Note:
 
 
 # ---------------------------------------------------------------- score
+def tempo_words(line: str) -> list[str] | None:
+    """The words of a tempo line after its name (`tempo: 120`, `tempo: 140 at 32`; also `Tempo 120`, `tempo:120`),
+    None for any other line. The one place that says what a tempo line is: what read_score skips, tempo_lines and
+    score_tempo read."""
+    head, colon, rest = line.partition(":")
+    if colon and head.strip().lower() == "tempo":
+        return rest.split()
+    p = line.split()
+    return p[1:] if p and p[0].lower() == "tempo" else None
+
+
+def _words(line: str) -> list[str]:
+    """A score line's words; a lyric with spaces in it is in double quotes (`"k a cl" A4 1`)."""
+    text = line.strip()
+    end = text.find('"', 1)
+    if text.startswith('"') and end > 0:
+        return [text[1:end], *text[end + 1 :].split()]
+    return line.split()
+
+
+def read_text(path: Path) -> str:
+    """A text score's text: UTF-8, with or without the byte order mark Windows editors put first."""
+    return Path(path).read_text(encoding="utf-8-sig")
+
+
 def read_score(path: Path) -> list[Note]:
     out = []
-    for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
-        p = line.split()
-        if not p or line.lstrip().startswith("#") or p[0].rstrip(":").lower() in ("tempo", "mode", "signature"):
+    for i, line in enumerate(read_text(path).splitlines(), 1):
+        p = _words(line)
+        if not p or line.lstrip().startswith("#") or p[0].rstrip(":").lower() in ("mode", "signature"):
+            continue
+        if tempo_words(line) is not None:
             continue
         if len(p) < 3:
             raise ScoreError(f"line {i}: expected 'lyric NOTE beats', got {line!r}")
@@ -134,14 +161,20 @@ def write_score(path: Path, notes: list[Note], tempo: float | None = None) -> No
         if n.midi is None:
             lines.append(f"{'AP' if n.lyric == 'AP' else '-'} 0 {n.beats:.6g}")
             continue
-        lines.append(f"{n.lyric} {midi_to_note(n.midi)} {n.beats:.6g}{kv}")
-    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        lyric = n.lyric
+        if any(c.isspace() for c in lyric):  # phonemes as a .ustx carries them ("k a cl"): quoted, or read_score
+            if '"' in lyric:  # would take its second word for the pitch
+                raise ScoreError(f"note {lyric!r}: a .txt has no place for a lyric with both spaces and a quote")
+            lyric = f'"{lyric}"'
+        lines.append(f"{lyric} {midi_to_note(n.midi)} {n.beats:.6g}{kv}")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def score_tempo(path: Path) -> float | None:
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        if line.lower().startswith("tempo:"):
-            return float(line.split(":", 1)[1].split()[0])
+    for line in read_text(path).splitlines():
+        words = tempo_words(line)
+        if words:
+            return float(words[0])
     return None
 
 
@@ -176,17 +209,41 @@ def _cut(start: float, notes: list[Note], beat: float, max_seconds: float) -> li
     length = sum(n.beats for n in notes) * beat
     rests, t = [], 0.0
     for i, n in enumerate(notes):
-        if n.midi is None and n.lyric == "" and 0 < i < len(notes) - 1 and any(m.midi is not None for m in notes[:i]):
+        inner = 0 < i < len(notes) - 1 and any(m.midi is not None for m in notes[:i])
+        if inner and n.midi is None and n.lyric == "":
             pause = (n.beats + (notes[i + 1].beats if notes[i + 1].lyric == "AP" else 0)) * beat
             rests.append((i, t, pause))
+        elif (
+            inner and n.midi is None and n.lyric == "AP" and not (notes[i - 1].midi is None and not notes[i - 1].lyric)
+        ):
+            rests.append((i, t, n.beats * beat))  # a breath the score writes with no rest before it: a pause too
         t += n.beats
     if length <= max_seconds or not rests:
         return [(start, _trim(notes))]
     long = [r for r in rests if r[2] >= CUT_PAUSE - 1e-9] or [max(rests, key=lambda r: r[2])]
     i, at, _ = min(long, key=lambda r: abs(r[1] * beat - length / 2))
+    if notes[i].lyric == "AP":  # the breath is taken before the notes after it: it starts their part
+        return _cut(start, notes[:i], beat, max_seconds) + _cut(start + at, notes[i:], beat, max_seconds)
     return _cut(start, notes[:i], beat, max_seconds) + _cut(
         start + at + notes[i].beats, notes[i + 1 :], beat, max_seconds
     )
+
+
+def _silences(notes: list[Note], breaths: str) -> list[Note]:
+    """The notes with every silence as one rest: rests side by side, and with them the breaths the score writes
+    where they are rests (every policy but "score").  A pause is as long as it is however it is written: split
+    in two rests, or as a rest and a bank's breath sample after it, it separates phrases and takes a breath as
+    the same pause in one rest does."""
+    out: list[Note] = []
+    for n in notes:
+        if n.midi is None and (n.lyric == "" or (n.lyric == "AP" and breaths != "score")):
+            if out and out[-1].midi is None and out[-1].lyric == "":
+                out[-1] = Note("", None, out[-1].beats + n.beats)
+            else:
+                out.append(Note("", None, n.beats))
+        else:
+            out.append(n)
+    return out
 
 
 def phrases(
@@ -202,7 +259,7 @@ def phrases(
     # that breath falls before 0 and is cut, but the phrase is sung as it would be in the song)
     cur: list[Note] = []
     t, start, rest_before = 0.0, 0.0, 10.0
-    for n in notes:
+    for n in _silences(notes, breaths):
         if n.lyric == "AP" and n.midi is None and breaths == "score":  # the score's own breath, where it is written
             if cur and n.beats >= split:
                 out.append((start, cur))

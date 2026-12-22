@@ -35,6 +35,8 @@ from typing import Any
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import yaml
+
 from .. import _yaml
 from . import _paths as paths
 from . import hooks
@@ -297,7 +299,12 @@ class Spec:
 
 def load(path: Path) -> Spec:
     path = Path(path).resolve()
-    raw = _yaml.load(path.read_text(encoding="utf-8")) or {}  # a key written `on` is the word (a feel's note line)
+    try:
+        raw = _yaml.load(path.read_text(encoding="utf-8")) or {}  # a key written `on` is the word (a feel's note line)
+    except yaml.YAMLError as e:
+        raise ValueError(f"{path}: {e}") from None
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path}: a song is settings by name (score: ..., tempo: ...)")
     if hooks.spec_raw is not None:
         raw = hooks.spec_raw(raw)
     for key in ("listen", "harmony"):  # `on:` reads as the boolean true in YAML: it means enabled

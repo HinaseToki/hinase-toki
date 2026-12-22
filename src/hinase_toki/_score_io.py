@@ -104,7 +104,8 @@ def midi_tracks(path: str | Path) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     enc = _file_encoding(mid)
     for i, tr in enumerate(mid.tracks):
-        tick, on, notes, name, words = 0, {}, [], "", 0
+        tick, name, words = 0, "", 0
+        struck: dict[int, list[tuple[int, bool]]] = {}
         mixed = _mixed(tr)  # drums and other instruments on one track (a type-0 file): the drums are not the tune
         for m in tr:
             tick += m.time
@@ -114,14 +115,12 @@ def midi_tracks(path: str | Path) -> list[dict[str, Any]]:
                 words += 1
             elif mixed and m.type in ("note_on", "note_off") and m.channel == 9:
                 continue
-            elif m.type == "note_on" and m.velocity:
-                on[m.note] = tick
-            elif m.type in ("note_off", "note_on") and m.note in on:
-                notes.append((on.pop(m.note), tick, m.note))
+            elif m.type in ("note_on", "note_off"):
+                struck.setdefault(m.note, []).append((tick, m.type == "note_on" and m.velocity > 0))
         drums = not mixed and any(m.type == "note_on" and m.velocity and m.channel == 9 for m in tr)
+        notes = sorted(_paired(struck))
         if not notes:
             continue
-        notes.sort()
         alone = sum(1 for (_, e, _), (a, _, _) in zip(notes, notes[1:]) if a >= e - 1) + 1
         low, high = min(n[2] for n in notes), max(n[2] for n in notes)
         mid_pitch = sorted(n[2] for n in notes)[len(notes) // 2]
@@ -168,18 +167,52 @@ def _mixed(tr: Any) -> bool:
 
 def _track(tr: Any, enc: str | None) -> tuple[list[tuple[int, int, int]], list[tuple[int, str]]]:
     """A track's notes (start, end, pitch in ticks) and its own lyric events (tick, text)."""
-    tick, on, notes, words, mixed = 0, {}, [], [], _mixed(tr)
+    tick, words, mixed = 0, [], _mixed(tr)
+    struck: dict[int, list[tuple[int, bool]]] = {}
     for m in tr:
         tick += m.time
         if m.type == "lyrics":
             words.append((tick, meta_text(str(m.text), enc)))
         elif mixed and m.type in ("note_on", "note_off") and m.channel == 9:
             continue  # a type-0 file's drums are not the tune
-        elif m.type == "note_on" and m.velocity:
-            on[m.note] = tick
-        elif m.type in ("note_off", "note_on") and m.note in on:
-            notes.append((on.pop(m.note), tick, m.note))
-    return notes, words
+        elif m.type in ("note_on", "note_off"):
+            struck.setdefault(m.note, []).append((tick, m.type == "note_on" and m.velocity > 0))
+    return _paired(struck), words
+
+
+def _paired(struck: dict[int, list[tuple[int, bool]]]) -> list[tuple[int, int, int]]:
+    """A track's notes (start, end, pitch), in the order they end, from each pitch's note_on and note_off events
+    [(tick, whether it is a note_on)] in the file's order.  A pitch struck again while it sounds is another note,
+    and each note_off ends the one struck first (one_voice then ends a note where the next starts).  That holds
+    for a run of strikes that are all ended.  A strike that is never ended (a note_on written twice, a note of
+    no length written off before on, a missing note_off) is no note, and it does not take the note_off of the
+    notes after it: where the strikes still sounding are never all ended, the first of them is the one left out."""
+    notes: list[tuple[int, int, int]] = []
+    for pitch, events in struck.items():
+        level, levels = 0, []  # strikes less note_offs after each event
+        for _, on in events:
+            level += 1 if on else -1
+            levels.append(level)
+        lowest = levels[:]  # the lowest level from each event on
+        for i in range(len(levels) - 2, -1, -1):
+            lowest[i] = min(lowest[i], lowest[i + 1])
+        i = 0
+        while i < len(events):
+            before = levels[i] - 1
+            if not events[i][1] or lowest[i] > before:  # a note_off with nothing sounding, or a strike never ended
+                i += 1
+                continue
+            sounding: list[int] = []
+            while True:
+                tick, on = events[i]
+                if on:
+                    sounding.append(tick)
+                else:
+                    notes.append((sounding.pop(0), tick, pitch))
+                i += 1
+                if not sounding:
+                    break
+    return sorted(notes, key=lambda n: n[1])
 
 
 def from_midi(cls: Any, Note: Any, path: str | Path, track: int | None, lyrics: str | None) -> Any:
@@ -198,12 +231,16 @@ def from_midi(cls: Any, Note: Any, path: str | Path, track: int | None, lyrics: 
     mid = mido.MidiFile(str(path))
     tr = mid.tracks[track]
     tpb = mid.ticks_per_beat
+    if tpb <= 0:
+        raise ScoreError(f"{path}: {tpb} ticks a beat in its header (a file timed in beats has 1 or more)")
     tempos: list[tuple[float, float]] = []
     for tr2 in mid.tracks:
         t2 = 0
         for m in tr2:
             t2 += m.time
             if m.type == "set_tempo":
+                if m.tempo <= 0:
+                    raise ScoreError(f"{path}: a tempo of {m.tempo} microseconds a beat at tick {t2}")
                 tempos.append((t2 / tpb, mido.tempo2bpm(m.tempo)))
     enc = _file_encoding(mid)
     notes_t, words = _track(tr, enc)
@@ -354,18 +391,22 @@ def tempo_map(changes: list[tuple[float, float]]) -> float | list[tuple[float, f
 
 
 def tempo_lines(text: str) -> float | list[tuple[float, float]] | None:
-    """`tempo: 120` and, for later changes, `tempo: 140 at 32` (beats)."""
+    """`tempo: 120` and, for later changes, `tempo: 140 at 32` (beats). A file whose only tempo line is a change
+    has no tempo at beat 0: the map is given as it is, for Score to refuse."""
+    from ._score import tempo_words
+
     out: list[tuple[float, float]] = []
     for line in text.splitlines():
-        if line.lower().startswith("tempo:"):
-            v = line.split(":", 1)[1].split()
-            try:
-                out.append((float(v[2]) if len(v) >= 3 and v[1] == "at" else 0.0, float(v[0])))
-            except (IndexError, ValueError):
-                raise ScoreError(f"bad tempo line {line!r}") from None
+        v = tempo_words(line)
+        if v is None or line.lstrip().startswith("#"):
+            continue
+        try:
+            out.append((float(v[2]) if len(v) >= 3 and v[1] == "at" else 0.0, float(v[0])))
+        except (IndexError, ValueError):
+            raise ScoreError(f"bad tempo line {line!r}") from None
     if not out:
         return None
-    return out[0][1] if len(out) == 1 else out
+    return out[0][1] if len(out) == 1 and out[0][0] == 0 else out
 
 
 _SMALL = set("ぁぃぅぇぉゃゅょゎァィゥェォャュョヮっッー")
@@ -375,7 +416,7 @@ def syllables(text: str) -> list[str]:
     """Kana as sung syllables: small kana and っ join the syllable before."""
     out: list[str] = []
     for c in text:
-        if c.isspace() or c in "、。！？!?・「」『』,.":
+        if c.isspace() or c in "、。！？!?・「」『』,.\ufeff":  # \ufeff: the byte order mark of a lyrics file
             continue
         if out and c in _SMALL:
             out[-1] += c

@@ -453,7 +453,8 @@ def sections(score: Score, *, gap: float = 0.25, least: float = 8.0) -> list[tup
     mid = np.array([(ln["a"] + ln["e"]) / 2 for ln in lines])
     span = np.array([ln["e"] - ln["a"] for ln in lines])
     near = np.abs(mid[:, None] - mid[None, :]) <= 6.0
-    smooth = (near * span[None, :] * mark[None, :]).sum(1) / (near * span[None, :]).sum(1)
+    weight = (near * span[None, :]).sum(1)  # 0 where every line near has no length (notes of 0 beats): its own mark
+    smooth = np.where(weight > 0, (near * span[None, :] * mark[None, :]).sum(1) / np.where(weight > 0, weight, 1), mark)
     kinds = ["out" if v >= 0.4 else "soft" if v <= -0.4 else "mid" for v in smooth]
     runs: list[list[Any]] = []  # [kind, first line, last line]
     for i, k in enumerate(kinds):
@@ -564,12 +565,15 @@ def perform(
     *,
     seed: int | None = None,
     controls: Collection[str] | None = None,
+    breaths: str = "auto",
 ) -> Performance:
     """The score performed (a new Score; the one given is not changed) and what was decided.
 
     feel: None (the manner chosen from the song), a name, "name:strength", a .feel.yaml file, a mapping or a
     `Feel`. seed: what the small differences are drawn from when the feel names none (default 1). controls: what
-    the voice takes (`voice.info.controls`); without it only what every voice takes is written."""
+    the voice takes (`voice.info.controls`); without it only what every voice takes is written. breaths: where the
+    voice will breathe (`SingOptions.breaths`): with "score" the breath element shapes the breaths the score
+    writes, over their whole length, not the engine's own."""
     want = Feel.parse(feel)
     use = want.seed if want.seed is not None else seed if seed is not None else 1
     if want.base is not None:  # a file: the lines that still say what the engine chose are the engine's
@@ -578,9 +582,10 @@ def perform(
             Feel(want.base.get("feel"), want.base.get("strength"), seed=want.base.get("seed", use)),
             int(want.base.get("seed", use)),
             controls,
+            breaths,
         )
         want = _pins(want, base)
-    done = _run(score, want, int(use), controls)
+    done = _run(score, want, int(use), controls, breaths)
     if want.follow:
         done = _follow(done, want.follow)
     return done
@@ -613,17 +618,19 @@ def _pins(want: Feel, base: Performance) -> Feel:
     return Feel(want.manner, want.strength, elements, kind, rows, notes, want.seed, want.follow)
 
 
-def _run(score: Score, want: Feel, seed: int, controls: Collection[str] | None) -> Performance:
+def _run(score: Score, want: Feel, seed: int, controls: Collection[str] | None, breaths: str = "auto") -> Performance:
     if score.tempo is None:  # nothing can be timed: left as it came (singing it says that it has no tempo)
         return Performance(score._with(list(score)), "plain", 0.0, "the score has no tempo", {}, "hoarse", [], [], seed)
-    return _Engine(score, want, seed, controls).run()
+    return _Engine(score, want, seed, controls, breaths).run()
 
 
 class _Engine:
     """One performance being decided: the score's rows and their times, the manner, the parts, the lines."""
 
-    def __init__(self, score: Score, want: Feel, seed: int, controls: Collection[str] | None) -> None:
-        self.score, self.want, self.seed, self.controls = score, want, seed, controls
+    def __init__(
+        self, score: Score, want: Feel, seed: int, controls: Collection[str] | None, breaths: str = "auto"
+    ) -> None:
+        self.score, self.want, self.seed, self.controls, self.breaths = score, want, seed, controls, breaths
         self.rows = list(score)
         self.starts = [0.0]
         for n in self.rows:
@@ -862,7 +869,7 @@ class _Engine:
                     was.beats if was._written is None else was._written
                 )
         out = self.score._with(out_rows)
-        points = _breaths(rows, when, self.lines, self.amount, starts)
+        points = _breaths(rows, when, self.lines, self.amount, starts, self.breaths)
         ends = {ln[-1] for ln in self.lines}
         swells = [self.swell(i, i in ends) for ln in self.lines for i in ln]
         _add(out, "dynamics", _sum([s for s in swells if s]))
@@ -995,7 +1002,8 @@ class _Line:
             n = len(self.ln)
             spans = [self.at(j)[2] for j in range(n)]
             arcs = [self.arc(j) for j in range(n)]
-            mean = float(np.average(arcs, weights=spans))
+            # a line of notes without length (a score's only note of 0 beats) has no weights: each counts the same
+            mean = float(np.average(arcs, weights=spans if sum(spans) > 0 else None))
             amount = [self.eng.amount("dynamics", self.eng.starts[i]) for i in self.ln]
             out = [ARC_MOST * float(np.tanh(d * (a - mean) / ARC_MOST)) for d, a in zip(amount, arcs)]
             j = 0
@@ -1050,34 +1058,50 @@ def _rest_before(rows: list[Note], when: list[float], i: int) -> float:
     return out if j >= 0 else 10.0
 
 
+def _breath_span(rows: list[Note], when: list[float], first: int, policy: str) -> tuple[float, float] | None:
+    """(start, length in s) of the breath the voice takes before the line whose first note is row `first`, None
+    for none.  The engine's own (auto, and the other policies as far as they breathe): the last 0.35 s, or 60 %,
+    of a rest of 0.25 s or more; before the score's first note it breathes as before any line, and what of that
+    falls before 0 is cut, so there is a breath to shape only when the score starts with a rest.  With "score"
+    the voice breathes where the score writes a breath, as long as it is written."""
+    j = first - 1
+    if policy == "score":
+        while j >= 0 and rows[j].midi is None and rows[j].lyric == "AP":
+            j -= 1
+        return (when[j + 1], when[first] - when[j + 1]) if j + 1 < first else None
+    rest = 0.0
+    while j >= 0 and not _sung(rows[j]):
+        rest += when[j + 1] - when[j]
+        j -= 1
+    if j < 0:
+        return (when[first] - min(0.35, rest), min(0.35, rest)) if rest > 0 else None
+    return (when[first] - min(0.35, 0.6 * rest), min(0.35, 0.6 * rest)) if rest >= 0.25 else None
+
+
 def _breaths(
-    rows: list[Note], when: list[float], lines: list[list[int]], amount: Any, starts: list[float]
+    rows: list[Note], when: list[float], lines: list[list[int]], amount: Any, starts: list[float], policy: str = "auto"
 ) -> list[tuple[float, float]]:
-    """Points for the dynamics curve over the breath the voice takes before each line (the last 0.35 s, or 60 %,
-    of a rest of 0.25 s or more): how much of it is heard, by the breath element, the rest's length and the
-    length of the line it is for.  0.5 leaves the breath as the voice takes it."""
+    """Points for the dynamics curve over the breath the voice takes before each line (_breath_span): how much of
+    it is heard, by the breath element, the breath's length and the length of the line it is for.  0.5 leaves the
+    breath as the voice takes it."""
     pts: list[tuple[float, float]] = []
     for ln in lines:
         first = ln[0]
-        rest, j = 0.0, first - 1
-        while j >= 0 and not _sung(rows[j]):
-            rest += when[j + 1] - when[j]
-            j -= 1
-        if j < 0 or rest < 0.25:
+        span = _breath_span(rows, when, first, policy)
+        if span is None:
             continue
         b = amount("breath", starts[first])
         if abs(b - 0.5) < 1e-9:
             continue
-        length = min(0.35, 0.6 * rest)
         a0 = when[first]
-        start, end = a0 - length, a0 - 0.12  # the line's first consonant sounds in the last of it
+        start, end = span[0], a0 - 0.12  # the line's first consonant sounds in the last of it
         if end - start < 0.04:
             continue
         need = min(1.0, (when[ln[-1] + 1] - a0) / 5.0)  # a long line needs more air
         gain = -40.0 if b < 0.01 else (-18.0 * (0.5 - b) / 0.5 if b < 0.5 else 4.0 * (b - 0.5) / 0.5)
         gain = round(gain + (2.0 * (need - 0.5) if b >= 0.01 else 0.0), 1)
         pts += [
-            (round(start - 0.02, 4), 0.0),
+            (round(max(start - 0.02, 0.0), 4), 0.0),
             (round(start, 4), round(gain - 6.0 * (1 - need), 1)),
             (round(end - 0.03, 4), gain),
             (round(end, 4), 0.0),
