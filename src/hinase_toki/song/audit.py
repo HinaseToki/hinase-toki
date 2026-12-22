@@ -13,6 +13,8 @@
                 for a score that says how loud each note is meant (`dyn`: a performed score), how closely the take
                 follows it and how much brighter a louder note is
 
+`toki check vocal.wav score --ear` also has a speech recogniser write the words down (hinase_toki.song.ear: the
+letters it gets wrong, the worst lines; the [listen] extra).
 `toki check vocal.wav score --chain` also puts the take through the mix's voice chain (mix.polish, mix.voice_chain)
 and says what is left of the words and the dynamics after it.
 
@@ -637,6 +639,14 @@ def main() -> None:
     ap.add_argument(
         "--chain", action="store_true", help="also after the mix's voice chain: what it leaves of words and dynamics"
     )
+    ap.add_argument(
+        "--ear",
+        nargs="?",
+        const="medium",
+        metavar="MODEL",
+        help="also hear the words: a speech recogniser's letters wrong (CER) and the worst lines "
+        "(faster-whisper, medium unless named; the [listen] extra)",
+    )
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     words = a.lyrics.read_text(encoding="utf-8-sig") if a.lyrics else None
@@ -654,6 +664,10 @@ def main() -> None:
         mixed = mx.voice_chain(mx.polish(np.asarray(audio, np.float32)))
         rep["chain"] = dc.compare(audio, mixed, score, sr)
         rep["chain"].pop("before")
+    if a.ear:
+        from . import ear
+
+        rep["heard"] = ear.hear(audio, score, sr, recognizer=ear.whisper(a.ear))
     if a.json:
         print(json.dumps(rep, ensure_ascii=False))
         return
@@ -685,6 +699,9 @@ def main() -> None:
             if kept["clarity_lost"] is not None
             else f"    kept: {share(kept['note_sd'])} of the notes' spread"
         )
+    if a.ear:
+        for line in ear.report(rep["heard"]):
+            print(line)
 
 
 if __name__ == "__main__":

@@ -61,16 +61,19 @@ def clamp(values: Mapping[str, float]) -> dict[str, float]:
     return out
 
 
-def beyond(name: str, given: Array, base: Array, where: Array | None = None) -> tuple[float, float] | None:
+def beyond(
+    name: str, given: Array, base: Array, where: Array | None = None, span: tuple[float, float] | None = None
+) -> tuple[float, float] | None:
     """Where what a score added to a curve takes it out of the range the voices were trained on. given: the curve
     the graph is given; base: the same curve without what the score added (the voice's own prediction and the
     engine's shaping); where: the frames looked at (the sung vowels; None: all). Only the frames the score changed
-    count, each against the base at that same frame: a frame is out when it lies outside `TRAINED` and further
-    out than the base does there, so neither what the voice predicts by itself (in a silent margin, on a
-    consonant) nor what the engine wrote is ever reported, and neither hides what the score did. Returns the
+    count, each against the base at that same frame: a frame is out when it lies outside `TRAINED` (span: a voice's
+    own range in its place) and further out than the base does there, so neither what the voice predicts by itself
+    (in a silent margin, on a consonant) nor what the engine wrote is ever reported, and neither hides what the
+    score did. Returns the
     lowest and highest value on the frames the score changed, (nan, nan) when it gave the graph a value that is
     no number, or None when it stays inside."""
-    lo, hi = TRAINED[name]
+    lo, hi = span or TRAINED[name]
     g, b = np.ravel(np.asarray(given, np.float64)), np.ravel(np.asarray(base, np.float64))
     changed = (g != b) & ~(np.isnan(g) & np.isnan(b))
     if where is not None:

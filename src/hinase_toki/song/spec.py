@@ -126,6 +126,7 @@ MIX = {
     "quiet": [],
     "band_reverb": 0.18,
     "reverb_duck": 6.0,  # dB the voice's hall steps back while she sings (0: off)
+    "levels": "score",  # the voice levelled around what the performed score asks (mix.intent); voice: its own slow level
     "preset": None,
     "loudness": -15.0,
     "ceiling": -1.0,
@@ -426,6 +427,10 @@ def load(path: Path) -> Spec:
         if not merged["takes"]["again"]:
             raise ValueError(f"{path}: takes.probe needs takes.again (the probe takes are never chosen)")
         merged["takes"]["probe"] = {"seeds": list(probe["seeds"]), "steps": int(probe["steps"])}
+    if merged["mix"]["levels"] not in ("score", "voice"):
+        raise ValueError(
+            f"{path}: mix.levels is score (what the performed score asks) or voice, not {merged['mix']['levels']!r}"
+        )
     prof = merged["mix"]["profile"]
     if prof is not None:
         if not isinstance(prof, str) or not prof:

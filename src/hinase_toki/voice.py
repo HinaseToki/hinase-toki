@@ -306,8 +306,14 @@ class Voice:
             score = score._with(list(score))
             score.tempo = float(tempo)
         use = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
-        feel = feel if feel is not None else self.feel
-        return _perform.perform(score, feel, seed=use, controls=self.info.controls, breaths=breaths)
+        return _perform.perform(
+            score,
+            feel if feel is not None else self.feel,
+            seed=use,
+            controls=self.info.controls,
+            tension=self._engine.ten_map,
+            breaths=breaths,
+        )
 
     def replan(
         self, plan: Plan, *, keep: str | None = "pitch", seed: int | None = None, phrases: Sequence[int] | None = None

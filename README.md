@@ -44,7 +44,7 @@ Since 17.0 a score is performed, not only sung: notes a few milliseconds off the
 phrase ends that let go, a vibrato of its own on each held note, a plan for the whole song (verses held well
 under the choruses, the last one sung out most), strong and weak notes inside each line, a louder note brighter,
 nasals, flaps and repeated vowels articulated so that fast words stay apart, quiet breaths, and a rough voice
-where singers put one. Nothing is trained for it; on Toki 1.6 louder is also more tense. **You do nothing to get it**, and one line says what was chosen:
+where singers put one. Nothing is trained for it; on Toki 1.6 softer is also less tense. **You do nothing to get it**, and one line says what was chosen:
 
 ```bash
 toki sing song.ust -o vocal.wav
@@ -155,6 +155,7 @@ toki cover song.mid                      # a finished song from the file you hav
 toki cover main.ust harm.ust:-1:-10 --backing inst.wav --quick
 toki check vocal.wav score.ust           # the take against its score: squeaks, sound in rests, breaths sung as notes,
                                          # how clear each kind of consonant is, how even the levels are
+toki check vocal.wav score.ust --ear     # also a speech recogniser's letters wrong and the worst lines ([listen])
 toki song song.yaml                      # harmony, a band from the MIDI, takes chosen, mixed and mastered
 toki song explain                        # every song.yaml setting and its default
 toki song profile mix.wav -o rock.json   # a mix you like as numbers (loudness, range, balance and width by octave)
@@ -267,7 +268,8 @@ backing shorter than the score (a short version): only the notes the recording c
 command says how many. It needs the recording's place: `--offset` (negative when the recording starts after the
 score does), or the place it finds itself when that is sure.
 
-Extras: `[listen]` (Whisper hears the takes), `[judge]` (SingMOS naturalness), `[separate]` (Demucs), `[all]`.
+Extras: `[listen]` (Whisper hears the takes, and `toki check --ear`), `[judge]` (SingMOS naturalness), `[separate]`
+(Demucs), `[all]`.
 A soundfont band needs FluidSynth and a `.sf2`; reading other audio and MP3 output need ffmpeg.
 
 ## License

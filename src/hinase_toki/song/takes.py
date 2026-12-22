@@ -61,6 +61,8 @@ def command(
     for k in ("attack", "hold", "high", "vowel_br"):  # late notes, falling phrase ends, high held notes, breathy vowels
         if v.get(k) is not None:
             args += [f"--{k.replace('_', '-')}", f"{v[k]:g}"]
+    if v.get("engine_ten"):  # every ten in the score is the performance's (_run_prepare._perform)
+        args += ["--engine-ten"]
     if phrases:
         args += ["--phrases", ",".join(str(p) for p in sorted(phrases))]
     if parts_file:  # settings for parts of the song (song.yaml parts:)
