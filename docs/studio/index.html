@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>토키 스튜디오</title>
+<meta name="description" content="히나세 토키의 목소리로 노래를 만드는 웹 피아노롤 편집기">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<script src="coi-serviceworker.js"></script>
+<link rel="stylesheet" href="style.css?v=16">
+</head>
+<body class="noBacking">
+<div id="head"><img id="logo" src="logo.svg" alt="토키 스튜디오" width="20" height="20"><nav id="menubar"></nav></div>
+
+<header id="topbar">
+  <button class="icon" id="undoBtn" data-icon="undo" title="되돌리기 (Ctrl+Z)" aria-label="되돌리기" disabled></button>
+  <button class="icon" id="redoBtn" data-icon="redo" title="다시 하기 (Ctrl+Y)" aria-label="다시 하기" disabled></button>
+  <span class="sep"></span>
+  <button class="icon" id="toStart" data-icon="start" title="처음으로 (Home)" aria-label="처음으로"></button>
+  <button class="chip accent" id="play" title="재생 / 일시정지 (Space)"><span id="playIcon"></span><span id="playText">재생</span></button>
+  <button class="icon" id="stop" data-icon="stop" title="정지" aria-label="정지"></button>
+  <button class="icon" id="loop" data-icon="loop" title="구간 반복 (R). 구간: 눈금자에서 Shift+드래그" aria-label="구간 반복" aria-pressed="false"></button>
+  <button class="chip" id="render" data-icon="sing"><span id="renderText">합성</span></button>
+  <span class="sep"></span>
+  <output id="clock" aria-live="off" aria-label="재생 위치">00:00.000</output>
+  <button class="chip" id="bpm" title="템포">120 BPM</button>
+  <button class="chip" id="timesig" title="박자">4/4</button>
+  <span class="grow"></span>
+  <button class="chip" id="open" data-icon="open" title="열기 (Ctrl+O)"><span>열기</span></button>
+  <button class="chip" id="export" data-icon="save" title="WAV로 내보내기"><span>내보내기</span></button>
+</header>
+
+<section id="tracks" aria-label="트랙">
+  <div id="heads">
+    <div id="trackHead" class="head">
+      <div class="row"><button class="singer" id="singer" title="히나세 토키 정보"><img src="logo.svg" alt="" width="22" height="22"><span><b>히나세 토키</b><small id="trackName" hidden></small></span></button>
+        <button class="chip small" id="backAdd" title="WAV, MP3, OGG, FLAC, M4A">반주 추가</button>
+        <button class="tiny" id="mute" title="노래 음소거" aria-label="노래 음소거" aria-pressed="false">M</button></div>
+      <div class="row"><button class="chip small" id="feelBtn" title="창법">창법: 자동</button>
+        <input id="volume" type="range" min="0" max="1.5" step="0.01" value="1" title="노래 볼륨" aria-label="노래 볼륨"></div>
+    </div>
+    <div id="backHead" class="head" hidden>
+      <div class="row"><span class="name"><b>반주</b><small id="backName"></small></span>
+        <button class="chip small" id="backOpen">변경</button>
+        <button class="tiny" id="backRemove" title="반주 삭제" aria-label="반주 삭제">×</button>
+        <button class="tiny" id="backMute" title="반주 음소거" aria-label="반주 음소거" aria-pressed="false">M</button></div>
+      <div class="row"><button class="chip small" id="backAlign" title="노래에 맞춰 반주 위치 찾기" disabled>자동 정렬</button>
+        <label class="muted lbl" for="backOffset" title="1마디 1박에 맞는 반주 시간">시작</label><input id="backOffset" type="number" step="0.01" value="0" disabled aria-label="반주 시작 (초)"><span class="muted lbl">초</span>
+        <input id="backVolume" type="range" min="0" max="1.5" step="0.01" value="0.8" title="반주 볼륨" aria-label="반주 볼륨"></div>
+    </div>
+  </div>
+  <canvas id="overview" role="img" aria-label="곡 전체"></canvas>
+</section>
+
+<div id="tools" role="toolbar" aria-label="편집 도구">
+  <span class="group" id="toolSet"><button class="tool" data-tool="select" data-icon="select" title="선택 (1)" aria-label="선택"><span>선택</span></button>
+  <button class="tool" data-tool="pen" data-icon="pen" title="그리기 (2)" aria-label="그리기"><span>그리기</span></button>
+  <button class="tool" data-tool="eraser" data-icon="eraser" title="지우개 (3)" aria-label="지우개"><span>지우개</span></button>
+  <button class="tool" data-tool="knife" data-icon="knife" title="자르기 (4)" aria-label="자르기"><span>자르기</span></button>
+  <button class="tool" data-tool="bend" data-icon="bend" title="피치 펜 (5). 오른쪽 드래그: 지우기" aria-label="피치 펜"><span>피치 펜</span></button></span>
+  <label for="snap" class="muted">스냅</label>
+  <select id="snap" title="스냅 간격 (드래그 중 Shift: 해제)">
+    <option value="1">1/4</option><option value="2">1/8</option><option value="4" selected>1/16</option><option value="8">1/32</option><option value="16">1/64</option>
+    <option value="1.5">1/4 셋잇단</option><option value="3">1/8 셋잇단</option><option value="6">1/16 셋잇단</option><option value="0">끔</option>
+  </select>
+  <span class="sep"></span>
+  <button class="chip" id="lyricsBtn" title="가사 입력 (Ctrl+L)">가사</button>
+  <button class="chip" id="takeBtn" title="현재 구절을 다르게 부르기 (T)">다르게 부르기</button>
+  <span class="grow"></span>
+  <span class="views"><label title="피치 표시 (I)"><input type="checkbox" id="showPitch" checked>피치</label>
+  <label title="음소 표시 (O)"><input type="checkbox" id="showPhonemes" checked>음소</label>
+  <label title="표현 곡선 표시 (L)"><input type="checkbox" id="showExpr" checked>표현</label>
+  <label for="showBacking" title="반주 파형 표시 (B)" hidden><input type="checkbox" id="showBacking" checked>반주</label></span>
+  <span class="sep"></span>
+  <span class="zoom"><button class="icon" id="zoomOut" title="축소 (−)" aria-label="축소">−</button><button class="icon" id="zoomIn" title="확대 (+)" aria-label="확대">+</button><button class="chip" id="zoomFit" title="전체 보기 (0)">전체</button></span>
+  <button class="chip" id="modeSimple" title="기본 도구만 표시">간단히</button><button class="chip" id="modeFull" title="모든 도구 표시">자세히</button>
+  <button class="chip" id="panelBtn" title="속성 패널" aria-pressed="false">속성</button>
+</div>
+
+<div id="banner" role="alert" hidden><span id="bannerText"></span><details id="bannerMore"><summary>자세히</summary><code id="bannerDetail"></code></details><button id="bannerAct" type="button"></button><button id="bannerClose" type="button" class="tiny" aria-label="닫기">×</button></div>
+
+<div id="work"><div id="editor">
+<main id="rollBox"><div id="rollWrap" tabindex="0" role="application" aria-label="피아노롤" aria-describedby="rollHelp">
+  <p id="rollHelp" class="sr">왼쪽, 오른쪽 화살표: 음표 선택. 위, 아래 화살표: 음높이. Shift와 왼쪽, 오른쪽 화살표: 길이. N: 음표 추가. Enter: 가사. P: 세부 속성. Delete: 삭제. Space: 재생. Page Up, Page Down: 한 마디 이동. 물음표: 단축키.</p>
+  <div id="emptyHint" hidden><b data-touch="빈 칸을 눌러 음표를 추가하세요">빈 칸을 드래그해 음표를 그리세요</b><span data-touch="음표를 한 번 더 누르면 가사를 적습니다">MIDI, UST, USTX 파일은 끌어다 놓으세요</span></div>
+  <canvas id="roll" aria-hidden="true"></canvas>
+  <div id="spacer"></div>
+  <input id="lyricBox" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" hidden aria-label="가사" aria-describedby="lyricInfo">
+  <div id="lyricInfo" hidden></div>
+</div>
+<div id="coach" role="status" hidden><span id="coachCount"></span><span id="coachText"></span><button id="coachClose" class="tiny" aria-label="안내 닫기">×</button></div></main>
+
+<canvas id="phonemes" role="img" aria-label="음소"></canvas>
+
+<section id="exprPanel" aria-label="표현">
+  <div id="exprSel" role="tablist" aria-label="표현 곡선"></div>
+  <canvas id="expr" role="tabpanel" title="드래그: 그리기, 오른쪽 드래그: 지우기"></canvas>
+  <div id="exprTools"><button class="chip small" id="exprValue" title="선택 구간에 값 입력">값 입력</button><button class="chip small" id="exprErase" title="드래그해서 지우기" aria-pressed="false">지우개</button></div>
+</section>
+</div>
+<aside id="panel" aria-labelledby="panelTitle" hidden>
+  <header><h2 id="panelTitle"></h2><button id="panelBack" class="chip small" title="노래 전체의 창법">창법</button><button id="panelClose" class="tiny" aria-label="패널 닫기" title="닫기">×</button></header>
+  <label class="switch hear"><input type="checkbox" id="hearNow"><span>변경 시 바로 재생</span></label>
+  <div id="panelSong">
+    <div id="feels" role="group" aria-label="창법"></div>
+    <label class="switch"><input type="checkbox" id="sVibrato"><span>긴 음에 비브라토</span></label>
+    <label class="switch"><input type="checkbox" id="sWhisper"><span>모음 무성화 (き, く, し 등)</span></label>
+  </div>
+  <div id="panelNote" hidden>
+    <div id="panelWord"><input id="panelLyric" type="text" aria-label="가사" autocomplete="off" autocapitalize="off" spellcheck="false" title="Enter: 다음 음표"><p id="panelInfo" class="muted"></p></div>
+    <div id="presets" role="group" aria-label="프리셋"></div>
+    <div id="sliders"></div>
+    <div class="more"><button class="chip" id="panelMore" title="세부 속성 (P)">세부 속성…</button><button class="chip" id="panelDelete">삭제</button></div>
+    <div class="acts"><button class="chip" id="hearBtn">구절 재생</button><button class="chip" id="panelTake" title="현재 구절을 다르게 부르기 (T)">다르게 부르기</button><button class="chip" id="panelReset" title="음표의 표현을 모두 자동으로">초기화</button></div>
+  </div>
+</aside>
+</div>
+
+<footer id="status"><span id="progress" hidden><i></i></span><span id="statusText" role="status" aria-live="polite"></span><span id="engineState" class="muted" role="status"></span></footer>
+
+<dialog id="dlg" aria-labelledby="dlgTitle"><form method="dialog"><h2 id="dlgTitle"></h2><div id="dlgBody"></div>
+  <menu><span id="dlgExtra"></span><button type="button" id="dlgCancel">취소</button><button value="ok" id="dlgOk" class="primary">확인</button></menu></form></dialog>
+
+<dialog id="welcome" aria-labelledby="welcomeTitle"><form method="dialog">
+  <h2 id="welcomeTitle"><img src="logo.svg" alt="" width="36" height="36">토키 스튜디오</h2>
+  <p>히나세 토키의 목소리로 노래를 만드는 편집기입니다.</p>
+  <p id="welcomeBad" class="badText" hidden>이 브라우저는 재생을 지원하지 않습니다. PC의 최신 Chrome이나 Edge에서 여세요. <button type="button" class="chip small" id="welcomeCopy">주소 복사</button></p>
+  <menu><button value="listen" id="welcomeGo" class="primary">예제 듣기</button><button value="lyrics">가사로 시작</button><button value="blank">새로 만들기</button><button value="open">파일 열기</button></menu>
+  <p class="muted small"><span id="welcomeLoad"></span><span>작업은 이 브라우저에만 저장됩니다.</span>음성 라이선스: CC BY-NC-SA 4.0 (비상업, "Hinase Toki" 표기)</p>
+</form></dialog>
+
+<input type="file" id="file" hidden accept=".ustx,.ust,.mid,.midi,.yaml,.yml,.txt,.json,audio/*">
+<input type="file" id="backFile" hidden accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aac,.opus">
+<script type="module" src="app.js?v=16"></script>
+<div id="dropHint" aria-hidden="true"><div>놓아서 열기</div></div>
+</body>
+</html>

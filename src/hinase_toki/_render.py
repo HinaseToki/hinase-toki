@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from ._audio import SR
+from ._audio import HOP, SR
 from ._score import CEILING, Note, phrases
 from ._voice import PAD, Options, Phrase, Voice
 from .errors import LyricError, ScoreError
@@ -31,6 +31,20 @@ def end_cut(y: np.ndarray, at: int, fade: int = int(0.03 * SR)) -> None:
     if f:
         y[at - f : at] *= np.linspace(1, 0, f)
     y[at:] = 0
+
+
+TAIL = 0.03  # s a phrase takes to fall silent after its last sung frame (Options.tail)
+
+
+def sung_end(ph: list[str], durs: list[int]) -> int:
+    """The sample of a phrase's audio where its last sound that is no rest ends (its length when it ends on one)."""
+    last = max((k for k, p in enumerate(ph) if p != "SP"), default=len(ph) - 1)
+    return int(sum(durs[: last + 1])) * HOP
+
+
+def tail_of(p: Phrase, o: Options) -> int | None:
+    """Where `place` starts a phrase's fade when the options ask for one (Options.tail), else None."""
+    return sung_end(p.ph, p.durs) if o.tail else None
 
 
 PHRASE_KEYS = (
@@ -96,6 +110,7 @@ def render(
     todo = [(k, sg) for k, sg in enumerate(segs, 1) if not only or k in only]
     mix = np.zeros(int((beats * beat + 2) * SR), np.float32)
     done: list[Phrase] = []
+    voice._ranged.clear()  # a curve outside the trained range is said once per render
     for i, (k, (start, ns)) in enumerate(todo):
         ok, seed = phrase_options(o, (per_phrase or {}).get(k))
         v = voice.with_seed(seed)
@@ -106,7 +121,7 @@ def render(
         p.settings = {**(per_phrase or {}).get(k, {})}
         p.start = start * beat
         nxt = after[k]
-        place(mix, p.wav, p.start, nxt * beat if nxt is not None else None)
+        place(mix, p.wav, p.start, nxt * beat if nxt is not None else None, tail=tail_of(p, o))
         done.append(p)
         if progress:
             progress(i + 1, len(todo), p, ns)
@@ -118,16 +133,27 @@ def render(
     return Song(mix, done, sum(1 for _, (_, ns) in todo for n in ns if n.lyric == "AP"), gain)
 
 
-def place(mix: np.ndarray, wav: np.ndarray, start: float, next_start: float | None, sign: float = 1.0) -> None:
+def place(
+    mix: np.ndarray,
+    wav: np.ndarray,
+    start: float,
+    next_start: float | None,
+    sign: float = 1.0,
+    tail: int | None = None,
+) -> None:
     """A phrase's audio (sung with PAD s of margin) added into the song at `start` s, faded in 0.04 s before and
-    out over 0.28 s of release, cut where the next phrase begins (in place; sign -1 takes it out again)."""
-    head, tail = int((PAD - 0.04) * SR), int((PAD - 0.28) * SR)  # 0.04 s before, 0.28 s of release
+    out over 0.28 s of release, cut where the next phrase begins (in place; sign -1 takes it out again). tail: the
+    sample of `wav` where its last sung frame ends (`sung_end`): from there it fades over TAIL s and is silent
+    after, so a voice that hums on into the rest is not heard there; None: the release as the voice sang it."""
+    head, rel = int((PAD - 0.04) * SR), int((PAD - 0.28) * SR)  # 0.04 s before, 0.28 s of release
     f1, f2 = int(0.02 * SR), int(0.05 * SR)
     y = wav.copy()
     y[:head] = 0
-    y[len(y) - tail :] = 0
+    y[len(y) - rel :] = 0
     y[head : head + f1] *= np.linspace(0, 1, f1)
-    y[len(y) - tail - f2 : len(y) - tail] *= np.linspace(1, 0, f2)
+    y[len(y) - rel - f2 : len(y) - rel] *= np.linspace(1, 0, f2)
+    if tail is not None:
+        end_cut(y, tail + int(TAIL * SR), int(TAIL * SR))
     if next_start is not None:  # the release ends where the next phrase begins
         end_cut(y, int((next_start - (start - PAD)) * SR))
     at = int((start - PAD) * SR)

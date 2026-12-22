@@ -181,7 +181,8 @@ def test_a_tension_curve_goes_to_openutau_as_tenc_and_back(tmp_path, voice):
     score.curves["tension"] = toki.Curve([(0.0, -1.0), (0.5, 2.0)], unit="logit")
     score.save(tmp_path / "t.ustx")
     doc = yaml.safe_load((tmp_path / "t.ustx").read_text(encoding="utf-8"))
-    assert doc["voice_parts"][0]["curves"] == [{"xs": [0, 480], "ys": [-20.0, 40.0], "abbr": "tenc"}]
+    # the last value is held to the part's end (tick 960), where OpenUtau would go back to TENC's default
+    assert doc["voice_parts"][0]["curves"] == [{"xs": [0, 480, 960], "ys": [-20, 40, 40], "abbr": "tenc"}]
     assert toki.Score.load(tmp_path / "t.ustx").curves["tension"] == score.curves["tension"]
     with pytest.raises(UnsupportedControl, match="tension"):  # a voice without tension cannot sing it
         voice.plan(score)

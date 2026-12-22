@@ -5,7 +5,9 @@ python tools/perform_report.py [--voice latest] [--out report.json] [--wav DIR] 
 
 Sings a short score (its own, or the one given) once in each manner and once in each kind of rough voice, and
 prints for each: the seconds it took, `audit`'s findings (notes over a semitone off, within a third, squeaks,
-faulted notes), how far the note starts moved (ms), the entries, the vibrato and the spread of the levels
+faulted notes) with the guards no take may fail (`audit.guards`: sound in rests, clicks, breaths sung as notes, the
+rests' noise, the peak, what the ceiling turned it down by, LUFS), how far the note starts moved (ms), the
+entries, the vibrato and the spread of the levels
 (hinase_toki.song.human.manner), and jitter, shimmer and harmonics-to-noise ratio of the held notes.  For the
 rough kinds, sung on every note at 1.0 over the plain take: the same roughness measures and how much of the plain
 take's intelligibility is left (STOI against it: a proxy for whether the words survive, not a listener).
@@ -56,10 +58,11 @@ def rough_of(audio: np.ndarray, sc: toki.Score) -> dict[str, float]:
     }
 
 
-def checked(audio: np.ndarray, sc: toki.Score, plan: object) -> dict[str, object]:
+def checked(audio: np.ndarray, sc: toki.Score, plan: object, gain: float | None = None) -> dict[str, object]:
     rep = audit.audit(audio, sc, plan=plan)
     n = rep["notes"]
     return {
+        **audit.guards(audio, sc, gain=gain, report=rep),  # leaks, clicks, rest noise, ceiling gain, LUFS
         "over_semitone": n.get("over_semitone"),
         "within_third": n.get("within_third"),
         "faults": n.get("faults"),
@@ -98,7 +101,7 @@ def main(argv: list[str]) -> int:
         out["manners"][name] = {
             "seconds": round(took, 1),
             "perform_ms": round(1000 * took_perform, 1),
-            "audit": checked(song.audio, done.score, song.plan),
+            "audit": checked(song.audio, done.score, song.plan, song.gain),
             "timing": human.timing(written, done.score),
             **got,
             "distance": human.distance({**got, "onsets": human.timing(written, done.score)}),
@@ -118,7 +121,7 @@ def main(argv: list[str]) -> int:
         out["rough"][kind] = {
             "seconds": round(took, 1),
             "held": rough_of(song.audio, sc),
-            "audit": checked(song.audio, sc, song.plan),
+            "audit": checked(song.audio, sc, song.plan, song.gain),
             "stoi_against_plain": round(float(jd.clarity(clean.audio[:size], song.audio[:size], song.sample_rate)), 3),
         }
         if a.wav:

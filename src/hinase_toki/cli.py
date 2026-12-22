@@ -2,6 +2,7 @@
 
     toki sing score.txt -o vocal.wav [--voice toki-1.5] [--seed 1234] [--no-rules] [--tempo 120] [--lyrics lyrics.txt]
     toki sing song.mid [--lyrics lyrics.txt] [--track 0] -o vocal.wav    a MIDI melody (its own words, or these)
+    toki sing song.ustx --track 1 -o vocal.wav                           another track of an OpenUtau project
     toki sing song.ust -o vocal.wav                                      performed: the manner chosen from the song
     toki sing song.ust --feel husky:0.6 --refine -o vocal.wav            a manner at a strength; sung, mended
     toki sing song.ust -o vocal.wav --explain                            vocal.feel.yaml: every choice, to edit
@@ -12,6 +13,7 @@
     toki render song.ustx -o vocal.wav [--workers 2]                     a .toki.yaml or OpenUtau project
     toki bake score.txt -o baked.ustx [--lyrics ...] [--no-rules]        the engine's singing written for OpenUtau
     toki bake score.txt -o baked.ustx --breaths none                     no breaths (AP notes) in the project
+    toki bake song.ust -o baked.ustx --feel lead:0.6                     performed; says what OpenUtau cannot carry
     toki voices
     toki download toki-1.6
 
@@ -31,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -80,7 +83,11 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--tempo", type=float, help="beats per minute (default: the score's tempo line)")
     s.add_argument("--seed", type=int, help="the take (default 1)")
     s.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ; a .mid's words)")
-    s.add_argument("--track", type=int, help="a .mid's melody track (default: the likeliest, see toki tracks)")
+    s.add_argument(
+        "--track", type=int,
+        help="a .mid's melody track (default: the likeliest, see toki tracks) or a .ustx's track (default: the "
+        "first with notes)",
+    )  # fmt: skip
     s.add_argument("--no-rules", action="store_true", help="sing the score exactly as written")
     s.add_argument(
         "--mend", type=int, nargs="?", const=4, default=0, metavar="SEEDS",
@@ -111,8 +118,10 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--no-cache", action="store_true", help=argparse.SUPPRESS)
     s.add_argument("--breaths", type=_breaths, metavar="|".join(BREATHS), help=BREATHS_HELP)
     s.add_argument(
-        "--cut", type=float, default=0.0, metavar="S", help="rests shorter than this stay silent: cuts ([song])"
-    )
+        "--cut", type=float, default=0.0, metavar="S",
+        help="a breath the score writes (AP) shorter than this many seconds is a rest; it does not stop the breaths "
+        "--breaths auto and few take in the rests ([song])",
+    )  # fmt: skip
     s.add_argument("--json", action="store_true", help="print a JSON summary")
     s.add_argument("--workers", type=int, default=1, help="phrases sung side by side (the same song, sooner)")
     s.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no progress on stderr")
@@ -134,7 +143,10 @@ def _parser() -> argparse.ArgumentParser:
         help="write what the engine sings into an OpenUtau project",
         description="Plan a score with Toki's engine and write it as a .ustx OpenUtau's own renderer sings the "
         "same way: pitch, dynamics, breathiness, voicing, breaths and consonant lengths (hinase_toki.openutau).",
-        epilog="example: toki bake song.ustx -o song_baked.ustx",
+        epilog="example: toki bake song.ustx -o song_baked.ustx\n"
+        "with --feel the report's `dropped` lists what the performance asks for that OpenUtau's renderer has no "
+        "place for (tone, fit, a rough voice, tension), with the notes it is on and its size",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     b.add_argument("score", type=Path, help=".txt, .toki.yaml, .ustx or .mid (with --lyrics)")
     b.add_argument("-o", "--out", type=Path, required=True, help="output .ustx")
@@ -142,10 +154,20 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--tempo", type=float, help="beats per minute (default: the score's)")
     b.add_argument("--seed", type=int, help="the take the pitch is planned with (default 1)")
     b.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ; a .mid's words)")
-    b.add_argument("--track", type=int, help="a .mid's melody track")
+    b.add_argument("--track", type=int, help="a .mid's melody track or a .ustx's track (default: as toki sing)")
     b.add_argument("--no-rules", action="store_true", help="plan the score exactly as written")
     b.add_argument("--no-devoice", action="store_true", help="keep every short syllable voiced (rules but devoice)")
     b.add_argument("--breaths", type=_breaths, metavar="|".join(BREATHS), help=BREATHS_HELP + " (AP notes)")
+    b.add_argument(
+        "--feel", metavar="NAME[:STRENGTH]",
+        help="bake a performance: a manner with a strength 0..1 (lead:0.6) or a .feel.yaml file (default: plain, "
+        "the voice alone; with only --set: chosen from the song)",
+    )  # fmt: skip
+    b.add_argument(
+        "--set", action="append", default=[], metavar="ELEMENT=VALUE",
+        help="one element of the performance (vibrato=0.3; docs/performance.md); may be given more than once",
+    )  # fmt: skip
+    b.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no notes on stderr")
     t = sub.add_parser("tracks", help="a MIDI file's tracks and the one sung by default")
     t.add_argument("midi", type=Path)
     t.add_argument("--json", action="store_true", help="print the tracks as JSON")
@@ -163,15 +185,44 @@ def _breaths(text: str) -> str:
     return got
 
 
+def _read(path: Path, lyrics: str | None, track: int | None) -> Any:
+    """The score file: `lyrics` are a .mid's words, `track` the track of a .mid or a .ustx (asked of any other
+    file it is refused by Score.load, not dropped)."""
+    from .score import Score
+
+    is_midi = path.suffix.lower() in (".mid", ".midi")
+    return Score.load(path, lyrics=lyrics if is_midi else None, track=track)
+
+
+def _check_out(out: Path) -> None:
+    """Refuses an output that cannot be written before anything is sung: a folder, a path under a file, a file
+    there without write permission, or a file not there yet whose folder gives none (a missing folder is made
+    when the file is written).  What is there and can be written is written, whatever its folder allows:
+    /dev/null, /dev/stdout, one's own file in a folder of someone else."""
+    if out.is_dir():
+        raise ScoreError(f"{out}: is a folder (the output is a file)")
+    if out.exists():
+        if not os.access(out, os.W_OK):
+            raise ScoreError(f"{out}: no permission to write there")
+        return
+    for parent in out.parents:
+        if parent.exists():
+            if not parent.is_dir():
+                raise ScoreError(f"{out}: {parent} is a file, not a folder")
+            if not os.access(parent, os.W_OK):
+                raise ScoreError(f"{out}: no permission to write there")
+            break
+
+
 def _load_score(a: argparse.Namespace, lyrics: str | None) -> Any:
     """The score to sing, at the tempo it will be sung at (--cut: its short rests kept silent)."""
     from .score import Score
 
-    is_midi = a.score.suffix.lower() in (".mid", ".midi")
-    score = Score.load(a.score, lyrics=lyrics, track=a.track) if is_midi else Score.load(a.score)
-    if a.tempo:  # seconds are counted at the tempo it will be sung at
+    score = _read(a.score, lyrics, a.track)
+    if a.tempo is not None:  # seconds are counted at the tempo it will be sung at
+        tempo = Score([], a.tempo).tempo  # 0, less or no number: refused, not sung at the score's own tempo
         score = score._with(list(score))
-        score.tempo = a.tempo
+        score.tempo = tempo
     if a.cut:
         from .song import feel as _feel
 
@@ -187,14 +238,14 @@ def _project_feel(path: Path, meta: Any) -> Any:
     return feel
 
 
-def _perform(a: argparse.Namespace, voice: Any, score: Any) -> tuple[Any, Path | None]:
+def _perform(a: argparse.Namespace, voice: Any, score: Any, options: Any = None) -> tuple[Any, Path | None]:
     """The performance (hinase_toki.perform) and the feel file --explain wrote; one line says what was chosen."""
     from . import perform
 
     feel = perform.Feel.parse(a.feel if a.feel is not None else _project_feel(a.score, score.meta)).with_set(a.set)
     if a.follow:
         feel.follow = str(a.follow)
-    done = voice.perform(score, feel, seed=a.seed)
+    done = voice.perform(score, feel, seed=a.seed, options=options)
     if not a.quiet and not (done.plain and not done.chosen):
         print(done.line, file=sys.stderr, flush=True)
     explained = None
@@ -235,11 +286,12 @@ def _sing(a: argparse.Namespace) -> int:
     from .options import SingOptions
     from .voice import DEFAULT_SEED, load
 
-    lyrics = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
+    lyrics = a.lyrics.read_text(encoding="utf-8-sig") if a.lyrics else None
     written = _load_score(a, lyrics)
     voice = load(a.voice)
     rules: Any = False if a.no_rules else True if a.devoice_top is None else {"devoice_top": a.devoice_top}
-    done, explained = _perform(a, voice, written)
+    opts = SingOptions(breaths=a.breaths) if a.breaths else None
+    done, explained = _perform(a, voice, written, opts)
     score = done.score  # what is sung, and what the take is measured against
     clock = Clock()
 
@@ -249,7 +301,6 @@ def _sing(a: argparse.Namespace) -> int:
             print(f"\r{line:<40}", end="" if done < total else "\n", file=sys.stderr, flush=True)
 
     say = None if a.quiet else (lambda m: print(m, file=sys.stderr, flush=True))
-    opts = SingOptions(breaths=a.breaths) if a.breaths else None
     refined = reused = None
     if a.refine:
         song, refined = _refine(
@@ -349,12 +400,10 @@ def _tracks(a: argparse.Namespace) -> int:
 def _bake(a: argparse.Namespace) -> int:
     from . import openutau
     from .options import SingOptions
-    from .score import Score
     from .voice import load
 
-    lyrics = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
-    is_midi = a.score.suffix.lower() in (".mid", ".midi")
-    score = Score.load(a.score, lyrics=lyrics, track=a.track) if is_midi else Score.load(a.score)
+    lyrics = a.lyrics.read_text(encoding="utf-8-sig") if a.lyrics else None
+    score = _read(a.score, lyrics, a.track)
     meta = score.meta
     voice = load(a.voice or meta.get("voice") or "latest")
     rules: Any = False if a.no_rules else {"devoice": False} if a.no_devoice else meta.get("rules", True)
@@ -365,10 +414,30 @@ def _bake(a: argparse.Namespace) -> int:
     if a.breaths:
         opts = (opts or SingOptions()).replace(breaths=a.breaths)
     seed = a.seed if a.seed is not None else meta.get("seed")
+    feel: Any = "plain"  # the voice alone, unless a performance is asked for
+    if a.feel is not None or a.set:
+        from . import perform
+
+        feel = perform.Feel.parse(a.feel).with_set(a.set)
     report = openutau.bake(
-        voice, score, a.out, tempo=a.tempo, lyrics=lyrics or meta.get("lyrics"), rules=rules, options=opts, seed=seed
+        voice,
+        score,
+        a.out,
+        tempo=a.tempo,
+        lyrics=lyrics or meta.get("lyrics"),
+        rules=rules,
+        options=opts,
+        seed=seed,
+        feel=feel,
+        dropped=True,
     )
     print(json.dumps(report, ensure_ascii=False))
+    lost = {k: v for k, v in report.get("dropped", {}).items() if k != "voicing_raise"}
+    if lost and not a.quiet:  # what the performance asked for and the project cannot hold
+        rows = ", ".join(
+            f"{k} ({v['notes']} notes, up to {v['most']:g} {v['unit']})" if "notes" in v else k for k, v in lost.items()
+        )
+        print(f"not carried into OpenUtau (its renderer has no place for them): {rows}", file=sys.stderr, flush=True)
     return 0
 
 
@@ -428,7 +497,7 @@ def _song_tool(module: str, prog: str, args: list[str]) -> int:
             return e.code or 0
         print(f"toki: {e.code}", file=sys.stderr)
         return EXIT_SCORE
-    except (TokiError, ValueError, FileNotFoundError) as e:  # a bad song.yaml, a missing file: no traceback
+    except (TokiError, ValueError, OSError) as e:  # a bad song.yaml, a missing file, a folder: no traceback
         print(f"toki: {e}", file=sys.stderr)
         return EXIT_SCORE
     finally:
@@ -466,9 +535,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     done = _dispatch(args)
     if done is not None:
         return done
-    a = _parser().parse_args(args)
+    parser = _parser()
+    a = parser.parse_args(args)
+    if a.cmd == "sing" and a.keep_score and not a.refine:
+        parser.error("--keep-score writes the score as --refine mended it: give --refine too")
     logging.basicConfig(level=logging.WARNING if a.quiet else logging.INFO, format="%(message)s")
     try:
+        if a.cmd in ("sing", "render", "bake"):
+            _check_out(a.out)
         if a.cmd == "sing":
             return _sing(a)
         if a.cmd == "render":
@@ -489,7 +563,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (VoiceNotFound, DownloadError) as e:
         print(f"toki: {e}", file=sys.stderr)
         return EXIT_VOICE
-    except (TokiError, FileNotFoundError, ValueError) as e:  # no traceback for what the user can put right
+    except (TokiError, OSError, ValueError) as e:  # no traceback for what the user can put right: a missing
+        # file, a folder given as a file, a file as a folder, no permission
         print(f"toki: {e}", file=sys.stderr)
         return EXIT_SCORE
 

@@ -181,7 +181,9 @@ def main():
     ap.add_argument(
         "--raw", action="store_true", help=argparse.SUPPRESS
     )  # a --jobs part: no ceiling (applied to the sum)
-    pre = ap.parse_known_args()[0].preset
+    first = argparse.ArgumentParser(add_help=False)  # the preset alone, read first: it sets the defaults below.
+    first.add_argument("--preset", choices=["cover", "engine"], default="cover")  # (ap itself would answer --help
+    pre = first.parse_known_args()[0].preset  # here, before the options below are in it)
     d = en.Options() if pre == "engine" else cover_options()
     ap.add_argument("--split", type=float, default=d.split, help="rests this long (beats) separate phrases")
     ap.add_argument("--max-seconds", type=float, default=d.max_seconds, help="longer phrases are cut at an inner rest")

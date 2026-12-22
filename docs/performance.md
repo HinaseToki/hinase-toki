@@ -180,6 +180,39 @@ to the song rather than to one take:
 `rough=` alone uses the song's kind (`hoarse` in most manners). A curve does the same over a stretch of time:
 the `roughness` lane, 0..1, applies on the vowels it covers (`.toki.yaml`, `Score.curves["roughness"]`).
 
+#### Pitch gestures, the vibrato's shape, the level's shape
+
+More of a singer's manner can be written on a note. Nothing writes these keys for you yet (the manners do not
+use them), and a score without them sings exactly as before:
+
+    あ A4 2 on=40 kobushi=80 kobushi_n=2
+    い C5 1 ovs=40 flip=150
+    う A4 4 vib=0.3 vib_at=0.4 vib_grow=1.5 vib_ramp=1.12 lvib=1.5 drop=200 drop_ms=160
+    え A4 2 rough=0.6 rough_len=0.25
+
+| Key | Unit | What is sung |
+|---|---|---|
+| `kobushi`, `kobushi_n` | cents, 1..3 | `kobushi_n` quick turns (one where it is left out) of 90 ms each, 30 ms apart, upward (below 0: downward), the first from 35 % of the note, earlier where they would not fit. Not on a note under 0.45 s (the length written in the score: notes written alike are treated alike, whichever way their frames were rounded and wherever the performance's timing has moved their starts; a performed score that is saved to a file and read again holds the lengths as performed). The turns are sung before the next note's consonant where they fit there. A note written that long that a feel file's `late` makes shorter gets the turns there is room for, each of them whole |
+| `flip` | cents | above 0: the voice breaks upward over the last 40 ms of the note's own sound (its vowel: the next note's consonant, which is sung before that note starts, comes after the break). Below 0: the note is entered from that far above, over its first 30 ms |
+| `ovs` | cents | after a leap from the note just before it, the pitch goes past the note in the leap's direction (at its most after 60 ms) and is back on it 120 ms later. Nothing after a rest or the same pitch |
+| `drop`, `drop_ms` | cents, ms | the pitch falls that far over the last `drop_ms` (130; at most half of that stretch) of the note's own sound, before the next note's consonant, a cosine's shape |
+| `vib_grow` | x | the vibrato's depth grows (or shrinks) in a straight line from 1 x where it starts to this at the note's end |
+| `vib_ramp` | x | its rate does: 1.10 to 1.15 is the speed-up at the end that singers' vibratos have |
+| `vib_at` | 0..1 | the vibrato starts at this share of the note (and `vib_delay` is not read) |
+| `lvib` | dB | the level moves with the note's own vibrato (`vib`): louder as the pitch rises, by this much where the vibrato is fully grown, with its start, growth and rate. On the vowels; nothing on a note without `vib`. The plan keeps the vibrato that is in its pitch, so the level stays with it when phoneme lengths are changed by hand (`replan`) |
+| `on` | ms, at most 60 | a soft onset: the first vowel of a line's first note (or of a note after a rest or breath) rises from -6 dB over this long. Not read inside a line; the consonants before it are not touched. A vowel shorter than this does not cut the rise short: it goes on through what is sung next and ends only at a rest or a breath |
+| `rough_len` | s | the note is rough over its first `rough_len` seconds only (from its vowel's start), eased out over the last 40 ms of that |
+
+The pitch gestures and the vibrato's shape are part of the pitch line, `lvib` and `on` of the dynamics, so
+`toki bake` writes them into PITD and DYN and OpenUtau sings them; a `.toki.yaml` and a `.txt` score keep the keys,
+a `.ust` and a `.ustx` written by `Score.save` do not (the `.ust` writer's warning names them; a `.ustx` is
+written without them and without a warning, as with the other note expression it has no place for). In a
+`.toki.yaml`, a feel file's note line and a `song.yaml` the key can be written bare (`on: 40`): YAML reads a bare
+`on` as true, and these three files take a key written exactly so as the word. A gesture's size is the size
+asked on the frame it peaks on; its timing is within a frame (11.6 ms). Under the `natural` option a long note's
+vibrato takes `vib_at`, `vib_grow` and `vib_ramp` too. The sizes and times above are first settings: none of
+this has been tuned by ear on the real voices yet.
+
 ### Following a recording
 
     toki sing song.ust -o vocal.wav --follow original_vocal.wav
@@ -331,6 +364,40 @@ Deciding the performance takes milliseconds. The rough voice is made per phrase,
 in phrases that have a rough note; it adds a few percent to the render. The measured numbers are in the
 CHANGELOG entry for 17.0.
 
+## Guards: phrase ends, ranges, speed
+
+**Phrase ends.** A voice may hum on for a moment after a phrase's last note, into the rest (`toki check` lists it
+under sound in rests). `SingOptions(tail=True)` (`options: {tail: true}` in a `.toki.yaml`, `"tail": true` in a
+voice's `toki.json` defaults) fades each phrase out over 30 ms from its last sung frame and keeps it silent after.
+Its value is true or false (anything else is an error). It is off by default: with it on, the release after every phrase is shorter, which is a change of sound. Everything
+before a phrase's last sung frame is the same samples either way.
+
+**Ranges.** The voices were trained on breathiness from -96 to -20 dB, voicing from -96 to -12 dB and tension
+from -4 to 2.5 logit (the design's first values, not yet checked against a voice's training data). A score is sung
+as written, but when a note's `br`, `voi` or `ten` or a curve over the song takes one of them on a sung vowel out of
+that range, and further out than it would be there without, one warning per render names the curve, the values on
+the vowels the score wrote on and the first phrase where it happened: out there the tone is a guess. Only what a
+person wrote counts. A voice predicts outside these ranges by itself (Toki 1.6: tension about -7.8 and +7.3 in a
+phrase's silent margins, voicing above -12 dB on its loudest vowels), and the performance, the score rules and the
+options write `br`, `voi` and `ten` of their own: none of that is reported, and none of it hides what a note asks,
+because each frame is compared with the same frame without the score's own values. A value that is no number is
+warned of too. A render whose phrases come from the phrase cache says it like the render that sang them, and a
+retake says what its own phrase does. Sung side by side (`workers=`), the line is the same and is said when all phrases
+are sung. Who wrote a value is known while a score is in memory and in a `.toki.yaml` (a note keeps
+`auto: [ten]` for the `br`, `voi` and `ten` the performance wrote; take a key out of the list when you change its
+value by hand); a performed score read back from any other format is a score like any other, and what it holds
+then counts as written. The values a style
+may write on a note are narrower and are clamped (`hinase_toki._limits`: `br` within 6 dB, `voi` and `ten` never
+raised, the gains on the harmonics within 6 dB together); nothing a person writes is clamped.
+
+**Speed.** `python tools/bench_speed.py` splits a render's time into the model's graphs and everything the engine
+does itself, and of that times the steps after the vocoder one by one (a note's level, tone and consonants; the
+dynamics; the rough voice; the gate; placing the phrase). Without a voice it sings with the test suite's stand-in
+graphs, and the test suite holds two numbers under limits, counted in a fixed piece of numpy work timed beside
+them: all of the engine's own time, and the part of it outside the named steps (the curves the graphs are given,
+the checks, the mix). A named step that grows several times slower fails the first, a cost added anywhere else
+the second; `--voice`, `--max-post-share` and `--max-own-share` measure a real voice.
+
 ## Measuring without ears
 
 `hinase_toki.song.human` measures a take: jitter, shimmer, harmonics-to-noise ratio, the level's modulation and
@@ -344,4 +411,5 @@ of the notes' levels, the sung-out parts against the soft ones, and for a perfor
 follows the level asked of each note and how much brighter a louder note is. `toki check vocal.wav score --chain`
 measures the take again after the mix's voice chain and says what is left.
 `python tools/perform_report.py` sings a short score in every manner and every kind of rough voice and prints
-those numbers with `toki check`'s findings. Nothing in it hears whether a take is beautiful.
+those numbers with `toki check`'s findings and the guards no take may fail (`audit.guards`: sound in rests, clicks,
+breaths sung as notes, samples that are no number, the noise in the rests, the peak, what the ceiling turned the take down by, LUFS). Nothing in it hears whether a take is beautiful.
