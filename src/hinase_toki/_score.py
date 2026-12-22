@@ -70,6 +70,9 @@ class Note:
     expr: dict[str, float] = field(default_factory=dict)
     phonemes: list[str] | None = None  # sung instead of the lyric's reading
     ph_len: list[float | None] | None = None  # seconds per phoneme (None: as the model says)
+    # the beats the score gives the note, where a performance has moved its start (hinase_toki.perform's timing;
+    # None: `beats`): what a gesture that depends on the note's length is decided by (_pitch.gesture_pitch)
+    written: float | None = None
 
     def copy(self, **changes: object) -> Note:
         """A copy (its own expression and lists), with these fields changed."""

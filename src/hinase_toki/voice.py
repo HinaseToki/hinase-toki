@@ -233,7 +233,9 @@ class Voice:
         """The score with this voice's score rules applied (what :meth:`sing` sings)."""
         tempo, notes = score._for_engine()
         _rules.apply(notes, 60 / tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
-        return score._with([Note._from_engine(n).replace(beats=o.beats) for n, o in zip(notes, score)])
+        return score._with(
+            [Note._from_engine(n).replace(beats=o.beats)._as_written(o._written) for n, o in zip(notes, score)]
+        )
 
     def plan(
         self,

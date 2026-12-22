@@ -304,11 +304,13 @@ def _turns(count: float) -> int:
 
 
 def _written(note: Note, n: int, beat: float | None) -> float:
-    """How long a note of n frames is (s): its written length (`beat` s a beat) where its frames are that length's,
-    so that notes written alike are treated alike whichever way their frames were rounded (a note of 0.45 s is 38
-    or 39 frames); else, and without `beat`, its frames (phoneme lengths changed by hand: the note as it is sung)."""
+    """How long a note of n frames is (s): its written length (`beat` s a beat) where its frames are its own
+    length's, so that notes written alike are treated alike whichever way their frames were rounded (a note of
+    0.45 s is 38 or 39 frames) and wherever a performance has moved their starts (`written`: the timing makes a
+    row of such notes 0.43 to 0.48 s long); else, and without `beat`, its frames (phoneme lengths changed by hand:
+    the note as it is sung)."""
     if beat is not None and abs(note.beats * beat / FT - n) <= 1:
-        return note.beats * beat
+        return (note.beats if note.written is None else note.written) * beat
     return n * FT
 
 

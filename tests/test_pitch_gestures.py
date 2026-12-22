@@ -118,6 +118,70 @@ def test_every_note_of_0_45_s_in_a_sung_line_gets_its_kobushi(voice):
     assert _turned((again(n.replace(kobushi=80) for n in row) - again(row)) * 100, pl.nf) == got
 
 
+@pytest.mark.parametrize("feel", ["lead", "sweet", "rock"])
+@pytest.mark.parametrize(
+    "tempo, beats, turned", [(100, 0.75, True), (133, 1.0, True), (98, 0.75, True), (101, 0.75, False)]
+)
+def test_a_performance_that_moves_note_starts_leaves_the_kobushi_to_the_written_lengths(
+    performer, tmp_path, feel, tempo, beats, turned
+):
+    """The performance's timing starts notes a few ms early or late, so a row of notes written 0.45 s is sung as
+    notes of 0.43 to 0.48 s: all of them have their turn all the same, and a row written just under 0.45 s none."""
+    score = toki.Score([*(N("ら", "A4", beats) for _ in range(12)), N.rest(2)], tempo)
+    asked = "".join(f"  - {{beat: {i * beats}, kobushi: 80}}\n" for i in range(12))
+    (tmp_path / "k.feel.yaml").write_text(f"feel: {feel}\nnotes:\n{asked}", encoding="utf-8")
+    (tmp_path / "plain.feel.yaml").write_text(f"feel: {feel}\n", encoding="utf-8")
+    bent, still = (
+        performer.plan(score, feel=str(tmp_path / name), options=NO_BREATHS).phrases[0]
+        for name in ("k.feel.yaml", "plain.feel.yaml")
+    )
+    pl = bent._plan
+    assert pl.nf == still._plan.nf
+    sung = [n.beats * 60 / tempo for n in pl.notes[1:-1]]
+    assert min(sung[:12]) < 0.45 - FT < 0.45 + FT < max(sung[:12])  # the timing has moved them across the limit
+    added = (np.asarray(bent.pitch, float) - np.asarray(still.pitch, float)) * 100
+    assert _turned(added, pl.nf)[1:13] == [turned] * 12
+    # the same line from the performed score (what a project or a retake sings from), and predicted again
+    done = performer.perform(score, str(tmp_path / "k.feel.yaml")).score
+    again = performer.plan(done, feel="plain", options=NO_BREATHS)
+    assert np.array_equal(np.asarray(again.phrases[0].pitch), np.asarray(bent.pitch))
+    kept = performer.replan(again, keep="durations").phrases[0]
+    flat = performer.replan(
+        performer.plan(score, feel=str(tmp_path / "plain.feel.yaml"), options=NO_BREATHS), keep="durations"
+    )
+    redone = (np.asarray(kept.pitch, float) - np.asarray(flat.phrases[0].pitch, float)) * 100
+    assert _turned(redone, pl.nf)[1:13] == [turned] * 12
+
+
+def test_a_note_moved_by_a_performance_is_known_by_its_written_length_until_its_length_is_changed(performer):
+    score = toki.Score([*(N("ら", "A4", 0.75, kobushi=80) for _ in range(12)), N.rest(2)], 100)
+    done = performer.perform(score, "lead").score
+    moved = [n for n in done if n.beats not in (0.75, 2.0)]
+    assert len(moved) > 6 and all(n._written == 0.75 for n in moved)
+    assert sum(n.beats for n in done) == pytest.approx(sum(n.beats for n in score))
+    n = moved[0]
+    same = N("ら", "A4", n.beats, **n.expr)  # what the note is does not include it
+    assert same._written is None and n == same and hash(n) == hash(same) and repr(n) == repr(same)
+    assert n.replace(flip=50)._written == 0.75 and n.replace(pitch="C4")._written == 0.75
+    assert n.replace(beats=2)._written is None and n.replace(beats=2)._engine().written is None
+    assert n._engine().written == 0.75 and N._from_engine(n._engine())._written == 0.75
+    assert N("ら", "A4", 1)._engine().written is None  # a note as written has nothing to remember
+    assert performer.perform(done, "lead").score[done._notes.index(n)]._written == 0.75  # performed once more
+    # at a tempo map the engine's beats are the first tempo's: the written length is measured in them too
+    mapped = toki.Score(list(done), [(0, 100), (3, 50)])
+    _, notes = mapped._for_engine()
+    late = [(e, o) for e, o in zip(notes, mapped) if o._written is not None][-1]
+    assert late[0].written == pytest.approx(0.75 * 2) and late[0].beats == pytest.approx(late[1].beats * 2)
+    # and the lengths decide: a note sung 0.47 s that was written 0.44 s has no turn, one the other way has
+    short, long = (
+        Note("ら", 69, 0.94, {"kobushi": 80}, written=0.88),
+        Note("ら", 69, 0.86, {"kobushi": 80}, written=0.9),
+    )
+    frames = frame_counts([short.beats * 0.5, long.beats * 0.5])
+    added = _pitch.gesture_pitch(np.zeros((1, sum(frames)), np.float32), frames, [short, long], 0.5)[0] * 100
+    assert _turned(added, frames) == [False, True]
+
+
 @pytest.mark.parametrize("count, turns", [(float("inf"), 3), (float("-inf"), 1), (float("nan"), 1), (2.4, 2), (0, 1)])
 def test_a_kobushi_n_that_is_no_number_of_turns_is_brought_into_1_to_3(voice, count, turns):
     (y,), _ = _curve(Note("ら", 69, 4, {"kobushi": 80, "kobushi_n": count}))

@@ -60,9 +60,10 @@ def repredict(v: Voice, plan: Plan, o: Options, pitch: Array | None, curves: Arr
         # before the frames asked for are taken from it: a phrase predicted again is sung like the rest
         base = np.concatenate([np.full(f, m, np.float32) for f, m in zip(plan.nf, mids)])[None]
         fits = base.shape == got.shape
-        shaped = v.shape(np.array(got, copy=True), base, plan.notes, plan.nf, o, plan.beat) if fits else got
+        shaped, again = got, None
+        if fits:  # with the vibratos of the line shaped just now
+            shaped, again = v.shaped(np.array(got, copy=True), base, plan.notes, plan.nf, o, plan.beat)
         new_pitch[0, pitch] = shaped[0, pitch]
-        again = v.vibratos(plan.notes, plan.nf, o) if fits else None  # the vibratos of the line shaped just now
         if again is not None:  # (a level that follows the vibrato follows the new pitch on these frames)
             if vib is None or vib.shape != again.shape:
                 vib = again

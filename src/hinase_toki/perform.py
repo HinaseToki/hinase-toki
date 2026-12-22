@@ -856,9 +856,11 @@ class _Engine:
                 ]
                 touched.setdefault(i, {})["fade"] = float(got["fade"])
         for i, by in enumerate(shift):  # a note that starts late is that much shorter, the one before it longer
-            if by:
-                out_rows[i - 1] = out_rows[i - 1].replace(beats=out_rows[i - 1].beats + by)
-                out_rows[i] = out_rows[i].replace(beats=out_rows[i].beats - by)
+            for j, more in ((i - 1, by), (i, -by)) if by else ():  # (each still known by the length it was written)
+                was = out_rows[j]
+                out_rows[j] = was.replace(beats=was.beats + more)._as_written(
+                    was.beats if was._written is None else was._written
+                )
         out = self.score._with(out_rows)
         points = _breaths(rows, when, self.lines, self.amount, starts)
         ends = {ln[-1] for ln in self.lines}

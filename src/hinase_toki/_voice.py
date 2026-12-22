@@ -229,7 +229,7 @@ class Voice:
             },
         )[0]
         raw_pitch = np.array(pitch, copy=True)
-        pitch = self.shape(pitch, base, notes, nf, o, beat)
+        pitch, vib = self.shaped(pitch, base, notes, nf, o, beat)
         z = np.zeros((1, n_frames), np.float32)
         kinds = self._kinds()
         curves = dict(
@@ -250,15 +250,14 @@ class Voice:
         )
         if self.ten_dir is not None:
             curves["tension"] = self.tension(ph, durs, pitch, o)
-        return Plan(
-            notes, nf, ph, durs, ph_note, words, pitch, curves, raw_pitch, raw_durs, beat, self.vibratos(notes, nf, o)
-        )
+        return Plan(notes, nf, ph, durs, ph_note, words, pitch, curves, raw_pitch, raw_durs, beat, vib)
 
     def vibratos(self, notes: list[Note], nf: list[int], o: Options) -> Array | None:
         """The notes' own vibratos as `shape` puts them into the pitch, [1, n], each a share of its depth
         (hinase_toki._pitch.own_vibrato): what a level that follows the vibrato (lvib) moves with. Kept with the plan
         (Plan.vib), so that it stays the vibrato of the pitch that is sung when phoneme lengths are changed by hand
-        (both are stretched alike) and where the pitch is predicted again. None: no note asks for such a level."""
+        (both are stretched alike) and where the pitch is predicted again. None: no note asks for such a level.
+        (With the option hold_late the pitch's vibrato is limited after it is added: `shaped` gives what is left.)"""
         if not any(n.expr.get("lvib") for n in notes):
             return None
         return own_vibrato(nf, notes, o.vib_jitter).astype(np.float32)[None]
@@ -290,13 +289,33 @@ class Voice:
         )[0]
         return (got + self.ten_bias).astype(np.float32)
 
-    def shape(
+    def shaped(
         self, pitch: Array, base: Array, notes: list[Note], nf: list[int], o: Options, beat: float | None = None
+    ) -> tuple[Array, Array | None]:
+        """The pitch model's line as it is sung (`shape`), and with it the notes' own vibratos as they are in that
+        line (`vibratos`; None where no note asks for a level that follows its vibrato): what a plan keeps as
+        Plan.vib."""
+        wave = self.vibratos(notes, nf, o)
+        left = [] if wave is None else [wave]
+        line = self.shape(pitch, base, notes, nf, o, beat, left)
+        return line, left[0] if left else None
+
+    def shape(
+        self,
+        pitch: Array,
+        base: Array,
+        notes: list[Note],
+        nf: list[int],
+        o: Options,
+        beat: float | None = None,
+        left: list[Array] | None = None,
     ) -> Array:
         """The pitch model's line [1, n] as it is sung: notes kept on pitch, held level, vibrato, each note's own
         scoop / fall / cents / portamento and gestures (kobushi, flip, ovs, drop), then the song's pitch lane. One
         chain for a first plan and for every prediction after it (replan, retake), so a phrase predicted again is
-        shaped like the rest. beat: the seconds of a beat (the notes' written lengths, for the gestures)."""
+        shaped like the rest. beat: the seconds of a beat (the notes' written lengths, for the gestures). left:
+        the notes' own vibratos (`vibratos`) in a list, where a level follows them; the list is given what a hold
+        that comes after the vibrato (hold_late) leaves of them instead."""
         limits = [n.expr.get("center") for n in notes]
         if o.center is not None or any(x is not None for x in limits):
             pitch = center_notes(
@@ -320,7 +339,12 @@ class Voice:
         if o.natural:
             pitch = sing_long(pitch, nf, notes, jitter=o.vib_jitter)
         if o.hold_late:
-            pitch = steady_notes(pitch, nf, notes, o.attack, o.hold)
+            held = steady_notes(pitch, nf, notes, o.attack, o.hold)
+            if left:  # the hold has taken from the vibratos: what is left of each, as a share of its depth
+                size = per_note(nf, [abs(n.expr.get("vib", 0.0)) if n.midi is not None else 0.0 for n in notes])
+                bare = steady_notes(pitch - left[0] * size, nf, notes, o.attack, o.hold)
+                left[0] = np.where(size > 0, (held - bare) / np.maximum(size, 1e-9), 0.0).astype(np.float32)
+            pitch = held
         pitch = shape_pitch(pitch, nf, notes)
         if any(n.expr.keys() & GESTURES for n in notes):  # kobushi, flip, ovs, drop
             pitch = gesture_pitch(pitch, nf, notes, beat)

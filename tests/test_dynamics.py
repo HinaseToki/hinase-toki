@@ -5,6 +5,8 @@ import pytest
 
 import hinase_toki as toki
 from hinase_toki import perform
+from hinase_toki._audio import FT
+from hinase_toki._voice import PAD
 
 N = toki.Note
 SUNG = lambda s: [n for n in s if n.midi is not None and n.lyric not in ("", "AP")]  # noqa: E731
@@ -362,18 +364,47 @@ def test_a_level_vibrato_follows_a_pitch_that_is_predicted_again(voice, longer):
 
 
 def test_a_level_vibrato_follows_a_retake_of_part_of_the_line(voice):
+    """The first note's vowel is made longer by hand first, so the vibrato the plan keeps (stretched with the
+    pitch) is not the one its notes would be given now: after the retake the frames predicted again carry the
+    vibrato of the line shaped again, the others the one kept."""
     from hinase_toki._curves import level_shape
     from hinase_toki._pitch import own_vibrato
 
-    score = toki.Score([N("か", "E4", 2), N("ら", "A4", 6, vib=0.5, lvib=2), N.rest(2)], 120)
-    song = voice.sing(score)
-    before = np.array(song.plan.phrases[0]._plan.vib, copy=True)
-    pl = voice.retake(song, at=(1.5, 2.5)).plan.phrases[0]._plan
-    assert pl.vib is not None and np.array_equal(pl.vib, before) and np.abs(before).max() > 0.9
+    plan = voice.plan(toki.Score([N("か", "E4", 2), N("ら", "A4", 6, vib=0.5, lvib=2), N.rest(2)], 120))
+    phrase = plan.phrases[0]
+    phrase.durations[phrase.phonemes.index("a")] += 12
+    song = voice.render(voice.replan(plan, keep="pitch"))
+    was = song.plan.phrases[0]._plan
+    kept, fresh = np.array(was.vib[0], copy=True), own_vibrato(was.nf, was.notes).astype(np.float32)
+    at = (1.5, 2.5)
+    pl = voice.retake(song, at=at).plan.phrases[0]._plan
+    times = song.plan.phrases[0].start - PAD + np.arange(len(kept)) * FT
+    inside, outside = (times >= at[0] + 0.05) & (times < at[1] - 0.05), (times < at[0] - 0.05) | (times > at[1] + 0.05)
+    assert np.abs(kept - fresh)[inside].max() > 0.5 and np.abs(kept - fresh)[outside].max() > 0.5  # the test bites
+    assert np.array_equal(pl.vib[0][inside], fresh[inside]) and np.array_equal(pl.vib[0][outside], kept[outside])
     level = voice._engine.conditions(pl, song.plan.options)[1][0]
-    assert np.allclose(
-        level, level_shape(pl.ph, pl.durs, pl.ph_note, pl.notes, own_vibrato(pl.nf, pl.notes)), atol=1e-5
-    )
+    assert np.allclose(level, level_shape(pl.ph, pl.durs, pl.ph_note, pl.notes, pl.vib[0]), atol=1e-5)
+    assert np.abs(level[inside]).max() == pytest.approx(2.0, abs=0.1)
+
+
+def test_a_level_vibrato_follows_the_vibrato_a_late_hold_leaves(voice):
+    """The option to compare with (hold_late) limits a phrase's last note after its vibrato is in the pitch: the
+    level moves with what is left of it."""
+
+    def planned(late, **expr):
+        notes = [N("か", "E4", 2), N("ら", "A4", 6, **expr), N.rest(2)]
+        plan = voice.plan(toki.Score(notes, 120), _experimental={"hold_late": late})
+        return plan.phrases[0]._plan, voice._engine.conditions(plan.phrases[0]._plan, plan.options)[1][0]
+
+    for shape in ({}, dict(vib_grow=2, vib_ramp=1.2, vib_at=0.5)):
+        for late in (False, True):
+            (pl, level), (still, flat) = planned(late, vib=0.5, lvib=2, **shape), planned(late, vib=0, **shape)
+            pitch, level = (pl.pitch[0] - still.pitch[0]).astype(float) * 100, level - flat
+            vowel = _frames_of(pl, 3)[6:-6]  # (a breath, か, ら)
+            end = vowel[len(vowel) * 2 // 3 :]  # the hold takes from the vibrato's way down, late in the note
+            assert pitch[end].max() > 45 and (pitch[end].min() > -40) == late
+            assert np.allclose(level[vowel], 2.0 * pitch[vowel] / 50, atol=0.02)
+            assert np.corrcoef(pitch[vowel], level[vowel])[0, 1] > 0.999
 
 
 def test_a_plan_keeps_the_vibrato_only_where_a_note_asks_for_its_level(voice):

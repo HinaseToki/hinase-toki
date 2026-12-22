@@ -228,7 +228,11 @@ def phrase_key(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> str:
         [(str(f.relative_to(engine.dir)), f.stat().st_size, f.stat().st_mtime_ns) for f in files],
         repr(plan.options),
         (p.seed, p.index, round(p.start, 6), p.next_start),
-        [(n.lyric, n.midi, n.beats, sorted(n.expr.items()), n.phonemes, n.ph_len) for n in pl.notes],
+        [
+            (n.lyric, n.midi, n.beats, sorted(n.expr.items()), n.phonemes, n.ph_len)
+            + (() if n.written is None else (n.written,))
+            for n in pl.notes
+        ],
         pl.ph,
         pl.durs,
         sorted((k, repr(v)) for k, v in plan.lanes.items()),
