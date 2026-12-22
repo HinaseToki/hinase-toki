@@ -15,6 +15,7 @@ seed another one; --phrases renders only some of them (a retake: the rest of the
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import argparse
@@ -41,10 +42,13 @@ def render(
     push: bool = False,
     follow: Path | None = None,
     ceiling: bool = True,
+    engine_ten: bool = False,
 ) -> en.Song:
     from . import parts as pt
 
     notes = en.read_score(score)
+    if engine_ten:  # a .txt keeps no mark of who wrote a value: the song says every ten in it is the performance's
+        notes = [replace(n, auto=n.auto | {"ten"}) if "ten" in n.expr else n for n in notes]
     o = options or en.Options()
     beat = 60 / tempo
     if push or follow:  # how Toki sings (hinase_toki/song/style.py)
@@ -181,7 +185,9 @@ def main():
     ap.add_argument(
         "--raw", action="store_true", help=argparse.SUPPRESS
     )  # a --jobs part: no ceiling (applied to the sum)
-    pre = ap.parse_known_args()[0].preset
+    first = argparse.ArgumentParser(add_help=False)  # the preset alone, read first: it sets the defaults below.
+    first.add_argument("--preset", choices=["cover", "engine"], default="cover")  # (ap itself would answer --help
+    pre = first.parse_known_args()[0].preset  # here, before the options below are in it)
     d = en.Options() if pre == "engine" else cover_options()
     ap.add_argument("--split", type=float, default=d.split, help="rests this long (beats) separate phrases")
     ap.add_argument("--max-seconds", type=float, default=d.max_seconds, help="longer phrases are cut at an inner rest")
@@ -243,6 +249,12 @@ def main():
         "--follow", type=Path, default=None, help="a reference vocal whose scoops, levels and timing feel are copied"
     )
     ap.add_argument("--phrases", default="", help="only these phrases, e.g. 3,7 (retakes)")
+    ap.add_argument(
+        "--engine-ten",
+        action="store_true",
+        help="every ten in the score is the performance's, not a person's: kept inside the tension the voice was "
+        "trained on and not warned about (toki song gives this for a score whose ten it wrote itself)",
+    )
     a = ap.parse_args()
     if a.fast:
         a.steps = 20
@@ -280,6 +292,7 @@ def main():
         push=a.push,
         follow=a.follow,
         ceiling=not a.raw,
+        engine_ten=a.engine_ten,
     )
 
 

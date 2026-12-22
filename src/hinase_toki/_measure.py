@@ -6,7 +6,7 @@
 
 The meter is independent of what makes the sound: it reads the audio, the pitch that was asked for (the plan's
 f0, Hz per frame of 512 samples; without a plan the score's notes) and the phoneme times of the plan. The
-harmonic part of the spectrum is what `_rough.harmonic_mask` keeps at that pitch. The noise is not what the mask
+harmonic part of the spectrum is what `_hn.harmonic_mask` keeps at that pitch. The noise is not what the mask
 leaves (between close harmonics the mask never closes, and a 46 ms Hann window's side lobes lie only 30 to 50 dB
 under a harmonic, so a clean voice would read as noisy): it is read from a second spectrum (93 ms, a
 Blackman-Harris window), as the level of the bins 0.3 of the pitch or more away from every harmonic, taken to
@@ -70,9 +70,6 @@ one's, %; three pitches a vowel are enough) and, for the notes a gesture was ask
 The function `hnr` is the autocorrelation one `roughness` uses (it reads low past 25 dB); a note's `hnr` is the
 spectral one above. While a take is measured it costs about 7 MB a second of audio over about 60 MB (a 25 s
 bench take 0.3 GB, three minutes 1.3 GB at the peak): a whole song is better measured in parts.
-
-This module reads `harmonic_mask` from `_rough`; a later change moves it to `_hn` and `_rough` keeps the name, so
-the import stays valid.
 """
 
 from __future__ import annotations
@@ -84,7 +81,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from ._audio import HOP, SR, Array
-from ._rough import NFFT, harmonic_mask
+from ._hn import NFFT, harmonic_mask
 from ._text import SUNG
 
 __all__ = [

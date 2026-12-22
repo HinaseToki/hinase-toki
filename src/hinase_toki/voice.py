@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from . import _voice
+from . import _limits, _voice
 from . import perform as _perform
 from . import plan as _plan
 from . import rules as _rules
@@ -98,6 +98,18 @@ def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
         "vib_delay",
         "vib_in",
         "vib_out",
+        "vib_grow",
+        "vib_ramp",
+        "vib_at",
+        "kobushi",
+        "kobushi_n",
+        "flip",
+        "ovs",
+        "drop",
+        "drop_ms",
+        "lvib",
+        "on",
+        "rough_len",
         "phonemes",
         "ph_len",
         "pitch",
@@ -110,6 +122,11 @@ def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
         "fit",
         "tilt",
         "art",
+        "pres",
+        "pres_hz",
+        "press",
+        "asp",
+        "sib",
     }
     if flags.get("use_key_shift_embed"):
         have |= {"gen", "gender"}
@@ -221,7 +238,9 @@ class Voice:
         """The score with this voice's score rules applied (what :meth:`sing` sings)."""
         tempo, notes = score._for_engine()
         _rules.apply(notes, 60 / tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
-        return score._with([Note._from_engine(n).replace(beats=o.beats) for n, o in zip(notes, score)])
+        return score._with(
+            [Note._from_engine(n).replace(beats=o.beats)._as_written(o._written) for n, o in zip(notes, score)]
+        )
 
     def plan(
         self,
@@ -244,7 +263,16 @@ class Voice:
             raise ScoreError("the score has no notes to sing")
         self._check_lyrics(score)
         self._check_controls(score)
-        done = self.perform(score, feel, tempo=tempo, seed=seed)
+        high = _limits.too_high(self.info.name, [n.midi for n in score if n.lyric not in ("", "AP")])
+        if high:
+            _voice.log.warning(
+                "%d notes at %s or above (the highest %s): %s loses its pitch there",
+                high["notes"],
+                high["from"],
+                high["highest"],
+                self.info.name,
+            )
+        done = self.perform(score, feel, tempo=tempo, seed=seed, options=options)
         score = done.score
         beat_tempo, notes = score._for_engine(tempo)
         _rules.apply(notes, 60 / beat_tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
@@ -262,15 +290,30 @@ class Voice:
         return made
 
     def perform(
-        self, score: Score, feel: FeelLike = None, *, tempo: float | None = None, seed: int | None = None
+        self,
+        score: Score,
+        feel: FeelLike = None,
+        *,
+        tempo: float | None = None,
+        seed: int | None = None,
+        options: SingOptions | None = None,
     ) -> _perform.Performance:
         """The score as this voice will sing it (``.score``) and what the performance engine decided
-        (:mod:`hinase_toki.perform`): what :meth:`sing` does first. feel: as :meth:`sing` takes it."""
+        (:mod:`hinase_toki.perform`): what :meth:`sing` does first. feel: as :meth:`sing` takes it. options: as
+        :meth:`sing` takes them (where the voice breathes decides which breaths the performance shapes)."""
+        breaths = (options or SingOptions()).resolve(self.info.defaults).breaths
         if tempo and score.tempo != float(tempo):  # sung at this tempo: its seconds are counted at it
             score = score._with(list(score))
             score.tempo = float(tempo)
         use = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
-        return _perform.perform(score, feel if feel is not None else self.feel, seed=use, controls=self.info.controls)
+        return _perform.perform(
+            score,
+            feel if feel is not None else self.feel,
+            seed=use,
+            controls=self.info.controls,
+            tension=self._engine.ten_map,
+            breaths=breaths,
+        )
 
     def replan(
         self, plan: Plan, *, keep: str | None = "pitch", seed: int | None = None, phrases: Sequence[int] | None = None
@@ -338,10 +381,9 @@ class Voice:
             was = song.plan.performance
             if feel is None and was is not None:  # the same choices again, on the score as changed
                 feel = "plain" if was.plain else was.feel
-            if isinstance(score.tempo, list):
-                score = self.perform(score, feel, seed=song.seed).score
-            else:
-                score = self.perform(score, feel, tempo=song.plan.tempo, seed=song.seed).score
+            sung_at = None if isinstance(score.tempo, list) else song.plan.tempo
+            as_sung = SingOptions(breaths=song.plan.options.breaths)  # the breaths the song was performed for
+            score = self.perform(score, feel, tempo=sung_at, seed=song.seed, options=as_sung).score
             notes = score._for_engine()[1] if isinstance(score.tempo, list) else score._engine_notes()
             beat = 60 / song.plan.tempo
             _rules.apply(notes, beat, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)

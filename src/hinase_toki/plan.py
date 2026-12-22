@@ -13,7 +13,7 @@ import hashlib
 import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -183,6 +183,8 @@ def replan(engine: _voice.Voice, plan: Plan, keep: str | None, seed: int | None,
                 _restretch(pl.pitch, old, pl.durs),
                 {k: _restretch(c, old, pl.durs) for k, c in pl.curves.items()},
                 None,
+                beat=pl.beat,
+                vib=None if pl.vib is None else _restretch(pl.vib, old, pl.durs),
             )
         frames = int(sum(pl.durs))
         everywhere = np.ones(frames, bool)
@@ -209,12 +211,15 @@ def _word_frames(words: list[list[str]], durs: list[int]) -> list[int]:
 
 KEPT = 600  # phrases a cache folder holds at most (the oldest go first)
 _CODE: list[str] = []  # the engine's own code, hashed once: another version sings again
+# the options read only where a phrase is put into the song (_render.place), after the cache: a phrase's audio is
+# the same whatever they say, so they are no part of its name
+PLACED: dict[str, Any] = {"tail": False}
 
 
 def phrase_key(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> str:
-    """What a planned phrase sounds like, as a name: its notes, lengths, pitch and curves, the options, its seed
-    and place, the song's curves, the voice's files and the engine's code. The same key is the same audio (with an
-    export that takes its noise as an input)."""
+    """What a planned phrase sounds like, as a name: its notes, lengths, pitch and curves, the options it is sung
+    with (not `PLACED`), its seed and place, the song's curves, the voice's files and the engine's code. The same
+    key is the same audio (with an export that takes its noise as an input)."""
     if not _CODE:
         here = Path(__file__).parent
         _CODE.append(hashlib.sha256(b"".join(f.read_bytes() for f in sorted(here.glob("_*.py")))).hexdigest())
@@ -224,9 +229,14 @@ def phrase_key(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> str:
     said = [
         _CODE[0],
         [(str(f.relative_to(engine.dir)), f.stat().st_size, f.stat().st_mtime_ns) for f in files],
-        repr(plan.options),
+        repr(replace(plan.options, **PLACED)),
         (p.seed, p.index, round(p.start, 6), p.next_start),
-        [(n.lyric, n.midi, n.beats, sorted(n.expr.items()), n.phonemes, n.ph_len) for n in pl.notes],
+        [
+            (n.lyric, n.midi, n.beats, sorted(n.expr.items()), n.phonemes, n.ph_len)
+            + (() if n.written is None else (n.written,))
+            + (("engine's ten",) if "ten" in n.auto else ())  # kept inside the voice's range; a person's is not
+            for n in pl.notes
+        ],
         pl.ph,
         pl.durs,
         sorted((k, repr(v)) for k, v in plan.lanes.items()),
@@ -235,6 +245,8 @@ def phrase_key(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> str:
     h.update(np.ascontiguousarray(pl.pitch, np.float32).tobytes())
     for k in sorted(pl.curves):
         h.update(k.encode() + np.ascontiguousarray(pl.curves[k], np.float32).tobytes())
+    if pl.vib is not None:  # what a level that follows the vibrato moves with (only where a note asks: lvib)
+        h.update(b"vib" + np.ascontiguousarray(pl.vib, np.float32).tobytes())
     return h.hexdigest()[:32]
 
 
@@ -270,6 +282,7 @@ def sing(
             if wav is not None:
                 os.utime(f)
                 reused[0] += 1
+                _voice_for(engine, p, plan).ranges(p._plan, plan.options)  # the same take: the same warning
                 return _voice.Phrase(p.start, wav, p._plan.ph, p._plan.durs, p._plan.pitch[0])
         ph = _voice_for(engine, p, plan).voice_phrase(p._plan, plan.options)
         ph.start = p.start
@@ -280,18 +293,23 @@ def sing(
         return ph
 
     workers = min(max(1, int(workers)), len(plan.phrases)) if engine.noise_inputs else 1
+    # a curve outside the trained range is said once per render: side by side, when all are sung (_voice._Ranged)
+    engine._ranged.clear(hold=workers > 1)
     if workers > 1:
         engine.warm(("acoustic", "vocoder"))  # loaded once, before the threads ask for them together
-        with ThreadPoolExecutor(workers) as pool:
-            sung = pool.map(one, plan.phrases)  # in the song's order, whichever is ready first
-            for i, (p, ph) in enumerate(zip(plan.phrases, sung)):
-                _render.place(mix, ph.wav, p.start, p.next_start)
-                done.append(ph)
-                if progress is not None:
-                    progress(i + 1, len(plan.phrases))
+        try:
+            with ThreadPoolExecutor(workers) as pool:
+                sung = pool.map(one, plan.phrases)  # in the song's order, whichever is ready first
+                for i, (p, ph) in enumerate(zip(plan.phrases, sung)):
+                    _render.place(mix, ph.wav, p.start, p.next_start, tail=_render.tail_of(ph, plan.options))
+                    done.append(ph)
+                    if progress is not None:
+                        progress(i + 1, len(plan.phrases))
+        finally:
+            engine._ranged.flush()
     for i, p in enumerate(plan.phrases if workers == 1 else []):
         ph = one(p)
-        _render.place(mix, ph.wav, p.start, p.next_start)
+        _render.place(mix, ph.wav, p.start, p.next_start, tail=_render.tail_of(ph, plan.options))
         done.append(ph)
         if progress is not None:
             progress(i + 1, len(plan.phrases))
@@ -330,6 +348,7 @@ def retake(
         if not 0 <= phrase < len(plan.phrases):
             raise ScoreError(f"retake: phrase {phrase} (0..{len(plan.phrases) - 1})")
         target = plan.phrases[phrase]
+    engine._ranged.clear()  # a curve outside the trained range is said once per retake, as per render
     q = PhrasePlan(target.index, target.start, target.next_start, seed, target._plan)
     v = _voice_for(engine, q, plan)
     if at is None:
@@ -355,8 +374,8 @@ def retake(
     old = song.phrases[target.index]
     audio = np.array(song.audio, copy=True)
     tmp = np.zeros_like(audio)
-    _render.place(tmp, old.wav, target.start, target.next_start)
-    _render.place(tmp, new.wav, target.start, target.next_start, sign=-1.0)
+    _render.place(tmp, old.wav, target.start, target.next_start, tail=_render.tail_of(old, plan.options))
+    _render.place(tmp, new.wav, target.start, target.next_start, sign=-1.0, tail=_render.tail_of(new, plan.options))
     audio -= tmp * song.gain
     phrases = list(song.phrases)
     phrases[target.index] = new

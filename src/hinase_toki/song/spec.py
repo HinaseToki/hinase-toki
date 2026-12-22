@@ -37,6 +37,7 @@ from pathlib import Path
 
 import yaml
 
+from .. import _yaml
 from . import _paths as paths
 from . import hooks
 
@@ -125,6 +126,7 @@ MIX = {
     "quiet": [],
     "band_reverb": 0.18,
     "reverb_duck": 6.0,  # dB the voice's hall steps back while she sings (0: off)
+    "levels": "score",  # the voice levelled around what the performed score asks (mix.intent); voice: its own slow level
     "preset": None,
     "loudness": -15.0,
     "ceiling": -1.0,
@@ -298,7 +300,12 @@ class Spec:
 
 def load(path: Path) -> Spec:
     path = Path(path).resolve()
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    try:
+        raw = _yaml.load(path.read_text(encoding="utf-8")) or {}  # a key written `on` is the word (a feel's note line)
+    except yaml.YAMLError as e:
+        raise ValueError(f"{path}: {e}") from None
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path}: a song is settings by name (score: ..., tempo: ...)")
     if hooks.spec_raw is not None:
         raw = hooks.spec_raw(raw)
     for key in ("listen", "harmony"):  # `on:` reads as the boolean true in YAML: it means enabled
@@ -420,6 +427,10 @@ def load(path: Path) -> Spec:
         if not merged["takes"]["again"]:
             raise ValueError(f"{path}: takes.probe needs takes.again (the probe takes are never chosen)")
         merged["takes"]["probe"] = {"seeds": list(probe["seeds"]), "steps": int(probe["steps"])}
+    if merged["mix"]["levels"] not in ("score", "voice"):
+        raise ValueError(
+            f"{path}: mix.levels is score (what the performed score asks) or voice, not {merged['mix']['levels']!r}"
+        )
     prof = merged["mix"]["profile"]
     if prof is not None:
         if not isinstance(prof, str) or not prof:

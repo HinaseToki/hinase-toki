@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HinaseToki/hinase-toki/main/docs/assets/toki_logo_dark.png">
+  <img src="https://raw.githubusercontent.com/HinaseToki/hinase-toki/main/docs/assets/toki_logo_light.png" alt="Hinase Toki" width="480">
+</picture>
+
 # hinase-toki
 
 Hinase Toki, a Japanese singing voice (DiffSinger, ONNX), as a Python library and a `toki` command.
@@ -39,7 +44,7 @@ Since 17.0 a score is performed, not only sung: notes a few milliseconds off the
 phrase ends that let go, a vibrato of its own on each held note, a plan for the whole song (verses held well
 under the choruses, the last one sung out most), strong and weak notes inside each line, a louder note brighter,
 nasals, flaps and repeated vowels articulated so that fast words stay apart, quiet breaths, and a rough voice
-where singers put one. Nothing is trained for it; on Toki 1.6 louder is also more tense. **You do nothing to get it**, and one line says what was chosen:
+where singers put one. Nothing is trained for it; on Toki 1.6 softer is also less tense. **You do nothing to get it**, and one line says what was chosen:
 
 ```bash
 toki sing song.ust -o vocal.wav
@@ -109,13 +114,18 @@ what the engine decides into a project that OpenUtau's own renderer sings with t
 ```bash
 toki bake song.ustx -o song_baked.ustx      # or a .txt / .toki.yaml score, or a .mid with --lyrics
 toki bake song.ustx -o song_baked.ustx --breaths none   # no breath notes (auto, few, none, score)
+toki bake song.ust -o song_baked.ustx --feel lead:0.6   # a performance baked (default: plain, the voice alone)
 ```
 
 Written: the score rules and the engine's breaths (notes), its whole pitch line (PITD over notes kept as steps),
 dynamics, what it adds to breathiness and voicing, gender, velocity, and the consonants its limits moved. Pitch
 drawn on notes and phonemes moved by hand in the source `.ustx` are read and kept. Not
 written, because OpenUtau has no place for them: the take's noise (a seed), voicing raised above the model's or
-lowered by more than 12 dB, the gate on rests. Set the steps and depth the project's comment names in
+lowered by more than 12 dB, the gate on rests. With `--feel` (and `--set element=value`) the performance is baked
+too, and the report's `dropped` lists what it asks for that only Toki's own renderer makes (the tone and level of a
+note: `tilt`, `fit`, `art`; a rough voice; tension), each with the notes it is on and its size, so a baked project
+that sounds plainer than `toki sing` says why. Notes at C6 or above get a warning: Toki 1.5's voicebank sings the
+project and loses its pitch there. Set the steps and depth the project's comment names in
 OpenUtau's preferences, and do not use Load Rendered Pitch on a baked part. `.ustx` curves are read and written in
 OpenUtau's own units (BREC and VOIC 0.12 dB a step, GENC 100 = 12 semitones down, VELC 100 + 100 log2, TENC
 100 = 5 logit of tension).
@@ -145,6 +155,7 @@ toki cover song.mid                      # a finished song from the file you hav
 toki cover main.ust harm.ust:-1:-10 --backing inst.wav --quick
 toki check vocal.wav score.ust           # the take against its score: squeaks, sound in rests, breaths sung as notes,
                                          # how clear each kind of consonant is, how even the levels are
+toki check vocal.wav score.ust --ear     # also a speech recogniser's letters wrong and the worst lines ([listen])
 toki song song.yaml                      # harmony, a band from the MIDI, takes chosen, mixed and mastered
 toki song explain                        # every song.yaml setting and its default
 toki song profile mix.wav -o rock.json   # a mix you like as numbers (loudness, range, balance and width by octave)
@@ -257,7 +268,8 @@ backing shorter than the score (a short version): only the notes the recording c
 command says how many. It needs the recording's place: `--offset` (negative when the recording starts after the
 score does), or the place it finds itself when that is sure.
 
-Extras: `[listen]` (Whisper hears the takes), `[judge]` (SingMOS naturalness), `[separate]` (Demucs), `[all]`.
+Extras: `[listen]` (Whisper hears the takes, and `toki check --ear`), `[judge]` (SingMOS naturalness), `[separate]`
+(Demucs), `[all]`.
 A soundfont band needs FluidSynth and a `.sf2`; reading other audio and MP3 output need ffmpeg.
 
 ## License

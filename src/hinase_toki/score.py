@@ -1,12 +1,15 @@
 """Scores: :class:`Note` and :class:`Score`, and the ``.txt`` score format.
 
 Score lines: ``lyric NOTE beats [key=value ...]``; rests ``- 0 beats``; breaths ``AP 0 beats``;
-an optional ``tempo: 120`` line.
+an optional ``tempo: 120`` line (later changes: ``tempo: 140 at 32``). A lyric with spaces in it is written in
+double quotes (``"k a cl" A4 1 ph=k,a,cl``).
 """
 
 from __future__ import annotations
 
 import copy
+import math
+import numbers
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
@@ -26,6 +29,16 @@ _NOT_SAVED = (".mid", ".midi", ".wav", ".flac", ".mp3", ".ogg")  # Score.save wo
 PLACED_META = ("openutau_offsets", "time_signatures")  # meta placed by tick or bar: a slice moves it (_placed_meta)
 
 
+def _is_midi(pitch: object) -> bool:
+    """Whether this is a MIDI note number (0..127; True and False are not numbers here)."""
+    return isinstance(pitch, numbers.Real) and not isinstance(pitch, bool) and 0 <= float(pitch) <= 127
+
+
+def _is_tempo(bpm: float) -> bool:
+    """Whether this is a tempo: positive and finite (NaN is neither above nor below 0)."""
+    return 0 < bpm < math.inf
+
+
 class Note:
     """One note: a lyric (kana, katakana or Korean spelling), a pitch and a length in beats, with expression.
 
@@ -35,13 +48,15 @@ class Note:
     True
     """
 
-    __slots__ = ("_expr", "beats", "lyric", "midi", "ph_len", "phonemes")
+    __slots__ = ("_auto", "_expr", "_written", "beats", "lyric", "midi", "ph_len", "phonemes")
     lyric: str
     midi: int | None
     beats: float
     phonemes: tuple[str, ...] | None
     ph_len: tuple[float | None, ...] | None
     _expr: Mapping[str, float]
+    _auto: frozenset[str]  # the expression the engine wrote (the performance, a score rule), not a person
+    _written: float | None  # the beats the score gave it, where a performance has moved its start (None: beats)
 
     def __init__(
         self,
@@ -57,6 +72,8 @@ class Note:
         ph_len: seconds for each of the note's phonemes (None: as the model says)."""
         if beats < 0:
             raise ScoreError(f"note {lyric!r}: negative length {beats}")
+        if not math.isfinite(beats):
+            raise ScoreError(f"note {lyric!r}: length {beats} (a number of beats)")
         bad = set(expr) - set(EXPRESSION)
         if bad:
             raise ScoreError(f"note {lyric!r}: unknown expression {sorted(bad)} (one of {', '.join(EXPRESSION)})")
@@ -65,9 +82,12 @@ class Note:
                 pitch = note_to_midi(pitch)
             except ValueError as e:
                 raise ScoreError(f"note {lyric!r}: {e}") from None
+        if pitch is not None and not _is_midi(pitch):  # the models have 128 pitches: said here, not by a graph
+            raise ScoreError(f"note {lyric!r}: pitch {pitch!r} (a note name or a MIDI number, C-1 = 0 to G9 = 127)")
         object.__setattr__(self, "lyric", lyric)
         object.__setattr__(self, "midi", pitch)
         object.__setattr__(self, "beats", float(beats))
+        object.__setattr__(self, "_written", None)
         if ph_len is not None and phonemes is None and not lyric:
             raise ScoreError(f"note {lyric!r}: ph_len on a rest")
         if "rough_type" in expr:  # a kind of rough voice: its name ("growl") or its number
@@ -78,6 +98,7 @@ class Note:
         object.__setattr__(self, "_expr", MappingProxyType({k: float(v) for k, v in expr.items()}))
         object.__setattr__(self, "phonemes", tuple(phonemes) if phonemes else None)
         object.__setattr__(self, "ph_len", tuple(ph_len) if ph_len else None)
+        object.__setattr__(self, "_auto", frozenset())
 
     @classmethod
     def rest(cls, beats: float) -> Note:
@@ -101,6 +122,7 @@ class Note:
     def replace(self, **changes: Any) -> Note:
         """A copy with lyric, pitch, beats or expression values changed (``None`` removes an expression)."""
         expr = dict(self._expr)
+        mine = self._auto - set(changes)  # what is changed here is the caller's
         for k in list(changes):
             if k in EXPRESSION:
                 v = changes.pop(k)
@@ -115,7 +137,26 @@ class Note:
         ph_len = changes.pop("ph_len", self.ph_len)
         if changes:
             raise TypeError(f"unknown fields {sorted(changes)}")
-        return Note(lyric, pitch, beats, phonemes=phonemes, ph_len=ph_len, **expr)
+        new = Note(lyric, pitch, beats, phonemes=phonemes, ph_len=ph_len, **expr)._by_engine(mine)
+        return new._as_written(self._written) if new.beats == self.beats else new
+
+    def _by_engine(self, keys: Iterable[str]) -> Note:
+        """The note with these keys of its expression also marked as written by the engine (the performance, a
+        score rule) and not by a person (in place: for a note just made). Nothing sung reads the mark: a score that
+        leaves the range the voices were trained on is warned of only for what a person wrote. A `.toki.yaml`
+        keeps the mark of br, voi and ten (`auto`, hinase_toki._project); no other file does."""
+        object.__setattr__(self, "_auto", frozenset(k for k in {*self._auto, *keys} if k in self._expr))
+        return self
+
+    def _as_written(self, beats: float | None) -> Note:
+        """This note, known to be written `beats` long (a performance has moved its start; None: as long as it
+        is). Not part of what the note is: two notes that differ in this alone are equal."""
+        if beats == self._written:
+            return self
+        new = Note(self.lyric, self.midi, self.beats, phonemes=self.phonemes, ph_len=self.ph_len, **self._expr)
+        object.__setattr__(new, "_auto", self._auto)
+        object.__setattr__(new, "_written", None if beats is None else float(beats))
+        return new
 
     def __setattr__(self, name: str, value: object) -> None:
         raise AttributeError("Note is immutable; use .replace()")
@@ -152,11 +193,14 @@ class Note:
             dict(self._expr),
             list(self.phonemes) if self.phonemes else None,
             list(self.ph_len) if self.ph_len else None,
+            self._auto,
+            self._written,
         )
 
     @classmethod
     def _from_engine(cls, n: _score.Note) -> Note:
-        return cls(n.lyric, n.midi, n.beats, phonemes=n.phonemes, ph_len=n.ph_len, **n.expr)
+        note = cls(n.lyric, n.midi, n.beats, phonemes=n.phonemes, ph_len=n.ph_len, **n.expr)
+        return note._by_engine(n.auto)._as_written(n.written)
 
 
 class Curve:
@@ -214,12 +258,12 @@ class Score(Sequence[Note]):
     def __init__(self, notes: Iterable[Note], tempo: float | Sequence[tuple[float, float]] | None = None) -> None:
         self._notes = tuple(notes)
         if isinstance(tempo, (int, float)):
-            if tempo <= 0:
+            if not _is_tempo(tempo):
                 raise ScoreError(f"tempo must be positive, not {tempo}")
             tempo = float(tempo)
         elif tempo is not None:
             tempo = [(float(b), float(bpm)) for b, bpm in sorted(tempo)]
-            if not tempo or tempo[0][0] != 0 or any(bpm <= 0 for _, bpm in tempo):
+            if not tempo or tempo[0][0] != 0 or not all(_is_tempo(bpm) and math.isfinite(b) for b, bpm in tempo):
                 raise ScoreError("a tempo map starts at beat 0 and every tempo is positive")
             if len(tempo) == 1:
                 tempo = tempo[0][1]
@@ -237,6 +281,8 @@ class Score(Sequence[Note]):
         :meth:`from_midi` for ``lyrics`` and ``track``)."""
         p = Path(path)
         name = p.name.lower()
+        if track is not None and not name.endswith((".ustx", ".mid", ".midi")):  # not sung from another track
+            raise ScoreError(f"{p}: track {track} asked for, but only a .mid and a .ustx have tracks (--track)")
         if name.endswith(".toki.yaml") or name.endswith(".toki.yml"):
             from . import _project
 
@@ -249,14 +295,14 @@ class Score(Sequence[Note]):
             return cls.from_ust(p)
         if name.endswith((".mid", ".midi")):
             return cls.from_midi(p, track=track, lyrics=lyrics)
-        try:
-            notes = _score.read_score(p)
-            text = p.read_text(encoding="utf-8")
-        except (ValueError, UnicodeDecodeError) as e:
-            raise ScoreError(f"{p}: {e}") from None
         from ._score_io import tempo_lines
 
-        return cls([Note._from_engine(n) for n in notes], tempo_lines(text))
+        try:
+            notes = _score.read_score(p)
+            text = _score.read_text(p)
+            return cls([Note._from_engine(n) for n in notes], tempo_lines(text))
+        except (ValueError, UnicodeDecodeError) as e:  # a ScoreError is a ValueError: the file is named
+            raise ScoreError(f"{p}: {e}") from None
 
     @classmethod
     def from_midi(cls, path: str | Path, *, track: int | None = None, lyrics: str | None = None) -> Score:
@@ -343,7 +389,7 @@ class Score(Sequence[Note]):
         if isinstance(self.tempo, list):
             extra = "".join(f"tempo: {bpm:g} at {b:g}\n" for b, bpm in self.tempo[1:])
             text = p.read_text(encoding="utf-8").splitlines(keepends=True)
-            p.write_text(text[0] + extra + "".join(text[1:]), encoding="utf-8")
+            p.write_text(text[0] + extra + "".join(text[1:]), encoding="utf-8", newline="\n")
 
     @property
     def tempo_map(self) -> list[tuple[float, float]]:
@@ -370,6 +416,8 @@ class Score(Sequence[Note]):
     def _for_engine(self, tempo: float | None = None) -> tuple[float, list[_score.Note]]:
         """(bpm, notes) to sing: a tempo map becomes one tempo with every length measured in its beats."""
         if tempo:
+            if not _is_tempo(tempo):
+                raise ScoreError(f"tempo must be positive, not {tempo}")
             return float(tempo), self._engine_notes()
         tmap = self.tempo_map
         bpm0 = tmap[0][1]
@@ -380,13 +428,21 @@ class Score(Sequence[Note]):
             e = n._engine()
             secs = self.time_at(pos + n.beats) - self.time_at(pos)
             pos += n.beats
+            if e.written is not None and n.beats > 0:  # measured in the same beats
+                e.written *= secs * bpm0 / 60 / n.beats
             e.beats = secs * bpm0 / 60
             notes.append(e)
         return bpm0, notes
 
     def transpose(self, semitones: int) -> Score:
-        """Every sung note moved by this many semitones."""
-        return self._with([n.replace(pitch=n.midi + semitones) if n.midi is not None else n for n in self._notes])
+        """Every sung note moved by this many semitones, and with them a pitch curve that replaces the pitch (MIDI
+        note numbers); a curve added to the pitch (cents) bends the moved notes as it bent these."""
+        out = self._with([n.replace(pitch=n.midi + semitones) if n.midi is not None else n for n in self._notes])
+        c = out.curves.get("pitch")
+        if c is not None and c.mode == "replace":
+            moved = [(t, v + semitones) for t, v in c.points]
+            out.curves["pitch"] = Curve(moved, unit=c.unit, mode=c.mode, interp=c.interp)
+        return out
 
     def _with(self, notes: Iterable[Note]) -> Score:
         """These notes with this score's tempo, curves and phrase seeds."""
@@ -460,7 +516,8 @@ class Score(Sequence[Note]):
         return self._notes == other._notes and self.tempo == other.tempo
 
     def __hash__(self) -> int:
-        return hash((self._notes, self.tempo))
+        tempo = tuple(self.tempo) if isinstance(self.tempo, list) else self.tempo  # a tempo map is a list
+        return hash((self._notes, tempo))
 
     def __repr__(self) -> str:
         return f"Score({len(self._notes)} notes, tempo={self.tempo})"

@@ -32,12 +32,23 @@ from __future__ import annotations
 import numpy as np
 
 from ._audio import HOP, SR, Array
+from ._hn import (  # noqa: F401  (the split lives in hinase_toki._hn; its names stay importable from here)
+    _NORM,
+    _WIN,
+    NFFT,
+    _frame_power,
+    _gain,
+    _istft,
+    _per_sample,
+    _shelf,
+    _smooth,
+    _stft,
+    _warp,
+    harmonic_mask,
+)
 
 TYPES = ("breathy", "hoarse", "fry", "growl", "shout", "scream")
 DEFAULT = "hoarse"  # a note with `rough` and no `rough_type`
-NFFT = 2048
-_WIN = np.hanning(NFFT + 1)[:-1]
-_NORM = 1.5  # sum of hann^2 at a quarter-window hop
 FRY_HEAD, FRY_TAIL = 0.09, 0.14  # seconds of a note's start and end that fry takes
 
 
@@ -56,73 +67,6 @@ def code(name: str | float) -> float:
 def name(value: float) -> str:
     """The kind a note's `rough_type` number stands for."""
     return TYPES[int(code(value)) - 1]
-
-
-def _stft(y: Array, frames: int) -> Array:
-    pad = (NFFT - HOP) // 2
-    x = np.pad(y, (pad, max(0, (frames - 1) * HOP + NFFT - pad - len(y))))
-    seg = np.lib.stride_tricks.sliding_window_view(x, NFFT)[::HOP][:frames]
-    out: Array = np.fft.rfft(seg * _WIN, axis=1)
-    return out
-
-
-def _istft(s: Array, n: int) -> Array:
-    pad = (NFFT - HOP) // 2
-    seg = np.fft.irfft(s, NFFT, axis=1) * _WIN
-    out = np.zeros((len(s) - 1) * HOP + NFFT)
-    for k in range(NFFT // HOP):  # overlap-add, a quarter of the frames at a time
-        part = seg[k :: NFFT // HOP]
-        a = k * HOP
-        out[a : a + part.size] += part.reshape(-1)
-    y: Array = out[pad : pad + n] / _NORM
-    return np.pad(y, (0, n - len(y))) if len(y) < n else y
-
-
-def harmonic_mask(f0: Array) -> Array:
-    """[frames, bins] 0..1: how much of each bin belongs to the harmonics of f0 (Hz per frame; 0: none)."""
-    f = np.arange(NFFT // 2 + 1) * SR / NFFT
-    hz = np.maximum(np.asarray(f0, float), 1.0)[:, None]
-    off = np.abs(f[None, :] - hz * np.maximum(1.0, np.round(f[None, :] / hz)))
-    width = np.minimum(2.0 * SR / NFFT + 0.03 * f[None, :], 0.4 * hz)  # a hann lobe, wider where vibrato smears
-    mask = np.clip(1.5 - off / width, 0.0, 1.0)
-    mask[np.asarray(f0) <= 0] = 0.0
-    out: Array = mask
-    return out
-
-
-def _smooth(x: Array, k: int) -> Array:
-    """A moving mean over k bins along the last axis (edges held)."""
-    c = np.cumsum(np.pad(x, ((0, 0), (k // 2 + 1, k // 2)), mode="edge"), axis=1)
-    out: Array = (c[:, k:] - c[:, :-k]) / k
-    return out
-
-
-def _warp(env: Array, alpha: float) -> Array:
-    """The envelope moved up in frequency by the factor alpha."""
-    idx = np.arange(env.shape[1]) / alpha
-    i0 = np.minimum(idx.astype(int), env.shape[1] - 1)
-    i1 = np.minimum(i0 + 1, env.shape[1] - 1)
-    fr = idx - i0
-    out: Array = env[:, i0] * (1 - fr) + env[:, i1] * fr
-    return out
-
-
-def _shelf(lo: float, hi: float) -> Array:
-    """0 below lo Hz .. 1 above hi Hz, per bin."""
-    f = np.arange(NFFT // 2 + 1) * SR / NFFT
-    out: Array = np.clip((f - lo) / (hi - lo), 0.0, 1.0)
-    return out
-
-
-def _gain(db: Array | float) -> Array:
-    out: Array = np.power(10.0, np.asarray(db, float) / 20.0)
-    return out
-
-
-def _per_sample(v: Array, n: int) -> Array:
-    """A per-frame row at every sample (frame j is centred at j * HOP + HOP / 2)."""
-    out: Array = np.interp(np.arange(n), np.arange(len(v)) * HOP + HOP / 2, v)
-    return out
 
 
 def _fry(a: Array, rng: np.random.Generator) -> Array:
@@ -224,13 +168,6 @@ def apply(wav: Array, f0: Array, amounts: dict[str, Array], seed: int = 0) -> Ar
     w = np.clip(_per_sample(total, n) * 25.0, 0.0, 1.0)  # in by an amount of 0.04: the samples as sung under it
     mixed: Array = np.where(w > 0, y + w * (out - y), y).astype(wav.dtype)
     return mixed
-
-
-def _frame_power(y: Array, frames: int) -> Array:
-    seg = np.asarray(y[: frames * HOP], float).reshape(frames, HOP)
-    k = np.ones(3) / 3
-    out: Array = np.convolve(np.pad(np.mean(seg**2, axis=1), 1, mode="edge"), k, "valid")
-    return out
 
 
 def fry_edges(amount: Array, note_frames: list[tuple[int, int]]) -> Array:

@@ -4,15 +4,154 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+Apart from what Sound changes lists below (`toki song` and `toki cover`; a voice that takes tension, Toki 1.6),
+no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 every score sings as in 17.2.
+
+### Added
+- **`toki check --ear`: are the words understood?** A speech recogniser (faster-whisper, `medium` unless another
+  model is named; `pip install "hinase-toki[listen]"`, which now also brings pykakasi) writes down each line of the
+  take, and the letters it gets wrong are counted against the score's lyrics as they sound (hiragana, particles as
+  sung), as the voice's own evaluation counts them: the CER of the take and the worst lines with their times
+  (`hinase_toki.song.ear`; any function from 16 kHz audio to text can stand in for the recogniser). Nothing
+  changes without `--ear`. Measured on three evaluation scores sung by Toki 1.5 and 1.6 (4 CPU cores): medium
+  takes about as long as the take, small 0.4 of that, large-v3-turbo 1.3; CER 0.40, 0.23, 0.32 (1.5) and 0.60,
+  0.36, 0.57 (1.6, performed: see Sound changes for why 1.6 came out worse) with medium, and the same take moved by up to 0.3 between small, medium and large-v3-turbo (small
+  looped on a word, large-v3-turbo wrote words never sung). A rough guide to compare takes of one song, not a
+  listener.
+- `SingOptions(tail=True)` (`tail:` in a `.toki.yaml`'s options or `toki.json` defaults): each phrase fades out over
+  30 ms from its last sung frame and is silent after, so a voice that hums on into the rest is not heard there
+  (`toki check`'s "sound in rests" after a phrase). Off by default: a take with the defaults is the same sample for
+  sample; with it on, only the samples after each phrase's last sung frame change. Checked on the stand-in voice of
+  the test suite, which hums through every rest (2 leaks without, 0 with); not yet on a real take, not by ear. Its
+  value is true or false: anything else (a quoted "false", a number) is an error, not a fade turned on. The
+  fade is made where a phrase is put into the song, so a `cache=` folder serves the same phrases with and without it.
+- One warning per render when what a person wrote (a note's `br`, `voi` or `ten`, a breathiness, voicing or
+  tension curve over the song) takes one of those curves on a sung vowel out of the range the voices were trained
+  on (-96..-20 dB, -96..-12 dB, -4..2.5 logit) and further out than it would be there without. Each frame is held
+  against the same frame without the score's own values, so what a voice predicts in its silent margins or on a
+  consonant neither hides a note nor is reported, and what the performance, a score rule or the options wrote is
+  never the score's: a score with none of those keys says nothing, however it is performed. The line gives the
+  values on the vowels the score wrote on; a value that is no number (NaN) is said as that. Nothing is clamped: a
+  score is sung as written. A phrase taken from the phrase cache (`cache=`, the default of `toki sing`) is the
+  same take and is warned of like one sung, and every `retake` says what its own phrase does (the phrase cache
+  of the takes of `toki cover` is another: a phrase it serves is not looked at again). Who wrote a value is known while a score is in memory (`Voice.sing`, `toki sing`,
+  `toki bake`) and in a `.toki.yaml`: a note whose `br`, `voi` or `ten` the performance wrote is saved with
+  `auto: [ten]` beside them, so a performance saved and sung again is as quiet as it was from memory (a value
+  changed in the file is a person's once its key is taken out of that list; a score nobody performed is written
+  as before; a file with `auto` is not read by 17.2 or earlier). No other format keeps the mark: a performed
+  score read back from a `.txt`, `.ust` or `.ustx` is a score like any other, and what it holds counts as
+  written. Sung side by side (`workers=`), the line is still one per curve and names the same first phrase: it
+  is then said when all phrases are sung. `hinase_toki._limits` holds those ranges, the limits a style may write within and their
+  clamp (used by the styles to come; nothing calls it on a score; a style's value that is no number is left
+  out, not written). The three ranges are the design's first
+  values, not yet checked against a voice's training data.
+- A warning for notes at C6 or above when the voice is Toki 1.5, which loses its pitch there: from `Voice.plan`
+  (so `toki sing` and `toki render`), from `toki song` / `toki cover` for a song whose voice is Toki 1.5, and from
+  `toki bake` with any voice, because Toki 1.5's voicebank sings the baked project (the report's `too_high`; it
+  counts the sung notes, not the breaths written beside them).
+- `toki bake --feel NAME[:STRENGTH]` and `--set ELEMENT=VALUE`: a performance baked (the default stays `plain`,
+  byte for byte as before). `toki bake`'s report gains `dropped`: every key the score asks for that OpenUtau's
+  renderer has no place for (`tilt`, `fit`, `art`, `rough`, `ten`, the tone keys of the styles to come, a voicing
+  the engine raised, a roughness or tension curve), with the notes it is on, its median and its largest size (the median of the
+  sizes: a key written up on some notes and down on others does not cancel) and its unit, and says them in one line on stderr (`--quiet`: not). In Python: `openutau.bake(..., dropped=True)` and
+  `bake_part(...).dropped`; without `dropped=True` the report of `bake` has the keys it had.
+- `audit.guards(audio, score)`: the faults no take may have and its level as one row (sound in rests, clicks,
+  breaths sung as notes, squeaks, faulted notes, samples that are no number, the noise in the rests, peak, what the
+  ceiling turned it down by, LUFS); `tools/perform_report.py` prints it for every take. It reads one channel or
+  two and float or whole-number samples, refuses a take with no samples or more than two channels by name, measures a take of any
+  length from one sample on, and every value of the row is a finite number or None.
+- `tools/bench_speed.py`: the time of everything the engine does itself in a render (all of it outside the model's
+  graphs, with the steps after the vocoder also one by one), on the test suite's stand-in voice or a real one. A
+  test holds the stand-in numbers under two limits (all of the engine's own time; the part outside the named
+  steps), so a cost added anywhere in the render fails the suite, and tests show that it does.
+
+### Sound changes
+- **`toki song` and `toki cover` mix around what the performed score asks.** The voice's levelling and compression
+  in the song pipeline now take `mix.intent` of the performed score (17.0 had the path, but the two commands still
+  levelled around the voice's own slow level). A song sung `plain` asks nothing and is mixed as before;
+  `mix: {levels: voice}` in `song.yaml` gives the 17.0 mix for any song. Measured on a 26 s test score (the same
+  two lines sung soft, mid and out, the engine's default manner, 3 seeds), after the voice chain: Toki 1.5 kept
+  83 % of the soft/out level contrast before and 107 % now, the level asked against the level sung r 0.36 before
+  and 0.52 now (0.58 as sung); Toki 1.6 69 % and 77 %, r 0.36 and 0.50 (0.71 as sung). Clarity after the chain is
+  that of the take as sung (0.966 and 0.955) where the old chain raised it a little (0.984 and 0.967). Still open:
+  the compressor itself moves single notes' levels (r falls from 0.71 to 0.49 through it alone, around the score's
+  levels or not), so part of the notes' dynamics is still lost in the mix.
+- **Dynamics in the tone of a voice that takes tension.** The level a note is asked under the song's middle now
+  lowers its tension 4 logit per dB (times `dynamics`), at most 6 under; a note asked over it keeps the voice's own
+  tension (17.0: 0.65 per dB and 3.2 either way). The soft side goes to the low end of the tension Toki 1.6 was
+  trained on; the loud side is not raised, because Toki 1.6 sung plain already sits near the top of it and raising
+  it (4 over, tried in this round) cost words. On a test score sung soft, mid and out (3 seeds) the soft and the
+  sung-out part now differ by 6.6 dB in the balance of 2-5 kHz against 0.1-1 kHz (8.2 dB with 4 over, 4.3 dB in
+  17.0, 2.8 dB on Toki 1.5), with clarity, pitch, rough and faulted notes and clipping held. The level contrast
+  and how the sung level follows the asked one depend on the seed (seeds 1-3: 8.13 dB against 8.23 with 4 over;
+  seeds 4-5: 6.73 against 7.58; seed 4's follow r 0.593 against 0.786). A voice may set its own mapping in `toki.json`
+  (`"tension": {..., "per_db": 4, "over": 0, "under": 6}`, each key optional; the constants `perform.TENSION`,
+  `TENSION_MOST` (now 0) and the new `TENSION_UNDER` otherwise). A voice without tension (Toki 1.5) sings the same
+  samples as before. Not checked by ear. Heard by a recogniser (`toki check --ear`'s method; eval_mix, eval_fast,
+  eval_sokuon, 10 seeds; mean CER with medium / large-v3-turbo): Toki 1.6 plain 0.318 / 0.364, performed with 4
+  over 0.375 / 0.371, performed now 0.358 / 0.360. Against 4 over this is a small real gain (medium 0.017
+  ±0.007 better, on 8 of 10 seeds; turbo 0.011 ±0.007, 7 of 10), but it does not remove 1.6's loss from performing
+  on medium: performed minus plain +0.040 ±0.023 over the three scores, worse on 8 of 10 seeds (eval_mix +0.035,
+  eval_fast 0.000, eval_sokuon +0.086). Turbo hears no loss only in that mean (-0.004 ±0.021); on eval_mix it is
+  +0.050 worse, offset by eval_fast and eval_sokuon (docs/performance.md).
+- **Tension is a line's, limited in how fast it moves, and the engine's `ten` never takes it out of the trained range** (a voice
+  that takes tension, Toki 1.6; this changes the bullet above, which was measured with each note's own value).
+  Every note of a line now gets the mean of the line's `ten` (weighted by the notes' seconds; a line through two
+  parts of the song: each part's mean); between neighbouring notes it differs by at most 8 logit per second
+  (`perform.TENSION_SLEW`, a voice's `"tension": {"slew": ...}`; 0 or `null`: each note's own value as before);
+  and the `ten` the engine wrote never takes the tension sung out of the range the voice was trained on
+  (`"tension": {"range": [low, high]}`, -4.0 to 2.5 where a voice with a tension predictor names none; `null`: no
+  range). A `ten` a person wrote is not held to it: it is sung as written and warned about once per render, as
+  the entry under Added says (the range is written in one place, `_limits.TRAINED`; a voice's own `"range"` is
+  what its warning holds a score against). A note whose `ten` a person wrote, in the score or on the note's line
+  of a feel file, keeps it and is no part of the mean or the limit. The limit counts the notes' starts as
+  written: by the starts as sung (some notes start a little late) one pair of a 758-note cover came to 8.25 logit
+  per second. On a song with one part the mean makes `ten` nearly one offset: the evaluation scores are sung 1.0
+  to 2.8 logit less tense on every note, and the notes of a line no longer differ in `ten`. `toki song` and
+  `toki cover` sing from a `.txt`, which keeps no mark of who wrote a value: where every `ten` of the performed
+  score is the engine's they tell their takes so (`sing-exact --engine-ten`) and the range holds as in
+  `toki sing`; with one `ten` of a person's in the song, all of its `ten` are sung as written. `per_db`, `over`,
+  `under` and `slew` are numbers, 0 or more (anything else: `NotAVoice` from a `toki.json`, `ValueError` from
+  `perform(tension=...)`, by name; a `range` of things that are no numbers: `NotAVoice`). Before, on a fast line (eval_fast, seeds 1-6) neighbouring notes differed by a median of 4.6 logit, up
+  to 6.0 and 35 logit per second, and the tension sung went down to -9.2 (-10.6 on eval_sokuon); now, on the three evaluation scores, neighbours in
+  a line do not differ, lines differ by up to 1.5 over a rest and 2.1 logit per second at most, and no frame is
+  under -4.0 that is not there with the voice sung plain. **Not fixed:** the predictor's own curve with the bias
+  leaves the range by itself (sung plain 28 to 42 % of the frames are over 2.5, 2 to 5 % under -4.0, lowest -7.8,
+  highest 8.1), and that curve is sung as it is. Cost, measured: the soft/out balance contrast is 6.47 dB against
+  6.60 (seeds 1-3); the recognisers hear no clear change on medium and large-v3-turbo leans worse (10 seeds,
+  paired against the engine before: medium -0.010 ±0.008, better on 6 seeds and worse on 3; large-v3-turbo
+  +0.016 ±0.013, worse on 7 and better on 3; two fresh seeds, 11 and 12, did not repeat medium's lean: +0.015
+  and +0.028, turbo +0.081 and -0.014; over the 12 seeds about -0.005 and +0.019), so
+  Toki 1.6's loss from performing on medium stays. Taking the mean of the levels asked instead (a line at the
+  song's middle then gets no `ten`) gave 7.40 dB but turbo heard it worse by 0.065 ±0.019 (5 of 6 seeds), so it
+  was not taken. Not judged by ear. The snapshots of the performance for such a voice (`perform_*.json`: only
+  `ten` moved; `conditions_toki-1.6.json`: only the tension fed) and the pin of Toki 1.6 performed
+  (`tests/golden/hub/toki-1.6.json`) were written again for this and for the bullet above; Toki 1.5's snapshots and
+  pins are as they were, and Toki 1.6 sung plain is the same samples (docs/performance.md, docs/voices.md).
+- **`toki song` and `toki cover` perform for the song's voice, as `toki sing` does.** Until now they performed
+  the score without asking the voice what it takes, so no note got `ten` (tension) or `gen`; now a voice that takes
+  them gets them (and its own `toki.json` tension mapping). **Covers made with these commands sound different
+  from 17.2 for that reason**: on Toki 1.6 the dynamics move tension, and on Toki 1.5 and 1.6 a louder note's
+  formants go a little up (`gen`). A voice that cannot be found where the song is prepared is performed as before.
+
+## [17.2] - 2026-12-22
+
+17.1 was not published on its own: coming from 17.0, this release also brings what 17.1 lists below, above all
+**the new default voice, Toki 1.6** (`--voice toki-1.5` keeps the old one).
+
+**OpenUtau and UTAU files are read and written as OpenUtau means them.** Projects of several tracks, a UST writer,
+and a round of fixes to every score format (see Fixed). A `.ustx` or `.ust` that was read wrongly before can sing
+differently now (see Sound changes).
+
 **One breath policy.** Where the voice breathes is one setting, `breaths`: `auto` (before each phrase and in its
 rests of 0.25 s or more: what the engine always did, and the default of `toki sing`, `toki render` and `toki bake`),
 `few` (only in rests of 0.6 s or more), `none` (no breaths; a breath the score writes is a rest) or `score` (only
 the breaths the score writes, `AP`, as long as written). A take with the defaults is the same sample for sample.
 
-Apart from new covers (Sound changes, below), no sound changes: every score sings as in 17.1, except a `.ustx`
-with a TENC curve, overlapping notes or parts, or a first track without notes (see Changed); bakes with the defaults
-are byte for byte as before. (A slice of a score that has curves now sings them, as the whole score does; before,
-the slice lost them.)
+Apart from new covers and the fixes listed under Sound changes, below, no sound changes: every score sings as in
+17.1, except a `.ustx` with a TENC curve, overlapping notes or parts, or a first track without notes (see
+Changed); bakes with the defaults are byte for byte as before. (A slice of a score that has curves now sings them,
+as the whole score does; before, the slice lost them.)
 
 ### Added
 - A meter for ways of singing, with no change to how anything is sung (docs/style-meter.md). `hinase_toki._measure`
@@ -29,6 +168,23 @@ the slice lost them.)
   The calibration has not been run: docs/data says "not yet measured" until it is.
 - `tools/style_listen.py`: a blind listening page a way of singing (plain and styled as A and B), and the verdict
   from the saved answers.
+- Four note expressions for the tone of the sung audio (`hinase_toki/_tone.py`; docs/performance.md, "The tone of
+  a note"): `pres` (dB: the harmonics around 3 kHz; `pres_hz` moves the bell's top), `press` (dB: the first
+  harmonic against the second, a pressed or a slack voice), `asp` (dB: the noise between the harmonics of a
+  vowel) and `sib` (dB: the hiss of s, sh, ts, ch, z, j, f, h). Vowel keys leave every consonant as sung, a note
+  stays as loud as it was sung, and a phrase that asks for none is the same samples. No manner writes them:
+  nothing sings differently unless a score or a feel file asks. `voice.info.controls` lists them; a UST names
+  them as left out.
+- `hinase_toki/_hn.py`: the split of a sung phrase into its harmonics and the noise between them, shared by the
+  rough voices (moved from `_rough.py`, which sings the same samples) and the tone keys, with the voice's
+  envelope read at its harmonics (`harmonic_envelope`), the steadiness of the pitch (`stability`), the bins
+  clear of every harmonic (`noise_mask`), and a spectrum whose frames follow a pitch that moves
+  (`_stft_following`): a frame on the flank of a vibrato is read so that its pitch stands still, so its harmonics
+  stay as narrow as a held note's and apart from the breath between them. A frame whose pitch moves faster than
+  is followed (a semitone a frame: the step to the next note) has harmonic lobes as wide as its harmonics lie
+  smeared, so `pres` and `press` are all there through a note change.
+- `tests/data/voice_clip.npz`: 2.6 s of Toki 1.5 singing one of the project's own test lines, with its pitch and
+  phoneme frames, so that what is made from sung audio is tested on a voice and not only on a made-up tone.
 - `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where
   the engine makes its phrases (`plan`, `render`, `retake`, `toki song`'s takes, and where `toki song` numbers
   them for retakes, `--jobs` and `high_phrases`). `OFF` (or `null` in the defaults) is `none`.
@@ -54,6 +210,18 @@ the slice lost them.)
 - `openutau.bake_part()`: a baked voice part to place in a project (its `report` is what `bake` returns).
   `openutau.bake()` writes a project of one such part, byte for byte as before.
 - `Score.load(path, track=n)` reads any track of a `.ustx`.
+- Note expression for a singer's gestures, read only where a note carries it (a score without these keys sings
+  the same samples): `kobushi` and `kobushi_n` (quick turns, cents and how many), `flip` (a break upward at the
+  note's end, or an entry from above), `ovs` (an overshoot after a leap), `drop` and `drop_ms` (a fall at the
+  note's end); the vibrato's shape `vib_grow`, `vib_ramp` (depth and rate at the note's end, as factors) and
+  `vib_at` (where in the note it starts); the level's shape `lvib` (the level moves with the note's own vibrato,
+  dB) and `on` (a soft onset from -6 dB at a line's start, ms); `rough_len` (rough over the note's first seconds
+  only). The pitch keys are in the pitch line and `lvib` and `on` in the dynamics, so `toki bake` writes them as
+  PITD and DYN. `on` can be written bare (`on: 40`) in a `.toki.yaml`, a feel file's note line and a `song.yaml`:
+  a mapping key written exactly so is the word there, not YAML's true (`yes:`, `true:` and `1:` are refused as
+  before). The sizes and times are first settings, measured on synthetic curves and the test suite's
+  stand-in voice only: not yet rendered with a real voice or heard. The manners do not write these keys yet.
+  docs/performance.md lists them.
 - A `tension` curve lane (logit, added to the tension a voice that takes it sings), read from and written to a
   `.ustx` as TENC (100 = 5 logit, as OpenUtau's DiffSinger renderer adds it).
 - `Score.save("song.ust")` writes a UTAU score: cp932 (UTF-8 with `Charset=UTF-8` when a lyric needs it), 480
@@ -99,6 +267,111 @@ the slice lost them.)
   rest is MIDI 60, rests after the last sung note are left out, and a UST of only rests is an error.
 - `Score.load` and `Score.from_ust`: a UST lyric `+` or `+~` (OpenUtau's extenders) holds the note before it; it
   was sung as a note with the lyric `+`.
+- A score with a tempo map can be hashed (in a set, as a dict key); it raised `TypeError`.
+- `Score.transpose` moves a pitch curve that replaces the pitch (MIDI) with the notes. It was left where it was, so
+  the transposed score sang the old pitch wherever the curve ran, and a `.ustx` saved from it undid the move.
+- A note's pitch is checked where the note is made: a MIDI number from 0 to 127 (`G#15`, 200, -5, `true` raise a
+  `ScoreError`). A pitch above 127 reached the models and failed there with onnxruntime's error, a traceback in
+  the command; a negative one was sung.
+- A tempo or a note length of NaN or infinity raises a `ScoreError` (`Score(tempo=nan)`, a `tempo: nan` line,
+  `Note(beats=inf)`). They passed the checks, were saved as `tempo: nan` and `bpm: .nan`, and failed later with
+  other errors. An error in a `.txt`'s tempo lines names the file.
+- A `.txt` score saved as UTF-8 with a byte order mark (Windows Notepad) is read; its first line was refused, or
+  the mark became part of the first lyric. A `--lyrics` file with one starts on the first note (the mark was
+  sung as a syllable, every word one note late).
+- A `.txt`'s tempo line is the same line to every reader: `  tempo: 100`, `Tempo 100`, `tempo : 100` and
+  `tempo:100` give the tempo (the first three were skipped as a tempo line and then gave no tempo). A file whose
+  only tempo line is a change (`tempo: 140 at 32`) is refused, as a tempo map that does not start at beat 0 is;
+  it was read as 140 from the start.
+- `Score.save("x.txt")` writes a lyric that has spaces (the phonemes a `.ustx` gives for っ, `k a cl`) in double
+  quotes, and `Score.load` reads it; it wrote a file that `Score.load` refused.
+- MIDI: a note struck again while the same pitch still sounds is a note of its own. Its start replaced the first
+  note's, so the first note was read as a rest (and both were lost where the second started a few ticks early).
+  A note-on that is never ended (written twice, or with its note-off missing or before it) is no note, as before,
+  and the notes after it are read as they are written.
+- MIDI: a tempo of 0 or a header with 0 ticks a beat raises a `ScoreError` that names the file; both divided by
+  zero.
+- UST, read: a `[` in a value no longer ends the note's section. A lyric such as `か [k a]` lost the note's
+  `NoteNum` (it was sung at 60), and a file `Score.save` wrote under a name with `[#1]` in it could not be loaded.
+- UST, read with `expression=True`: the `g` and `B` flags are read among flags without a number and with a sign
+  (`Ng-10B80`, `g+10`; they were dropped), and a field that cannot be read (`Intensity=loud`) leaves the note's
+  other fields alone (every field after it was dropped).
+- UST, read: a Korean file in cp949 whose bytes are all valid Shift-JIS is read as Korean (it came back as
+  half-width katakana). A file that is half-width katakana and nothing else stays Japanese unless its Korean
+  reading is made of syllables Korean commonly uses: the bytes of `ｶﾞ` and `ｶｷ` are also those of `뜅` and `떱`.
+- UST, read: an extender (`+`, `+~`) at another pitch than the note before it is a held note at its own pitch
+  (`ー`); it was joined to the note before, and its pitch was lost.
+- UST, read: a tempo of 0, a negative one, NaN or infinity, and a length that is no whole number of ticks
+  (`inf`, negative), raise a `ScoreError` that names the file (`Tempo=0` divided by zero).
+- `Score.save("x.ust")` says when it clips a vibrato: a `vib` deeper than 2 semitones, a `vib_rate` whose cycle is
+  outside 10 to 512 ms, and a `vib` too small to write (left out, where a depth of 0 was written). It said nothing.
+- `Score.save("x.ust")` spells a lyric that is phonemes (`k a cl`, as a `.ustx` gives a note with っ) in kana
+  (`かっ`). Written as it was, the UST reader took its last word for a stop: the note was joined to the note
+  before it, or became a rest. A lyric with no such spelling that a reader would take for a rest is named.
+- `.ustx`, written: every note is placed at the tick of the beat it starts on. Lengths were rounded to ticks one
+  by one and added up, so notes whose lengths are not whole ticks (septuplets, MIDI at another resolution) drifted
+  away from the tempo map and the curves, and the saved song was longer or shorter than the score.
+- `.ustx`, read: a note `AP` is a breath (`Note.breath`), as in every other score file. It was read as a sung
+  note on its tone, so `--breaths none` still sang and baked it and `auto` put its own breath in front of it:
+  `toki bake` of a baked project doubled every breath.
+- `.ustx`, read: a phoneme override replaces the phoneme at its index (`か` with `{index: 1, phoneme: o}` is `k o`);
+  the overrides present were taken for the note's whole phoneme list (`o`). A note sung with fewer phonemes than
+  its lyric has is written as those phonemes, not as overrides that leave the lyric's last phonemes in place.
+- `.ustx`, read: a curve is at its default after its last point and each part's curve keeps to its part, as
+  OpenUtau samples them. The last value was held to the end of the song, the curves of a track's parts were
+  joined into one line (a ramp across the gap between two parts, a zig-zag where parts overlap), and a PITD
+  drawn over one note bent every later note. `Score.save` writes a curve Toki holds to the end with a last
+  point at the part's end; a `.ustx` saved before, whose curve ends off its default before the end, now reads as
+  OpenUtau sings it.
+- `.ustx`, written: curve values are whole numbers within the curve's range (clipped with a warning) and no two
+  points share a tick. OpenUtau's curves hold ints: a project with `ys: [0.0, -12.34]` does not load there.
+- `.ustx`: a vibrato's fade in and out are written (they stayed OpenUtau's 10 %), and Toki's own 0.35 s and 0.12 s
+  where the note names none. The known loss of 17.1 is gone.
+- `.ustx`: a file with a missing or wrongly shaped field (a note without `duration`, a tempo without `bpm`,
+  `resolution: 0`, `tracks: abc`, a curve with `xs` and no `ys`) raises a `ScoreError` that names the file and the
+  field, from `Score.load` and `openutau.Project.load`; they raised `KeyError`, `AttributeError`, `TypeError` or
+  `ZeroDivisionError`, a traceback in the command.
+- `openutau.Project.load` reads a project saved before ustx 0.6 at its top-level `bpm` (it was read at 120 and
+  saved back at 120), and both readers keep its `beat_per_bar` and `beat_unit` (a 3/4 project became 4/4).
+- `openutau.Project.load` on Linux and macOS reads the wave part paths OpenUtau writes on Windows: `audio\inst.wav`
+  is the file in `audio/` (it was one file name with a backslash in it), and a path on another drive (`D:\...`)
+  is kept as written (`WavePart.named`) and written back so, where it was joined under the project's folder.
+- A `.toki.yaml` with a wrongly shaped value raises a `ScoreError` that names the file and the value: a tempo
+  that is a flat list, a length that is `null`, `notes`, `curves` or `phrase_seeds` of the wrong kind, curve points
+  that are not pairs, a pitch that is `true` or a list, `voice: 5`, `lyrics: 5`, keys of mixed types. They raised
+  `TypeError` or `AttributeError` (a traceback and exit 1 from `toki render` and `toki bake`), or loaded as a
+  note that failed later.
+- `toki sing`, `toki bake` and `toki check` take `--track` for a `.ustx` too (`Score.load(path, track=n)`). It was
+  dropped for anything but a `.mid`, and the first track with notes was sung without a word. Asked of a file that
+  has no tracks (`Score.load("score.txt", track=3)`), it is refused.
+- The command says what is wrong and exits 3, where it ended in a traceback and exit 1: an output that is a
+  folder or lies under a file, or no permission to write it (checked before anything is sung: `toki sing` only
+  opened its output after the whole render; a file that is there and can be written is written whatever its
+  folder allows, `-o /dev/null` and `-o /dev/stdout` too), a folder given as the score, a `song.yaml` that is not valid YAML or
+  is a list, a vocal given to `toki check` that is not a WAV file.
+- `toki sing --tempo 0` and `toki check --tempo 0` are refused (`tempo must be positive`); they were sung and
+  measured at the score's own tempo. `--tempo nan` is refused by name. `toki sing --keep-score` without
+  `--refine`, which wrote no file and said nothing, is a usage error.
+- `toki sing-exact --help` lists every option (`--breaths`, `--seed`, ...); it listed `--preset`, `--fast` and
+  `--jobs` only.
+- `toki sing --cut`: the help says what it does (a breath the score writes shorter than S is a rest). It promised
+  silent rests, which the engine's own breaths (`--breaths auto`, `few`) do not leave; the flag itself is as it was.
+- A pause is phrased by its whole length however it is written. Rests side by side, and with `auto`, `few` and
+  `none` a breath the score writes beside a rest, were each judged alone: the same silence written as two rests
+  did not separate phrases, and a UST's `R` followed by a breath sample (0.75 s + 0.2 s) got no breath at all
+  under `auto`, where the same pause as one rest gets one. Scores without such pauses sing as before.
+- `breaths: score`: a phrase longer than `max_seconds` is cut at a breath the score writes, as at a rest. A song
+  whose pauses are written breaths was one phrase of any length.
+- The performance's `breath` element shapes the breath before the first line when the score starts with a rest
+  (it was skipped: with `breath=0` every breath but the first was taken down), and with `breaths: score` it shapes
+  a written breath over its whole length (only its last 0.2 s was shaped). `perform.perform(breaths=...)` and
+  `Voice.perform(options=...)` say where the voice will breathe; `plan`, `sing`, `retake`, `toki sing` and
+  `toki bake` pass it.
+- A score whose only sung note has no length (`か A4 0`) raises `the score has no notes to sing`; the performance
+  engine divided by zero.
+- The snapshot suite compares the bytes of a written file (it compared the text, so a file with CRLF line ends
+  passed), and `Score.save` (.txt, .toki.yaml, .ustx) and `openutau.Project.save` write LF line ends on every
+  system (on Windows they wrote CRLF). `.gitattributes` keeps the snapshots and fixtures as they are on checkout.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
@@ -107,12 +380,23 @@ the slice lost them.)
   to 0.18 s before the next note (was 0.30 s, which kept room for the breath), as a rest inside a phrase already
   is. Which rests count as between phrases does not move with `lead` (`assemble.clean_rests`). `toki cover --breaths auto` writes none of it and
   gives the sound of before; a `song.yaml` already written is not changed. Not judged by ear.
-
-### Known losses
-- A `.ustx` round trip loses a vibrato's fade in and out: a test marked as expected to fail until it is fixed.
-  (A `replace` pitch curve in `midi`, the other loss found with the snapshots, is fixed above: its test now passes.)
+- **Fixes that change how some scores sing** (see Fixed; every other score sings sample for sample as before, and
+  the snapshots of the performance, the plan and the bakes are unchanged). None was judged by ear.
+  - A pause written as rests side by side, or as a rest and a written breath, is phrased by its whole length: it
+    separates phrases and takes a breath as one rest of that length does. To get the old phrasing, write the pause
+    as the pieces were judged: only the last piece counted for the breath. Where such a pause now separates two
+    phrases, every phrase after it has a new number: check the `phrase_seeds` saved with such a score (a kept
+    `.toki.yaml`) and the `high_phrases` of its `song.yaml`, which name phrases by number.
+  - With a feel whose `breath` element is not 0.5, the breath before the first line of a score that starts with a
+    rest is shaped like every other breath (`--feel plain` sings as before).
+  - A `.ustx`: a note `AP` is a breath (sung as the breath policy says, not as a note on its tone), a curve is at
+    its default after its last point and each part's curve keeps to its part, and a phoneme override replaces the
+    phoneme at its index. A project `Score.save` wrote with 17.1 whose curve ends off its default before the end
+    now sings that curve as OpenUtau does; add a last point at the end to hold it.
 
 ## [17.1] - 2026-12-21
+
+(Published as part of 17.2.)
 
 **A new default voice: `latest` is Toki 1.6** (`toki-1.6`, internal `jaten1x`, Hugging Face tag `v16.0`; workshop
 v16.0). **A take of the same score differs from 17.0**, with the same feel and seed, because the voice differs.

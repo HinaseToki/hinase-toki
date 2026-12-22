@@ -166,6 +166,22 @@ def performed(manner: str, seed: int) -> dict[str, Any]:
     return {"line": done.line, "feel": done.as_mapping(), "score": _score(done.score)}
 
 
+PARTS = [
+    {"from": 0, "to": 2.5, "kind": "soft"},  # the first line runs through two parts: the ten's step is spread
+    {"from": 2.5, "to": 17, "kind": "out"},
+    {"from": 17, "to": 22.5, "kind": "soft"},
+    {"from": 22.5, "to": 29.5, "kind": "out"},
+]
+
+
+def performed_in_parts(seed: int) -> dict[str, Any]:
+    """The song in soft and sung-out parts, for a voice that takes tension: the notes' ten (the lines' mean level,
+    held inside under and over, limited in how fast it moves) is in no other snapshot."""
+    controls = _controls({"use_key_shift_embed": True, "use_speed_embed": True, "use_tension_embed": True})
+    done = perform.perform(song(), perform.Feel("lead", sections=PARTS), seed=seed, controls=controls)
+    return {"line": done.line, "feel": done.as_mapping(), "score": _score(done.score)}
+
+
 def _plan(p: toki.Plan) -> dict[str, Any]:
     return {
         "tempo": p.tempo,
@@ -272,14 +288,19 @@ def check_bytes(name: str, written: Path, same: Callable[[str, str], list[str]] 
         if not UPDATE:
             pytest.fail(f"{path.name} was missing and is written now: look at it, commit it")
         return
-    got, want = written.read_text(encoding="utf-8"), path.read_text(encoding="utf-8")
-    if got != want and same is not None:
+    raw, kept = written.read_bytes(), path.read_bytes()  # bytes: read as text, CRLF and LF would be the same file
+    if raw == kept:
+        return
+    got, want = raw.decode("utf-8"), kept.decode("utf-8")
+    if same is not None and got.replace("\r\n", "\n") != want.replace("\r\n", "\n"):
         moved = same(got, want)
         assert not moved, f"{name} differs (TOKI_SNAPSHOTS=update writes it):\n" + "\n".join(moved[:20])
-    elif got != want:
-        rows = [(i, g, w) for i, (g, w) in enumerate(zip(got.splitlines(), want.splitlines()), 1) if g != w]
-        first = f"line {rows[0][0]}: {rows[0][1]!r} != {rows[0][2]!r}" if rows else "the lengths differ"
-        pytest.fail(f"{name} differs (TOKI_SNAPSHOTS=update writes it): {first}")
+        return
+    rows = [(i, g, w) for i, (g, w) in enumerate(zip(got.splitlines(), want.splitlines()), 1) if g != w]
+    first = f"line {rows[0][0]}: {rows[0][1]!r} != {rows[0][2]!r}" if rows else "the lengths differ"
+    if got.replace("\r\n", "\n") == want.replace("\r\n", "\n"):
+        first = "the line ends differ (CRLF and LF)"
+    pytest.fail(f"{name} differs (TOKI_SNAPSHOTS=update writes it): {first}")
 
 
 # ---------------------------------------------------------------- the cases
@@ -294,6 +315,20 @@ def test_a_change_of_the_automatic_strength_is_caught(monkeypatch):
     monkeypatch.setattr(perform, "AUTO_STRENGTH", perform.AUTO_STRENGTH + 0.05)
     got = json.loads(json.dumps(_value(performed("auto", 1)), ensure_ascii=False))
     assert _differences(got, want, "perform_auto_1")
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_the_performance_in_soft_and_sung_out_parts(seed):
+    check_data(f"perform_parts_{seed}", performed_in_parts(seed))
+
+
+@pytest.mark.parametrize("name, value", [("TENSION_SLEW", 4.0), ("TENSION_UNDER", 5.0), ("TENSION_LINES", False)])
+def test_a_change_of_how_tension_follows_the_parts_is_caught(monkeypatch, name, value):
+    want = json.loads((DATA / "perform_parts_1.json").read_text(encoding="utf-8"))
+    assert any("ten" in n[3] for n in want["score"]["notes"] if len(n) > 3)
+    monkeypatch.setattr(perform, name, value)
+    got = json.loads(json.dumps(_value(performed_in_parts(1)), ensure_ascii=False))
+    assert _differences(got, want, "perform_parts_1")
 
 
 def test_the_plan(tmp_path):
