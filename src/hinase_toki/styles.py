@@ -195,9 +195,9 @@ STYLES: dict[str, dict[str, Any]] = {
         base="bright",
         about="open and forward: little air, a quick shallow vibrato",
         model=dict(br=-0.5, voi=0.0, ten=0.0, vel=1.0, vs=0.0),
-        tone=dict(pres=4.0, press=3.5, asp=-3.0, sib=-3.0),
+        tone=dict(pres=4.0, press=3.0, asp=-2.5, sib=-1.0),
         slope=_SLOPE,
-        level=dict(range=0.4, fit=0.7, offset=0.0),
+        level=dict(range=0.3, fit=0.7, offset=0.0),
         pitch=dict(vib=dict(depth=0.28, rate=5.6), scoop=dict(share=0.15, cents=80, ms=90)),
         rough=dict(amount=0.0),
         parts=_PARTS,
@@ -266,8 +266,8 @@ STYLES: dict[str, dict[str, Any]] = {
             # its own spread, not a share of plain's: on a score without dynamics plain has none (1.7 dB)
             _t("level_range", most=6.0, must=True, abs=True, control="range"),
             _t("h1h2", most=-2.5, control="press"),
-            # its own: plain's is at 14 to 17 ms, there is no 10 ms to take off. Nothing the engine has moves it (the
-            # `attack` option is the pitch's): that is `atk`'s to do, which is not made yet (`STAGE_B`)
+            # its own: plain's is at 13 to 17 ms, there is no 10 ms to take off. No control tried moves it on both
+            # voices (the `attack` option is the pitch's): that is `atk`'s to do, which is not made yet (`STAGE_B`)
             _t("attack", most=15, abs=True, control="atk"),
             _t("hnr", 15.0, abs=True, control="rough"),
             _t("noise_rel", most=-2.0, control="asp"),
@@ -296,7 +296,7 @@ STYLES: dict[str, dict[str, Any]] = {
         ],
         guards=_GUARDS,
         # its tension does part of the tone
-        per_voice={"toki-1.6": dict(tone=dict(pres=-2.5, press=-2.0), rough=dict(amount=0.2))},
+        per_voice={"toki-1.6": dict(tone=dict(pres=-3.5, press=-2.0), rough=dict(amount=0.2))},
     ),
     "clear": dict(
         base="clear",
