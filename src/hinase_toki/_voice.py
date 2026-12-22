@@ -229,7 +229,7 @@ class Voice:
             },
         )[0]
         raw_pitch = np.array(pitch, copy=True)
-        pitch = self.shape(pitch, base, notes, nf, o)
+        pitch = self.shape(pitch, base, notes, nf, o, beat)
         z = np.zeros((1, n_frames), np.float32)
         kinds = self._kinds()
         curves = dict(
@@ -250,7 +250,18 @@ class Voice:
         )
         if self.ten_dir is not None:
             curves["tension"] = self.tension(ph, durs, pitch, o)
-        return Plan(notes, nf, ph, durs, ph_note, words, pitch, curves, raw_pitch, raw_durs)
+        return Plan(
+            notes, nf, ph, durs, ph_note, words, pitch, curves, raw_pitch, raw_durs, beat, self.vibratos(notes, nf, o)
+        )
+
+    def vibratos(self, notes: list[Note], nf: list[int], o: Options) -> Array | None:
+        """The notes' own vibratos as `shape` puts them into the pitch, [1, n], each a share of its depth
+        (hinase_toki._pitch.own_vibrato): what a level that follows the vibrato (lvib) moves with. Kept with the plan
+        (Plan.vib), so that it stays the vibrato of the pitch that is sung when phoneme lengths are changed by hand
+        (both are stretched alike) and where the pitch is predicted again. None: no note asks for such a level."""
+        if not any(n.expr.get("lvib") for n in notes):
+            return None
+        return own_vibrato(nf, notes, o.vib_jitter).astype(np.float32)[None]
 
     def tension(
         self,
@@ -279,11 +290,13 @@ class Voice:
         )[0]
         return (got + self.ten_bias).astype(np.float32)
 
-    def shape(self, pitch: Array, base: Array, notes: list[Note], nf: list[int], o: Options) -> Array:
+    def shape(
+        self, pitch: Array, base: Array, notes: list[Note], nf: list[int], o: Options, beat: float | None = None
+    ) -> Array:
         """The pitch model's line [1, n] as it is sung: notes kept on pitch, held level, vibrato, each note's own
         scoop / fall / cents / portamento and gestures (kobushi, flip, ovs, drop), then the song's pitch lane. One
         chain for a first plan and for every prediction after it (replan, retake), so a phrase predicted again is
-        shaped like the rest."""
+        shaped like the rest. beat: the seconds of a beat (the notes' written lengths, for the gestures)."""
         limits = [n.expr.get("center") for n in notes]
         if o.center is not None or any(x is not None for x in limits):
             pitch = center_notes(
@@ -310,7 +323,7 @@ class Voice:
             pitch = steady_notes(pitch, nf, notes, o.attack, o.hold)
         pitch = shape_pitch(pitch, nf, notes)
         if any(n.expr.keys() & GESTURES for n in notes):  # kobushi, flip, ovs, drop
-            pitch = gesture_pitch(pitch, nf, notes)
+            pitch = gesture_pitch(pitch, nf, notes, beat)
         lane = self.lanes.get("pitch")
         shaped: Array = apply_lane(
             pitch,
@@ -453,9 +466,18 @@ class Voice:
         }
         dyn = apply_lane(curve("dyn"), self.lanes.get("dynamics"), times)
         if any(n.expr.keys() & LEVEL_KEYS for n in notes):  # a soft onset (on), a level that follows the vibrato (lvib)
-            wave = own_vibrato(nf, notes, o.vib_jitter) if any(n.expr.get("lvib") for n in notes) else None
-            dyn = (dyn + level_shape(ph, durs, ph_note, notes, wave)[None]).astype(dyn.dtype)
+            dyn = (dyn + self.level(plan, o)[None]).astype(dyn.dtype)
         return feeds, dyn
+
+    def level(self, plan: Plan, o: Options) -> Array:
+        """What the notes' `on` and `lvib` add to a plan's dynamics (dB per frame; hinase_toki._curves.level_shape).
+        The level vibrato moves with the vibrato that is in the plan's pitch (Plan.vib); a plan that does not carry
+        it (its notes were given the key afterwards) with the vibrato its notes ask for on the frames they have."""
+        wave, kept = None, plan.vib
+        if any(n.expr.get("lvib") for n in plan.notes):
+            fits = kept is not None and kept.shape == (1, sum(plan.durs))
+            wave = kept[0] if kept is not None and fits else own_vibrato(plan.nf, plan.notes, o.vib_jitter)
+        return level_shape(plan.ph, plan.durs, plan.ph_note, plan.notes, wave)
 
     def acoustic(self, plan: Plan, o: Options) -> tuple[Array, Array, Array]:
         """The mel spectrogram, f0 [1, n] (Hz) and the dynamics (dB per frame) of a plan (its notes' br, dyn, gen and

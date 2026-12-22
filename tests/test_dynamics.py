@@ -255,6 +255,141 @@ def test_a_soft_onset_is_at_most_60_ms_and_is_not_read_inside_a_line():
     assert not level_shape(ph, durs, ph_note, [n.copy(expr={"on": 0.0}) for n in notes]).any()
 
 
+def _rise(ms, frames):
+    """A soft onset as asked: the raised cosine from -6 dB to 0 over `ms`, frame by frame."""
+    from hinase_toki._audio import FT
+
+    x = np.clip(np.arange(frames) * FT / (ms / 1000), 0.0, 1.0)
+    return -6.0 * (0.5 + 0.5 * np.cos(np.pi * x))
+
+
+def test_a_soft_onset_longer_than_its_vowel_goes_on_through_what_follows_with_no_step():
+    from hinase_toki._curves import level_shape
+    from hinase_toki._score import Note
+
+    soft = {"on": 60.0}
+    # か of two frames and then ら; か with a 4-frame vowel and its own N; a 1-frame vowel before a rest
+    for ph, ph_note, durs, notes in (
+        (
+            ["SP", "k", "a", "r", "a", "SP"],
+            [0, 1, 1, 2, 2, 3],
+            [20, 8, 2, 3, 60, 20],
+            [Note("", None, 1), Note("か", 69, 0.125, dict(soft)), Note("ら", 69, 2), Note("", None, 1)],
+        ),
+        (
+            ["SP", "k", "a", "N", "r", "a", "SP"],
+            [0, 1, 1, 1, 2, 2, 3],
+            [20, 8, 4, 11, 6, 60, 20],
+            [Note("", None, 1), Note("か", 69, 0.25, dict(soft)), Note("ら", 69, 2), Note("", None, 1)],
+        ),
+    ):
+        got = level_shape(ph, durs, ph_note, notes)
+        at = int(np.cumsum(durs)[1])  # the first vowel's first frame
+        assert np.allclose(got[at : at + 10], _rise(60, 10), atol=1e-6)  # the whole rise, over the time asked
+        assert got[at] == pytest.approx(-6.0) and not got[:at].any() and not got[at + 6 :].any()
+        assert np.diff(got[at:]).max() < 1.9  # the cosine's own steepest frame: no step where the vowel ends
+        for none in (float("nan"), -5.0):  # no length, no onset (and nothing raw comes out)
+            assert not level_shape(ph, durs, ph_note, [n.copy(expr={"on": none}) for n in notes]).any()
+    # a pause ends it: nothing is written on a rest or a breath
+    for pause in ("SP", "AP"):
+        ph, ph_note, durs = ["SP", "a", pause, "r", "a", "SP"], [0, 1, 2, 3, 3, 4], [20, 2, 30, 6, 60, 20]
+        notes = [
+            Note("", None, 1),
+            Note("あ", 69, 0.1, dict(soft)),
+            Note("", None, 1),
+            Note("ら", 69, 2),
+            Note("", None, 1),
+        ]
+        got = level_shape(ph, durs, ph_note, notes)
+        assert np.allclose(got[20:22], _rise(60, 2), atol=1e-6) and not got[22:].any()
+
+
+def test_a_short_first_vowel_is_sung_with_the_whole_soft_onset(voice):
+    for first, beats in (
+        (N("か", "A4", 0.25, on=60, phonemes=["k", "a", "N"]), 0.25),
+        (N("か", "A4", 0.125, on=60), 0.125),
+    ):
+        pl, plan = _phrase(voice, [first, N("ら", "A4", 2), N.rest(2)])
+        still, _ = _phrase(voice, [first.replace(on=None), N("ら", "A4", 2), N.rest(2)])
+        added = (voice._engine.conditions(pl, plan.options)[1] - voice._engine.conditions(still, plan.options)[1])[0]
+        vowel = _frames_of(pl, 1)
+        assert pl.ph[pl.ph_note.index(1) + 1] == "a" and pl.durs[pl.ph_note.index(1) + 1] < 6  # shorter than 60 ms
+        at = int(vowel[0])
+        assert np.allclose(added[at : at + 10], _rise(60, 10), atol=1e-5)
+        assert not added[:at].any() and not added[at + 6 :].any() and np.diff(added).max() < 1.9
+
+
+def _vibrato_and_level(voice, longer, keep):
+    """A line whose second note has a vibrato and a level vibrato, the first note's vowel made `longer` frames
+    longer by hand and planned again: the pitch vibrato (cents) and the level (dB) as they are then sung, and the
+    phrase's plan."""
+
+    def planned(**expr):
+        plan = voice.plan(toki.Score([N("か", "E4", 2), N("ら", "A4", 6, **expr), N.rest(2)], 120))
+        phrase = plan.phrases[0]
+        phrase.durations[phrase.phonemes.index("a")] += longer
+        return voice.replan(plan, keep=keep) if longer else plan
+
+    plan, still = planned(vib=0.5, lvib=2), planned(vib=0)
+    p = plan.phrases[0]
+    level = voice._engine.conditions(p._plan, plan.options)[1][0]
+    return (np.asarray(p.pitch, float) - np.asarray(still.phrases[0].pitch, float)) * 100, level, p._plan
+
+
+@pytest.mark.parametrize("longer", [0, 3, 7, 12, 20])
+def test_a_level_vibrato_stays_with_the_pitch_vibrato_when_lengths_are_changed_by_hand(voice, longer):
+    """The note has no vib_rate of its own: the engine's rate depends on where the note starts, and after the
+    edit the note starts elsewhere while the pitch kept is the one planned before."""
+    pitch, level, pl = _vibrato_and_level(voice, longer, "pitch")
+    assert np.abs(pitch).max() == pytest.approx(50, abs=5) and np.abs(level).max() == pytest.approx(2.0, abs=0.1)
+    assert np.corrcoef(pitch, level)[0, 1] > 0.999
+    vowel = _frames_of(pl, 3)[6:-6]  # (a breath, か, ら) away from the vowel's edges, where the level eases in
+    assert np.allclose(level[vowel], 2.0 * pitch[vowel] / 50, atol=0.01)  # louder as it rises, by the dB asked
+    assert not np.delete(level, _frames_of(pl, 3)).any()
+
+
+@pytest.mark.parametrize("longer", [3, 12])
+def test_a_level_vibrato_follows_a_pitch_that_is_predicted_again(voice, longer):
+    """keep="durations": the pitch is predicted and shaped again on the notes' new frames, and its vibrato is the
+    one the level follows. (The stand-in pitch graph answers with the line it is given, the old vibrato still on
+    it, so the level is held against the vibrato that shaping adds, not against the stand-in's sum.)"""
+    from hinase_toki._curves import level_shape
+    from hinase_toki._pitch import own_vibrato
+
+    _, level, pl = _vibrato_and_level(voice, longer, "durations")
+    want = level_shape(pl.ph, pl.durs, pl.ph_note, pl.notes, own_vibrato(pl.nf, pl.notes))
+    assert np.abs(want).max() == pytest.approx(2.0, abs=0.1) and np.allclose(level, want, atol=1e-5)
+
+
+def test_a_level_vibrato_follows_a_retake_of_part_of_the_line(voice):
+    from hinase_toki._curves import level_shape
+    from hinase_toki._pitch import own_vibrato
+
+    score = toki.Score([N("か", "E4", 2), N("ら", "A4", 6, vib=0.5, lvib=2), N.rest(2)], 120)
+    song = voice.sing(score)
+    before = np.array(song.plan.phrases[0]._plan.vib, copy=True)
+    pl = voice.retake(song, at=(1.5, 2.5)).plan.phrases[0]._plan
+    assert pl.vib is not None and np.array_equal(pl.vib, before) and np.abs(before).max() > 0.9
+    level = voice._engine.conditions(pl, song.plan.options)[1][0]
+    assert np.allclose(
+        level, level_shape(pl.ph, pl.durs, pl.ph_note, pl.notes, own_vibrato(pl.nf, pl.notes)), atol=1e-5
+    )
+
+
+def test_a_plan_keeps_the_vibrato_only_where_a_note_asks_for_its_level(voice):
+    with_level = voice.plan(toki.Score([N("か", "E4", 2), N("ら", "A4", 6, vib=0.5, lvib=2), N.rest(2)], 120))
+    without = voice.plan(toki.Score([N("か", "E4", 2), N("ら", "A4", 6, vib=0.5), N.rest(2)], 120))
+    kept = with_level.phrases[0]._plan.vib
+    assert kept is not None and kept.shape == with_level.phrases[0]._plan.pitch.shape and kept.dtype == np.float32
+    assert without.phrases[0]._plan.vib is None
+    assert voice.replan(without, keep="durations").phrases[0]._plan.vib is None
+    # a plan that does not carry it (made by hand, or its notes given the key afterwards) is sung from its notes
+    bare = voice.replan(with_level, keep="pitch")
+    bare.phrases[0]._plan.vib = None
+    a, b = (voice._engine.conditions(p.phrases[0]._plan, p.options)[1] for p in (with_level, bare))
+    assert np.allclose(a, b, atol=1e-6) and np.abs(a).max() == pytest.approx(2.0, abs=0.1)
+
+
 def test_a_level_vibrato_moves_with_the_pitch_vibrato_by_the_db_asked(voice):
     from hinase_toki._curves import level_shape
     from hinase_toki._pitch import own_vibrato

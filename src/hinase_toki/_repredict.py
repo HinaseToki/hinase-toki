@@ -35,6 +35,7 @@ def repredict(v: Voice, plan: Plan, o: Options, pitch: Array | None, curves: Arr
     mids = _fill_rests([x.midi for x in plan.notes])
     new_pitch = np.array(plan.pitch, copy=True)
     raw = None if plan.raw_pitch is None else np.array(plan.raw_pitch, copy=True)
+    vib = plan.vib
     if pitch is not None and pitch.any():
         times = frame_times(v.t0, n, FT)
         expr = per_note(plan.nf, [x.expr.get("expr", 1.0) for x in plan.notes])
@@ -58,8 +59,16 @@ def repredict(v: Voice, plan: Plan, o: Options, pitch: Array | None, curves: Arr
         # the model's own line is shaped like a first plan's (notes on pitch, vibrato, scoops, the pitch lane)
         # before the frames asked for are taken from it: a phrase predicted again is sung like the rest
         base = np.concatenate([np.full(f, m, np.float32) for f, m in zip(plan.nf, mids)])[None]
-        shaped = v.shape(np.array(got, copy=True), base, plan.notes, plan.nf, o) if base.shape == got.shape else got
+        fits = base.shape == got.shape
+        shaped = v.shape(np.array(got, copy=True), base, plan.notes, plan.nf, o, plan.beat) if fits else got
         new_pitch[0, pitch] = shaped[0, pitch]
+        again = v.vibratos(plan.notes, plan.nf, o) if fits else None  # the vibratos of the line shaped just now
+        if again is not None:  # (a level that follows the vibrato follows the new pitch on these frames)
+            if vib is None or vib.shape != again.shape:
+                vib = again
+            else:
+                vib = np.array(vib, copy=True)
+                vib[0, pitch] = again[0, pitch]
     new_curves = {k: np.array(v, copy=True) for k, v in plan.curves.items()}
     if curves is not None and curves.any():
         kinds = v._kinds()
@@ -79,4 +88,4 @@ def repredict(v: Voice, plan: Plan, o: Options, pitch: Array | None, curves: Arr
         if v.ten_dir is not None:  # the tension predictor's part, around the tension kept
             got_t = v.tension(plan.ph, plan.durs, new_pitch, o, plan.curves["tension"], curves)
             new_curves["tension"][0, curves] = got_t[0, curves]
-    return replace(plan, pitch=new_pitch, curves=new_curves, raw_pitch=raw)
+    return replace(plan, pitch=new_pitch, curves=new_curves, raw_pitch=raw, vib=vib)

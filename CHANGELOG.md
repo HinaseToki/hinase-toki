@@ -47,7 +47,9 @@ the slice lost them.)
   `vib_at` (where in the note it starts); the level's shape `lvib` (the level moves with the note's own vibrato,
   dB) and `on` (a soft onset from -6 dB at a line's start, ms); `rough_len` (rough over the note's first seconds
   only). The pitch keys are in the pitch line and `lvib` and `on` in the dynamics, so `toki bake` writes them as
-  PITD and DYN. The sizes and times are first settings, measured on synthetic curves and the test suite's
+  PITD and DYN. `on` can be written bare (`on: 40`) in a `.toki.yaml`, a feel file's note line and a `song.yaml`:
+  a mapping key written exactly so is the word there, not YAML's true (`yes:`, `true:` and `1:` are refused as
+  before). The sizes and times are first settings, measured on synthetic curves and the test suite's
   stand-in voice only: not yet rendered with a real voice or heard. The manners do not write these keys yet.
   docs/performance.md lists them.
 - A `tension` curve lane (logit, added to the tension a voice that takes it sings), read from and written to a

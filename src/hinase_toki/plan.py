@@ -183,6 +183,8 @@ def replan(engine: _voice.Voice, plan: Plan, keep: str | None, seed: int | None,
                 _restretch(pl.pitch, old, pl.durs),
                 {k: _restretch(c, old, pl.durs) for k, c in pl.curves.items()},
                 None,
+                beat=pl.beat,
+                vib=None if pl.vib is None else _restretch(pl.vib, old, pl.durs),
             )
         frames = int(sum(pl.durs))
         everywhere = np.ones(frames, bool)
@@ -235,6 +237,8 @@ def phrase_key(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> str:
     h.update(np.ascontiguousarray(pl.pitch, np.float32).tobytes())
     for k in sorted(pl.curves):
         h.update(k.encode() + np.ascontiguousarray(pl.curves[k], np.float32).tobytes())
+    if pl.vib is not None:  # what a level that follows the vibrato moves with (only where a note asks: lvib)
+        h.update(b"vib" + np.ascontiguousarray(pl.vib, np.float32).tobytes())
     return h.hexdigest()[:32]
 
 

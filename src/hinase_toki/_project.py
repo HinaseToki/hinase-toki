@@ -24,6 +24,7 @@ from typing import Any
 
 import yaml
 
+from . import _yaml
 from ._audio import midi_to_note
 from .errors import ScoreError
 from .score import Curve, Note, Score
@@ -38,8 +39,6 @@ def _note(row: Any, i: int) -> Note:
         raise ScoreError(f"notes[{i}]: [lyric, NOTE, beats, {{expression}}]")
     lyric, pitch, beats = str(row[0]), row[1], float(row[2])
     extra = dict(row[3]) if len(row) > 3 and row[3] else {}
-    if True in extra:  # a bare `on:` is YAML's true: the soft onset is meant
-        extra["on"] = extra.pop(True)
     if lyric in ("-", "R"):
         return Note.rest(beats)
     if lyric == "AP":
@@ -54,7 +53,7 @@ def _note(row: Any, i: int) -> Note:
 
 def load(path: Path) -> Score:
     try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        raw = _yaml.load(Path(path).read_text(encoding="utf-8")) or {}  # a key written `on` is the word
     except yaml.YAMLError as e:
         raise ScoreError(f"{path}: {e}") from None
     unknown = set(raw) - {"tempo", "notes", "curves", "phrase_seeds", *META}

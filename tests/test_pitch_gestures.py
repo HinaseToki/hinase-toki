@@ -70,6 +70,62 @@ def test_more_than_three_turns_are_three():
     assert len(_tops(y)) == 3
 
 
+def _turned(added, frames):
+    """Per note of a line: whether the cents added over it hold a turn."""
+    edges = np.cumsum([0, *frames])
+    return [bool(np.abs(added[a:b]).max() > 1.0) for a, b in zip(edges, edges[1:])]
+
+
+def test_notes_of_one_written_length_all_get_their_kobushi_however_their_frames_fall():
+    """A dotted eighth at tempo 100 is 0.45 s: 38.76 frames, so 38 for some of a row of them and 39 for the rest."""
+    beat = 0.6
+    notes = [Note("ら", 69, 0.75, {"kobushi": 80}) for _ in range(12)]
+    frames = frame_counts([n.beats * beat for n in notes])
+    assert set(frames) == {38, 39}
+    added = _pitch.gesture_pitch(np.zeros((1, sum(frames)), np.float32), frames, notes, beat)[0] * 100
+    assert _turned(added, frames) == [True] * 12
+    assert [round(float(y.max())) for y in np.split(added, np.cumsum(frames)[:-1])] == [80] * 12
+    # and a note written just under 0.45 s has none, also where its frames are as many as the longer note's
+    under = [Note("ら", 69, 0.745, {"kobushi": 80}) for _ in range(12)]  # 0.447 s: 38.5 frames
+    frames = frame_counts([n.beats * beat for n in under])
+    assert set(frames) == {38, 39}
+    added = _pitch.gesture_pitch(np.zeros((1, sum(frames)), np.float32), frames, under, beat)[0] * 100
+    assert _turned(added, frames) == [False] * 12
+
+
+def test_a_note_whose_frames_are_not_its_written_length_s_is_as_long_as_its_frames():
+    """Phoneme lengths changed by hand: the note is what is sung, not what the score says."""
+    stretched, cut = Note("ら", 69, 0.8, {"kobushi": 80}), Note("ら", 69, 1.2, {"kobushi": 80})  # written 0.4, 0.6 s
+    frames = [52, 30]  # sung 0.6 s and 0.35 s
+    added = _pitch.gesture_pitch(np.zeros((1, 82), np.float32), frames, [stretched, cut], 0.5)[0] * 100
+    assert _turned(added, frames) == [True, False]
+
+
+def test_every_note_of_0_45_s_in_a_sung_line_gets_its_kobushi(voice):
+    row = [N("ら", "A4", 0.75) for _ in range(12)]
+    plain, _ = _sung_pitch(voice, toki.Score([*row, N.rest(2)], 100))
+    bent, p = _sung_pitch(voice, toki.Score([*(n.replace(kobushi=80) for n in row), N.rest(2)], 100))
+    pl = p._plan
+    assert set(pl.nf[1:-1]) == {38, 39}
+    got = _turned((bent - plain) * 100, pl.nf)
+    assert got == [False, *[True] * 12, False]
+
+    # the pitch predicted again around the lengths kept: the same notes
+    def again(notes):
+        plan = voice.plan(toki.Score([*notes, N.rest(2)], 100), options=NO_BREATHS)
+        return np.asarray(voice.replan(plan, keep="durations").phrases[0].pitch, float)
+
+    assert _turned((again(n.replace(kobushi=80) for n in row) - again(row)) * 100, pl.nf) == got
+
+
+@pytest.mark.parametrize("count, turns", [(float("inf"), 3), (float("-inf"), 1), (float("nan"), 1), (2.4, 2), (0, 1)])
+def test_a_kobushi_n_that_is_no_number_of_turns_is_brought_into_1_to_3(voice, count, turns):
+    (y,), _ = _curve(Note("ら", 69, 4, {"kobushi": 80, "kobushi_n": count}))
+    assert len(_tops(y)) == turns
+    song = voice.sing(_line(kobushi=50, kobushi_n=count))  # and nothing raw comes out of the planning
+    assert np.isfinite(song.audio).all()
+
+
 # ---------------------------------------------------------------- flip
 def test_a_flip_breaks_upward_over_the_note_s_last_40_ms():
     (y,), (n,) = _curve(Note("ら", 69, 2, {"flip": 150}))
@@ -345,3 +401,53 @@ def test_on_written_bare_in_a_yaml_file_is_the_key_not_true(tmp_path):
     path = tmp_path / "s.toki.yaml"
     path.write_text("tempo: 120\nnotes:\n  - [ら, A4, 2, {on: 40, lvib: 1}]\n", encoding="utf-8")
     assert dict(toki.Score.load(path)[0].expr) == {"on": 40.0, "lvib": 1.0}
+
+
+@pytest.mark.parametrize("keys", ["{1: 5}", "{yes: 5}", "{true: 5, dyn: -2}", "{On: 5}", "{off: 5}"])
+def test_only_the_word_on_is_the_key_a_mistyped_one_is_still_refused(tmp_path, keys):
+    path = tmp_path / "s.toki.yaml"
+    path.write_text(f"tempo: 120\nnotes:\n  - [ら, A4, 2, {keys}]\n", encoding="utf-8")
+    with pytest.raises(toki.ScoreError, match=r"notes\[0\]"):
+        toki.Score.load(path)
+
+
+def test_on_as_a_value_is_still_yaml_s_true_and_a_quoted_key_is_the_key(tmp_path):
+    from hinase_toki import _yaml
+
+    assert _yaml.load("a: on\nb: [on, off]\n'on': 3\n") == {"a": True, "b": [True, False], "on": 3}
+    assert _yaml.load("on: 40\nlist:\n  - {beat: 0, on: 40}\n  - on: 20\n    yes: 1\n") == {
+        "on": 40,
+        "list": [{"beat": 0, "on": 40}, {"on": 20, True: 1}],
+    }
+    assert _yaml.load("") is None
+    with pytest.raises(yaml.YAMLError):
+        _yaml.load("a: [1")
+
+
+@pytest.mark.parametrize(
+    "line", ["  - {beat: 0, lyric: か, on: 40}", "  - beat: 0\n    lyric: か\n    on: 40", "  - {beat: 0, 'on': 40}"]
+)
+def test_on_can_be_written_in_a_feel_file_s_note_line_like_any_other_expression(performer, tmp_path, line):
+    from hinase_toki import perform
+
+    score = toki.Score([N("か", "E4", 2), N("ら", "A4", 4), N.rest(2)], 120)
+    path = tmp_path / "a.feel.yaml"
+    path.write_text(f"feel: lead\nnotes:\n{line}\n", encoding="utf-8")
+    ka, ra = (n for n in performer.perform(score, perform.Feel.load(path)).score if n.lyric in ("か", "ら"))
+    assert ka.expr["on"] == 40 and "on" not in ra.expr
+    assert all(isinstance(k, str) for n in performer.perform(score, str(path)).score for k in n.expr)
+    # a key that is not a word is still refused there
+    path.write_text("feel: lead\nnotes:\n  - {beat: 0, yes: 40}\n", encoding="utf-8")
+    with pytest.raises(toki.ScoreError, match="feel notes, beat 0"):
+        performer.perform(score, perform.Feel.load(path))
+
+
+def test_on_can_be_written_in_a_song_s_feel_settings(tmp_path):
+    from hinase_toki.song import spec
+
+    (tmp_path / "s.txt").write_text("か E4 2\nら A4 4\n", encoding="utf-8")
+    (tmp_path / "song.yaml").write_text(
+        "score: s.txt\ntempo: 120\nband: {source: none}\nfeel:\n  feel: lead\n  notes:\n    - {beat: 0, on: 40}\n",
+        encoding="utf-8",
+    )
+    assert spec.load(tmp_path / "song.yaml").feel["notes"] == [{"beat": 0, "on": 40}]

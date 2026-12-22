@@ -192,6 +192,33 @@ def test_rough_len_keeps_the_rough_voice_to_the_note_s_first_seconds(voice):
     assert np.allclose(short.phrases[0].wav[late], clean.phrases[0].wav[late], atol=1e-4)
 
 
-def test_a_rough_len_of_zero_is_no_rough_voice_and_no_key_changes_nothing(voice):
+def test_a_rough_len_of_zero_is_no_rough_voice_and_no_key_changes_nothing(voice, monkeypatch):
+    from hinase_toki import _voice
+    from hinase_toki._curves import phoneme_curve
+
     notes = [N("か", "A4", 2, rough=0.8, rough_len=0), N.rest(2)]
     assert voice._engine.roughness(voice.plan(toki.Score(notes, 120)).phrases[0]._plan) == {}
+    # no key: the window is never made, and the rough voice is the notes' `rough` on their vowels, all along
+    keyless = [
+        N("か", "A4", 2, rough=0.8),
+        N("ら", "A4", 2, rough=0.5, rough_type="growl"),
+        N("と", "A4", 2),
+        N.rest(2),
+    ]
+    pl = voice.plan(toki.Score(keyless, 120)).phrases[0]._plan
+
+    def never(*a, **k):
+        raise AssertionError("read without its key")
+
+    monkeypatch.setattr(_voice, "head_window", never)
+    got = voice._engine.roughness(pl)
+    whole = phoneme_curve(pl.ph, pl.durs, pl.ph_note, pl.notes, "rough", True)
+    kind = np.concatenate([np.full(d, pl.notes[k].lyric) for d, k in zip(pl.durs, pl.ph_note)])
+    assert np.array_equal(got["hoarse"], np.where(kind == "か", whole, 0.0)) and got["hoarse"].max() == 0.8
+    assert np.array_equal(got["growl"], np.where(kind == "ら", whole, 0.0)) and got["growl"].max() == 0.5
+    assert not any(got[k].any() for k in got if k not in ("hoarse", "growl"))
+    # and a rough_len longer than the note is the same as none
+    long = [keyless[0].replace(rough_len=99), *keyless[1:]]
+    monkeypatch.undo()
+    same = voice._engine.roughness(voice.plan(toki.Score(long, 120)).phrases[0]._plan)
+    assert all(np.array_equal(same[k], got[k]) for k in got)

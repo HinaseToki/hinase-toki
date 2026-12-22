@@ -212,6 +212,7 @@ def phoneme_curve(
 LEVEL_KEYS = frozenset({"on", "lvib"})  # the note keys level_shape reads
 ON_DB = -6.0  # where a soft onset starts (deeper sounds like a fader)
 ON_MAX = 60.0  # ms: the longest soft onset
+PAUSES = frozenset({"SP", "AP"})  # a rest, a breath: where a soft onset that is still rising ends
 
 
 def _first_sung(ph: list[str], ph_note: list[int], i: int) -> int | None:
@@ -224,9 +225,11 @@ def level_shape(
 ) -> Array:
     """The level (dB per frame, added to the dynamics) of what notes ask for beside their `dyn`:
 
-    on    ms (at most 60): a soft onset. The note's first vowel rises from -6 dB to 0 over `on` ms, a raised
-          cosine. Only where a line starts (the first note, or one after a rest or a breath): inside a line it is
-          not read. The consonants before the vowel are not touched.
+    on    ms (at most 60): a soft onset. From the start of the note's first vowel the level rises from -6 dB to 0
+          over `on` ms, a raised cosine. Only where a line starts (the first note, or one after a rest or a
+          breath): inside a line it is not read. The consonants before the vowel are not touched. A vowel shorter
+          than `on` does not cut the rise: it goes on through what is sung next (the note's N, the next note),
+          and ends only where a rest or a breath begins.
     lvib  dB: the level moves with the note's own vibrato (`vib`), louder as the pitch goes up, by `lvib` dB where
           the vibrato is fully grown. f0_shape is that vibrato per frame as a share of its depth
           (hinase_toki._pitch.own_vibrato), so the level has its start, growth and rate. On the note's vowels
@@ -236,12 +239,14 @@ def level_shape(
     starts = np.cumsum([0, *durs])
     for i, note in enumerate(notes):
         ms = min(float(note.expr.get("on", 0)), ON_MAX)
-        if ms <= 0 or not note.sung or (i and notes[i - 1].sung):
+        if not ms > 0 or not note.sung or (i and notes[i - 1].sung):  # (not a number: no onset)
             continue
         k = _first_sung(ph, ph_note, i)
         if k is not None:
-            x = np.arange(durs[k]) * FT / (ms / 1000)
-            out[starts[k] : starts[k + 1]] += ON_DB * (0.5 + 0.5 * np.cos(np.pi * np.clip(x, 0.0, 1.0)))
+            a = int(starts[k])
+            stop = next((int(starts[j]) for j in range(k + 1, len(ph)) if ph[j] in PAUSES), len(out))
+            x = np.arange(min(int(np.ceil(ms / 1000 / FT)), stop - a)) * FT / (ms / 1000)  # the frames under 0 dB
+            out[a : a + len(x)] += ON_DB * (0.5 + 0.5 * np.cos(np.pi * x))
     if f0_shape is not None and any(n.expr.get("lvib") for n in notes):
         out += phoneme_curve(ph, durs, ph_note, notes, "lvib", True) * np.asarray(f0_shape, float)[: len(out)]
     return out.astype("float32")

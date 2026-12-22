@@ -66,3 +66,7 @@ class Plan:
     curves: dict[str, np.ndarray]
     raw_pitch: np.ndarray | None = None  # the pitch graph's own line, before the engine shaped it
     raw_durs: list[int] | None = None  # the duration graph's lengths fitted to the notes, before clamp and ph_len
+    beat: float | None = None  # seconds a beat: a note's written length (a gesture that asks how long a note is)
+    # the notes' own vibratos as they are in `pitch`, [1, n], each a share of its depth (_pitch.own_vibrato): kept
+    # where a note asks for a level that follows its vibrato (lvib), and stretched and predicted again with the pitch
+    vib: np.ndarray | None = None

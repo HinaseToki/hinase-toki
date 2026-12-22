@@ -216,8 +216,10 @@ class Feel:
         from; without it every line is taken as written.)"""
         import yaml
 
-        try:
-            raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        from . import _yaml
+
+        try:  # a note line's `on: 40` is the soft onset, not YAML's true
+            raw = _yaml.load(Path(path).read_text(encoding="utf-8")) or {}
         except (OSError, yaml.YAMLError) as e:
             raise ScoreError(f"{path}: {e}") from None
         if not isinstance(raw, dict):

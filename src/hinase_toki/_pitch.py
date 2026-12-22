@@ -298,11 +298,26 @@ def _half(x: Array) -> Array:
     return out
 
 
-def gesture_pitch(pitch: Array, frames: list[int], notes: list[Note]) -> Array:
+def _turns(count: float) -> int:
+    """A note's `kobushi_n` as a number of turns: 1..3, and 1 where it is not a number."""
+    return 1 if np.isnan(count) else int(round(float(np.clip(count, 1, 3))))
+
+
+def _written(note: Note, n: int, beat: float | None) -> float:
+    """How long a note of n frames is (s): its written length (`beat` s a beat) where its frames are that length's,
+    so that notes written alike are treated alike whichever way their frames were rounded (a note of 0.45 s is 38
+    or 39 frames); else, and without `beat`, its frames (phoneme lengths changed by hand: the note as it is sung)."""
+    if beat is not None and abs(note.beats * beat / FT - n) <= 1:
+        return note.beats * beat
+    return n * FT
+
+
+def gesture_pitch(pitch: Array, frames: list[int], notes: list[Note], beat: float | None = None) -> Array:
     """The pitch gestures notes ask for, added to the pitch curve [1, n] (MIDI). All in cents, upward above 0:
 
     kobushi   `kobushi_n` (1..3, 1 where left out) quick turns of 90 ms each, 30 ms apart, the first from 35 % of
-              the note (earlier where they would not fit); not on notes under 0.45 s
+              the note (earlier where they would not fit); not on notes under 0.45 s (as written, where `beat`,
+              the seconds of a beat, is given: see _written)
     flip      above 0: a break upward over the note's last 40 ms; below 0: the note enters from |flip| cents
               above over its first 30 ms
     ovs       after a leap from the note just before: past the note in the leap's direction, at its most after
@@ -321,8 +336,8 @@ def gesture_pitch(pitch: Array, frames: list[int], notes: list[Note]) -> Array:
             continue
         t, secs, y = np.arange(n) * FT, n * FT, np.zeros(n)
         end = secs - FT  # the note's last frame
-        if e.get("kobushi") and secs >= KOBUSHI_MIN:
-            count = int(np.clip(round(e.get("kobushi_n", 1)), 1, 3))
+        if e.get("kobushi") and _written(note, n, beat) >= KOBUSHI_MIN - 1e-9:  # 0.75 x 0.6 is not quite 0.45
+            count = _turns(e.get("kobushi_n", 1))
             room = count * KOBUSHI_LEN + (count - 1) * KOBUSHI_GAP
             first = max(min(KOBUSHI_AT * secs, secs - room - 2 * FT), 0.0)
             for j in range(count):
