@@ -158,3 +158,67 @@ def test_a_roughness_curve_is_rough_on_the_vowels_it_covers(voice):
         if p in ("SP", "AP", "r"):
             assert got["hoarse"][pos : pos + d].max() == 0.0  # rests, breaths and consonants: never
         pos += d
+
+
+def test_rough_len_keeps_the_rough_voice_to_the_note_s_first_seconds(voice):
+    from hinase_toki._audio import FT
+    from hinase_toki._text import SUNG
+
+    notes = [N("か", "A4", 2, rough=0.8, rough_len=0.3), N("ら", "A4", 2, rough=0.8), N.rest(2)]
+    quiet = toki.SingOptions(breaths="none")
+    pl = voice.plan(toki.Score(notes, 120), options=quiet).phrases[0]._plan
+    got = voice._engine.roughness(pl)["hoarse"]
+    all_along = toki.Score([notes[0].replace(rough_len=None), *notes[1:]], 120)
+    whole = voice._engine.roughness(voice.plan(all_along, options=quiet).phrases[0]._plan)
+    spans, pos = {}, 0
+    for p, d, k in zip(pl.ph, pl.durs, pl.ph_note):
+        if p in SUNG:
+            spans[k] = (pos, pos + d)
+        pos += d
+    (a, b), (c, d) = spans[1], spans[2]
+    t = (np.arange(a, b)) * FT - a * FT
+    assert np.allclose(got[a:b][t <= 0.3 - 0.04 - FT], whole["hoarse"][a:b][t <= 0.3 - 0.04 - FT])  # as rough as asked
+    assert got[a:b][t <= 0.2].max() == pytest.approx(0.8, abs=0.01)
+    assert np.all(got[a:b][t >= 0.3] == 0)  # then clean
+    eased = got[a:b][(t > 0.26) & (t < 0.3)]
+    assert len(eased) >= 2 and np.all(np.diff(eased) < 0) and 0 < eased[-1] < eased[0] < 0.8  # over 40 ms, no step
+    assert np.array_equal(got[c:d], whole["hoarse"][c:d])  # the note beside it is rough all along
+    # sung: the note's later part is the clean take's, its start is not
+    clean = voice.sing(toki.Score([notes[0].replace(rough=None, rough_len=None), *notes[1:]], 120), options=quiet)
+    short = voice.sing(toki.Score(notes, 120), options=quiet)
+    lo, hi = (a + int(0.1 / FT)) * HOP, (a + int(0.2 / FT)) * HOP
+    late = slice((a + int(0.4 / FT)) * HOP, (b - 2) * HOP)
+    assert not np.allclose(short.phrases[0].wav[lo:hi], clean.phrases[0].wav[lo:hi], atol=1e-3)
+    assert np.allclose(short.phrases[0].wav[late], clean.phrases[0].wav[late], atol=1e-4)
+
+
+def test_a_rough_len_of_zero_is_no_rough_voice_and_no_key_changes_nothing(voice, monkeypatch):
+    from hinase_toki import _voice
+    from hinase_toki._curves import phoneme_curve
+
+    notes = [N("か", "A4", 2, rough=0.8, rough_len=0), N.rest(2)]
+    assert voice._engine.roughness(voice.plan(toki.Score(notes, 120)).phrases[0]._plan) == {}
+    # no key: the window is never made, and the rough voice is the notes' `rough` on their vowels, all along
+    keyless = [
+        N("か", "A4", 2, rough=0.8),
+        N("ら", "A4", 2, rough=0.5, rough_type="growl"),
+        N("と", "A4", 2),
+        N.rest(2),
+    ]
+    pl = voice.plan(toki.Score(keyless, 120)).phrases[0]._plan
+
+    def never(*a, **k):
+        raise AssertionError("read without its key")
+
+    monkeypatch.setattr(_voice, "head_window", never)
+    got = voice._engine.roughness(pl)
+    whole = phoneme_curve(pl.ph, pl.durs, pl.ph_note, pl.notes, "rough", True)
+    kind = np.concatenate([np.full(d, pl.notes[k].lyric) for d, k in zip(pl.durs, pl.ph_note)])
+    assert np.array_equal(got["hoarse"], np.where(kind == "か", whole, 0.0)) and got["hoarse"].max() == 0.8
+    assert np.array_equal(got["growl"], np.where(kind == "ら", whole, 0.0)) and got["growl"].max() == 0.5
+    assert not any(got[k].any() for k in got if k not in ("hoarse", "growl"))
+    # and a rough_len longer than the note is the same as none
+    long = [keyless[0].replace(rough_len=99), *keyless[1:]]
+    monkeypatch.undo()
+    same = voice._engine.roughness(voice.plan(toki.Score(long, 120)).phrases[0]._plan)
+    assert all(np.array_equal(same[k], got[k]) for k in got)

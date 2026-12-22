@@ -56,6 +56,15 @@ def _perform(s: sp.Spec, score: Path) -> Path:
         for i, got in done.touched.items():  # step: the engine's guesses make room for them
             if "scoop" in got and "scoop" not in done.pinned.get(i, set()):
                 notes[i] = notes[i].replace(scoop=None)
+    # the .txt the takes sing keeps no mark of who wrote a value. Where every ten in it is the engine's, the takes
+    # are told so (takes.command): kept inside the tension the voice was trained on, as `toki sing` keeps it, and
+    # not warned about. One ten of a person's (in the score, on a note in the feel file) and none is: all are
+    # sung as written, and the warning of a score that leaves the range says so.
+    tens = ["ten" in n._auto for n in notes if "ten" in n.expr]
+    if tens and all(tens):
+        s.voice["engine_ten"] = True
+    else:
+        s.voice.pop("engine_ten", None)
     out = s.work / "score_0f.txt"
     fl.bake(done.score._with(notes)).save(out)  # a .txt holds no curves: the fades as the notes' own level
     done.save(s.work / "feel.yaml")

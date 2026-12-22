@@ -31,10 +31,12 @@ tension ([performance.md](performance.md#tension-on-a-voice-that-takes-it)):
 | `per_db` | logit of `ten` per dB a note is asked under (over) the song's middle level | 4 |
 | `under`, `over` | how far under and over the voice's own tension a note's `ten` goes at most | 6 and 0 |
 | `slew` | logit per second the `ten` of neighbouring notes may differ by (from one note's start to the next one's); with it every note of a line first gets the mean of the line's values. `null` or 0: each note's own value, no limit | 8 |
-| `range` | `[low, high]`: the tension the voice was trained on. No note's `ten`, the engine's or one written in the score, takes the tension sung out of it. `null`: no limit | `[-4.0, 2.5]` |
+| `range` | `[low, high]`: the tension the voice was trained on. The `ten` the engine wrote never takes the tension sung out of it; a `ten` a person wrote is sung as written and warned about where it does. `null`: no limit (the warning then holds a score against -4.0 to 2.5) | `[-4.0, 2.5]` |
 
-`[-4.0, 2.5]` are the 5th and 95th percentile of the tension in Toki 1.6's training data. The range holds back
-only what a note's `ten` adds: the predictor's own curve with the bias is sung as it is, also where it lies
+`[-4.0, 2.5]` are the 5th and 95th percentile of the tension in Toki 1.6's training data
+(`hinase_toki._limits.TRAINED`, the one place it is written). `per_db`, `under`, `over` and `slew` are numbers, 0
+or more, and `range` two numbers, low first: anything else is refused when the voice is opened. The range holds
+back only what the engine's `ten` adds: the predictor's own curve with the bias is sung as it is, also where it lies
 outside the range by itself (on Toki 1.6 sung plain it often does, at the top: performance.md has the numbers),
 and there a `ten` may bring it nearer to the range but not further from it. A voice whose acoustic model takes
 tension but has no `"tension"` entry (its variance model predicts it) has no range.
@@ -59,3 +61,8 @@ Toki 1.6 ships no OpenUtau voicebank. **The OpenUtau voicebank is Toki 1.5's**, 
 the library writes names that singer, and `toki bake` with Toki 1.6 writes Toki 1.6's decisions (pitch line,
 dynamics, breathiness, ...) for Toki 1.5's voicebank to sing, in Toki 1.5's timbre and without tension; the
 project's comment says so. To bake for exactly the voice OpenUtau sings with, bake with `--voice toki-1.5`.
+
+Because Toki 1.5 loses its pitch from C6, planning a score with notes at C6 or above for Toki 1.5 logs a warning
+(`Voice.plan`, so `toki sing`, `toki render`; `toki song` and `toki cover` print it when the song's voice is
+Toki 1.5), and so does `toki bake` with any voice, since the voicebank that sings the project is Toki 1.5's (the
+report's `too_high` counts the sung notes; a breath written beside one is none). The notes are sung all the same.

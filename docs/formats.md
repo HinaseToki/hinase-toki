@@ -17,6 +17,11 @@ text score into them: `voice.sing(score).save("vocal.wav")` sings a score into a
 A `.txt` is UTF-8 (a byte order mark is skipped). A lyric with spaces in it, which is how a `.ustx` carries
 phonemes (`k a cl`), is written in double quotes: `"k a cl" A4 1 ph=k,a,cl`.
 
+A note of a performed score keeps which of its `br`, `voi` and `ten` the performance wrote, not a person
+(`[あ, D5, 2, {ten: -1.5, auto: [ten]}]`): the warning of a score that leaves the range the voices were trained on
+(docs/performance.md) is for what a person wrote only. Take a key out of `auto` when you change its value by hand.
+Nothing sung reads it, and no other format keeps it.
+
 A `.toki.yaml` can name how it is sung:
 
 ```yaml
@@ -68,7 +73,9 @@ ends, when a negative `vib` is written as its size half a cycle on (it reads bac
 is at or after the score's end, and when the score has no sung note (a UST of only rests reads back as no notes).
 
 Not written, and named in the warning: the other expression (`ten`, `voi`, `rough`, `rough_type`, `cents`,
-`high`, `center`, `vs`, `flat`, `expr`, `fit`, `tilt`, `art`), phonemes and their lengths, curves, phrase seeds.
+`high`, `center`, `vs`, `flat`, `expr`, `fit`, `tilt`, `art`, the pitch gestures `kobushi`, `kobushi_n`, `flip`,
+`ovs`, `drop`, `drop_ms`, the vibrato's shape `vib_grow`, `vib_ramp`, `vib_at`, and `lvib`, `on`, `rough_len`),
+phonemes and their lengths, curves, phrase seeds.
 A rest at the very end of a score is written but not read back (a UST's notes end where its last sung note does).
 A lyric that is phonemes (`k a cl`, how a `.ustx` carries a syllable its dictionary has no entry for) is written
 in kana (`かっ`), which a UST reader reads as the same sounds.

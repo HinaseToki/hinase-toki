@@ -46,6 +46,7 @@ and seed give the same performance, and a change in one place leaves the others 
 from __future__ import annotations
 
 import hashlib
+import math
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -94,6 +95,7 @@ TENSION, TENSION_MOST, TENSION_UNDER = 4.0, 0.0, 6.0
 # rests between them counted): on fast lines the levels of neighbouring notes swing, and the tone must not swing
 # with them at every note. None or 0: no limit (each note's own value, as before).
 TENSION_SLEW: float | None = 8.0
+TENSION_KEYS = ("per_db", "over", "under", "slew")  # what `perform(tension=)` and a voice's toki.json may set
 TENSION_LINES = True  # with a limit: every note of a line first gets the line's mean ten (a line's tone, not a note's)
 FIT = 1.5  # a note's fit (how far its level is brought to what dyn says) per unit of dynamics, up to FIT_MOST
 FIT_MOST = 0.7
@@ -224,8 +226,10 @@ class Feel:
         from; without it every line is taken as written.)"""
         import yaml
 
-        try:
-            raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        from . import _yaml
+
+        try:  # a note line's `on: 40` is the soft onset, not YAML's true
+            raw = _yaml.load(Path(path).read_text(encoding="utf-8")) or {}
         except (OSError, yaml.YAMLError) as e:
             raise ScoreError(f"{path}: {e}") from None
         if not isinstance(raw, dict):
@@ -653,7 +657,13 @@ class _Engine:
         breaths: str = "auto",
     ) -> None:
         self.score, self.want, self.seed, self.controls, self.breaths = score, want, seed, controls, breaths
-        own = tension or {}
+        own = dict(tension or {})
+        for k, v in own.items():  # a voice's mapping: numbers, 0 or more (slew: also None, no limit)
+            if k not in TENSION_KEYS:
+                raise ValueError(f"tension: unknown key {k!r} (one of {', '.join(TENSION_KEYS)})")
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
+            if not ok and not (k == "slew" and v is None):
+                raise ValueError(f"tension: {k} is a number, 0 or more (got {v!r})")
         self.tension = (
             float(own.get("per_db", TENSION)),
             float(own.get("under", TENSION_UNDER)),
@@ -827,9 +837,10 @@ class _Engine:
             new["gen"] = gen
         return new
 
-    def settled(self, done: list[Note]) -> dict[int, float]:
+    def settled(self, done: list[Note], own: Mapping[int, Collection[str]]) -> dict[int, float]:
         """The ten the engine wrote, made even over each line and limited in how fast it moves: {row: its new ten}
-        for the rows that change. A note with a ten of its own in the score is left out, and left alone.
+        for the rows that change. A note with a ten a person wrote (in the score, or on the note in a feel file:
+        `own`, the rows' pinned keys) is left out, and left alone.
 
         First every note of a line gets the line's mean: the mean of its notes' ten as written (inside `under` and
         `over`), weighted by the notes' seconds, rounded to the tenth (a line that runs through two parts of the
@@ -840,7 +851,7 @@ class _Engine:
         is spread over the notes on both sides of it, and a value that holds for long enough is kept."""
         if not self.slew or self.controls is None or "ten" not in self.controls:
             return {}
-        idx = [i for i, n in enumerate(self.rows) if _sung(n) and "ten" not in n.expr]
+        idx = [i for i, n in enumerate(self.rows) if _sung(n) and "ten" not in n.expr and "ten" not in own.get(i, ())]
         was = [round(10 * float(done[i].expr.get("ten", 0.0))) for i in idx]  # in tenths: whole numbers, exact
         if not any(was):
             return {}
@@ -916,8 +927,8 @@ class _Engine:
             dur = when[i + 1] - when[i]
             try:
                 new = self.expression(i, got, asked)
-                if new:
-                    out_rows[i] = n.replace(**new)
+                if new:  # what no person decided is marked as the engine's (Note._by_engine)
+                    out_rows[i] = n.replace(**new)._by_engine(set(new) - pinned.get(i, set()))
                     touched[i] = dict(new)
             except (ScoreError, TypeError, ValueError) as e:
                 raise ScoreError(f"feel notes, beat {starts[i]:g}: {e}") from None
@@ -932,8 +943,8 @@ class _Engine:
                     (round(end + 0.05, 4), 0.0),
                 ]
                 touched.setdefault(i, {})["fade"] = float(got["fade"])
-        for i, ten in self.settled(out_rows).items():
-            out_rows[i] = out_rows[i].replace(ten=ten or None)
+        for i, ten in self.settled(out_rows, pinned).items():  # the engine's still (Note._by_engine), not a person's
+            out_rows[i] = out_rows[i].replace(ten=ten or None)._by_engine({"ten"})
             if ten:
                 touched.setdefault(i, {})["ten"] = ten
             elif i in touched:
@@ -941,9 +952,11 @@ class _Engine:
                 if not touched[i]:
                     del touched[i]
         for i, by in enumerate(shift):  # a note that starts late is that much shorter, the one before it longer
-            if by:
-                out_rows[i - 1] = out_rows[i - 1].replace(beats=out_rows[i - 1].beats + by)
-                out_rows[i] = out_rows[i].replace(beats=out_rows[i].beats - by)
+            for j, more in ((i - 1, by), (i, -by)) if by else ():  # (each still known by the length it was written)
+                was = out_rows[j]
+                out_rows[j] = was.replace(beats=was.beats + more)._as_written(
+                    was.beats if was._written is None else was._written
+                )
         out = self.score._with(out_rows)
         points = _breaths(rows, when, self.lines, self.amount, starts, self.breaths)
         ends = {ln[-1] for ln in self.lines}
@@ -1218,7 +1231,7 @@ def _follow(done: Performance, recording: str) -> Performance:
         if i in levels and "dyn" not in done.pinned.get(i, set()):
             new["dyn"] = round(old.expr.get("dyn", 0.0) + 0.5 * levels[i], 1)
         if new:
-            rows[i] = rows[i].replace(**new)
+            rows[i] = rows[i].replace(**new)._by_engine(new)
             done.touched.setdefault(i, {}).update(new)
     done.score = score._with(rows)
     done.followed, done.plain = f"{Path(recording).name} (fit {fit:.0%})", False

@@ -12,6 +12,7 @@ the tempo map, curves, phrase seeds, and how to sing it (voice, seed, options, r
       - [か, A4, 1, {vib: 0.3}]
       - [-, 0, 0.5]
       - [ら, C5, 1, {phonemes: [r, a], ph_len: [0.04, null]}]
+      - [あ, D5, 2, {ten: -1.5, auto: [ten]}]   # auto: which of br, voi and ten the performance wrote, not a person
     curves:
       pitch: {points: [[12.0, 0], [12.4, 80]], unit: cents, mode: add, interp: linear}
     phrase_seeds: {3: 9}
@@ -24,6 +25,7 @@ from typing import Any
 
 import yaml
 
+from . import _limits, _yaml
 from ._audio import midi_to_note
 from .errors import ScoreError
 from .score import Curve, Note, Score
@@ -31,6 +33,11 @@ from .score import Curve, Note, Score
 # how to sing it, and what an OpenUtau project it came from says (its singer and phonemizer, the phoneme starts
 # moved by hand: hinase_toki.openutau keeps them)
 META = ("voice", "seed", "feel", "options", "rules", "lyrics", "time_signatures", "openutau_track", "openutau_offsets")
+
+# the expression whose mark "the performance wrote this, not a person" is kept with the note (`auto`): what the
+# warning of a score that leaves the trained range reads, so a performance saved and sung again is as quiet as it
+# was from memory. A value changed by hand in the file is a person's once its key is taken out of the list.
+AUTO = tuple(_limits.KEYS.values())
 
 
 def _note(row: Any, i: int) -> Note:
@@ -47,7 +54,11 @@ def _note(row: Any, i: int) -> Note:
             return Note.breath(beats)
         phonemes = extra.pop("phonemes", None)
         ph_len = extra.pop("ph_len", None)
-        return Note(lyric, pitch, beats, phonemes=phonemes, ph_len=ph_len, **{k: float(v) for k, v in extra.items()})
+        auto = extra.pop("auto", None) or []
+        if not isinstance(auto, list) or not all(isinstance(k, str) for k in auto):
+            raise ScoreError(f"auto: {auto!r} (the keys the performance wrote: [ten, voi])")
+        note = Note(lyric, pitch, beats, phonemes=phonemes, ph_len=ph_len, **{k: float(v) for k, v in extra.items()})
+        return note._by_engine(k for k in auto if k in AUTO)
     except (TypeError, ValueError) as e:  # a ScoreError is a ValueError: the note's own is named by its row too
         raise ScoreError(f"notes[{i}]: {e}") from None
 
@@ -96,7 +107,7 @@ def _curve(lane: Any, c: Any) -> Curve:
 
 def load(path: Path) -> Score:
     try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        raw = _yaml.load(Path(path).read_text(encoding="utf-8")) or {}  # a key written `on` is the word
     except yaml.YAMLError as e:
         raise ScoreError(f"{path}: {e}") from None
     try:
@@ -128,6 +139,9 @@ def save(score: Score, path: Path) -> None:
             extra["phonemes"] = list(n.phonemes)
         if n.ph_len:
             extra["ph_len"] = list(n.ph_len)
+        auto = sorted(n._auto & set(AUTO))
+        if auto:
+            extra["auto"] = auto
         row: list[Any] = [n.lyric, midi_to_note(n.midi) if n.midi is not None else 0, n.beats]
         if extra:
             row.append(extra)

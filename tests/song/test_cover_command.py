@@ -236,6 +236,20 @@ def test_toki_song_on_a_voice_with_only_folder_and_bias_never_raises_tension(tmp
     middle = (min(dyn) + max(dyn)) / 2
     under = [t for t, d in zip(ten, dyn) if d < middle]
     assert under and min(under) < 0  # the notes asked softer get less tense
+    # the takes sing from a .txt, which keeps no mark of who wrote a value: the song tells them the ten is the
+    # engine's (kept inside the voice's range, as toki sing keeps it), unless a person wrote one too
+    assert s.voice.get("engine_ten") is True
+    rows = list(toki.Score.load(s.score))
+    rows[1] = rows[1].replace(ten=1.5)
+    toki.Score(rows, 120).save(s.score)
+    s = sp.load(path)
+    kept = [n for n in toki.Score.load(rp._perform(s, s.score)) if n.midi is not None]
+    assert kept[1].expr["ten"] == 1.5 and "engine_ten" not in s.voice  # one of a person's: all sung as written
+    other = make_voice_dir(tmp_path / "other")
+    path.write_text(yaml.safe_dump({**raw, "voice": {"timbre": str(other)}}), encoding="utf-8")
+    s = sp.load(path)
+    rp._perform(s, s.score)
+    assert "engine_ten" not in s.voice  # a voice without tension: nothing to tell, the takes' recipe as it was
 
 
 def test_a_cover_keeps_breath_sounds_to_a_minimum_unless_asked(tmp_path):

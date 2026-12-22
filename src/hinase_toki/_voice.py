@@ -4,21 +4,27 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from . import _finish, _rough
+from . import _finish, _limits, _rough
 from ._audio import FT, Array
 from ._curves import (
+    LEVEL_KEYS,
     clamp_durations,
     dynamics_gain,
     fast_velocity,
     floor_vowels,
     gate,
+    head_window,
     high_notes,
+    level_shape,
     phoneme_curve,
     scale_durations,
     set_lengths,
@@ -26,7 +32,19 @@ from ._curves import (
 )
 from ._lanes import Lane, frame_times, per_note
 from ._lanes import apply as apply_lane
-from ._pitch import add_vibrato, center_notes, flatten_notes, lift_attacks, shape_pitch, sing_long, steady_notes
+from ._pitch import (
+    GESTURES,
+    add_vibrato,
+    center_notes,
+    consonant_tails,
+    flatten_notes,
+    gesture_pitch,
+    lift_attacks,
+    own_vibrato,
+    shape_pitch,
+    sing_long,
+    steady_notes,
+)
 from ._score import Note, frame_counts
 from ._session import (  # noqa: F401
     NOISE_GRAPHS,
@@ -46,12 +64,14 @@ log = logging.getLogger("hinase_toki")
 PAD = 0.3  # silence around each phrase in its own pass
 TEN_RAMP = 8  # frames a note's own tension moves over at its edges (wider than the other curves': no step heard)
 # the tension (logit) a voice with a tension predictor was trained on, where its toki.json names no "range": the
-# 5th and 95th percentile of Toki 1.6's training data. A note's ten never takes the tension sung out of it.
-TEN_RANGE = (-4.0, 2.5)
+# 5th and 95th percentile of Toki 1.6's training data (the one range, `_limits.TRAINED`). The ten the engine wrote
+# on a note never takes the tension sung out of it; a ten a person wrote is sung as written, and warned about.
+TEN_RANGE = _limits.TRAINED["tension"]
+TEN_MAP = ("per_db", "over", "under", "slew")  # a voice's own mapping of level to ten (`perform(tension=)`)
 
 
 def within(own: Array, ten: Array, span: tuple[float, float] | None) -> Array:
-    """The tension sung: the voice's own curve (predictor and bias) plus the notes' ten, where the ten is cut so
+    """The tension sung: the voice's own curve (predictor and bias) plus the engine's ten, where the ten is cut so
     that it never takes the sum out of span (low, high). The voice's own curve is never changed: where it is
     outside span by itself a ten may bring it nearer (or leave it), not further. span None: the plain sum."""
     fed = own + ten
@@ -59,6 +79,84 @@ def within(own: Array, ten: Array, span: tuple[float, float] | None) -> Array:
         low, high = span
         fed = np.where(ten < 0, np.maximum(fed, np.minimum(own, low)), np.minimum(fed, np.maximum(own, high)))
     return np.asarray(fed, np.float32)
+
+
+def _without_ten(n: Note) -> Note:
+    return n.copy(expr={k: v for k, v in n.expr.items() if k != "ten"}) if "ten" in n.expr else n
+
+
+def _amount(x: object) -> bool:
+    """A number that is 0 or more (not NaN, not infinite, not true or false)."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x >= 0
+
+
+class _Ranged:
+    """The curves already said to leave the trained range: one warning per curve and render, also when phrases
+    are sung side by side (every seed's voice and every phrase's copy shares this). Sung one after the other, a
+    curve is said at the first phrase that leaves the range. Side by side (`clear(hold=True)`) what is found is
+    kept, the lowest phrase of each curve, and said by `flush` when all are sung: the same line, naming the same
+    phrase, however many sing at once."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._said: set[str] = set()
+        self._held: dict[str, tuple[int, tuple[float, float], tuple[float, float] | None]] | None = None
+
+    def clear(self, hold: bool = False) -> None:
+        """A new render (hold: nothing is said before `flush`)."""
+        with self._lock:
+            self._said.clear()
+            self._held = {} if hold else None
+
+    def due(self, name: str, phrase: int) -> bool:
+        """Whether this phrase may still be the one the curve's warning names."""
+        with self._lock:
+            if self._held is None:
+                return name not in self._said
+            return name not in self._held or phrase < self._held[name][0]
+
+    def say(self, name: str, phrase: int, out: tuple[float, float], span: tuple[float, float] | None = None) -> None:
+        """The curve leaves the range in this phrase (out: `_limits.beyond`; span: the range, None: the one of
+        `_limits.TRAINED`): said now, or kept for `flush`."""
+        with self._lock:
+            if self._held is not None:
+                if name not in self._held or phrase < self._held[name][0]:
+                    self._held[name] = (phrase, out, span)
+                return
+            if name in self._said:
+                return
+            self._said.add(name)
+            _out_of_range(name, phrase, out, span)
+
+    def flush(self) -> None:
+        """Says what was kept, each curve once, and holds nothing more."""
+        with self._lock:
+            held, self._held = self._held or {}, None
+            for name in _limits.KEYS:
+                if name in held and name not in self._said:
+                    self._said.add(name)
+                    _out_of_range(name, *held[name])
+
+
+def _out_of_range(name: str, phrase: int, out: tuple[float, float], span: tuple[float, float] | None = None) -> None:
+    if out[0] != out[0]:  # a NaN in the score
+        log.warning(
+            "%s is not a number where the score sets it in phrase %d: nothing the voice was trained on "
+            "(sung as written)",
+            name,
+            phrase,
+        )
+        return
+    log.warning(
+        "%s reaches %.1f to %.1f %s where the score sets it in phrase %d: outside what the voice was trained "
+        "on (%g to %g) and further than the voice goes there by itself; its tone there is a guess (sung as "
+        "written)",
+        name,
+        *out,
+        _limits.UNITS[name],
+        phrase,
+        *(span or _limits.TRAINED[name]),
+    )
 
 
 class Voice:
@@ -84,6 +182,7 @@ class Voice:
         self.ids: dict[str, int] = json.loads(_one(ac, "*.phonemes.json").read_text(encoding="utf-8"))
         self.flags = {**_flags(ac), **_flags(self.var_dir)}
         self._told: set[str] = set()
+        self._ranged = _Ranged()  # the curves already said to leave the trained range (once per render)
         self.dict = read_dictionary(ac / "dictionary-ja.txt")
         meta = self.dir / "toki.json"
         raw = json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {}
@@ -93,14 +192,23 @@ class Voice:
         ten = raw.get("tension") or {}
         self.ten_dir: Path | None = self.dir / ten["folder"] if ten else None
         self.ten_bias = float(ten.get("bias", 0.0))
-        # how the performance turns a note's asked level into tension, where the voice says (perform.tension_map)
-        self.ten_map = {k: float(ten[k]) for k in ("per_db", "over", "under", "slew") if ten.get(k) is not None}
+        # how the performance turns a note's asked level into tension, where the voice says (`perform(tension=)`)
+        self.ten_map: dict[str, float] = {}
+        for k in TEN_MAP:
+            if ten.get(k) is not None:
+                if not _amount(ten[k]):
+                    raise NotAVoice(f'{meta}: "tension": "{k}" is a number, 0 or more (got {ten[k]!r})')
+                self.ten_map[k] = float(ten[k])
         if "slew" in ten and not ten["slew"]:
             self.ten_map["slew"] = 0.0  # null or 0: no limit on how fast the notes' ten moves
-        # the tension the voice was trained on ("range": [low, high]; null: any): what the notes' ten is kept inside
+        # the tension the voice was trained on ("range": [low, high]; null: any): what the engine's ten is kept
+        # inside, and what a person's ten is held against for the warning
         span = ten.get("range", TEN_RANGE) if ten else None
         if span is not None and not (
-            isinstance(span, (list, tuple)) and len(span) == 2 and float(span[0]) <= float(span[1])
+            isinstance(span, (list, tuple))
+            and len(span) == 2
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in span)
+            and span[0] <= span[1]
         ):
             raise NotAVoice(f'{meta}: "tension": "range" is [low, high] or null (got {span!r})')
         self.ten_range: tuple[float, float] | None = (float(span[0]), float(span[1])) if span is not None else None
@@ -153,6 +261,7 @@ class Voice:
         if seed not in self._seeded:
             v = Voice(self.dir, self._make, seed=seed)
             v.timing = self.timing
+            v._ranged = self._ranged
             if self.noise_inputs:
                 v._sessions = self._sessions
             self._seeded[seed] = v
@@ -240,7 +349,7 @@ class Voice:
             },
         )[0]
         raw_pitch = np.array(pitch, copy=True)
-        pitch = self.shape(pitch, base, notes, nf, o)
+        pitch, vib = self.shaped(pitch, base, notes, nf, o, beat, consonant_tails(words, durs, ph_note))
         z = np.zeros((1, n_frames), np.float32)
         kinds = self._kinds()
         curves = dict(
@@ -261,7 +370,17 @@ class Voice:
         )
         if self.ten_dir is not None:
             curves["tension"] = self.tension(ph, durs, pitch, o)
-        return Plan(notes, nf, ph, durs, ph_note, words, pitch, curves, raw_pitch, raw_durs)
+        return Plan(notes, nf, ph, durs, ph_note, words, pitch, curves, raw_pitch, raw_durs, beat, vib)
+
+    def vibratos(self, notes: list[Note], nf: list[int], o: Options) -> Array | None:
+        """The notes' own vibratos as `shape` puts them into the pitch, [1, n], each a share of its depth
+        (hinase_toki._pitch.own_vibrato): what a level that follows the vibrato (lvib) moves with. Kept with the plan
+        (Plan.vib), so that it stays the vibrato of the pitch that is sung when phoneme lengths are changed by hand
+        (both are stretched alike) and where the pitch is predicted again. None: no note asks for such a level.
+        (With the option hold_late the pitch's vibrato is limited after it is added: `shaped` gives what is left.)"""
+        if not any(n.expr.get("lvib") for n in notes):
+            return None
+        return own_vibrato(nf, notes, o.vib_jitter).astype(np.float32)[None]
 
     def tension(
         self,
@@ -290,10 +409,42 @@ class Voice:
         )[0]
         return (got + self.ten_bias).astype(np.float32)
 
-    def shape(self, pitch: Array, base: Array, notes: list[Note], nf: list[int], o: Options) -> Array:
+    def shaped(
+        self,
+        pitch: Array,
+        base: Array,
+        notes: list[Note],
+        nf: list[int],
+        o: Options,
+        beat: float | None = None,
+        tails: list[int] | None = None,
+    ) -> tuple[Array, Array | None]:
+        """The pitch model's line as it is sung (`shape`), and with it the notes' own vibratos as they are in that
+        line (`vibratos`; None where no note asks for a level that follows its vibrato): what a plan keeps as
+        Plan.vib."""
+        wave = self.vibratos(notes, nf, o)
+        left = [] if wave is None else [wave]
+        line = self.shape(pitch, base, notes, nf, o, beat, left, tails)
+        return line, left[0] if left else None
+
+    def shape(
+        self,
+        pitch: Array,
+        base: Array,
+        notes: list[Note],
+        nf: list[int],
+        o: Options,
+        beat: float | None = None,
+        left: list[Array] | None = None,
+        tails: list[int] | None = None,
+    ) -> Array:
         """The pitch model's line [1, n] as it is sung: notes kept on pitch, held level, vibrato, each note's own
-        scoop / fall / cents / portamento, then the song's pitch lane. One chain for a first plan and for every
-        prediction after it (replan, retake), so a phrase predicted again is shaped like the rest."""
+        scoop / fall / cents / portamento and gestures (kobushi, flip, ovs, drop), then the song's pitch lane. One
+        chain for a first plan and for every prediction after it (replan, retake), so a phrase predicted again is
+        shaped like the rest. beat: the seconds of a beat (the notes' written lengths, for the gestures). left:
+        the notes' own vibratos (`vibratos`) in a list, where a level follows them; the list is given what a hold
+        that comes after the vibrato (hold_late) leaves of them instead. tails: the frames at each note's end that hold
+        the next note's consonants (consonant_tails), where the gestures at a note's end stop."""
         limits = [n.expr.get("center") for n in notes]
         if o.center is not None or any(x is not None for x in limits):
             pitch = center_notes(
@@ -317,8 +468,15 @@ class Voice:
         if o.natural:
             pitch = sing_long(pitch, nf, notes, jitter=o.vib_jitter)
         if o.hold_late:
-            pitch = steady_notes(pitch, nf, notes, o.attack, o.hold)
+            held = steady_notes(pitch, nf, notes, o.attack, o.hold)
+            if left:  # the hold has taken from the vibratos: what is left of each, as a share of its depth
+                size = per_note(nf, [abs(n.expr.get("vib", 0.0)) if n.midi is not None else 0.0 for n in notes])
+                bare = steady_notes(pitch - left[0] * size, nf, notes, o.attack, o.hold)
+                left[0] = np.where(size > 0, (held - bare) / np.maximum(size, 1e-9), 0.0).astype(np.float32)
+            pitch = held
         pitch = shape_pitch(pitch, nf, notes)
+        if any(n.expr.keys() & GESTURES for n in notes):  # kobushi, flip, ovs, drop
+            pitch = gesture_pitch(pitch, nf, notes, beat, tails)
         lane = self.lanes.get("pitch")
         shaped: Array = apply_lane(
             pitch,
@@ -373,6 +531,8 @@ class Voice:
             sung = np.concatenate([np.full(d, float(p in SUNG), np.float32) for p, d in zip(ph, durs)])
             amount = apply_lane(amount, lane, frame_times(self.t0, n, FT)) * sung
         amount = np.clip(amount[0], 0.0, 1.0)
+        if any("rough_len" in n.expr for n in notes):  # rough over the note's first rough_len seconds alone
+            amount = amount * head_window(ph, durs, ph_note, notes, "rough_len")
         if not amount.any():
             return {}
         default = _rough.code(_rough.DEFAULT)
@@ -409,6 +569,49 @@ class Voice:
             np.array([durs], np.int64),
             sum(durs),
         )
+
+        def curve(key: str, vo: bool = False) -> Array:
+            return phoneme_curve(ph, durs, ph_note, notes, key, vo)[None]
+
+        shaped = self._shaped(plan, o, notes, self.lanes)
+        times = frame_times(self.t0, n_frames, FT)
+        f0 = (440 * 2 ** ((pitch - 69) / 12)).astype(np.float32)
+        extra = {}
+        if self.flags.get("use_key_shift_embed"):
+            extra["gender"] = apply_lane(curve("gen"), self.lanes.get("gender"), times)
+        if self.flags.get("use_speed_embed"):
+            vel = fast_velocity(nf, o.speed) if o.speed != 1.0 else np.ones((1, n_frames), np.float32)
+            if any("vel" in n.expr for n in notes):
+                vel = vel * per_note(nf, [n.expr.get("vel", 1.0) for n in notes])
+            extra["velocity"] = apply_lane(vel, self.lanes.get("velocity"), times).astype(np.float32)
+        if self.flags.get("use_energy_embed"):
+            extra["energy"] = curves["energy"].astype(np.float32)
+        if "tension" in shaped:
+            extra["tension"] = shaped["tension"]
+        for key, flag in (("gen", "use_key_shift_embed"), ("ten", "use_tension_embed")):
+            if not self.flags.get(flag) and key not in self._told and any(n.expr.get(key) for n in notes):
+                self._told.add(key)
+                log.warning("this export has no control for %s: ignored", key)
+        feeds = {
+            **extra,
+            "tokens": tokens,
+            "durations": ph_dur,
+            "f0": f0,
+            "breathiness": shaped["breathiness"],
+            "voicing": shaped["voicing"],
+            "depth": np.array(o.depth, np.float32),
+            "steps": np.array(o.steps, np.int64),
+        }
+        self._ranges(plan, o, feeds)
+        dyn = apply_lane(curve("dyn"), self.lanes.get("dynamics"), times)
+        if any(n.expr.keys() & LEVEL_KEYS for n in notes):  # a soft onset (on), a level that follows the vibrato (lvib)
+            dyn = (dyn + self.level(plan, o)[None]).astype(dyn.dtype)
+        return feeds, dyn
+
+    def _shaped(self, plan: Plan, o: Options, notes: list[Note], lanes: Mapping[str, Any]) -> dict[str, Array]:
+        """Breathiness, voicing and (a voice that takes it) tension as the acoustic graph is given them: the voice's
+        own prediction with these notes' br, voi and ten, the options' shaping and these curves over the song."""
+        nf, ph, durs, ph_note, curves = plan.nf, plan.ph, plan.durs, plan.ph_note, plan.curves
         breath, voicing = curves["breathiness"], curves["voicing"]
         if o.floor is not None:
             voicing = floor_vowels(ph, durs, voicing, o.floor, o.floor_release)
@@ -426,39 +629,66 @@ class Voice:
         if o.dyn_timbre:  # louder is also a fuller, less airy voice
             d = curve("dyn", True)
             voicing, breath = voicing + o.dyn_timbre * d, breath - o.dyn_timbre * d
-        times = frame_times(self.t0, n_frames, FT)
-        breath = apply_lane(breath, self.lanes.get("breathiness"), times)
-        voicing = apply_lane(voicing, self.lanes.get("voicing"), times)
-        f0 = (440 * 2 ** ((pitch - 69) / 12)).astype(np.float32)
-        extra = {}
-        if self.flags.get("use_key_shift_embed"):
-            extra["gender"] = apply_lane(curve("gen"), self.lanes.get("gender"), times)
-        if self.flags.get("use_speed_embed"):
-            vel = fast_velocity(nf, o.speed) if o.speed != 1.0 else np.ones((1, n_frames), np.float32)
-            if any("vel" in n.expr for n in notes):
-                vel = vel * per_note(nf, [n.expr.get("vel", 1.0) for n in notes])
-            extra["velocity"] = apply_lane(vel, self.lanes.get("velocity"), times).astype(np.float32)
-        if self.flags.get("use_energy_embed"):
-            extra["energy"] = curves["energy"].astype(np.float32)
-        if self.flags.get("use_tension_embed"):
-            ten = phoneme_curve(ph, durs, ph_note, notes, "ten", ramp=TEN_RAMP)[None]
-            fed = within(curves["tension"], ten, self.ten_range)  # a lane (the song's own curve) is sung as written
-            extra["tension"] = apply_lane(fed, self.lanes.get("tension"), times).astype(np.float32)
-        for key, flag in (("gen", "use_key_shift_embed"), ("ten", "use_tension_embed")):
-            if not self.flags.get(flag) and key not in self._told and any(n.expr.get(key) for n in notes):
-                self._told.add(key)
-                log.warning("this export has no control for %s: ignored", key)
-        feeds = {
-            **extra,
-            "tokens": tokens,
-            "durations": ph_dur,
-            "f0": f0,
-            "breathiness": breath.astype(np.float32),
-            "voicing": voicing.astype(np.float32),
-            "depth": np.array(o.depth, np.float32),
-            "steps": np.array(o.steps, np.int64),
+        times = frame_times(self.t0, sum(durs), FT)
+        out = {
+            "breathiness": apply_lane(breath, lanes.get("breathiness"), times).astype(np.float32),
+            "voicing": apply_lane(voicing, lanes.get("voicing"), times).astype(np.float32),
         }
-        return feeds, apply_lane(curve("dyn"), self.lanes.get("dynamics"), times)
+        if self.flags.get("use_tension_embed"):
+            # the ten the engine wrote is kept inside the range the voice knows; a ten a person wrote and a lane
+            # (the song's own curve) are sung as written, and `_ranges` warns of them
+            mine = [n if "ten" in n.auto else _without_ten(n) for n in notes]
+            theirs = [_without_ten(n) if "ten" in n.auto else n for n in notes]
+            fed = within(
+                curves["tension"], phoneme_curve(ph, durs, ph_note, mine, "ten", ramp=TEN_RAMP)[None], self.ten_range
+            )
+            fed = fed + phoneme_curve(ph, durs, ph_note, theirs, "ten", ramp=TEN_RAMP)[None]
+            out["tension"] = apply_lane(fed, lanes.get("tension"), times).astype(np.float32)
+        return out
+
+    def ranges(self, plan: Plan, o: Options) -> None:
+        """The warning of :meth:`conditions` for a plan that is not sung again (a phrase taken from the phrase
+        cache is the same take, so it is said of it too). Nothing is run."""
+        self._ranges(plan, o, None)
+
+    def _ranges(self, plan: Plan, o: Options, feeds: dict[str, Array] | None) -> None:
+        """One warning per curve and render where what a person wrote (a note's br, voi or ten, a curve over the
+        song) takes breathiness, voicing or tension on the sung vowels out of the range the voices were trained on
+        (hinase_toki._limits.TRAINED), further than it would be without. What the voice predicts by itself and
+        what the engine wrote (the performance, a score rule, the options) is not the score's and is never
+        reported. Nothing is changed: a score is sung as written. feeds: what the graph is given (None: worked
+        out here, and only when a person wrote on one of these curves)."""
+        names = [
+            name
+            for name, key in _limits.KEYS.items()
+            if (name != "tension" or self.flags.get("use_tension_embed"))
+            and self._ranged.due(name, self.phrase)
+            and (self.lanes.get(name) is not None or any(n.expr.get(key) and key not in n.auto for n in plan.notes))
+        ]
+        if not names:
+            return
+        if feeds is None:
+            feeds = self._shaped(plan, o, plan.notes, self.lanes)
+        keys = {_limits.KEYS[name] for name in names}  # the same curves again, without what a person wrote
+        notes = [n.copy(expr={k: v for k, v in n.expr.items() if k not in keys or k in n.auto}) for n in plan.notes]
+        base = self._shaped(plan, o, notes, {k: v for k, v in self.lanes.items() if k not in names})
+        sung = np.repeat([p in SUNG for p in plan.ph], plan.durs)  # on a consonant the voice's own is far outside
+        for name in names:
+            span = self.ten_range if name == "tension" else None  # the voice's own range, where it names one
+            out = _limits.beyond(name, feeds[name], base[name], sung, span)
+            if out is None:
+                continue
+            self._ranged.say(name, self.phrase, out, span)
+
+    def level(self, plan: Plan, o: Options) -> Array:
+        """What the notes' `on` and `lvib` add to a plan's dynamics (dB per frame; hinase_toki._curves.level_shape).
+        The level vibrato moves with the vibrato that is in the plan's pitch (Plan.vib); a plan that does not carry
+        it (its notes were given the key afterwards) with the vibrato its notes ask for on the frames they have."""
+        wave, kept = None, plan.vib
+        if any(n.expr.get("lvib") for n in plan.notes):
+            fits = kept is not None and kept.shape == (1, sum(plan.durs))
+            wave = kept[0] if kept is not None and fits else own_vibrato(plan.nf, plan.notes, o.vib_jitter)
+        return level_shape(plan.ph, plan.durs, plan.ph_note, plan.notes, wave)
 
     def acoustic(self, plan: Plan, o: Options) -> tuple[Array, Array, Array]:
         """The mel spectrogram, f0 [1, n] (Hz) and the dynamics (dB per frame) of a plan (its notes' br, dyn, gen and

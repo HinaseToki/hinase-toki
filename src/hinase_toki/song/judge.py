@@ -303,7 +303,9 @@ def breaths(y: np.ndarray, sr: int, notes: list[Sung], tr=None) -> dict:
 
 def clicks(y: np.ndarray, sr: int) -> int:
     d2 = np.abs(np.diff(y, 2))
-    w = int(0.02 * sr)
+    if not len(d2):  # a take of one or two samples has no step to be a click
+        return 0
+    w = max(1, min(int(0.02 * sr), len(d2)))  # (a take shorter than the 20 ms window: its whole length)
     loc = np.sqrt(np.convolve(d2**2, np.ones(w) / w, "same")) + 1e-5
     return int(((d2 > 10 * loc) & (d2 > 0.03)).sum())
 

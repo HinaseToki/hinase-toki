@@ -151,7 +151,7 @@ def _mix_and_report(
     for i, v in enumerate(s.voices):  # 7b. the other sung parts, each from its own score, beside the lead
         seed = int(v.get("seed", 21 + i))
         wav = tk.sing(
-            s.voice,
+            {k: x for k, x in s.voice.items() if k != "engine_ten"},  # its own score: what it holds a person wrote
             s.folder / v["score"],
             s.tempo,
             s.work / "voices",

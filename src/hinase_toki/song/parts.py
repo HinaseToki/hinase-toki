@@ -169,6 +169,9 @@ class PhraseCache:
             "engine": ENGINE,
             "exports": [self._print(v.dir)],
         }
+        mine = [i for i, n in enumerate(notes) if "ten" in n.auto]
+        if mine:  # the engine's ten is kept inside the voice's range, a person's is not: another take
+            parts["engine_ten"] = mine
         return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:20]
 
     def sing(self, v: en.Voice, notes: list[en.Note], beat: float, o: en.Options, k: int) -> en.Phrase:

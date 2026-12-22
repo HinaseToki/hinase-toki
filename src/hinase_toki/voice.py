@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from . import _voice
+from . import _limits, _voice
 from . import perform as _perform
 from . import plan as _plan
 from . import rules as _rules
@@ -98,6 +98,18 @@ def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
         "vib_delay",
         "vib_in",
         "vib_out",
+        "vib_grow",
+        "vib_ramp",
+        "vib_at",
+        "kobushi",
+        "kobushi_n",
+        "flip",
+        "ovs",
+        "drop",
+        "drop_ms",
+        "lvib",
+        "on",
+        "rough_len",
         "phonemes",
         "ph_len",
         "pitch",
@@ -221,7 +233,9 @@ class Voice:
         """The score with this voice's score rules applied (what :meth:`sing` sings)."""
         tempo, notes = score._for_engine()
         _rules.apply(notes, 60 / tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
-        return score._with([Note._from_engine(n).replace(beats=o.beats) for n, o in zip(notes, score)])
+        return score._with(
+            [Note._from_engine(n).replace(beats=o.beats)._as_written(o._written) for n, o in zip(notes, score)]
+        )
 
     def plan(
         self,
@@ -244,6 +258,15 @@ class Voice:
             raise ScoreError("the score has no notes to sing")
         self._check_lyrics(score)
         self._check_controls(score)
+        high = _limits.too_high(self.info.name, [n.midi for n in score if n.lyric not in ("", "AP")])
+        if high:
+            _voice.log.warning(
+                "%d notes at %s or above (the highest %s): %s loses its pitch there",
+                high["notes"],
+                high["from"],
+                high["highest"],
+                self.info.name,
+            )
         done = self.perform(score, feel, tempo=tempo, seed=seed, options=options)
         score = done.score
         beat_tempo, notes = score._for_engine(tempo)

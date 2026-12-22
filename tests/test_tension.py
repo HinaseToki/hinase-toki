@@ -53,8 +53,8 @@ def test_a_voice_without_a_predictor_runs_none_and_sends_no_tension(voice):
 
 def test_a_declared_predictor_runs_on_the_voices_lengths_and_pitch_and_its_bias_is_added(tmp_path):
     StandIn.calls = []
-    v = Voice(_tension_voice(tmp_path / "v", bias=0.5, range=None), feel="plain", _session=WithTension)
-    v.sing(toki.Score([N("か", 69, 2), N("ら", 71, 2, ten=3.0), N.rest(1)], 120))  # "range": null: the plain sum
+    v = Voice(_tension_voice(tmp_path / "v", bias=0.5), feel="plain", _session=WithTension)
+    v.sing(toki.Score([N("か", 69, 2), N("ら", 71, 2, ten=3.0), N.rest(1)], 120))
     calls = dict(StandIn.calls)
     ling, ten, var, ac = calls["tenling"], calls["tenvar"], calls["variance"], calls["acoustic"]
     assert set(ling) == {"tokens", "ph_dur"} and (ling["ph_dur"] == var["ph_dur"]).all()
@@ -152,19 +152,22 @@ def test_a_voice_may_carry_its_own_tension_mapping(tmp_path):
 
 
 # ---------------------------------------------------------------- the limits: the trained range, and how fast
-def _fed(tmp_path, ten, bias=0.5, **entry):
-    """The tension the acoustic graph is given for two notes, the second with this ten (the predictor answers 1)."""
+def _fed(tmp_path, ten, bias=0.5, person=False, **entry):
+    """The tension the acoustic graph is given for two notes, the second with this ten (the predictor answers 1):
+    written by the engine (as the performance marks what it writes), or by a person."""
     StandIn.calls = []
     root = tmp_path / f"v{len(list(tmp_path.iterdir()))}"
     v = Voice(_tension_voice(root, bias=bias, **entry), feel="plain", _session=WithTension)
-    v.sing(toki.Score([N("か", 69, 2), N("ら", 71, 2, ten=ten), N.rest(1)], 120))
+    note = N("ら", 71, 2, ten=ten)
+    v.sing(toki.Score([N("か", 69, 2), note if person else note._by_engine({"ten"}), N.rest(1)], 120))
     return dict(StandIn.calls)["acoustic"]["tension"][0]
 
 
-def test_a_notes_ten_never_takes_the_tension_out_of_the_range_the_voice_was_trained_on(tmp_path):
-    from hinase_toki import _voice
+def test_the_engines_ten_never_takes_the_tension_out_of_the_range_the_voice_was_trained_on(tmp_path):
+    from hinase_toki import _limits, _voice
 
     assert _voice.TEN_RANGE == (-4.0, 2.5)  # where toki.json names none: Toki 1.6's (docs/voices.md)
+    assert _voice.TEN_RANGE is _limits.TRAINED["tension"]  # one range: the warning's and the limit's
     up = _fed(tmp_path, 3.0)  # 1 predicted + 0.5 bias = 1.5, and the note asks 3 more
     assert up.min() == np.float32(1.5) and up.max() == np.float32(2.5)  # cut at the top of the range, not 4.5
     down = _fed(tmp_path, -9.0)
@@ -176,6 +179,103 @@ def test_a_notes_ten_never_takes_the_tension_out_of_the_range_the_voice_was_trai
     assert _fed(tmp_path, 3.0, range=[-2.0, 2.0]).max() == np.float32(2.0)
     free = _fed(tmp_path, -9.0, range=None)
     assert free.min() == np.float32(-7.5)  # "range": null: no limit
+
+
+def test_a_ten_a_person_wrote_is_sung_as_written_and_warned_about_against_the_voices_own_range(tmp_path, caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+        assert _fed(tmp_path, 3.0).max() == np.float32(2.5)  # the engine's: cut, and nothing to say
+        assert not [r for r in caplog.records if "trained" in r.getMessage()]
+        assert _fed(tmp_path, 3.0, person=True).max() == np.float32(4.5)  # a person's: the plain sum
+        assert _fed(tmp_path, -9.0, person=True).min() == np.float32(-7.5)
+        said = [r.getMessage() for r in caplog.records if "trained" in r.getMessage()]
+        assert len(said) == 2 and all("-4 to 2.5" in m and "sung as written" in m for m in said)
+        caplog.clear()
+        assert _fed(tmp_path, 1.0, person=True, range=[-2.0, 2.0]).max() == np.float32(2.5)
+        said = [r.getMessage() for r in caplog.records if "trained" in r.getMessage()]
+        assert len(said) == 1 and "(-2 to 2)" in said[0]  # held against the range the voice names
+        caplog.clear()
+        assert _fed(tmp_path, 1.0, person=True).max() == np.float32(2.5)  # inside the engine's own range: quiet
+        assert not [r for r in caplog.records if "trained" in r.getMessage()]
+
+
+def test_a_persons_ten_beside_the_engines_each_keeps_its_own_rule(tmp_path):
+    StandIn.calls = []
+    v = Voice(_tension_voice(tmp_path / "v", bias=0.5), feel="plain", _session=WithTension)
+    rows = [N("か", 69, 4, ten=-9.0)._by_engine({"ten"}), N.rest(2), N("ら", 71, 4, ten=-9.0), N.rest(1)]
+    v.sing(toki.Score(rows, 120))
+    fed = [c["tension"][0] for name, c in StandIn.calls if name == "acoustic"]
+    assert [float(x.min()) for x in fed] == pytest.approx(
+        [-4.0, -7.5], abs=1e-5
+    )  # the engine's cut at the range, the person's as written
+    StandIn.calls = []
+    v.sing(toki.Score([rows[0], rows[2], N.rest(1)], 120))  # in one phrase, side by side
+    one = dict(StandIn.calls)["acoustic"]["tension"][0]
+    assert one.min() == pytest.approx(-7.5, abs=1e-5) and (one[: len(one) // 3] >= -4.0 - 1e-5).all()
+
+
+def test_the_engines_ten_and_a_persons_of_the_same_size_are_two_phrases_to_the_phrase_cache(tmp_path):
+    from hinase_toki import plan as _plan
+
+    v = Voice(_tension_voice(tmp_path / "v", bias=0.5), feel="plain", _session=WithTension)
+    keys = []
+    for person in (True, False):
+        note = N("ら", 71, 2, ten=-9.0)
+        plan = v.plan(toki.Score([N("か", 69, 2), note if person else note._by_engine({"ten"}), N.rest(1)], 120))
+        keys.append(_plan.phrase_key(v._engine, plan.phrases[0], plan))
+    assert keys[0] != keys[1]  # one is sung as written, one inside the range: not the same take
+
+
+def test_a_song_tells_its_takes_that_every_ten_in_their_score_is_the_engines(tmp_path, caplog):
+    """toki song and toki cover sing from a .txt, which keeps no mark: --engine-ten says whose the ten is."""
+    import logging
+    from dataclasses import replace
+
+    from hinase_toki.song import _en as en
+    from hinase_toki.song import parts as pt
+    from hinase_toki.song import sing_exact
+    from hinase_toki.song import spec as sp
+    from hinase_toki.song import takes as tk
+
+    score = tmp_path / "s.txt"
+    score.write_text("tempo: 120\nか A4 2\nら B4 2 ten=-9\n- 0 1\n", encoding="utf-8")
+    v = Voice(_tension_voice(tmp_path / "v", bias=0.5), feel="plain", _session=WithTension)._engine
+    for flag, low in ((False, -7.5), (True, -4.0)):  # a person's: as written; the engine's: inside the range
+        StandIn.calls = []
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+            sing_exact.render(tmp_path / "v", score, 120, tmp_path / "o.wav", en.Options(), voice=v, engine_ten=flag)
+        assert dict(StandIn.calls)["acoustic"]["tension"][0].min() == pytest.approx(low, abs=1e-5)
+        assert bool([r for r in caplog.records if "trained" in r.getMessage()]) is not flag  # and only a person's
+    args = tk.command({**sp.VOICE, "timbre": str(tmp_path / "v"), "engine_ten": True}, score, 120, tmp_path / "o", 1)
+    assert "--engine-ten" in args
+    assert "--engine-ten" not in tk.command({**sp.VOICE, "timbre": str(tmp_path / "v")}, score, 120, tmp_path / "o", 1)
+    notes = en.read_score(score)
+    marked = [replace(n, auto=n.auto | {"ten"}) if "ten" in n.expr else n for n in notes]
+    cache = pt.PhraseCache(tmp_path / "cache")
+    assert cache.key(v, notes, 0.5, en.Options()) != cache.key(v, marked, 0.5, en.Options())  # two takes, two files
+
+
+def test_a_tension_mapping_that_is_no_number_or_under_zero_is_refused_by_name(tmp_path):
+    for i, (key, bad) in enumerate(
+        [("slew", float("nan")), ("slew", -1.0), ("under", -2.0), ("per_db", -0.5), ("over", "much"), ("over", True)]
+    ):
+        with pytest.raises(NotAVoice, match=f'"{key}" is a number, 0 or more'):
+            Voice(_tension_voice(tmp_path / f"v{i}", **{key: bad}), _session=WithTension)
+        with pytest.raises(ValueError, match=f"tension: {key} is a number, 0 or more"):
+            perform.perform(_sections_score(), _feel(0.8), controls={"ten"}, tension={key: bad})
+    with pytest.raises(ValueError, match="tension: slew is a number") as e:
+        perform.perform(_sections_score(), _feel(0.8), controls={"ten"}, tension={"slew": float("inf")})
+    assert "convert" not in str(e.value)
+    with pytest.raises(ValueError, match="unknown key 'sleww'"):
+        perform.perform(_sections_score(), _feel(0.8), controls={"ten"}, tension={"sleww": 1.0})
+    for i, bad in enumerate((["low", "high"], [None, 2.0], [float("nan"), 1.0], [True, 2.0])):
+        with pytest.raises(NotAVoice, match="range"):  # a range of things that are no numbers: no bare ValueError
+            Voice(_tension_voice(tmp_path / f"r{i}", range=bad), _session=WithTension)
+    free = perform.perform(_sections_score(), _feel(0.8), controls={"ten"}, tension={"slew": None})
+    zero = perform.perform(_sections_score(), _feel(0.8), controls={"ten"}, tension={"slew": 0})
+    assert [n.expr for n in free.score] == [n.expr for n in zero.score]  # None or 0: no limit
 
 
 def test_the_voices_own_tension_is_never_changed_where_it_lies_outside_the_range():
@@ -218,7 +318,7 @@ def _settled(asks, beats, tension=None, own=(), sections=None):
     _, under, over = eng.tension
     wrote = [None if t is None else t if i in own else float(np.clip(t, -under, over)) for i, t in enumerate(asks)]
     done = [n if t is None or i in own or not t else n.replace(ten=t) for i, (n, t) in enumerate(zip(rows, wrote))]
-    new = eng.settled(done)
+    new = eng.settled(done, {})
     return [None if t is None else new.get(i, t) for i, t in enumerate(wrote)]
 
 
@@ -307,6 +407,30 @@ def test_a_performance_keeps_to_the_slew_on_every_pair_of_neighbours_and_stays_i
                     not lines and slew != 20.0
                 ):  # each note's own value: the limit is what holds them, and it is reached
                     assert any(d == pytest.approx(allowed) for d, allowed in pairs)
+
+
+def test_a_ten_written_on_a_note_in_a_feel_file_is_kept_and_left_out_of_the_mean_and_the_limit():
+    score = _fast()
+    base = perform.perform(score, "lead", seed=2, controls={"ten"})
+    rows = list(base.score)
+    line = [i for i, n in enumerate(rows) if n.midi is not None][:11]
+    assert len({rows[i].expr.get("ten", 0.0) for i in line}) <= 2 and all(
+        "ten" in rows[i]._auto for i in line if "ten" in rows[i].expr
+    )
+    at = round(_starts(score)[line[3]], 4)
+    for pin in (2.0, -6.0, 0.0):
+        feel = perform.Feel("lead", notes=[{"beat": at, "ten": pin}])
+        done = perform.perform(score, feel, seed=2, controls={"ten"})
+        got = list(done.score)
+        assert got[line[3]].expr.get("ten", 0.0) == pin  # as the person asked, not the line's mean
+        assert "ten" not in got[line[3]]._auto  # and a person's still: sung as written
+        assert "ten" in done.pinned[line[3]]
+        free = perform.perform(score, feel, seed=2, controls={"ten"}, tension={"slew": 0.0})
+        raw = [round(10 * list(free.score)[i].expr.get("ten", 0.0)) for i in line if i != line[3]]
+        others = {got[i].expr.get("ten", 0.0) for i in line if i != line[3]}
+        if len(others) == 1:  # the others: the mean of their own values, the pinned note no part of it
+            assert others == {round(sum(raw) / len(raw)) / 10}
+        assert all("ten" in got[i]._auto for i in line if i != line[3] and "ten" in got[i].expr)  # the engine's
 
 
 def _starts(score):
