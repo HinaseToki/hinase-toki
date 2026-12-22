@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 import time
 from collections.abc import Mapping
@@ -62,6 +63,31 @@ from .errors import LyricError, NotAVoice
 log = logging.getLogger("hinase_toki")
 PAD = 0.3  # silence around each phrase in its own pass
 TEN_RAMP = 8  # frames a note's own tension moves over at its edges (wider than the other curves': no step heard)
+# the tension (logit) a voice with a tension predictor was trained on, where its toki.json names no "range": the
+# 5th and 95th percentile of Toki 1.6's training data (the one range, `_limits.TRAINED`). The ten the engine wrote
+# on a note never takes the tension sung out of it; a ten a person wrote is sung as written, and warned about.
+TEN_RANGE = _limits.TRAINED["tension"]
+TEN_MAP = ("per_db", "over", "under", "slew")  # a voice's own mapping of level to ten (`perform(tension=)`)
+
+
+def within(own: Array, ten: Array, span: tuple[float, float] | None) -> Array:
+    """The tension sung: the voice's own curve (predictor and bias) plus the engine's ten, where the ten is cut so
+    that it never takes the sum out of span (low, high). The voice's own curve is never changed: where it is
+    outside span by itself a ten may bring it nearer (or leave it), not further. span None: the plain sum."""
+    fed = own + ten
+    if span is not None:
+        low, high = span
+        fed = np.where(ten < 0, np.maximum(fed, np.minimum(own, low)), np.minimum(fed, np.maximum(own, high)))
+    return np.asarray(fed, np.float32)
+
+
+def _without_ten(n: Note) -> Note:
+    return n.copy(expr={k: v for k, v in n.expr.items() if k != "ten"}) if "ten" in n.expr else n
+
+
+def _amount(x: object) -> bool:
+    """A number that is 0 or more (not NaN, not infinite, not true or false)."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x >= 0
 
 
 def _styled(notes: list[Note], key: str = "") -> bool:
@@ -84,7 +110,7 @@ class _Ranged:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._said: set[str] = set()
-        self._held: dict[str, tuple[int, tuple[float, float]]] | None = None
+        self._held: dict[str, tuple[int, tuple[float, float], tuple[float, float] | None]] | None = None
 
     def clear(self, hold: bool = False) -> None:
         """A new render (hold: nothing is said before `flush`)."""
@@ -99,17 +125,18 @@ class _Ranged:
                 return name not in self._said
             return name not in self._held or phrase < self._held[name][0]
 
-    def say(self, name: str, phrase: int, out: tuple[float, float]) -> None:
-        """The curve leaves the range in this phrase (out: `_limits.beyond`): said now, or kept for `flush`."""
+    def say(self, name: str, phrase: int, out: tuple[float, float], span: tuple[float, float] | None = None) -> None:
+        """The curve leaves the range in this phrase (out: `_limits.beyond`; span: the range, None: the one of
+        `_limits.TRAINED`): said now, or kept for `flush`."""
         with self._lock:
             if self._held is not None:
                 if name not in self._held or phrase < self._held[name][0]:
-                    self._held[name] = (phrase, out)
+                    self._held[name] = (phrase, out, span)
                 return
             if name in self._said:
                 return
             self._said.add(name)
-            _out_of_range(name, phrase, out)
+            _out_of_range(name, phrase, out, span)
 
     def flush(self) -> None:
         """Says what was kept, each curve once, and holds nothing more."""
@@ -121,7 +148,7 @@ class _Ranged:
                     _out_of_range(name, *held[name])
 
 
-def _out_of_range(name: str, phrase: int, out: tuple[float, float]) -> None:
+def _out_of_range(name: str, phrase: int, out: tuple[float, float], span: tuple[float, float] | None = None) -> None:
     if out[0] != out[0]:  # a NaN in the score
         log.warning(
             "%s is not a number where the score sets it in phrase %d: nothing the voice was trained on "
@@ -138,7 +165,7 @@ def _out_of_range(name: str, phrase: int, out: tuple[float, float]) -> None:
         *out,
         _limits.UNITS[name],
         phrase,
-        *_limits.TRAINED[name],
+        *(span or _limits.TRAINED[name]),
     )
 
 
@@ -175,6 +202,26 @@ class Voice:
         ten = raw.get("tension") or {}
         self.ten_dir: Path | None = self.dir / ten["folder"] if ten else None
         self.ten_bias = float(ten.get("bias", 0.0))
+        # how the performance turns a note's asked level into tension, where the voice says (`perform(tension=)`)
+        self.ten_map: dict[str, float] = {}
+        for k in TEN_MAP:
+            if ten.get(k) is not None:
+                if not _amount(ten[k]):
+                    raise NotAVoice(f'{meta}: "tension": "{k}" is a number, 0 or more (got {ten[k]!r})')
+                self.ten_map[k] = float(ten[k])
+        if "slew" in ten and not ten["slew"]:
+            self.ten_map["slew"] = 0.0  # null or 0: no limit on how fast the notes' ten moves
+        # the tension the voice was trained on ("range": [low, high]; null: any): what the engine's ten is kept
+        # inside, and what a person's ten is held against for the warning
+        span = ten.get("range", TEN_RANGE) if ten else None
+        if span is not None and not (
+            isinstance(span, (list, tuple))
+            and len(span) == 2
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in span)
+            and span[0] <= span[1]
+        ):
+            raise NotAVoice(f'{meta}: "tension": "range" is [low, high] or null (got {span!r})')
+        self.ten_range: tuple[float, float] | None = (float(span[0]), float(span[1])) if span is not None else None
         known = sorted(self.ten_dir.glob("*.phonemes.json")) if self.ten_dir is not None else []
         if known and json.loads(known[0].read_text(encoding="utf-8")) != self.ids:
             raise NotAVoice(f"{self.ten_dir}: its phonemes are not the acoustic model's")
@@ -553,7 +600,7 @@ class Voice:
                 own, vel = vel, vel * per_note(nf, [n.expr.get("vel", 1.0) for n in notes])
                 if _styled(notes, "vel"):
                     mine = per_note(nf, [float(_styled([n], "vel")) for n in notes]) > 0
-                    vel = np.where(mine, _limits.held(own, vel - own, _limits.VELOCITY), vel)
+                    vel = np.where(mine, within(own, vel - own, _limits.VELOCITY), vel)
             extra["velocity"] = apply_lane(vel, self.lanes.get("velocity"), times).astype(np.float32)
         if self.flags.get("use_energy_embed"):
             extra["energy"] = curves["energy"].astype(np.float32)
@@ -608,20 +655,27 @@ class Voice:
             "voicing": apply_lane(voicing, lanes.get("voicing"), times).astype(np.float32),
         }
         if self.flags.get("use_tension_embed"):
-            ten = phoneme_curve(ph, durs, ph_note, notes, "ten", ramp=TEN_RAMP)[None]
-            fed = self._held("tension", curves["tension"] + ten, plan, notes, ramp=TEN_RAMP)
+            # the ten the engine wrote is kept inside the range the voice knows; a ten a person wrote and a lane
+            # (the song's own curve) are sung as written, and `_ranges` warns of them
+            mine = [n if "ten" in n.auto else _without_ten(n) for n in notes]
+            theirs = [_without_ten(n) if "ten" in n.auto else n for n in notes]
+            fed = within(
+                curves["tension"], phoneme_curve(ph, durs, ph_note, mine, "ten", ramp=TEN_RAMP)[None], self.ten_range
+            )
+            fed = fed + phoneme_curve(ph, durs, ph_note, theirs, "ten", ramp=TEN_RAMP)[None]
             out["tension"] = apply_lane(fed, lanes.get("tension"), times).astype(np.float32)
         return out
 
     @staticmethod
-    def _held(name: str, fed: Array, plan: Plan, notes: list[Note], ramp: int = 4) -> Array:
-        """A curve with what a style wrote on these notes (br, voi, ten) kept from taking it out of the range the
-        voices were trained on; what a person wrote, and a curve no style wrote on, is as it came."""
+    def _held(name: str, fed: Array, plan: Plan, notes: list[Note]) -> Array:
+        """Breathiness or voicing with what a style wrote on these notes kept from taking it out of the range the
+        voices were trained on; what a person wrote, and a curve no style wrote on, is as it came. (The engine's
+        tension is kept in it at either revision: `within`.)"""
         key = _limits.KEYS[name]
         if not _styled(notes, key):
             return fed
-        more = phoneme_curve(plan.ph, plan.durs, plan.ph_note, _by_style(notes, key), key, name != "tension", ramp)
-        return _limits.held(fed - more[None], more[None], _limits.TRAINED[name])
+        more = phoneme_curve(plan.ph, plan.durs, plan.ph_note, _by_style(notes, key), key, True)[None]
+        return within(fed - more, more, _limits.TRAINED[name])
 
     def ranges(self, plan: Plan, o: Options) -> None:
         """The warning of :meth:`conditions` for a plan that is not sung again (a phrase taken from the phrase
@@ -651,10 +705,11 @@ class Voice:
         base = self._shaped(plan, o, notes, {k: v for k, v in self.lanes.items() if k not in names})
         sung = np.repeat([p in SUNG for p in plan.ph], plan.durs)  # on a consonant the voice's own is far outside
         for name in names:
-            out = _limits.beyond(name, feeds[name], base[name], sung)
+            span = self.ten_range if name == "tension" else None  # the voice's own range, where it names one
+            out = _limits.beyond(name, feeds[name], base[name], sung, span)
             if out is None:
                 continue
-            self._ranged.say(name, self.phrase, out)
+            self._ranged.say(name, self.phrase, out, span)
 
     def level(self, plan: Plan, o: Options) -> Array:
         """What the notes' `on` and `lvib` add to a plan's dynamics (dB per frame; hinase_toki._curves.level_shape).

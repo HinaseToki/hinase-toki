@@ -255,6 +255,7 @@
      "rough": 0.32,
      "rough_type": 2.0,
      "sib": -0.85,
+     "ten": -1.7,
      "vs": 0.6
     },
     null,
@@ -275,6 +276,7 @@
      "rough": 0.32,
      "rough_type": 2.0,
      "sib": -0.85,
+     "ten": -1.7,
      "vs": 0.6
     },
     null,
@@ -356,6 +358,7 @@
      "rough": 0.32,
      "rough_type": 2.0,
      "sib": -0.85,
+     "ten": -1.7,
      "vs": 0.6
     },
     null,
@@ -376,6 +379,7 @@
      "rough": 0.32,
      "rough_type": 2.0,
      "sib": -0.85,
+     "ten": -1.7,
      "vs": 0.6
     },
     null,
@@ -464,6 +468,7 @@
      "rough_type": 2.0,
      "scoop": 0.4,
      "sib": -0.85,
+     "ten": -1.7,
      "vs": 0.6
     },
     null,
@@ -484,6 +489,7 @@
      "rough": 0.32,
      "rough_type": 2.0,
      "sib": -0.85,
+     "ten": -1.7,
      "vs": 0.6
     },
     null,
@@ -608,6 +614,7 @@
      "rough": 0.35,
      "rough_type": 2.0,
      "sib": -1.0,
+     "ten": -2.0,
      "vs": 0.6
     },
     null,
@@ -628,6 +635,7 @@
      "rough": 0.35,
      "rough_type": 2.0,
      "sib": -1.0,
+     "ten": -2.0,
      "vs": 0.6
     },
     null,

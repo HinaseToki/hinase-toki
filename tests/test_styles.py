@@ -201,7 +201,8 @@ def test_what_a_short_note_keeps():
     long, quick = N("か", 60, 1), N("ら", 62, 0.25)
     a, b = notes(sung("husky@2", toki.Score([long, quick, long], 120)))[:2]
     assert {"br", "voi", "ten", "pres"} <= set(a.expr)
-    assert not {"br", "voi", "gen", "ten"} & set(b.expr) and "pres" in b.expr
+    assert not {"br", "voi", "gen"} & set(b.expr) and "pres" in b.expr
+    assert b.expr["ten"] == a.expr["ten"]  # tension is the line's
 
 
 def test_tension_a_voice_does_not_take_becomes_press(monkeypatch):

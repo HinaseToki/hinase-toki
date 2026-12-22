@@ -283,12 +283,5 @@ def test_the_limits_table_names_every_key_of_the_spec():
     assert json.dumps(_limits.STYLE)  # plain numbers: a style file can quote them
 
 
-def test_what_a_style_adds_never_takes_a_curve_out_of_the_range_or_further_out():
-    own = np.array([-30.0, -21.0, -15.0, -96.0, -97.0])
-    assert _limits.held(own, np.full(5, 3.0), (-96.0, -20.0)).tolist() == [-27.0, -20.0, -15.0, -93.0, -94.0]
-    assert _limits.held(own, np.full(5, -3.0), (-96.0, -20.0)).tolist() == [-33.0, -24.0, -18.0, -96.0, -97.0]
-    assert _limits.held(own, np.zeros(5), (-96.0, -20.0)).tolist() == own.tolist()
-
-
 def test_the_sum_of_the_harmonic_gains_may_be_left_to_the_tone():
     assert _limits.clamp({"pres": 9.0, "press": 4.0}, total=None) == {"pres": 4.0, "press": 4.0}

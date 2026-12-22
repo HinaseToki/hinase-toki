@@ -55,6 +55,20 @@ def structure(s: sp.Spec, score: Path, L: np.ndarray, R: np.ndarray) -> sx.Struc
     return st
 
 
+def meant_levels(s: sp.Spec, score: Path, samples: int) -> np.ndarray | None:
+    """dB per sample: how loud the performed score asks each moment to be (mix.intent), for the mix to level and
+    compress around; None when it asks nothing (a song sung plain) or song.yaml says `mix: {levels: voice}`: the
+    voice's own slow level is then what was meant, as in 17.0."""
+    if s.mix.get("levels", "score") != "score":
+        return None
+    from ..score import Score
+
+    sc = Score.load(score)
+    sc.tempo = float(s.tempo)
+    meant = mx.intent(sc, samples)
+    return meant if meant.any() else None
+
+
 def against_profile(st: np.ndarray, name: str | None) -> dict | None:
     """How far the finished mix is from its profile (the report's table); None if that cannot be worked out: the
     mix is made by then, and a report without the table is better than no report."""
@@ -114,7 +128,10 @@ def _mix_and_report(
     L, R, band_info = bd.band(s, s.work, len(voice))
     fir = np.load(s.file(m["band_eq"])) if m.get("band_eq") else None  # type: ignore[arg-type]  # moved code: the value is set on this path
     toward = bool(m.get("profile"))  # the mix toward a profile (mix_profile.py)
-    sung_voice = mx.polish(voice, even=not toward) if m.get("tame") else voice
+    meant = meant_levels(s, score0, len(voice))  # the performed score's dynamics, kept through the chain
+    if meant is not None:
+        m = {**m, "intent": meant}
+    sung_voice = mx.polish(voice, even=not toward, intent=meant) if m.get("tame") else voice
     st_song = structure(s, score0, L, R)
     where_harmony = (sx.spans(st_song, "chorus") if toward else None) or st_song.loud_spans
     harm_wav, harm_info = hp.sing(s, score0, (L + R) / 2, SR, where_harmony)  # 7a. the harmony under the choruses
@@ -134,7 +151,7 @@ def _mix_and_report(
     for i, v in enumerate(s.voices):  # 7b. the other sung parts, each from its own score, beside the lead
         seed = int(v.get("seed", 21 + i))
         wav = tk.sing(
-            s.voice,
+            {k: x for k, x in s.voice.items() if k != "engine_ten"},  # its own score: what it holds a person wrote
             s.folder / v["score"],
             s.tempo,
             s.work / "voices",

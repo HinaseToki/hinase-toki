@@ -24,6 +24,21 @@ def _style(s: sp.Spec, score: Path, beat: float) -> dict | None:
     return {**info, "notes": notes}
 
 
+def _voice_says(s: sp.Spec) -> dict:
+    """What the song's voice takes, how its tension follows the dynamics and who it is to a style (perform's
+    `controls`, `tension` and `singer`), as `toki sing` gives them; {} when the voice cannot be found here (the engine then writes only what every voice
+    takes)."""
+    folder = sp.model_dir(s.voice.get("timbre"))
+    if folder is None or not (folder / "acoustic").is_dir():
+        return {}
+    from ..styles import Singer
+    from ..voice import Voice
+
+    v = Voice(folder)  # its graphs are opened only when it sings
+    singer = Singer(v.info.name, s.voice.get("vowel_share"))
+    return {"controls": v.info.controls, "tension": v._engine.ten_map, "singer": singer}
+
+
 def _perform(s: sp.Spec, score: Path) -> Path:
     """The score as the performance engine sings it (hinase_toki.perform), written next to the takes with the
     choices it made (cover/feel.yaml); the score itself when the song is sung plain."""
@@ -33,7 +48,7 @@ def _perform(s: sp.Spec, score: Path) -> Path:
 
     written = Score.load(score)
     written.tempo = float(s.tempo)
-    done = pf.perform(written, s.feel)
+    done = pf.perform(written, s.feel, **_voice_says(s))  # ten (tension) and gen where the voice takes them
     if done.plain:
         if done.chosen:
             print(done.line, flush=True)
@@ -46,6 +61,15 @@ def _perform(s: sp.Spec, score: Path) -> Path:
         for i, got in done.touched.items():  # step: the engine's guesses make room for them
             if "scoop" in got and "scoop" not in done.pinned.get(i, set()):
                 notes[i] = notes[i].replace(scoop=None, scoop_ms=None)
+    # the .txt the takes sing keeps no mark of who wrote a value. Where every ten in it is the engine's, the takes
+    # are told so (takes.command): kept inside the tension the voice was trained on, as `toki sing` keeps it, and
+    # not warned about. One ten of a person's (in the score, on a note in the feel file) and none is: all are
+    # sung as written, and the warning of a score that leaves the range says so.
+    tens = ["ten" in n._auto for n in notes if "ten" in n.expr]
+    if tens and all(tens):
+        s.voice["engine_ten"] = True
+    else:
+        s.voice.pop("engine_ten", None)
     out = s.work / "score_0f.txt"
     fl.bake(done.score._with(notes)).save(out)  # a .txt holds no curves: the fades as the notes' own level
     done.save(s.work / "feel.yaml")

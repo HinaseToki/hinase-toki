@@ -50,6 +50,7 @@ and seed give the same performance, and a change in one place leaves the others 
 from __future__ import annotations
 
 import hashlib
+import math
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -92,9 +93,18 @@ ARC_MOST = 6.0  # dB a note is asked over or under its line at most (eased towar
 RUN, RUN_MOST = 0.25, 3.0  # notes this short (s) repeating one pitch stay within this many dB of each other
 TILT = 0.35  # dB brighter (darker) per dB a note is over (under) the song's middle level
 # a voice that takes tension (logit): this much per dB a note is over (under) the song's middle level, at dynamics
-# 1, at most TENSION_MOST either way (about 1.5 sd of the voice's own tension: a soft part's -4.9 dB at dynamics 1
-# reaches it, as does the last chorus)
-TENSION, TENSION_MOST = 0.65, 3.2
+# 1, at most TENSION_MOST over and TENSION_UNDER under. Chosen on Toki 1.6 (docs/performance.md): the tone moves
+# most on the soft side, which reaches the low end of the tension the voice was trained on. Nothing over: the
+# voice's own tension already sits near the top of what it learned, and lifting it on the louder notes cost words
+# (heard by a recogniser) where lowering it on the softer ones did not. A voice's toki.json may set its own:
+# "tension": {"per_db": ..., "over": ..., "under": ..., "slew": ...}
+TENSION, TENSION_MOST, TENSION_UNDER = 4.0, 0.0, 6.0
+# logit per second the ten of two neighbouring sung notes may differ by (from one note's start to the next one's,
+# rests between them counted): on fast lines the levels of neighbouring notes swing, and the tone must not swing
+# with them at every note. None or 0: no limit (each note's own value, as before).
+TENSION_SLEW: float | None = 8.0
+TENSION_KEYS = ("per_db", "over", "under", "slew")  # what `perform(tension=)` and a voice's toki.json may set
+TENSION_LINES = True  # with a limit: every note of a line first gets the line's mean ten (a line's tone, not a note's)
 FIT = 1.5  # a note's fit (how far its level is brought to what dyn says) per unit of dynamics, up to FIT_MOST
 FIT_MOST = 0.7
 SWELL_FROM = 0.45  # a note this long (s) swells and decays inside itself
@@ -635,6 +645,7 @@ def perform(
     *,
     seed: int | None = None,
     controls: Collection[str] | None = None,
+    tension: Mapping[str, float] | None = None,
     breaths: str = "auto",
     singer: styles.Singer | None = None,
 ) -> Performance:
@@ -642,16 +653,18 @@ def perform(
 
     feel: None (the manner chosen from the song), a name, "name:strength", a .feel.yaml file, a mapping or a
     `Feel`. seed: what the small differences are drawn from when the feel names none (default 1). controls: what
-    the voice takes (`voice.info.controls`); without it only what every voice takes is written. breaths: where the
-    voice will breathe (`SingOptions.breaths`): with "score" the breath element shapes the breaths the score
-    writes, over their whole length, not the engine's own. singer: at revision 2, the voice a style is sung by."""
+    the voice takes (`voice.info.controls`); without it only what every voice takes is written. tension: the voice's
+    own `per_db`, `over`, `under` and `slew` (toki.json; see `TENSION`, `TENSION_SLEW`), each in place of the
+    engine's. breaths: where the voice will breathe (`SingOptions.breaths`): with "score" the breath element shapes
+    the breaths the score writes, over their whole length, not the engine's own. singer: at revision 2, the
+    voice a style is sung by."""
     want = Feel.parse(feel)
     use = want.seed if want.seed is not None else seed if seed is not None else 1
     if want.base is not None:  # a file: the lines that still say what the engine chose are the engine's
         was, sung_by = _made_from(want.base, use, controls)
-        base = _run(score, was, int(want.base.get("seed", use)), sung_by, breaths, _singer_of(want.base))
+        base = _run(score, was, int(want.base.get("seed", use)), sung_by, tension, breaths, _singer_of(want.base))
         want = _pins(want, base)
-    done = _run(score, want, int(use), controls, breaths, singer)
+    done = _run(score, want, int(use), controls, tension, breaths, singer)
     if want.follow:
         done = _follow(done, want.follow)
     return done
@@ -710,12 +723,13 @@ def _run(
     want: Feel,
     seed: int,
     controls: Collection[str] | None,
+    tension: Mapping[str, float] | None = None,
     breaths: str = "auto",
     singer: styles.Singer | None = None,
 ) -> Performance:
     if score.tempo is None:  # nothing can be timed: left as it came (singing it says that it has no tempo)
         return Performance(score._with(list(score)), "plain", 0.0, "the score has no tempo", {}, "hoarse", [], [], seed)
-    return _Engine(score, want, seed, controls, breaths, singer).run()
+    return _Engine(score, want, seed, controls, tension, breaths, singer).run()
 
 
 class _Engine:
@@ -727,10 +741,25 @@ class _Engine:
         want: Feel,
         seed: int,
         controls: Collection[str] | None,
+        tension: Mapping[str, float] | None = None,
         breaths: str = "auto",
         singer: styles.Singer | None = None,
     ) -> None:
         self.score, self.want, self.seed, self.controls, self.breaths = score, want, seed, controls, breaths
+        own = dict(tension or {})
+        for k, v in own.items():  # a voice's mapping: numbers, 0 or more (slew: also None, no limit)
+            if k not in TENSION_KEYS:
+                raise ValueError(f"tension: unknown key {k!r} (one of {', '.join(TENSION_KEYS)})")
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
+            if not ok and not (k == "slew" and v is None):
+                raise ValueError(f"tension: {k} is a number, 0 or more (got {v!r})")
+        self.tension = (
+            float(own.get("per_db", TENSION)),
+            float(own.get("under", TENSION_UNDER)),
+            float(own.get("over", TENSION_MOST)),
+        )
+        slew = own.get("slew", TENSION_SLEW)
+        self.slew = float(slew) if slew else 0.0
         self.rows = list(score)
         self.starts = [0.0]
         for n in self.rows:
@@ -873,8 +902,8 @@ class _Engine:
 
     def level(self, i: int, arc: float, own: set[str]) -> dict[str, float]:
         """A note's level (its part's, growing, and its own share of the line) and what goes with it: how far the
-        sung level is brought to it (fit), and the timbre: louder is brighter (tilt), more tense (ten, a voice that
-        takes it), less breathy, more voiced, the formants a little up."""
+        sung level is brought to it (fit), and the timbre: louder is brighter (tilt), less breathy, more voiced, the
+        formants a little up; softer is less tense (ten, a voice that takes it; louder more only if the voice says)."""
         beat, dur = self.starts[i], self.when[i + 1] - self.when[i]
         s, d, many = self.part(beat), self.amount("dynamics", beat), len(self.parts) > 1
         rise = RISE * d * (beat - s["from"]) / max(s["to"] - s["from"], 1e-9) if many else 0.0
@@ -891,9 +920,10 @@ class _Engine:
                 new["fit"] = fit
             if tilt and "tilt" not in own:
                 new["tilt"] = tilt
-        strain = float(s.get("dynamics", self.elements["dynamics"]))  # louder is also more tense, softer less
+        strain = float(s.get("dynamics", self.elements["dynamics"]))  # softer is also less tense (louder more: `over`)
         if strain and self.controls is not None and "ten" in self.controls and "ten" not in own:
-            ten = round(float(np.clip(TENSION * strain * over, -TENSION_MOST, TENSION_MOST)), 1)
+            per, under, most = self.tension
+            ten = round(float(np.clip(per * strain * over, -under, most)), 1)
             if ten:
                 new["ten"] = ten
         if dur <= 0.25:  # a short note is the devoice rule's to whisper: its voicing and air are left to it
@@ -1005,17 +1035,60 @@ class _Engine:
 
     def told(self, amount: float, dur: float) -> dict[str, float]:
         """What the model is told on a note of this length, as far as the voice takes it. A note of a quarter second
-        or less keeps its breathiness, voicing, gender and tension (the devoice rule's to whisper)."""
+        or less keeps its breathiness, voicing and gender (the devoice rule's to whisper). Tension is a line's, not
+        a note's (`settled`): every note gets it, so that a line of short and long notes has the style's own."""
         model, takes = self.block("model"), self.controls or ()
         out: dict[str, float] = {}
         if "vel" in takes and "vel" in model:
             out["vel"] = 1.0 + amount * (float(model["vel"]) - 1.0)
+        if "ten" in model:
+            out["ten"] = amount * float(model["ten"])
         if dur <= 0.25:
             return out
-        for key in ("br", "voi", "gen", "ten"):
-            if key in model and (key in ("br", "voi", "ten") or key in takes):
+        for key in ("br", "voi", "gen"):
+            if key in model and (key != "gen" or key in takes):
                 out[key] = amount * float(model[key])
         return out
+
+    def settled(self, done: list[Note], own: Mapping[int, Collection[str]]) -> dict[int, float]:
+        """The ten the engine wrote, made even over each line and limited in how fast it moves: {row: its new ten}
+        for the rows that change. A note with a ten a person wrote (in the score, or on the note in a feel file:
+        `own`, the rows' pinned keys) is left out, and left alone.
+
+        First every note of a line gets the line's mean: the mean of its notes' ten as written (inside `under` and
+        `over`), weighted by the notes' seconds, rounded to the tenth (a line that runs through two parts of the
+        song: each part's own mean; `TENSION_LINES`). So the tone is a line's, not a note's. Then between two
+        neighbouring sung notes the values may differ by at most `slew` logit per second from one's start to the
+        next one's, as written, in whole tenths (rounded down): each note gets the middle between the lowest line
+        over all the values and the highest line under them that keep to that limit, so a step between two lines
+        is spread over the notes on both sides of it, and a value that holds for long enough is kept."""
+        if not self.slew or self.controls is None or "ten" not in self.controls:
+            return {}
+        idx = [i for i, n in enumerate(self.rows) if _sung(n) and "ten" not in n.expr and "ten" not in own.get(i, ())]
+        was = [round(10 * float(done[i].expr.get("ten", 0.0))) for i in idx]  # in tenths: whole numbers, exact
+        if not any(was):
+            return {}
+        new, place = list(was), {i: k for k, i in enumerate(idx)}
+        for ln in self.lines if TENSION_LINES else []:
+            groups: dict[float, list[int]] = {}
+            for i in ln:
+                if i in place:
+                    groups.setdefault(float(self.part(self.starts[i])["from"]), []).append(i)
+            for g in groups.values():
+                secs = [self.when[i + 1] - self.when[i] for i in g]
+                mean = round(sum(new[place[i]] * w for i, w in zip(g, secs)) / max(sum(secs), 1e-9))
+                for i in g:
+                    new[place[i]] = mean
+        step = [int(10 * self.slew * (self.when[b] - self.when[a]) + 1e-9) for a, b in zip(idx, idx[1:])]
+        over, under = list(new), list(new)
+        for k in range(1, len(idx)):
+            over[k] = max(over[k], over[k - 1] - step[k - 1])
+            under[k] = min(under[k], under[k - 1] + step[k - 1])
+        for k in range(len(idx) - 2, -1, -1):
+            over[k] = max(over[k], over[k + 1] - step[k])
+            under[k] = min(under[k], under[k + 1] + step[k])
+        new = [-((-(o + u)) // 2) for o, u in zip(over, under)]  # the middle; a half goes up, toward no change
+        return {i: n / 10 for i, w, n in zip(idx, was, new) if n != w}
 
     def words(self, i: int, own: set[str]) -> dict[str, float]:
         """diction on a note: how much its first consonant is articulated (short notes most), and on a short note
@@ -1089,6 +1162,14 @@ class _Engine:
                     (round(end + 0.05, 4), 0.0),
                 ]
                 touched.setdefault(i, {})["fade"] = float(got["fade"])
+        for i, ten in self.settled(out_rows, pinned).items():  # the engine's still (Note._by_engine), not a person's
+            out_rows[i] = out_rows[i].replace(ten=ten or None)._by_engine({"ten"})
+            if ten:
+                touched.setdefault(i, {})["ten"] = ten
+            elif i in touched:
+                touched[i].pop("ten", None)
+                if not touched[i]:
+                    del touched[i]
         for i, by in enumerate(shift):  # a note that starts late is that much shorter, the one before it longer
             for j, more in ((i - 1, by), (i, -by)) if by else ():  # (each still known by the length it was written)
                 was = out_rows[j]
