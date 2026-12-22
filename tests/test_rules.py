@@ -72,6 +72,24 @@ def test_long_notes_get_center_and_flat_and_keep_their_own_marks():
     assert notes[2].expr == {"center": 0.0, "flat": 1.0}
 
 
+def test_a_note_of_a_style_is_measured_as_it_is_written_and_another_as_it_is_sung():
+    def line(rev):
+        rows = [
+            en.Note("く", 69, 0.53, dict(rev)),
+            en.Note("て", 69, 0.77, dict(rev)),
+            en.Note("あ", 69, 1.98, dict(rev)),
+        ]
+        for n, beats in zip(rows, (0.5, 0.8, 2.0)):
+            n.written = beats
+        return rows
+
+    styled, plain = line({"rev": 2.0}), line({})
+    assert sr.devoice(styled, 0.5, read) == ["くて"] and sr.devoice(plain, 0.5, read) == []
+    assert sr.long_notes(styled, 0.5) == (2, 1) and sr.long_notes(plain, 0.5) == (1, 0)
+    third = [en.Note("く", 69, 1 / 3, {"rev": 2.0}), en.Note("て", 69, 1)]  # 0.25 s, a hair over in floats
+    assert sr.devoice(third, 0.75000001, read) == ["くて"]
+
+
 def test_apply_runs_only_the_rules_turned_on():
     notes = [en.Note("な", 69, 0.5), en.Note("く", 69, 0.5), en.Note("て", 69, 4)]
     info = sr.apply(notes, 0.5, read, {"devoice": None, "center_long": 0.4, "flat_long": None})

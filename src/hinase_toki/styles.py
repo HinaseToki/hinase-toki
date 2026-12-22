@@ -280,7 +280,7 @@ STYLES: dict[str, dict[str, Any]] = {
         model=dict(br=4.0, voi=-1.0, ten=-3.0, vel=1.0, vs=0.0),
         tone=dict(pres=-4.0, press=-4.0, asp=5.0, sib=-3.0),
         slope=_SLOPE,
-        level=dict(range=0.45, fit=0.7, offset=0.0),
+        level=dict(range=0.45, fit=0.7, offset=-0.3),  # at 0 one take on Toki 1.5 had the ceiling turn it down by 1 dB
         pitch=dict(vib=dict(depth=0.0)),  # straight: the voice's own late vibrato is left out too
         time=dict(late=20, on=60),
         rough=dict(amount=0.25, kind="breathy", spread=1.0),

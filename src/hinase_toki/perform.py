@@ -52,7 +52,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import math
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -93,6 +93,8 @@ BESIDE = {
     "drop": ("fall", "drop_ms"),
     "rough": ("rough_len",),
 }
+BEATS = ("beat", "from", "to")  # a feel file's places in the song: beat 102.6667 is not beat 102.667
+NEAR = 0.01  # at revision 2: a note this near (beats) to where a part of the song starts is the part's first
 SHAKEN = ("vib_rate", "vib_delay", "vib_in", "vib_out", "vib_at", "vib_grow", "vib_ramp")  # a vibrato's shape
 AUTO_STRENGTH = 0.7  # how strongly a manner the engine chose by itself is sung
 SCALED = ("entry", "vibrato", "dynamics", "rough")  # what a section's `scale` holds back or lets out
@@ -475,10 +477,10 @@ class Performance:
 
     def explain(self) -> str:
         """The feel file's text: the manner and the elements, the sections, the notes that were touched."""
-        m = self.as_mapping()
+        m, styled = self.as_mapping(), self.rev >= styles.REV
 
         def flow(d: Mapping[str, Any]) -> str:
-            return _text(d, quote=self.rev >= styles.REV)
+            return _text(d, quote=styled)
 
         why = f"   # chosen from the song: {self.chosen}" if self.chosen else ""
         lines = [
@@ -488,7 +490,7 @@ class Performance:
             "# A line you change is used as you wrote it. A line you leave follows the manner and the strength at",
             "# the top. A line you take out is decided by the engine again. Manners: " + ", ".join(MANNERS) + ".",
             f"feel: {self.manner}{why}",
-            f"strength: {self.strength:g}   # 0..1 over every element",
+            f"strength: {_number(self.strength, styled)}   # 0..1 over every element",
             *([f"rev: {self.rev}   # the engine's revision: at 2 the manner is a style"] if "rev" in m else []),
             *([f"style: {flow(m['style'])}   # laid over the named style"] if "style" in m else []),
             f"seed: {self.seed}",
@@ -513,19 +515,29 @@ class Performance:
         return p
 
 
+def _number(v: float, exact: bool) -> str:
+    """A number in a feel file: in six digits, or (exact) in as many as it takes to read back as the same number."""
+    short, full = f"{v:g}", repr(float(v))
+    return full if exact and float(short) != v and "e" not in full else short
+
+
 def _text(v: Any, *, quote: bool = False, key: bool = False) -> str:
     """A value as a feel file writes it, in one line. quote: any text YAML would not read back as the same text is
-    quoted (revision 2, whose file holds a voice's name; the file of revision 1 is written as it always was). key:
-    it is a mapping's key."""
+    quoted, and numbers are exact (revision 2, whose file holds a voice's name and what a person set; the file of
+    revision 1 is written as it always was, but for its places in the song: `BEATS`). key: it is a mapping's key."""
     if isinstance(v, Mapping):
-        rows = ((_text(k, quote=quote, key=True), _text(x, quote=quote)) for k, x in v.items())
+        rows = (
+            (_text(k, quote=quote, key=True), _number(x, True) if k in BEATS and isinstance(x, float) else
+             _text(x, quote=quote))
+            for k, x in v.items()
+        )  # fmt: skip
         return "{" + ", ".join(f"{k}: {x}" for k, x in rows) + "}"
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(_text(x, quote=quote) for x in v) + "]"
     if v is None:
         return "null"
     if isinstance(v, float):
-        return f"{v:g}"
+        return _number(v, quote)
     if quote and isinstance(v, str):
         return _quoted(v, key)
     if isinstance(v, str) and (not v or v[0] in "-?:,[]{}#&*!|>'\"%@`" or ": " in v or v.strip() != v):
@@ -728,8 +740,14 @@ def perform(
     use = want.seed if want.seed is not None else seed if seed is not None else 1
     if want.base is not None:  # a file: the lines that still say what the engine chose are the engine's
         was, sung_by = _made_from(want.base, use, controls)
-        base = _run(score, was, int(want.base.get("seed", use)), sung_by, tension, breaths, _singer_of(want.base))
-        want = _pins(want, base, was)
+        seeded, who = int(want.base.get("seed", use)), _singer_of(want.base)
+        base = _run(score, was, seeded, sung_by, tension, breaths, who)
+        others: list[Performance] = []
+        if was.rev < styles.REV <= want.rev:  # its `engine:` line does not say what a person had set: the file does
+            was, base, others = _set_before(
+                score, want, base, was, lambda f: _run(score, f, seeded, sung_by, tension, breaths, who)
+            )
+        want = _pins(want, base, was, others)
     done = _run(score, want, int(use), controls, tension, breaths, singer)
     if want.follow:
         done = _follow(done, want.follow)
@@ -759,9 +777,64 @@ def _singer_of(base: Mapping[str, Any]) -> styles.Singer:
     return styles.Singer(name=str(base.get("voice", "")), openutau=bool(base.get("openutau", False)))
 
 
-def _pins(want: Feel, base: Performance, was: Feel) -> Feel:
+def _set_before(
+    score: Score, want: Feel, base: Performance, was: Feel, run: Callable[[Feel], Performance]
+) -> tuple[Feel, Performance, list[Performance]]:
+    """What a person had set in a file of revision 1 that is now sung at revision 2, taken from its elements, rough
+    voice and sections where the engine's own (base) differ; the performance made with them; and others the file may
+    come from (made before they were set; with a note on a part's edge in the part before): the note lines that say
+    what one of them says are the engine's."""
+    first, others = was, [base]
+    was = replace(
+        was, elements={k: v for k, v in want.elements.items() if abs(v - base.elements.get(k, -1.0)) > 1e-9},
+        rough_type=want.rough_type if want.rough_type != base.rough_type else None,
+    )  # fmt: skip
+    more = run(was)
+    if want.sections is None:
+        return was, more, others
+    starts = np.cumsum([0.0, *(n.beats for n in score)])
+
+    def exact(beat: float) -> float:
+        """The beat a file's four digits stand for: revision 1 takes a part's edges to the last digit."""
+        near = float(starts[np.argmin(np.abs(starts - beat))])
+        return near if abs(near - beat) < NEAR else beat
+
+    rows = [{**s, "from": exact(float(s["from"])), "to": exact(float(s["to"]))} for s in want.sections]
+    # what the engine lists of a part by itself: its place, its kind and what it chose for it (level, scale)
+    bare = [{k: v for k, v in s.items() if k not in ("level", "scale")} for s in rows]
+    if [{**s, "from": round(s["from"], 4), "to": round(s["to"], 4)} for s in bare] != [
+        {k: s[k] for k in ("from", "to", "kind")} for s in more.sections
+    ]:
+        was = replace(was, sections=bare)
+        more = run(was)
+        others.append(run(replace(first, sections=bare)))
+    listed = _by_start(want.sections, more, others)
+    said = [
+        {k: v for k, v in s.items() if k in b or all(x.get(round(s["from"], 4), {}).get(k) != v for x in listed)}
+        for s, b in zip(rows, bare)
+    ]
+    if said != bare:  # a level or a scale of its own
+        was = replace(was, sections=said)
+        more = run(was)
+    if was.sections is None:
+        return was, more, others
+    over = [{**s, "from": s["from"] + 1e-9 if s["from"] else 0.0, "to": s["to"] + 1e-9} for s in was.sections]
+    return was, more, [*others, run(replace(was, sections=over))]
+
+
+def _by_start(
+    said: list[dict[str, Any]], base: Performance, others: Sequence[Performance]
+) -> list[dict[float, dict[str, Any]]]:
+    """The parts, by their start, a file's sections (said) are held against: those of base, and of any other the file
+    has every level and scale of (one level that happens to be another's is a person's)."""
+    out = [{round(float(s["from"]), 4): s for s in done.sections} for done in (base, *others)]
+    keys = [(round(float(s["from"]), 4), k, s[k]) for s in said for k in ("level", "scale") if k in s]
+    return [x for i, x in enumerate(out) if not i or all(x.get(at, {}).get(k) == v for at, k, v in keys)]
+
+
+def _pins(want: Feel, base: Performance, was: Feel, others: Sequence[Performance] = ()) -> Feel:
     """The feel with only what differs from the engine's own choices (base) left in it, and what a person had set
-    before those were made (was)."""
+    before those were made (was). others: more choices the engine may have made (`_set_before`)."""
     elements = {
         k: v for k, v in want.elements.items() if k in was.elements or abs(v - base.elements.get(k, -1.0)) > 1e-9
     }
@@ -771,21 +844,21 @@ def _pins(want: Feel, base: Performance, was: Feel) -> Feel:
         same = [(s["from"], s["to"], s.get("kind", "mid")) for s in want.sections] == [
             (s["from"], s["to"], s["kind"]) for s in base.sections
         ]
-        by_start = {round(float(s["from"]), 4): s for s in base.sections}
+        by_start = _by_start(want.sections, base, others)
         by_hand = {round(float(s["from"]), 4): s for s in was.sections or []}
         rows = []
         for s in want.sections:
             at = round(float(s["from"]), 4)
-            own, chosen = {"from", "to", "kind", *by_hand.get(at, {})}, by_start.get(at, {})
-            kept = {k: v for k, v in s.items() if k in own or chosen.get(k) != v}
+            own = {"from", "to", "kind", *by_hand.get(at, {})}
+            kept = {k: v for k, v in s.items() if k in own or all(x.get(at, {}).get(k) != v for x in by_start)}
             rows.append(kept)
         if was.sections is None and same and all(set(r) <= {"from", "to", "kind"} for r in rows):
             rows = None
-    by_beat = {round(float(n["beat"]), 4): n for n in base.notes}
+    by_beat = [{round(float(n["beat"]), 4): n for n in done.notes} for done in (base, *others)]
     notes = []
     for n in want.notes:
-        line = by_beat.get(round(float(n["beat"]), 4), {})
-        kept = {k: v for k, v in n.items() if k not in ("beat", "lyric") and line.get(k) != v}
+        lines = [by.get(round(float(n["beat"]), 4), {}) for by in by_beat]
+        kept = {k: v for k, v in n.items() if k not in ("beat", "lyric") and all(x.get(k) != v for x in lines)}
         for gesture, length in LENGTH_OF.items() if want.rev >= styles.REV else ():
             if gesture in kept and length in n:  # a gesture changed: the length on its line is the person's as well
                 kept[length] = n[length]
@@ -867,6 +940,7 @@ class _Engine:
         self.lines: list[list[int]] = []
         self.pins: dict[float, dict[str, Any]] = {}
         self.middle = 0.0
+        self.set_level: list[bool] = []  # whether a person set the level a part has, or what it is made from
         self.gets: list[float] = []  # how much of a style's model and tone each part gets
 
     def length(self, i: int) -> float:
@@ -883,10 +957,15 @@ class _Engine:
             parts = [dict(s) for s in sorted(want.sections, key=lambda s: float(s["from"]))]
             for s in parts:
                 s["from"], s["to"], s["kind"] = float(s["from"]), float(s["to"]), s.get("kind", "mid")
+                self.set_level.append("level" in s or "dynamics" in s or "dynamics" in want.elements)
         else:
             # (revision 2: a rest just as long as the least one between two lines is one, wherever it stands)
             found = sections(self.score, gap=0.25 if self.style is None else 0.25 - 1e-6)
             parts = [{"from": a, "to": e, "kind": k} for a, e, k in found]
+            self.set_level = ["dynamics" in want.elements] * len(parts)
+        if self.style is not None:  # as a feel file writes them: read back, a part starts and ends where it did
+            for s in parts:
+                s["from"], s["to"] = round(s["from"], 4), round(s["to"], 4)
         outs = [i for i, s in enumerate(parts) if s["kind"] == "out"]
         alone = len(parts) == 1  # one part: nothing held back, nothing let out
         for i, s in enumerate(parts):
@@ -905,8 +984,9 @@ class _Engine:
         )
 
     def part(self, beat: float) -> dict[str, Any]:
+        near = 0.0 if self.style is None else NEAR  # (revision 1 takes them to the last digit)
         for s in self.parts:
-            if s["from"] <= beat < s["to"]:
+            if s["from"] - near <= beat < s["to"] - near:
                 return s
         return {"from": 0.0, "to": max(self.starts[-1], 1e-9), "kind": "mid", "scale": 1.0, "level": 0.0}
 
@@ -1126,7 +1206,10 @@ class _Engine:
         out = {}
         for i, got in auto.items():
             own, asked = set(self.rows[i].expr), self.pins.get(round(self.starts[i], 4), {})
-            gone = own.union(*(BESIDE[k] for k in own if k in BESIDE)) - set(asked)
+            said = own | set(asked)
+            gone = own.union(*(BESIDE[k] for k in said if k in BESIDE)) - set(asked)
+            if "drop" in asked:  # its length is the style's still (`gestures`)
+                gone.discard("drop_ms")
             out[i] = {k: v for k, v in got.items() if k not in gone}
         return out
 
@@ -1156,6 +1239,7 @@ class _Engine:
         new: dict[str, float] = {"rev": float(styles.REV)}
         if "dyn" in own:
             level = float(self.rows[i].expr["dyn"])
+            over = (level - self.middle) * self.strength
         else:
             rise = RISE * d * (beat - s["from"]) / max(s["to"] - s["from"], 1e-9) if many else 0.0
             level = float(s["level"]) + rise + arc  # the tone follows this; the level itself, what there is room for
@@ -1163,7 +1247,11 @@ class _Engine:
             held = round(eased(level - full, max(0.0, float(s["level"]))) + full, 1)
             if held:
                 new["dyn"] = held
-        over = level - self.middle
+            # what the engine chose is smaller at a lower strength; of what a person set, the tone follows as much less
+            part = next((x for x, p in zip(self.set_level, self.parts) if p is s), False)
+            line = "dyn" in asked or "dynamics" in s or "dynamics" in self.want.elements
+            over = level - self.middle
+            over -= (1.0 - self.strength) * ((float(s["level"]) - self.middle) * part + (rise + arc) * line)
         fit = round(float(self.block("level").get("fit", FIT_MOST)) * self.strength, 2)
         if d and fit:
             new["fit"] = fit

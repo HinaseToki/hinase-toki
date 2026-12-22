@@ -104,6 +104,19 @@ def test_a_note_whispered_on_purpose_is_not_a_fault_and_each_fault_names_its_cur
     assert au.whispered(own, devoice=False) == [True, False]  # a note's own voi is always meant
 
 
+@pytest.mark.parametrize("kind", ["breathy", "hoarse", "growl", "fry"])
+def test_a_note_whispered_and_made_rough_on_purpose_has_no_pitch_to_be_off(kind):
+    """`sweet@2` and `close@2` lay a light air on every note: what pitch is read in a whisper is no fault."""
+    N = toki.Note
+    rough = {"rough": 0.2, "rough_type": kind}
+    score = toki.Score([N("な", 69, 0.5), N("く", 69, 0.5, **rough), N("て", 69, 0.5), N("な", 67, 2, **rough)], 120)
+    y = np.concatenate([_tone(69, 0.25), _tone(67.9, 0.25), _tone(69, 0.25), _tone(66.1, 1)])
+    rep = au.audit(y, score)
+    assert rep["whispered"] == 1 and "く 69" not in [b["note"] for b in rep["bad_notes"]]
+    if kind in ("breathy", "hoarse"):  # a rough note that is sung is still held to its pitch
+        assert [b["note"] for b in rep["bad_notes"]] == ["な 67"]
+
+
 def _sharp_voice(tmp_path, sharp=0.6, feel="plain"):
     from fakes import StandIn, make_voice_dir
     from hinase_toki.voice import Voice

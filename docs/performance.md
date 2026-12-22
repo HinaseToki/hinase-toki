@@ -72,9 +72,9 @@ A manner is eight strengths. A style (`hinase_toki.styles`) starts from them and
 
 | block | what it is |
 | --- | --- |
-| `model` | what the voice is told: breathiness and voicing (`br`, `voi`, dB), gender (`gen`; no style writes it: neither voice answers to it), tension (`ten`, only on a voice that takes it), consonant speed (`vel`), the vowel's share (`vs`). A note of a quarter second or less keeps its `br`, `voi` and `gen`; tension is made even over a line, as at revision 1 |
+| `model` | what the voice is told: breathiness and voicing (`br`, `voi`, dB), gender (`gen`; no style writes it: neither voice answers to it), tension (`ten`, only on a voice that takes it), consonant speed (`vel`), the vowel's share (`vs`). A note written a quarter second long or less keeps its `br`, `voi` and `gen` (the devoice rule may whisper it; in a style that rule, and those for long notes, go by the length a note is written with, not by the few ms a performance moves it); tension is made even over a line, as at revision 1 |
 | `tone`, `keep` | the tone keys below (`pres`, `press`, `asp`, `sib`, `pres_hz`), and how much of the loudness they change stays |
-| `slope` | how much more `pres`, `press` and `asp` a note gets for every dB it is asked over the song's middle level, 2 dB at most |
+| `slope` | how much more `pres`, `press` and `asp` a note gets for every dB it is asked over the song's middle level, 2 dB at most; for a level you set yourself, as much of it as the strength says |
 | `level` | `range` (how wide the song's plan and the lines' arcs are), `fit` (how far a note's sung level is brought to the one asked), `offset` (dB), a line end's `fade` and `fade_s`, the least `art` |
 | `pitch` | the vibrato (`vib`; a long note the style gives none is sung straight, without the voice's own late vibrato; `close` has none at all until you ask for one with `--set vibrato=0.4`), how many notes are scooped into and how (`scoop`), `ovs`, `drop` on line ends, `sharp` on a line's top note, `center` |
 | `time` | `late` (a line starts late, out of the rest before it), `late_mid` (how much of `timing` is kept inside a line; 0.3 where it is not said and the voice takes tension), `on` |
@@ -125,7 +125,8 @@ the report's `dropped` names the rest); a text score (`.txt`, and so `toki cover
 not that it was the engine that wrote it, so there only the note limits hold for breathiness and voicing, not the
 curves' range (tension is kept in it there too). In `toki cover` a style's `attack` is used where the song's
 `voice: attack` is at its default. `retake(score=, feel="shout@2")` sings its phrase with the style's options too,
-unless you gave the song your own; the other phrases keep theirs.
+unless you gave the song your own; the other phrases keep theirs. The phrase starts where that style starts it
+(`close@2`: 20 ms late); the song's own curves, with the fades and swells of the feel it was sung in, stay.
 
 ## Level 2: the details
 
@@ -221,7 +222,8 @@ Three rules, and they are the whole of it:
 
 (The `engine:` line is how the file knows which lines are still the engine's; at revision 2 it also holds the
 elements, sections and rough voice you had set when the file was written. Leave it. A file without it is
-taken as written, line for line. The file belongs to its score: note lines are found by the beat they start on.)
+taken as written, line for line. A file of revision 1 that you change to `@2` is asked for them itself: its lines
+are the engine's where revision 1 chooses the same with the elements, sections and rough voice the file has. The file belongs to its score: note lines are found by the beat they start on.)
 
 What can be written:
 
@@ -229,7 +231,8 @@ What can be written:
 - in a section: `from`, `to` (beats), `kind` (`soft`, `mid`, `out`), `level` (dB), `scale` (how much of the manner
   the part gets), and any element or `rough_type` for that part alone, e.g.
   `- {from: 64, to: 96, kind: out, rough: 0.4, rough_type: growl, vibrato: 0.6}`. Move a boundary by changing
-  `from` and `to`; add or remove sections freely;
+  `from` and `to`; add or remove sections freely. At revision 2 a part starts with the note its `from` names to a
+  hundredth of a beat (4.67 is the note on 4 2/3);
 - in a note line: `late` (ms; negative: early), `scoop`, `fall` (semitones), `fade` (dB at the note's end), `vib`
   (depth in semitones; 0: none), `dyn` (dB over its section's level; at revision 2 the engine's
   own are held to 1 dB over the voice, yours are asked as written), `rough` (0..1), `rough_type`, and any other

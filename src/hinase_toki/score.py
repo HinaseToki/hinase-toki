@@ -459,6 +459,15 @@ class Score(Sequence[Note]):
         out.curves, out.phrase_seeds, out.meta = dict(self.curves), dict(self.phrase_seeds), copy.deepcopy(self.meta)
         return out
 
+    def _written_starts(self) -> list[float]:
+        """The beat each sung note is written on, whatever a performance has moved."""
+        out, t = [], 0.0
+        for n in self._notes:
+            if n.midi is not None and n.lyric not in ("", "AP"):
+                out.append(t)
+            t += n.beats if n._written is None else n._written
+        return out
+
     def _engine_notes(self) -> list[_score.Note]:
         return [n._engine() for n in self._notes]
 

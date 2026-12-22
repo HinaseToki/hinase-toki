@@ -336,11 +336,14 @@ def retake(
     seed: int,
     notes: list[_score.Note] | None = None,
     options: _voice.Options | None = None,
+    written: tuple[list[float], list[float]] | None = None,
 ) -> Song:
     """The song with one phrase sung again (phrase), or with the pitch and curves of a stretch predicted again around
     the rest (at, seconds); every other sample stays, and so does the song's level. notes: the whole score again
     with expression changed (the phrase is sung from them; its phrases must be the song's). options: what the
-    phrase is sung with from here on (None: as it was)."""
+    phrase is sung with from here on (None: as it was). written: where each sung note is written, in the song's score
+    and in the one given: a phrase that another way of singing starts later or earlier is still the song's, and
+    starts where that way has it."""
     from .voice import Song
 
     if song.plan is None:
@@ -359,36 +362,45 @@ def retake(
             raise ScoreError(f"retake: phrase {phrase} (0..{len(plan.phrases) - 1})")
         target = plan.phrases[phrase]
     engine._ranged.clear()  # a curve outside the trained range is said once per retake, as per render
-    q = PhrasePlan(target.index, target.start, target.next_start, seed, target._plan, _options=target._options)
+    after = plan.phrases[target.index + 1].start if target.index + 1 < len(plan.phrases) else None
+    q = PhrasePlan(target.index, target.start, after, seed, target._plan, _options=target._options)
     if options is not None:
         q._options = None if options == plan.options else options
     o = _options(q, plan)
-    v = _voice_for(engine, q, plan)
     if at is None:
         beat = 60 / plan.tempo
         mine = target._plan.notes[1:-1]
         if notes is not None:
             segs, _ = _score.phrases(notes, beat, plan.options.split, plan.options.max_seconds, plan.options.breaths)
-            same = len(segs) == len(plan.phrases) and all(
-                abs(s * beat - p.start) < 1e-6 and len(ns) == len(p._plan.notes) - 2 for (s, ns), p in zip(segs, plan)
-            )
+            same = len(segs) == len(plan.phrases)
+            first = 0  # the phrase's first sung note, counted from the song's
+            for (s, ns), p in zip(segs, plan.phrases):
+                there = abs(s * beat - p.start) < 1e-6 or (
+                    written is not None and all(first < len(w) for w in written)
+                    and abs(written[0][first] - written[1][first]) < 1e-6
+                )  # fmt: skip
+                same = same and there and len(ns) == len(p._plan.notes) - 2
+                first += sum(n.sung for n in ns)
             if not same:
                 raise ScoreError("retake: the score's phrases are not the song's (only expression may change)")
             mine = segs[target.index][1]
+            q.start = segs[target.index][0] * beat
+        v = _voice_for(engine, q, plan)
         q._plan = v.plan_phrase(mine, beat, o)
     else:
         n = len(target.pitch)
         t = target.start - _voice.PAD + np.arange(n) * FT
         mask = (t >= at[0]) & (t <= at[1])
+        v = _voice_for(engine, q, plan)
         q._plan = v.repredict(target._plan, o, mask, mask)
     q._durs = list(q._plan.durs)
     new = v.voice_phrase(q._plan, o)
-    new.start = target.start
+    new.start = q.start
     old = song.phrases[target.index]
     audio = np.array(song.audio, copy=True)
     tmp = np.zeros_like(audio)
     _render.place(tmp, old.wav, target.start, target.next_start, tail=_render.tail_of(old, plan.options))
-    _render.place(tmp, new.wav, target.start, target.next_start, sign=-1.0, tail=_render.tail_of(new, plan.options))
+    _render.place(tmp, new.wav, q.start, q.next_start, sign=-1.0, tail=_render.tail_of(new, plan.options))
     audio -= tmp * song.gain
     phrases = list(song.phrases)
     phrases[target.index] = new

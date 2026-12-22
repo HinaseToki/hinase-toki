@@ -309,7 +309,7 @@ def _measure(
         usual = float(np.percentile(list(asked.values()), 70))
         rows[:, 3] -= np.minimum(0.0, np.array([asked.get(i, usual) for i in index[: len(rows)]]) - usual)
     for k, (amt, sort) in enumerate(rough[: len(rows)]):
-        if amt >= ROUGH_ON_PURPOSE:  # rough because it was asked to be
+        if amt >= ROUGH_ON_PURPOSE and not sung[k].whisper:  # rough because it was asked to be (whispered: no pitch)
             rows[k, 4] = max(rows[k, 4], 10.0)
             if sort in ("fry", "scream"):  # pulses and noise where a tone was: nothing of it is measured as a note
                 rows[k] = (0.0, 0.0, 1.0, 0.0, 10.0)

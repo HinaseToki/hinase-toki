@@ -378,7 +378,7 @@ class Voice:
         the score is performed (default: as the song was: a score as written is performed again the same way;
         "plain" for a score that is already the performed one, ``song.plan.performance.score``)."""
         target = phrase
-        notes = opts = None
+        notes = opts = written = None
         if score is not None:
             if phrase is None or song.plan is None:
                 raise ScoreError("retake: score= goes with phrase= and a song that has its plan")
@@ -394,6 +394,8 @@ class Voice:
             )
             done = self.perform(score, feel, tempo=sung_at, seed=song.seed, options=as_sung)
             score = done.score
+            if was is not None:
+                written = (was.score._written_starts(), score._written_starts())
             # the options a style asks for are its phrase's: this one's in, the ones of the style before out
             given, own = song.plan._given or SingOptions(), self.defaults
             styled = {**(was.options if was is not None else {}), **done.options}
@@ -411,7 +413,7 @@ class Voice:
             seed = base + 1000
         with self._lock:
             return _plan.retake(
-                self._engine, song, target, at, seed if seed is not None else DEFAULT_SEED + 1000, notes, opts
+                self._engine, song, target, at, seed if seed is not None else DEFAULT_SEED + 1000, notes, opts, written
             )
 
     def sing(
