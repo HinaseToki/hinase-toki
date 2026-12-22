@@ -170,6 +170,19 @@ the slice lost them.)
   `--jobs` only.
 - `toki sing --cut`: the help says what it does (a breath the score writes shorter than S is a rest). It promised
   silent rests, which the engine's own breaths (`--breaths auto`, `few`) do not leave; the flag itself is as it was.
+- A pause is phrased by its whole length however it is written. Rests side by side, and with `auto`, `few` and
+  `none` a breath the score writes beside a rest, were each judged alone: the same silence written as two rests
+  did not separate phrases, and a UST's `R` followed by a breath sample (0.75 s + 0.2 s) got no breath at all
+  under `auto`, where the same pause as one rest gets one. Scores without such pauses sing as before.
+- `breaths: score`: a phrase longer than `max_seconds` is cut at a breath the score writes, as at a rest. A song
+  whose pauses are written breaths was one phrase of any length.
+- The performance's `breath` element shapes the breath before the first line when the score starts with a rest
+  (it was skipped: with `breath=0` every breath but the first was taken down), and with `breaths: score` it shapes
+  a written breath over its whole length (only its last 0.2 s was shaped). `perform.perform(breaths=...)` and
+  `Voice.perform(options=...)` say where the voice will breathe; `plan`, `sing`, `retake`, `toki sing` and
+  `toki bake` pass it.
+- A score whose only sung note has no length (`か A4 0`) raises `the score has no notes to sing`; the performance
+  engine divided by zero.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`

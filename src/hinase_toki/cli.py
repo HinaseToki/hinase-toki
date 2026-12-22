@@ -218,14 +218,14 @@ def _project_feel(path: Path, meta: Any) -> Any:
     return feel
 
 
-def _perform(a: argparse.Namespace, voice: Any, score: Any) -> tuple[Any, Path | None]:
+def _perform(a: argparse.Namespace, voice: Any, score: Any, options: Any = None) -> tuple[Any, Path | None]:
     """The performance (hinase_toki.perform) and the feel file --explain wrote; one line says what was chosen."""
     from . import perform
 
     feel = perform.Feel.parse(a.feel if a.feel is not None else _project_feel(a.score, score.meta)).with_set(a.set)
     if a.follow:
         feel.follow = str(a.follow)
-    done = voice.perform(score, feel, seed=a.seed)
+    done = voice.perform(score, feel, seed=a.seed, options=options)
     if not a.quiet and not (done.plain and not done.chosen):
         print(done.line, file=sys.stderr, flush=True)
     explained = None
@@ -270,7 +270,8 @@ def _sing(a: argparse.Namespace) -> int:
     written = _load_score(a, lyrics)
     voice = load(a.voice)
     rules: Any = False if a.no_rules else True if a.devoice_top is None else {"devoice_top": a.devoice_top}
-    done, explained = _perform(a, voice, written)
+    opts = SingOptions(breaths=a.breaths) if a.breaths else None
+    done, explained = _perform(a, voice, written, opts)
     score = done.score  # what is sung, and what the take is measured against
     clock = Clock()
 
@@ -280,7 +281,6 @@ def _sing(a: argparse.Namespace) -> int:
             print(f"\r{line:<40}", end="" if done < total else "\n", file=sys.stderr, flush=True)
 
     say = None if a.quiet else (lambda m: print(m, file=sys.stderr, flush=True))
-    opts = SingOptions(breaths=a.breaths) if a.breaths else None
     refined = reused = None
     if a.refine:
         song, refined = _refine(

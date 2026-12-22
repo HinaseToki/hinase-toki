@@ -128,7 +128,7 @@ def test_lyrics_saved_with_a_byte_order_mark_start_on_the_first_note(tmp_path, v
     mid.save(str(tmp_path / "m.mid"))
     (tmp_path / "lyr.txt").write_text(BOM + "かぜが", encoding="utf-8")
     seen = []
-    monkeypatch.setattr(cli, "_perform", lambda a, voice, score: seen.append([n.lyric for n in score]) or 1 / 0)
+    monkeypatch.setattr(cli, "_perform", lambda a, voice, score, *more: seen.append([n.lyric for n in score]) or 1 / 0)
     monkeypatch.setattr("hinase_toki.voice.load", lambda name: None)
     args = ["sing", str(tmp_path / "m.mid"), "--lyrics", str(tmp_path / "lyr.txt"), "-o", str(tmp_path / "o.wav")]
     with pytest.raises(ZeroDivisionError):
@@ -668,7 +668,7 @@ def test_the_command_sings_the_track_of_a_ustx_it_is_asked_for(tmp_path, voice_d
     assert cli.main(["bake", str(multi), "--track", "1", "-o", str(out), "--voice", str(voice_dir)]) == 0
     assert [n["tone"] for n in _part(out)["notes"] if n["lyric"] != "AP"] == [72, 74]
     seen = []
-    monkeypatch.setattr(cli, "_perform", lambda a, voice, score: seen.append([n.midi for n in score]) or 1 / 0)
+    monkeypatch.setattr(cli, "_perform", lambda a, voice, score, *more: seen.append([n.midi for n in score]) or 1 / 0)
     with pytest.raises(ZeroDivisionError):
         cli.main(["sing", str(multi), "--track", "1", "-o", str(tmp_path / "o.wav"), "--voice", str(voice_dir)])
     assert seen == [[72, 74]]
@@ -760,3 +760,100 @@ def test_sing_exact_help_lists_every_option(capsys):
     out = capsys.readouterr().out
     for option in ("--preset", "--breaths", "--seed", "--vowel-share", "--steps", "--jobs"):
         assert option in out, option
+
+
+# ---------------------------------------------------------------- phrases and breaths
+def _phrases(notes, beat=0.5, policy="auto", max_seconds=12.0):
+    """[(start s, [(lyric or "-", seconds)])] as the engine makes its phrases."""
+    from hinase_toki import _score
+
+    rows = [n._engine() for n in notes]
+    got, _ = _score.phrases(rows, beat, 1.0, max_seconds, policy)
+    return [(round(s * beat, 3), [(n.lyric or "-", round(n.beats * beat, 3)) for n in ns]) for s, ns in got]
+
+
+@pytest.mark.parametrize("policy", ["auto", "few", "none", "score"])
+def test_a_silence_written_as_two_rests_is_phrased_as_the_same_silence_written_as_one(policy):
+    la, re = Note("ら", "C4", 1), Note("ら", "D4", 1)
+    for whole, pieces in (([1.5], [0.75, 0.75]), ([0.9], [0.5, 0.4]), ([3], [1, 0.5, 1.5]), ([0.4], [0.2, 0.2])):
+        one = _phrases([la, *map(Note.rest, whole), re], policy=policy)
+        many = _phrases([la, *map(Note.rest, pieces), re], policy=policy)
+        assert many == one, (policy, pieces)
+    lead = [Note.rest(0.75), Note.rest(0.75), la]  # before the first note too
+    assert _phrases(lead, 0.3, policy) == _phrases([Note.rest(1.5), la], 0.3, policy)
+
+
+def test_a_breath_the_score_writes_is_part_of_the_rest_beside_it_when_the_engine_breathes():
+    ka, ki = Note("か", "C4", 1), Note("き", "D4", 1)
+    pause = [ka, Note.rest(0.75), Note.breath(0.2), ki]  # a UST's R then br: 0.95 s at 60 BPM
+    for policy in ("auto", "few"):
+        assert _phrases(pause, 1.0, policy) == _phrases([ka, Note.rest(0.95), ki], 1.0, policy)
+        assert ("AP", 0.35) in _phrases(pause, 1.0, policy)[0][1][1:]  # the pause has its breath
+    assert _phrases([ka, Note.rest(0.5), Note.breath(0.5), ki], 0.5, "none") == [
+        (0.0, [("か", 0.5)]),
+        (1.0, [("き", 0.5)]),
+    ]
+    gap = [Note.rest(2), Note.breath(0.5), ka, Note.rest(0.5), Note.breath(0.25), ki]
+    assert _phrases(gap, 0.5, "auto")[0][1][2:] == [("-", 0.15), ("AP", 0.225), ("き", 0.5)]  # 0.375 s: breathed in
+    written = _phrases(pause, 1.0, "score")  # as written under score: the rest, then the breath as long as it is
+    assert written == [(0.0, [("か", 1.0), ("-", 0.75), ("AP", 0.2), ("き", 1.0)])]
+
+
+def test_a_long_phrase_is_cut_at_a_breath_the_score_writes():
+    rows = 8 * ([Note("ら", 60, 1)] * 4 + [Note.breath(0.5)])
+    got = _phrases(rows, 1.0, "score")
+    assert len(got) > 1 and all(sum(d for _, d in ns) <= 12.0 for _, ns in got)
+    assert sum(ly == "AP" for _, ns in got for ly, _ in ns) == 7  # every breath before a line is still sung
+    assert all(ns[0][0] in ("ら", "AP") and ns[-1][0] == "ら" for _, ns in got)
+    starts = [s for s, _ in got]
+    assert starts == sorted(starts) and all(s % 4.5 in (0.0, 4.0) for s in starts)
+    for policy in ("auto", "few", "none"):  # where the written breaths are rests, as before
+        assert len(_phrases(rows, 1.0, policy)) == 4
+
+
+def _dips(done, below=-10.0):
+    """The times (s) the performance's dynamics curve is taken down by more than `below` dB."""
+    return [t for t, v in done.score.curves["dynamics"].points if v < below]
+
+
+def test_the_breath_element_shapes_the_breath_before_the_first_line_of_a_score_that_starts_with_a_rest():
+    from hinase_toki import perform
+
+    feel = perform.Feel.parse("clear").with_set(["breath=0"])
+    line = [Note("か", "C4", 1), Note("き", "D4", 1)]
+    done = perform.perform(Score([Note.rest(2), *line, Note.rest(2), *line], 60.0), feel)
+    dips = _dips(done)
+    assert any(1.6 <= t < 2.0 for t in dips) and any(5.6 <= t < 6.0 for t in dips)  # both breaths are taken down
+    done = perform.perform(Score([*line, Note.rest(2), *line], 60.0), feel)  # no opening rest: that breath is cut
+    assert all(t > 3.0 for t in _dips(done))
+    short = perform.perform(Score([Note.rest(0.3), *line], 60.0), feel)  # 0.3 s of it is heard: from 0 on
+    assert _dips(short) and min(_dips(short)) == pytest.approx(0.0, abs=0.001)
+
+
+def test_the_breath_element_shapes_a_written_breath_over_its_whole_length(voice_dir):
+    from fakes import StandIn
+    from hinase_toki import perform
+    from hinase_toki.options import SingOptions
+    from hinase_toki.voice import Voice
+
+    feel = perform.Feel.parse("clear").with_set(["breath=0"])
+    line = [Note("か", "C4", 1), Note("か", "D4", 1)]
+    score = Score([*line, Note.breath(0.9), *line], 60.0)  # the breath is sung from 2.0 to 2.9 s
+    dips = _dips(perform.perform(score, feel, breaths="score"))
+    assert min(dips) == pytest.approx(2.0, abs=0.03) and max(dips) == pytest.approx(2.9 - 0.15, abs=0.03)
+    auto = _dips(perform.perform(score, feel))  # the engine's own breath: the last 0.35 s of the pause
+    assert min(auto) == pytest.approx(2.55, abs=0.03)
+    voice = Voice(voice_dir, _session=StandIn)
+    plan = voice.plan(score, feel=feel, options=SingOptions(breaths="score"))
+    assert min(_dips(plan.performance)) == pytest.approx(2.0, abs=0.03)
+    assert min(_dips(voice.perform(score, feel, options=SingOptions(breaths="score")))) == pytest.approx(2.0, abs=0.03)
+
+
+def test_a_score_whose_only_note_has_no_length_has_no_notes_to_sing(performer):
+    for feel in (None, "plain", "lead"):
+        with pytest.raises(ScoreError, match="no notes to sing"):
+            performer.plan(Score([Note("か", "A4", 0)], 120), feel=feel)
+    with pytest.raises(ScoreError, match="no notes to sing"):
+        performer.plan(Score([Note("か", "A4", 0), Note.rest(2), Note("か", "A4", 0)], 120))
+    plan = performer.plan(Score([Note("か", "A4", 0), Note.rest(2), Note("か", "A4", 1)], 120))
+    assert len(plan.phrases) == 1

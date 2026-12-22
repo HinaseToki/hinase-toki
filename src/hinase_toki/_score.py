@@ -189,17 +189,41 @@ def _cut(start: float, notes: list[Note], beat: float, max_seconds: float) -> li
     length = sum(n.beats for n in notes) * beat
     rests, t = [], 0.0
     for i, n in enumerate(notes):
-        if n.midi is None and n.lyric == "" and 0 < i < len(notes) - 1 and any(m.midi is not None for m in notes[:i]):
+        inner = 0 < i < len(notes) - 1 and any(m.midi is not None for m in notes[:i])
+        if inner and n.midi is None and n.lyric == "":
             pause = (n.beats + (notes[i + 1].beats if notes[i + 1].lyric == "AP" else 0)) * beat
             rests.append((i, t, pause))
+        elif (
+            inner and n.midi is None and n.lyric == "AP" and not (notes[i - 1].midi is None and not notes[i - 1].lyric)
+        ):
+            rests.append((i, t, n.beats * beat))  # a breath the score writes with no rest before it: a pause too
         t += n.beats
     if length <= max_seconds or not rests:
         return [(start, _trim(notes))]
     long = [r for r in rests if r[2] >= CUT_PAUSE - 1e-9] or [max(rests, key=lambda r: r[2])]
     i, at, _ = min(long, key=lambda r: abs(r[1] * beat - length / 2))
+    if notes[i].lyric == "AP":  # the breath is taken before the notes after it: it starts their part
+        return _cut(start, notes[:i], beat, max_seconds) + _cut(start + at, notes[i:], beat, max_seconds)
     return _cut(start, notes[:i], beat, max_seconds) + _cut(
         start + at + notes[i].beats, notes[i + 1 :], beat, max_seconds
     )
+
+
+def _silences(notes: list[Note], breaths: str) -> list[Note]:
+    """The notes with every silence as one rest: rests side by side, and with them the breaths the score writes
+    where they are rests (every policy but "score").  A pause is as long as it is however it is written: split
+    in two rests, or as a rest and a bank's breath sample after it, it separates phrases and takes a breath as
+    the same pause in one rest does."""
+    out: list[Note] = []
+    for n in notes:
+        if n.midi is None and (n.lyric == "" or (n.lyric == "AP" and breaths != "score")):
+            if out and out[-1].midi is None and out[-1].lyric == "":
+                out[-1] = Note("", None, out[-1].beats + n.beats)
+            else:
+                out.append(Note("", None, n.beats))
+        else:
+            out.append(n)
+    return out
 
 
 def phrases(
@@ -215,7 +239,7 @@ def phrases(
     # that breath falls before 0 and is cut, but the phrase is sung as it would be in the song)
     cur: list[Note] = []
     t, start, rest_before = 0.0, 0.0, 10.0
-    for n in notes:
+    for n in _silences(notes, breaths):
         if n.lyric == "AP" and n.midi is None and breaths == "score":  # the score's own breath, where it is written
             if cur and n.beats >= split:
                 out.append((start, cur))
