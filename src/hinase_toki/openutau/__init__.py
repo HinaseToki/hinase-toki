@@ -231,7 +231,7 @@ def bake_part(
     """`score` baked as :func:`bake` bakes it, as one voice part at tick 0 to place in a :class:`Project` (its
     ticks counted in the score's tempo, or `tempo`). The part's `report` is what :func:`bake` returns; its
     `dropped` is what the score asks for that the project cannot hold (see the module's notes)."""
-    score = voice.perform(score, feel, tempo=tempo, seed=seed).score
+    score = voice.perform(score, feel, tempo=tempo, seed=seed, options=options).score
     plan = voice.plan(score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, feel="plain")
     beat = 60 / plan.tempo
     timed = score if tempo is None else Score(list(score), tempo)  # the tempo the ticks are counted in

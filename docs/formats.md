@@ -14,6 +14,9 @@ others keep what their format has a place for, and this page says what that is.
 `Score.save` raises a `ScoreError` for `.mid`, `.midi`, `.wav`, `.flac`, `.mp3` and `.ogg` instead of writing a
 text score into them: `voice.sing(score).save("vocal.wav")` sings a score into audio.
 
+A `.txt` is UTF-8 (a byte order mark is skipped). A lyric with spaces in it, which is how a `.ustx` carries
+phonemes (`k a cl`), is written in double quotes: `"k a cl" A4 1 ph=k,a,cl`.
+
 A `.toki.yaml` can name how it is sung:
 
 ```yaml
@@ -57,7 +60,9 @@ A note's expression:
 Values are whole numbers in UTAU, so a round trip comes back rounded: dyn to about 0.1 dB near 0 dB (within 1 dB
 down to -26 dB), vel to about 0.7 %, br to 0.24 dB, gen to 0.024, the vibrato's timing to 1 % of the note. A
 value beyond a field's range is clipped, and `save` says so: dyn below about -40 dB (`Intensity=1`; 0 would be
-silence), a port longer than the note (or its first piece), a `vib_in` or `vib_out` longer than the vibrato. `save`
+silence), a port longer than the note (or its first piece), a `vib_in` or `vib_out` longer than the vibrato, a
+`vib` deeper than 2 semitones (`VBR` depth 200), a `vib_rate` outside about 1.95 to 100 Hz (a cycle of 512 to
+10 ms); a `vib` under half a cent is left out, and said. `save`
 also says when a note with both a scoop and a port keeps only the scoop, when a vibrato starts after its note
 ends, when a negative `vib` is written as its size half a cycle on (it reads back positive), when a tempo change
 is at or after the score's end, and when the score has no sung note (a UST of only rests reads back as no notes).
@@ -65,6 +70,8 @@ is at or after the score's end, and when the score has no sung note (a UST of on
 Not written, and named in the warning: the other expression (`ten`, `voi`, `rough`, `rough_type`, `cents`,
 `high`, `center`, `vs`, `flat`, `expr`, `fit`, `tilt`, `art`), phonemes and their lengths, curves, phrase seeds.
 A rest at the very end of a score is written but not read back (a UST's notes end where its last sung note does).
+A lyric that is phonemes (`k a cl`, how a `.ustx` carries a syllable its dictionary has no entry for) is written
+in kana (`かっ`), which a UST reader reads as the same sounds.
 A note `っ` on its own is read back as part of the note before it (`きゃ` then `っ` comes back as one `きゃっ`), as a
 bank's stop sample is.
 
@@ -73,8 +80,13 @@ as what they mean (`Score.from_ust` lists them). The note fields above are read 
 made for a UTAU voicebank carries that bank's own vibrato and bends, and Toki's performance leaves a note's
 expression alone, so reading them by default would change how every UST sings. Pitch points written by another
 tool are read as near as they come: a first point with a height is a scoop, one without is a port, a last point
-off the note is a fall. A file is read as UTF-8 first, then Shift-JIS, then Korean (cp949), so a UTF-8 UST of
-`らららら` is read as written.
+off the note is a fall. Of the flags, `g` and `B` are read wherever they stand among the others (`Ng-10B80`,
+`g+10`; `BRE0` is another flag, not `B`). A field that cannot be read is left out, and only that field. A file is
+read as UTF-8 first, then Shift-JIS, then Korean (cp949), so a UTF-8 UST of `らららら` is read as written; Korean
+bytes are nearly always valid Shift-JIS too, so a file that reads as Korean (EUC-KR, with Hangul in it) and not
+as clean Japanese is Korean. An extender (`+`, `+~`) at the pitch of the note before it holds that note; at
+another pitch it is a note of its own that holds the vowel (`ー`), as in a `.ustx`. A section starts at a line
+that is `[#NAME]` alone, so a bracket in a lyric or in the project's name is part of the value.
 
 ## OpenUtau (.ustx)
 
@@ -91,6 +103,19 @@ OpenUtau). `Score.save` writes a project of one track.
 | GENC | gender | -value x 12 / 5 / 100 (100 is 12 semitones down; the voice's range is 5) |
 | VELC | velocity | 2^((value - 100) / 100), scaling |
 | TENC | tension | value / 20 logit (100 is 5), added to the tension a voice that takes it sings |
+
+A curve is read as OpenUtau samples it: at its default before its first point and after its last (a Toki curve
+holds its last value), each part's curve within its part. So a curve that ends off its default is back at the
+default a tick after its last point, and `Score.save` writes a curve Toki holds to the end with a last point at
+the part's end, which reads back as the curve it was. Values are written as whole numbers within the curve's range
+(OpenUtau's curves hold ints; a value beyond the range is clipped with a warning): a round trip comes back
+rounded to 1 cent, 0.1 dB of dynamics, 0.12 dB of breathiness and voicing, 0.024 of gender. Two points at the same
+time (a step) are written a tick apart.
+
+A note `AP` is read as a breath (`Note.breath`), as `toki bake` and DiffSinger write one. A phoneme override
+replaces the phoneme at its index (`か` with index 1 `o` is `k o`). A vibrato keeps its fade in and out. A project
+saved before ustx 0.6 is read with its top-level `bpm`, `beat_per_bar` and `beat_unit`. A file that is not shaped
+as a project (a note without a duration, a tempo without a bpm) raises a `ScoreError` that says what is wrong.
 
 A curve is written in the mode its OpenUtau curve has: `add` (velocity: `scale`). A pitch curve that replaces the
 pitch (`mode="replace"`, MIDI note numbers) is written as PITD cents from the note sung at each point (in a rest,

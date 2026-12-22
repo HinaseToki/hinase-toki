@@ -50,8 +50,8 @@ voice_parts:
       length: 63.3
       period: 181.8
       depth: 30.0
-      in: 10
-      out: 10
+      in: 28.9
+      out: 28.9
       shift: 0
       drift: 0
       vol_link: 0
@@ -163,22 +163,26 @@ voice_parts:
     - 792
     - 1144
     ys:
-    - 0.0
-    - 40.0
-    - 0.0
+    - 0
+    - 40
+    - 0
     abbr: pitd
   - xs:
     - 0
     - 2548
+    - 3360
     ys:
-    - 0.0
-    - -60.0
+    - 0
+    - -60
+    - -60
     abbr: dyn
   - xs:
     - 880
     - 1760
+    - 3360
     ys:
-    - 100.0
-    - 137.851
+    - 100
+    - 138
+    - 138
     abbr: velc
 wave_parts: []

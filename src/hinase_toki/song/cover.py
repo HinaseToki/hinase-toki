@@ -59,7 +59,7 @@ def load(
         return Score.from_ust(path, through=through, breath=breath)
     if name.endswith((".mid", ".midi")):
         return Score.from_midi(path, track=track, lyrics=lyrics)
-    return Score.load(path)
+    return Score.load(path, track=track if name.endswith(".ustx") else None)  # a .ustx has tracks too
 
 
 def one_tempo(score: Score) -> tuple[Score, float]:
@@ -162,7 +162,7 @@ def prepare(
     if breaths not in BREATHS:
         raise ValueError(f"breaths: one of {', '.join(BREATHS)}, not {breaths!r}")
     out.mkdir(parents=True, exist_ok=True)
-    words = lyrics.read_text(encoding="utf-8") if lyrics else None
+    words = lyrics.read_text(encoding="utf-8-sig") if lyrics else None
     is_midi = lead.suffix.lower() in (".mid", ".midi")
     if is_midi and track is None:
         info = Score.midi_tracks(lead)

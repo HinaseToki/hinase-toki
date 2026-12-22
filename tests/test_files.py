@@ -109,8 +109,6 @@ def test_ustx_round_trip_keeps_notes_tempo_phonemes_and_add_curves(tmp_path):
     assert [round(v) for _, v in back.curves["pitch"].points] == [0, 50]
 
 
-# Known losses of a .ustx round trip: each passes once it is fixed, and strict=True then asks for its mark to go.
-@pytest.mark.xfail(strict=True, reason="known loss: a vibrato is written with OpenUtau's fade in and out (_ustx.save)")
 def test_ustx_round_trip_keeps_a_vibratos_fade_in_and_out(tmp_path):
     s = toki.Score([toki.Note("か", "A4", 4, vib=0.3, vib_rate=5.5, vib_delay=0.5, vib_in=0.4, vib_out=0.2)], 120)
     s.save(tmp_path / "v.ustx")

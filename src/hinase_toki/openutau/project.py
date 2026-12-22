@@ -24,6 +24,7 @@ loaded project. `Score.load(path, track=n)` reads one track as a score.
 from __future__ import annotations
 
 import math
+import ntpath
 import os
 import wave
 from collections.abc import Sequence
@@ -69,6 +70,9 @@ class WavePart:
     duration_ms: float = 0.0
     skip: int = 0
     trim: int = 0
+    named: str = field(default="", compare=False, repr=False)
+    """The file as the project names it, when that is a path this system cannot follow (a Windows drive path read
+    elsewhere): written back as it is, unless the file is found at `path`."""
 
     def __post_init__(self) -> None:
         self.path = Path(os.path.abspath(self.path))
@@ -108,6 +112,18 @@ def _wav_ms(path: Path) -> float:
             return round(w.getnframes() * 1000 / w.getframerate(), 3)
     except (OSError, EOFError, wave.Error):
         return 0.0
+
+
+def _wave_path(folder: Path, name: str) -> tuple[Path, str]:
+    """(where a wave part's file is, its name kept as written or "") for the path a project names.  OpenUtau on
+    Windows writes it with backslashes, and as a full path when the file is on another drive.  Read elsewhere, a
+    backslash is a separator unless a file by that very name is there, and a drive path cannot be followed: the
+    part gets the file's name beside the project (where it can be put) and keeps the path as written."""
+    if os.sep == "/" and "\\" in name and not (folder / name).exists():
+        if ntpath.splitdrive(name)[0]:
+            return folder / ntpath.basename(name), name
+        name = name.replace("\\", "/")
+    return folder / name, ""
 
 
 class Project:
@@ -205,13 +221,15 @@ class Project:
                     rel = os.path.relpath(p.path, folder)
                 except ValueError:  # another drive (Windows)
                     rel = str(p.path)
+                if p.named and not p.path.exists():
+                    rel = p.named
                 wave_parts.append(
                     {
                         "name": p.name,
                         "comment": "",
                         "track_no": no,
                         "position": p.position,
-                        "relative_path": rel.replace(os.sep, "/"),
+                        "relative_path": rel if rel == p.named else rel.replace(os.sep, "/"),
                         "file_duration_ms": _num(p.duration_ms),
                         "skip": p.skip,
                         "trim": p.trim,
@@ -234,7 +252,9 @@ class Project:
             "voice_parts": voice_parts,
             "wave_parts": wave_parts,
         }
-        Path(path).write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False, width=200), encoding="utf-8")
+        Path(path).write_text(
+            yaml.safe_dump(out, allow_unicode=True, sort_keys=False, width=200), encoding="utf-8", newline="\n"
+        )
 
     @classmethod
     def load(cls, path: str | Path, *, offset: float = 0.0) -> Project:
@@ -243,13 +263,7 @@ class Project:
         raw = _ustx.read(Path(path))
         if int(raw.get("resolution", _ustx.RESOLUTION)) != _ustx.RESOLUTION:
             raise ScoreError(f"{path}: {raw['resolution']} ticks a beat (OpenUtau writes {_ustx.RESOLUTION})")
-        tempos = sorted((int(t["position"]), t["bpm"]) for t in raw.get("tempos") or [{"position": 0, "bpm": 120}])
-        if tempos[0][0] != 0:
-            tempos.insert(0, (0, tempos[0][1]))
-        sigs = [
-            (int(t.get("bar_position", 0)), int(t.get("beat_per_bar", 4)), int(t.get("beat_unit", 4)))
-            for t in raw.get("time_signatures") or []
-        ]
+        tempos, sigs = _ustx.tempos_of(raw), _ustx.signatures_of(raw)  # before ustx 0.6: the top-level bpm and bar
         lead = round(offset * tempos[0][1] / 60 * _ustx.RESOLUTION) if offset > 0 else 0
         if any(at < lead for at, _ in tempos[1:]):
             raise ScoreError(f"{path}: a tempo change in the lead-in of {offset} s, which is at the first tempo")
@@ -284,13 +298,15 @@ class Project:
             )
             parts.append((int(p.get("track_no", 0)), vp))
         for p in raw.get("wave_parts") or []:
+            where, named = _wave_path(folder, str(p.get("relative_path") or p.get("name") or ""))
             wp = WavePart(
-                folder / str(p.get("relative_path") or p.get("name") or ""),
+                where,
                 int(p.get("position", 0)),
                 str(p.get("name") or ""),
                 float(p.get("file_duration_ms", 0.0)),
                 int(p.get("skip", 0)),
                 int(p.get("trim", 0)),
+                named,
             )
             parts.append((int(p.get("track_no", 0)), wp))
         for no, part in sorted(parts, key=lambda x: (x[0], x[1].position)):
