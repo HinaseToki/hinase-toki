@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HinaseToki/hinase-toki/main/docs/assets/toki_logo_dark.png">
+  <img src="https://raw.githubusercontent.com/HinaseToki/hinase-toki/main/docs/assets/toki_logo_light.png" alt="Hinase Toki" width="480">
+</picture>
+
 # hinase-toki
 
 Hinase Toki, a Japanese singing voice (DiffSinger, ONNX), as a Python library and a `toki` command.
