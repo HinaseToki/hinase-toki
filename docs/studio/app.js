@@ -983,20 +983,24 @@ const staying = () => proj.notes.filter((n) => !selected.has(n.id));
 const under = (notes, i) => notes.some((n) => i * STEP >= n.start - NEAR && i * STEP < n.start + n.len - NEAR);
 function drawnOver(map, spans, rest) { // [sample, value, over a note]: what is drawn over these notes, and the same line on over the rests beside them, up to a note that stays
   const from = new Map(); for (const [a, b] of spans) for (let i = Math.ceil(a / STEP - NEAR); i * STEP < b - NEAR; i++) if (map[i] !== undefined) from.set(i, true);
-  for (const k of [...from.keys()]) for (const d of [1, -1]) for (let i = k + d; map[i] !== undefined && !from.has(i) && !under(rest, i); i += d) from.set(i, false);
+  for (const k of [...from.keys()]) for (const d of [1, -1]) { const run = []; let i = k + d; while (map[i] !== undefined && !from.has(i) && !under(rest, i)) { run.push(i); i += d; } const shared = map[i] !== undefined && !from.has(i); for (const j of run) from.set(j, shared ? null : false); } // null: it runs on to a note that stays, whose consonant sounds there: it stays too
   return [...from].map(([i, over]) => [i, map[i], over]);
 }
 function layCurve(map, pts, rest) { // false where a note that stays has its own curve; what lay over rests fills only free places
   if (pts.some(([i, , over]) => over && map[i] !== undefined && under(rest, i))) return false;
   for (const [i, v, over] of pts) if (i >= 0 && (over || (map[i] === undefined && !under(rest, i)))) map[i] = v; return true;
 }
+function closeGaps(map, from) { // a line that ran on through the place they left still does: from what is now before it to what is after
+  const gone = from.map(([i]) => i).filter((i) => map[i] === undefined).sort((x, y) => x - y);
+  for (let k = 0, e; k < gone.length; k = e + 1) { e = k; while (gone[e + 1] === gone[e] + 1) e++; const a = gone[k] - 1, b = gone[e] + 1, r = map[b], l = a < 0 ? r : map[a]; if (l !== undefined && r !== undefined) for (let i = a + 1; i < b; i++) map[i] = +(l + ((r - l) * (i - a)) / (b - a)).toFixed(3); }
+}
 function moveCurves(spans, db, copy = false) { // what is drawn over notes goes along with them, unless a note where they land has a curve; spans: [start, end] before the move
   const shift = Math.round(db / STEP); blocked = false; if (!shift) return false;
   let moved = false; const rest = staying();
   for (const map of Object.values(proj.curves)) {
     const from = drawnOver(map, spans, rest); if (!from.length) continue;
-    if (!copy) for (const [i] of from) delete map[i];
-    if (layCurve(map, from.map(([i, v, over]) => [i + shift, v, over]), rest)) moved = true; else { blocked = true; for (const [i, v] of from) map[i] = v; }
+    if (!copy) for (const [i, , over] of from) if (over !== null) delete map[i];
+    if (layCurve(map, from.map(([i, v, over]) => [i + shift, v, over]), rest)) { moved = true; if (!copy) closeGaps(map, from); } else { blocked = true; for (const [i, v] of from) map[i] = v; }
   }
   if (moved) curvesVersion++;
   return moved;
@@ -1426,7 +1430,7 @@ function copy() {
 }
 function cut() {
   const n = selected.size; if (!n) return; copy(); const spans = spansOf(selectedNotes()), rest = staying(); deleteSelected();
-  for (const [k, map] of Object.entries(proj.curves)) { for (const [i] of drawnOver(map, spans, rest)) delete map[i]; if (!Object.keys(map).length) delete proj.curves[k]; } curvesVersion++; changed(); // they went to the clipboard with the notes
+  for (const [k, map] of Object.entries(proj.curves)) { const from = drawnOver(map, spans, rest); for (const [i, , over] of from) if (over !== null) delete map[i]; closeGaps(map, from); if (!Object.keys(map).length) delete proj.curves[k]; } curvesVersion++; changed(); // they went to the clipboard with the notes
   status(`음표 ${n}개를 잘라냈습니다. 재생 위치에 붙여넣습니다.`);
 }
 function paste() {
@@ -1482,7 +1486,8 @@ function splitLyrics(text) {
     if (/[、。，．,.!！?？…・「」『』()（）♪~〜"“”'‘’:;—–]/.test(ch) && ch !== "〜" && ch !== "~") continue; // punctuation is not sung
     if (last !== undefined && /[ゃゅょぁぃぅぇぉゎャュョァィゥェォヮっッ]/.test(ch)) { out[out.length - 1] += ch; continue; }
     if (!/[A-Za-z]/.test(ch)) { out.push(ch); continue; }
-    if (cons(ch) && ch.toLowerCase() === next.toLowerCase() && ch.toLowerCase() !== "n" && last !== undefined) { out[out.length - 1] += "っ"; continue; } // tt -> っ on the note before
+    if (/m/i.test(ch) && /[bmp]/i.test(next) && last !== undefined && V.test(last.slice(-1))) { out.push("n"); continue; } // shimbun, sampo: the n is written m there
+    if (cons(ch) && (ch.toLowerCase() === next.toLowerCase() || /^tc$/i.test(ch + next)) && ch.toLowerCase() !== "n" && last !== undefined) { out[out.length - 1] += "っ"; continue; } // tt -> っ on the note before
     const open = last !== undefined && !/['’]/.test(t[i - 1]) && /[A-Za-z]$/.test(last) && !V.test(last.slice(-1)) && !(last.toLowerCase() === "n" && !V.test(ch) && ch.toLowerCase() !== "y");
     if (open) out[out.length - 1] += ch; else out.push(ch);
   }

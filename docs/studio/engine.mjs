@@ -550,8 +550,19 @@ def sing(text):
 
 import yaml
 from hinase_toki import _ust, _ustx, _score_io, _text
+from hinase_toki import rules as _rules
 class _Yaml12(yaml.SafeLoader):   # OpenUtau writes YAML 1.2: the lyrics no, on, yes and off are words there
     yaml_implicit_resolvers = {c: [r for r in v if c in "tTfF" or not r[0].endswith(":bool")] for c, v in yaml.SafeLoader.yaml_implicit_resolvers.items()}
+_devoice = _rules.devoice
+def _devoice_add(notes, *a, br=6.0, **k):
+    """The whisper's breath with the note's own added to it; the package leaves the note only its own."""
+    was = [(n.expr.get("voi"), n.expr.get("br")) for n in notes]
+    out = _devoice(notes, *a, br=br, **k)
+    for n, (voi, own) in zip(notes, was):
+        if voi is None and own is not None and "voi" in n.expr: n.expr["br"] = min(own + br, 24.0)
+    return out
+_rules.devoice = _devoice_add
+
 _syllable = _ust.syllable
 def _ust_syllable(raw):
     if raw.strip() in ("+", "+~", "+*"): return "ー"
@@ -690,6 +701,7 @@ def save(text, ext):
         for n in score: a = round(at * 480); at += n.beats; whole.append(n.replace(beats=(round(at * 480) - a) / 480))
         score = score._with(whole)
         if any("가" <= c <= "힣" for n in score for c in n.lyric): score = score._with([n.replace(lyric=_text.hangul_to_kana(n.lyric)) for n in score]); lost.append("한글 가사(가나로 저장)")   # OpenUtau's dictionary is kana
+        read = _ustx._dictionary(); score = score._with([n.replace(lyric=" ".join(n.phonemes)) if n.phonemes and n.lyric in read and len(n.phonemes) != len(read[n.lyric]) else n for n in score])   # an override can rename a phoneme, not add or take one away
     score.save(path)
     if ext == "ustx" and (score.curves or any({"vib_in", "vib_out"} & set(n.expr) for n in score)):
         raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
@@ -715,7 +727,7 @@ def align(notes_json, tempo, rec):
             rise.append(0.0 if last is None else float(np.maximum(mag - last, 0).sum())); last = mag
         t = np.arange(len(rise)) * 0.01 + 0.035  # an attack shows as it enters a frame
         at = np.array([a for a, _, _ in notes]) + got["offset"]
-        near = np.arange(-0.1, 0.161, 0.005)
+        step = 15 / float(tempo); near = np.arange(-min(0.1, step), min(0.16, step) + 1e-4, 0.005)  # no further than a sixteenth note, or the next beat of the drums is taken
         got["offset"] = round(got["offset"] + float(near[int(np.argmax([np.interp(at + d, t, rise, 0, 0).mean() for d in near]))]), 3)
     return json.dumps(got)
 
