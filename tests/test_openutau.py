@@ -321,3 +321,118 @@ def test_a_voice_without_a_voicebank_is_baked_for_the_newest_voicebank(voice_dir
     assert _ustx.SINGER == "HinaseToki_" + hub.VOICEBANK.split("-", 1)[1] == "HinaseToki_1.5"
     comment = yaml.safe_load((tmp_path / "b.ustx").read_text(encoding="utf-8"))["voice_parts"][0]["comment"]
     assert ("has no OpenUtau voicebank" in comment) == (name == "toki-1.6")
+
+
+def _performed():
+    notes = [toki.Note("か", "A4", 1), toki.Note("ぜ", "C5", 1), toki.Note("ら", "B4", 4), toki.Note.rest(2)] * 3
+    return toki.Score(notes, tempo=100)
+
+
+def test_a_plain_bake_drops_nothing_a_performance_asks_for(voice, tmp_path):
+    report = openutau.bake(voice, song(), tmp_path / "b.ustx")
+    assert "dropped" not in report and "too_high" not in report  # the report as it always was, unless asked
+    report = openutau.bake(voice, song(), tmp_path / "b.ustx", dropped=True)
+    assert set(report["dropped"]) <= {"voicing_raise"}
+    assert openutau.bake_part(voice, song()).dropped == report["dropped"]
+
+
+def test_the_report_names_everything_a_performance_asks_for_that_openutau_cannot_carry(voice, tmp_path):
+    score = _performed()
+    done = voice.perform(score, "rock:1")
+    asked = {k for n in done.score for k in n.expr if k in openutau.DROPPED and n.expr[k]}
+    assert {"fit", "tilt", "art", "rough"} <= asked  # what this manner writes for Toki's own renderer
+    report = openutau.bake(voice, score, tmp_path / "b.ustx", feel="rock:1", dropped=True)
+    dropped = report["dropped"]
+    assert asked <= set(dropped)  # every dropped key has its row
+    for key in asked:
+        values = [n.expr[key] for n in done.score if n.expr.get(key)]
+        row = dropped[key]
+        assert row["notes"] == len(values) and row["unit"] == openutau.DROPPED[key]
+        assert row["median"] == pytest.approx(float(np.median(values)), abs=0.006)
+        assert row["most"] == pytest.approx(max(values, key=abs), abs=0.006)
+    assert dropped["tilt"]["unit"] == "dB" and dropped["rough"]["unit"] == "amount"
+    plain = yaml.safe_load((tmp_path / "b.ustx").read_text(encoding="utf-8"))
+    assert {c["abbr"] for c in plain["voice_parts"][0]["curves"]} <= {"pitd", "dyn", "brec", "voic", "genc", "velc"}
+
+
+def test_the_tone_keys_of_the_styles_are_dropped_keys_before_the_engine_writes_them():
+    assert {"pres", "press", "asp", "sib", "body", "shine", "fmt", "drive", "atk", "ten"} <= set(openutau.DROPPED)
+
+
+def test_a_voicing_the_engine_raised_is_reported_with_its_notes_and_size(voice, tmp_path):
+    score = toki.Score([toki.Note("か", "A4", 2, voi=6), toki.Note("ら", "B4", 2), toki.Note.rest(1)], tempo=100)
+    row = openutau.bake_part(voice, score, rules=False).dropped["voicing_raise"]
+    assert row == {"notes": 1, "median": 6.0, "most": 6.0, "unit": "dB"}
+
+
+def test_a_curve_openutau_s_renderer_does_not_take_is_reported(voice, tmp_path):
+    score = song()
+    score.curves["roughness"] = toki.Curve([(0.0, 0.2), (2.0, 0.6)])
+    dropped = openutau.bake(voice, score, tmp_path / "b.ustx", dropped=True)["dropped"]
+    assert dropped["roughness_curve"] == {"points": 2, "most": 0.6, "unit": "amount"}
+
+
+@pytest.mark.parametrize("name, warned", [("toki-1.6", True), ("toki-1.5", True), ("toki-1.4", False)])
+def test_a_bake_warns_of_notes_the_voicebank_cannot_hold(voice_dir, tmp_path, caplog, name, warned):
+    """The baked notes are sung by Toki 1.5's voicebank whatever voice planned them: it fails from C6."""
+    import json
+    import logging
+
+    from fakes import StandIn
+    from hinase_toki.voice import Voice
+
+    raw = json.loads((voice_dir / "toki.json").read_text(encoding="utf-8"))
+    (voice_dir / "toki.json").write_text(json.dumps({**raw, "name": name}), encoding="utf-8")
+    score = toki.Score([toki.Note("か", "A5", 1), toki.Note("ら", "C6", 2), toki.Note.rest(1)], tempo=100)
+    v = Voice(voice_dir, feel="plain", _session=StandIn)
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+        report = openutau.bake(v, score, tmp_path / "b.ustx", rules=False)
+    said = [r.getMessage() for r in caplog.records if "C6" in r.getMessage()]
+    assert len(said) == (1 if warned else 0)  # toki-1.5 itself: said once, when it is planned
+    assert report.get("too_high") == ({"notes": 1, "from": "C6", "highest": "C6"} if warned else None)
+    if name == "toki-1.6":
+        assert "HinaseToki_1.5 sings them in OpenUtau" in said[0]
+    low = openutau.bake(v, toki.Score(list(score)[:1], tempo=100), tmp_path / "c.ustx", rules=False)
+    assert "too_high" not in low
+
+
+def test_bake_from_the_command_takes_a_feel_and_single_elements(tmp_path, voice, monkeypatch, capsys):
+    import json
+
+    from hinase_toki import cli, perform
+    from hinase_toki import voice as voice_mod
+
+    monkeypatch.setattr(voice_mod, "load", lambda *a, **k: voice)
+    src = tmp_path / "s.txt"
+    _performed().save(src)
+    seen = []
+    real = openutau.bake_part
+
+    def spy(*a, **k):
+        seen.append(k.get("feel"))
+        return real(*a, **k)
+
+    monkeypatch.setattr(openutau, "bake_part", spy)
+    out = str(tmp_path / "b.ustx")
+    assert cli.main(["bake", str(src), "-o", out]) == 0
+    io = capsys.readouterr()
+    plain_bytes = (tmp_path / "b.ustx").read_bytes()
+    assert seen == ["plain"] and "not carried" not in io.err  # the default: the voice alone, as before
+    assert set(json.loads(io.out)["dropped"]) <= {"voicing_raise"}
+    sets = ["--set", "vibrato=0.9", "--set", "rough=0.5"]
+    assert cli.main(["bake", str(src), "-o", out, "--feel", "rock:1", *sets]) == 0
+    io = capsys.readouterr()
+    feel = seen[-1]
+    assert isinstance(feel, perform.Feel) and (feel.manner, feel.strength) == ("rock", 1.0)
+    assert feel.elements == {"vibrato": 0.9, "rough": 0.5}
+    report = json.loads(io.out)
+    assert {"fit", "tilt", "rough"} <= set(report["dropped"])
+    assert io.err.startswith("not carried into OpenUtau") and "rough (" in io.err and "tilt (" in io.err
+    assert (tmp_path / "b.ustx").read_bytes() != plain_bytes  # the performance is in the project
+    assert cli.main(["--quiet", "bake", str(src), "-o", out, "--feel", "rock:1"]) == 0
+    assert capsys.readouterr().err == ""
+    assert cli.main(["bake", str(src), "-o", out, "--set", "vibrato=0.2"]) == 0  # no manner named: chosen
+    assert seen[-1].manner is None and seen[-1].elements == {"vibrato": 0.2}
+    capsys.readouterr()
+    assert cli.main(["bake", str(src), "-o", out, "--set", "vibrato"]) == cli.EXIT_SCORE
+    assert "ELEMENT=VALUE" in capsys.readouterr().err

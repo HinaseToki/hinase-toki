@@ -12,6 +12,7 @@
     toki render song.ustx -o vocal.wav [--workers 2]                     a .toki.yaml or OpenUtau project
     toki bake score.txt -o baked.ustx [--lyrics ...] [--no-rules]        the engine's singing written for OpenUtau
     toki bake score.txt -o baked.ustx --breaths none                     no breaths (AP notes) in the project
+    toki bake song.ust -o baked.ustx --feel lead:0.6                     performed; says what OpenUtau cannot carry
     toki voices
     toki download toki-1.6
 
@@ -134,7 +135,10 @@ def _parser() -> argparse.ArgumentParser:
         help="write what the engine sings into an OpenUtau project",
         description="Plan a score with Toki's engine and write it as a .ustx OpenUtau's own renderer sings the "
         "same way: pitch, dynamics, breathiness, voicing, breaths and consonant lengths (hinase_toki.openutau).",
-        epilog="example: toki bake song.ustx -o song_baked.ustx",
+        epilog="example: toki bake song.ustx -o song_baked.ustx\n"
+        "with --feel the report's `dropped` lists what the performance asks for that OpenUtau's renderer has no "
+        "place for (tone, fit, a rough voice, tension), with the notes it is on and its size",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     b.add_argument("score", type=Path, help=".txt, .toki.yaml, .ustx or .mid (with --lyrics)")
     b.add_argument("-o", "--out", type=Path, required=True, help="output .ustx")
@@ -146,6 +150,16 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--no-rules", action="store_true", help="plan the score exactly as written")
     b.add_argument("--no-devoice", action="store_true", help="keep every short syllable voiced (rules but devoice)")
     b.add_argument("--breaths", type=_breaths, metavar="|".join(BREATHS), help=BREATHS_HELP + " (AP notes)")
+    b.add_argument(
+        "--feel", metavar="NAME[:STRENGTH]",
+        help="bake a performance: a manner with a strength 0..1 (lead:0.6) or a .feel.yaml file (default: plain, "
+        "the voice alone; with only --set: chosen from the song)",
+    )  # fmt: skip
+    b.add_argument(
+        "--set", action="append", default=[], metavar="ELEMENT=VALUE",
+        help="one element of the performance (vibrato=0.3; docs/performance.md); may be given more than once",
+    )  # fmt: skip
+    b.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no notes on stderr")
     t = sub.add_parser("tracks", help="a MIDI file's tracks and the one sung by default")
     t.add_argument("midi", type=Path)
     t.add_argument("--json", action="store_true", help="print the tracks as JSON")
@@ -365,10 +379,30 @@ def _bake(a: argparse.Namespace) -> int:
     if a.breaths:
         opts = (opts or SingOptions()).replace(breaths=a.breaths)
     seed = a.seed if a.seed is not None else meta.get("seed")
+    feel: Any = "plain"  # the voice alone, unless a performance is asked for
+    if a.feel is not None or a.set:
+        from . import perform
+
+        feel = perform.Feel.parse(a.feel).with_set(a.set)
     report = openutau.bake(
-        voice, score, a.out, tempo=a.tempo, lyrics=lyrics or meta.get("lyrics"), rules=rules, options=opts, seed=seed
+        voice,
+        score,
+        a.out,
+        tempo=a.tempo,
+        lyrics=lyrics or meta.get("lyrics"),
+        rules=rules,
+        options=opts,
+        seed=seed,
+        feel=feel,
+        dropped=True,
     )
     print(json.dumps(report, ensure_ascii=False))
+    lost = {k: v for k, v in report.get("dropped", {}).items() if k != "voicing_raise"}
+    if lost and not a.quiet:  # what the performance asked for and the project cannot hold
+        rows = ", ".join(
+            f"{k} ({v['notes']} notes, up to {v['most']:g} {v['unit']})" if "notes" in v else k for k, v in lost.items()
+        )
+        print(f"not carried into OpenUtau (its renderer has no place for them): {rows}", file=sys.stderr, flush=True)
     return 0
 
 
