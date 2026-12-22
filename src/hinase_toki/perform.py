@@ -88,8 +88,13 @@ TILT = 0.35  # dB brighter (darker) per dB a note is over (under) the song's mid
 # most on the soft side, which reaches the low end of the tension the voice was trained on. Nothing over: the
 # voice's own tension already sits near the top of what it learned, and lifting it on the louder notes cost words
 # (heard by a recogniser) where lowering it on the softer ones did not. A voice's toki.json may set its own:
-# "tension": {"per_db": ..., "over": ..., "under": ...}
+# "tension": {"per_db": ..., "over": ..., "under": ..., "slew": ...}
 TENSION, TENSION_MOST, TENSION_UNDER = 4.0, 0.0, 6.0
+# logit per second the ten of two neighbouring sung notes may differ by (from one note's start to the next one's,
+# rests between them counted): on fast lines the levels of neighbouring notes swing, and the tone must not swing
+# with them at every note. None or 0: no limit (each note's own value, as before).
+TENSION_SLEW: float | None = 8.0
+TENSION_LINES = True  # with a limit: every note of a line first gets the line's mean ten (a line's tone, not a note's)
 FIT = 1.5  # a note's fit (how far its level is brought to what dyn says) per unit of dynamics, up to FIT_MOST
 FIT_MOST = 0.7
 SWELL_FROM = 0.45  # a note this long (s) swells and decays inside itself
@@ -572,7 +577,8 @@ def perform(
     feel: None (the manner chosen from the song), a name, "name:strength", a .feel.yaml file, a mapping or a
     `Feel`. seed: what the small differences are drawn from when the feel names none (default 1). controls: what
     the voice takes (`voice.info.controls`); without it only what every voice takes is written. tension: the voice's
-    own `per_db`, `over` and `under` (toki.json; see `TENSION`), each in place of the engine's."""
+    own `per_db`, `over`, `under` and `slew` (toki.json; see `TENSION`, `TENSION_SLEW`), each in place of the
+    engine's."""
     want = Feel.parse(feel)
     use = want.seed if want.seed is not None else seed if seed is not None else 1
     if want.base is not None:  # a file: the lines that still say what the engine chose are the engine's
@@ -647,6 +653,8 @@ class _Engine:
             float(own.get("under", TENSION_UNDER)),
             float(own.get("over", TENSION_MOST)),
         )
+        slew = own.get("slew", TENSION_SLEW)
+        self.slew = float(slew) if slew else 0.0
         self.rows = list(score)
         self.starts = [0.0]
         for n in self.rows:
@@ -813,6 +821,45 @@ class _Engine:
             new["gen"] = gen
         return new
 
+    def settled(self, done: list[Note]) -> dict[int, float]:
+        """The ten the engine wrote, made even over each line and limited in how fast it moves: {row: its new ten}
+        for the rows that change. A note with a ten of its own in the score is left out, and left alone.
+
+        First every note of a line gets the line's mean: the mean of its notes' ten as written (inside `under` and
+        `over`), weighted by the notes' seconds, rounded to the tenth (a line that runs through two parts of the
+        song: each part's own mean; `TENSION_LINES`). So the tone is a line's, not a note's. Then between two
+        neighbouring sung notes the values may differ by at most `slew` logit per second from one's start to the
+        next one's, as written, in whole tenths (rounded down): each note gets the middle between the lowest line
+        over all the values and the highest line under them that keep to that limit, so a step between two lines
+        is spread over the notes on both sides of it, and a value that holds for long enough is kept."""
+        if not self.slew or self.controls is None or "ten" not in self.controls:
+            return {}
+        idx = [i for i, n in enumerate(self.rows) if _sung(n) and "ten" not in n.expr]
+        was = [round(10 * float(done[i].expr.get("ten", 0.0))) for i in idx]  # in tenths: whole numbers, exact
+        if not any(was):
+            return {}
+        new, place = list(was), {i: k for k, i in enumerate(idx)}
+        for ln in self.lines if TENSION_LINES else []:
+            groups: dict[float, list[int]] = {}
+            for i in ln:
+                if i in place:
+                    groups.setdefault(float(self.part(self.starts[i])["from"]), []).append(i)
+            for g in groups.values():
+                secs = [self.when[i + 1] - self.when[i] for i in g]
+                mean = round(sum(new[place[i]] * w for i, w in zip(g, secs)) / max(sum(secs), 1e-9))
+                for i in g:
+                    new[place[i]] = mean
+        step = [int(10 * self.slew * (self.when[b] - self.when[a]) + 1e-9) for a, b in zip(idx, idx[1:])]
+        over, under = list(new), list(new)
+        for k in range(1, len(idx)):
+            over[k] = max(over[k], over[k - 1] - step[k - 1])
+            under[k] = min(under[k], under[k - 1] + step[k - 1])
+        for k in range(len(idx) - 2, -1, -1):
+            over[k] = max(over[k], over[k + 1] - step[k])
+            under[k] = min(under[k], under[k + 1] + step[k])
+        new = [-((-(o + u)) // 2) for o, u in zip(over, under)]  # the middle; a half goes up, toward no change
+        return {i: n / 10 for i, w, n in zip(idx, was, new) if n != w}
+
     def words(self, i: int, own: set[str]) -> dict[str, float]:
         """diction on a note: how much its first consonant is articulated (short notes most), and on a short note
         the share of it the vowel keeps."""
@@ -879,6 +926,14 @@ class _Engine:
                     (round(end + 0.05, 4), 0.0),
                 ]
                 touched.setdefault(i, {})["fade"] = float(got["fade"])
+        for i, ten in self.settled(out_rows).items():
+            out_rows[i] = out_rows[i].replace(ten=ten or None)
+            if ten:
+                touched.setdefault(i, {})["ten"] = ten
+            elif i in touched:
+                touched[i].pop("ten", None)
+                if not touched[i]:
+                    del touched[i]
         for i, by in enumerate(shift):  # a note that starts late is that much shorter, the one before it longer
             if by:
                 out_rows[i - 1] = out_rows[i - 1].replace(beats=out_rows[i - 1].beats + by)

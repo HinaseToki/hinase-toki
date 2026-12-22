@@ -272,19 +272,32 @@ test score the balance of 2-5 kHz against 0.1-1 kHz). A voice without a `"tensio
 runs no second model and sings the same samples as before. Toki 1.6, the default voice since 17.1, is such a
 voice; on it the change in tone colour with the dynamics is small (measured, not judged by ear; docs/voices.md).
 
-On such a voice the engine also writes `ten` on each note it gives a level to: 4 logit per dB the note is asked
+On such a voice the engine also writes `ten` on the notes it gives a level to: 4 logit per dB the note is asked
 under the song's middle level, times `dynamics` (none at `dynamics=0`), at most 6 under. Softer asked is less
-tense; a note asked over the middle keeps the voice's own tension (nothing over). A note's `ten` moves over 8
-frames at its edges. The constants are `TENSION`, `TENSION_MOST` (0) and `TENSION_UNDER` in
-`hinase_toki/perform.py`; a voice may carry its own in its `toki.json` (`"tension": {"folder": "tension", "bias":
-1.9, "per_db": 4, "over": 0, "under": 6}`, each key optional; a voice that has room above its own tension may
-allow some with `over`). `tilt` and the rest are written as before; a note that has its own `ten` keeps it.
+tense; a note asked over the middle keeps the voice's own tension (nothing over). The tone is then the line's,
+not the note's: every note of a line (sung notes with nothing between them) gets the mean of the line's values,
+weighted by the notes' seconds and rounded to the tenth (a line that runs through two parts of the song: each
+part's own mean). Between two neighbouring notes the `ten` then differs by at most 8 logit per second, counted
+from one note's start to the next one's with the rests between them, in whole tenths rounded down: a step
+between two lines or two parts is spread over the notes on both sides of it. And no `ten`, the engine's or one
+written in a score, takes the tension sung out of the range the voice was trained on (-4.0 to 2.5 on Toki 1.6);
+the predictor's own curve is sung as it is
+([what was measured](#how-fast-tension-moves-and-how-far)). In the sung curve a note's `ten` moves over 8 frames
+at its edges. The constants are `TENSION`, `TENSION_MOST` (0), `TENSION_UNDER`, `TENSION_SLEW` and
+`TENSION_LINES` in `hinase_toki/perform.py` and `TEN_RANGE` in `hinase_toki/_voice.py`; a voice may carry its
+own in its `toki.json` (`"tension": {"folder": "tension", "bias": 1.9, "per_db": 4, "over": 0, "under": 6,
+"slew": 8, "range": [-4.0, 2.5]}`, each key optional, [voices.md](voices.md) has the table; a voice that has
+room above its own tension may allow some with `over`; `"slew": 0` gives each note its own value with no limit,
+as before; `"range": null` no range). `tilt` and the rest are written as before; a note that has its own `ten`
+keeps it and is left out of the mean and the limit.
 
 Only the soft side moves because that is where the voice has room: Toki 1.6 sung plain already sits near the
 top of the tension it was trained on (bias 1.9 on a mean of -0.13; the data's 5th and 95th percentiles are -4.0
 and 2.5), so 6 under reaches the low end of what it learned, and the loud side is already past the top. Measured
 on a 26 s test score (eval_mix three times: soft, mid, out; the default manner; 3 seeds), the balance of 2-5 kHz
-against 0.1-1 kHz differs between the soft and the sung-out part by 6.6 dB (5.9, 6.8, 7.1), 4.3 dB with the
+against 0.1-1 kHz differs between the soft and the sung-out part by 6.6 dB (5.9, 6.8, 7.1; each note its own
+`ten`, as this paragraph and the tables under it were measured; 6.5 dB with the line's mean and the limits,
+[below](#how-fast-tension-moves-and-how-far)), 4.3 dB with the
 values of 17.0 (0.65 per dB, 3.2 either way) and 2.8 dB on Toki 1.5. The clarity of the consonants (0.951), the
 notes within 50 cents (all), rough or faulted notes, unvoiced short notes and clipped samples (none) held. The
 level contrast and how closely the sung level follows the asked one depend on the seed: on seeds 1-3 the level
@@ -303,7 +316,7 @@ error over seeds; "paired" is the change against the same seed sung plain):
 | --- | --- | --- | --- | --- |
 | plain (the predictor's tension and the bias only) | 0.318 ±0.017 | 0.364 ±0.013 | 0.35 (0.41, 0.29) | 0.32 (0.36, 0.28) |
 | performed, 4 over and 6 under | 0.375 ±0.018, paired +0.058 ±0.025 | 0.371 ±0.018, paired +0.007 ±0.022 | 0.44 (0.49, 0.40) | 0.43 (0.52, 0.34) |
-| performed, nothing over (now) | 0.358 ±0.018, paired +0.040 ±0.023 | 0.360 ±0.015, paired -0.004 ±0.021 | 0.42 (0.46, 0.38) | 0.42 (0.48, 0.36) |
+| performed, nothing over (each note its own `ten`) | 0.358 ±0.018, paired +0.040 ±0.023 | 0.360 ±0.015, paired -0.004 ±0.021 | 0.42 (0.46, 0.38) | 0.42 (0.48, 0.36) |
 
 Toki 1.5 (2 seeds): plain 0.29 / 0.34, performed 0.29 / 0.35 (medium / turbo).
 
@@ -324,6 +337,71 @@ seeds with the louder notes' tension raised, 1 of 10 with nothing over, 0 of 10 
 rest. With no tension written at all eval_sokuon is no better (0.399 against 0.405 on seeds 1-6; 4 over 0.512).
 Leaving the whole dynamics element out comes near plain (0.328 over the three scores, 10 seeds), so the loss lies
 in the rest of the dynamics; it has not been narrowed further.
+
+### How fast tension moves, and how far
+
+Until this round each note had its own `ten`, and on fast lines the levels of neighbouring notes swing, so the
+tone swung with them; and the tension sung (the predictor's curve, the bias and the `ten`) left the range the
+tension model was trained on (-4.0 to 2.5). Measured on what the engine writes for Toki 1.6 (eval_mix, eval_fast,
+eval_sokuon; the default manner; seeds 1-6; nothing sung for these rows), each note's own value before and the
+line's mean with the limits now:
+
+| | eval_mix | eval_fast | eval_sokuon |
+| --- | --- | --- | --- |
+| `ten`, lowest to highest: before | -6.0 to 0.0 | -6.0 to 0.0 | -6.0 to 0.0 |
+| now | -2.5 to -2.1 | -2.8 to -2.0 | -2.5 to -1.0 |
+| difference between neighbours in a line, median (most): before | 0.0 (6.0) | 4.6 (6.0) | 0.9 (6.0) |
+| now | 0.0 (0.0) | 0.0 (0.0) | 0.0 (0.0) |
+| difference over a rest, most: before | 0.0 | 0.4 | 6.0 |
+| now | 0.4 | 0.8 | 1.5 |
+| fastest, logit per second from start to start: before | 41.3 | 35.2 | 41.6 |
+| now | 0.4 | 2.1 | 1.2 |
+| tension sung, lowest to highest: before | -10.3 to 5.2 | -9.2 to 7.5 | -10.6 to 8.1 |
+| now | -7.8 to 5.2 | -7.8 to 7.5 | -7.7 to 8.1 |
+| the voice sung plain | -7.8 to 5.2 | -7.8 to 7.5 | -7.7 to 8.1 |
+| frames under -4.0: before / now / plain | 6.1 % / 3.6 % / 3.6 % | 7.8 % / 5.1 % / 5.1 % | 3.1 % / 1.9 % / 1.9 % |
+| frames over 2.5: before / now / plain | 10.5 % / 2.0 % / 34.6 % | 8.7 % / 3.0 % / 27.9 % | 23.9 % / 9.2 % / 41.9 % |
+
+On these three scores it is the line's mean that does it: the 8 logit per second were never reached (2.1 at
+most). The limit is what holds a step between two parts of a song inside one line, and lines that follow each
+other closely.
+
+**Not fixed: the tension sung still leaves the trained range**, because the predictor's own curve with the bias
+does so by itself, sung plain too (the last three rows: 28 to 42 % of the frames lie over 2.5 with no `ten` at
+all, and a few under -4.0). The range holds back only what a `ten` adds: now no frame is under -4.0 that is not
+there sung plain, and a `ten` only brings the frames over 2.5 down. Clipping the predictor's curve itself was
+not done here: it would change how the voice sings plain.
+
+What it costs and what it does not, sung and measured (the same 26 s soft / mid / out score and the same three
+evaluation scores as above; "before" is this round's engine without the three limits):
+
+| Toki 1.6, performed | soft/out balance, seeds 1-3 | CER medium, 10 seeds, paired | CER large-v3-turbo, 10 seeds, paired |
+| --- | --- | --- | --- |
+| before (each note its own `ten`) | 6.60 dB (5.94, 6.78, 7.07) | 0.358 | 0.360 |
+| now (line's mean, 8 per second, the range) | 6.47 dB (5.80, 6.64, 6.96) | 0.348, -0.010 ±0.008 | 0.376, +0.016 ±0.013 |
+
+So the balance contrast lost 0.13 dB of 6.60 (seeds 4-6 now: 6.60, 6.44, 6.64), and the clarity of the
+consonants (0.951), the notes within 50 cents (all), rough or faulted notes, unvoiced short notes and clipped
+samples (none) held; the level contrast was 8.19 dB against 8.13. The words are neither clearly better nor
+clearly worse: medium hears the takes a little better (on 6 of 10 seeds, worse on 3), turbo a little worse (on
+7 of 10 seeds, better on 3), both by about 1.2 standard errors, and by score medium's eval_fast is the only
+one that moved by more than that (-0.023 ±0.010; turbo 0.000 ±0.007; eval_sokuon +0.004 ±0.014 and +0.039
+±0.042). Toki 1.6's loss from performing on medium (above) is therefore still there. Nothing was judged by ear.
+
+What else was tried, on seeds 1-6 (paired CER against "before" on the same seeds, medium / turbo; the balance
+on seeds 1-3):
+
+| | balance | medium | large-v3-turbo |
+| --- | --- | --- | --- |
+| the range only, each note its own value | 6.60 dB | -0.004 ±0.013 | -0.001 ±0.007 |
+| 8 per second on each note's own value, and the range | 6.31 dB | -0.005 ±0.022 | +0.014 ±0.016 |
+| the line's mean, 8 per second, the range (now) | 6.47 dB | -0.010 ±0.012 | +0.011 ±0.016 |
+| the mean of the line's asked levels before 6 under and nothing over | 7.40 dB | +0.006 ±0.026 | +0.065 ±0.019 |
+
+The range alone changes least, but leaves the swing between neighbours as it was. The limit on each note's own
+value still lets neighbours swing, by up to the limit, and costs more of the contrast. The last row gives a line whose mean
+level is at the song's middle no `ten` at all (-0.3 to 0.0 on the three scores), which makes the parts of a song
+differ most, but turbo heard it worse on 5 of 6 seeds and better on none, so it was not taken.
 
 ### In the mix
 

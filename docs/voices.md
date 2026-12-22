@@ -15,6 +15,30 @@ up to D#6/E6 where Toki 1.5 fails at C6. The r after く starts slightly shallow
 with the dynamics is small. Nothing was judged by ear. Toki 1.6 needs the engine of 17.0 or later, and the same
 score and seed sing differently with it than with Toki 1.5.
 
+### The `"tension"` entry of a voice's `toki.json`
+
+```json
+"tension": {"folder": "tension", "bias": 1.9}
+```
+
+is all Toki 1.6 writes; the other keys are optional and say how the performance engine may move the voice's
+tension ([performance.md](performance.md#tension-on-a-voice-that-takes-it)):
+
+| key | what it is | without it |
+| --- | --- | --- |
+| `folder` | the folder of the tension predictor (a second variance model) | needed |
+| `bias` | logit added to all the predictor says | 0 |
+| `per_db` | logit of `ten` per dB a note is asked under (over) the song's middle level | 4 |
+| `under`, `over` | how far under and over the voice's own tension a note's `ten` goes at most | 6 and 0 |
+| `slew` | logit per second the `ten` of neighbouring notes may differ by (from one note's start to the next one's); with it every note of a line first gets the mean of the line's values. `null` or 0: each note's own value, no limit | 8 |
+| `range` | `[low, high]`: the tension the voice was trained on. No note's `ten`, the engine's or one written in the score, takes the tension sung out of it. `null`: no limit | `[-4.0, 2.5]` |
+
+`[-4.0, 2.5]` are the 5th and 95th percentile of the tension in Toki 1.6's training data. The range holds back
+only what a note's `ten` adds: the predictor's own curve with the bias is sung as it is, also where it lies
+outside the range by itself (on Toki 1.6 sung plain it often does, at the top: performance.md has the numbers),
+and there a `ten` may bring it nearer to the range but not further from it. A voice whose acoustic model takes
+tension but has no `"tension"` entry (its variance model predicts it) has no range.
+
 ## Keeping Toki 1.5
 
 ```python

@@ -110,6 +110,27 @@ score that has curves now sings them, as the whole score does; before, the slice
   on medium: performed minus plain +0.040 ±0.023 over the three scores, worse on 8 of 10 seeds (eval_mix +0.035,
   eval_fast 0.000, eval_sokuon +0.086). Turbo hears no loss only in that mean (-0.004 ±0.021); on eval_mix it is
   +0.050 worse, offset by eval_fast and eval_sokuon (docs/performance.md).
+- **Tension is a line's, limited in how fast it moves, and no `ten` takes it out of the trained range** (a voice
+  that takes tension, Toki 1.6; this changes the bullet above, which was measured with each note's own value).
+  Every note of a line now gets the mean of the line's `ten` (weighted by the notes' seconds; a line through two
+  parts of the song: each part's mean); between neighbouring notes it differs by at most 8 logit per second
+  (`perform.TENSION_SLEW`, a voice's `"tension": {"slew": ...}`; 0 or `null`: each note's own value as before);
+  and no `ten`, the engine's or a score's, takes the tension sung out of the range the voice was trained on
+  (`"tension": {"range": [low, high]}`, -4.0 to 2.5 where a voice with a tension predictor names none; `null`: no
+  range). Before, on a fast line (eval_fast, seeds 1-6) neighbouring notes differed by a median of 4.6 logit, up
+  to 6.0 and 35 logit per second, and the tension sung went down to -9.2 (-10.6 on eval_sokuon); now, on the three evaluation scores, neighbours in
+  a line do not differ, lines differ by up to 1.5 over a rest and 2.1 logit per second at most, and no frame is
+  under -4.0 that is not there with the voice sung plain. **Not fixed:** the predictor's own curve with the bias
+  leaves the range by itself (sung plain 28 to 42 % of the frames are over 2.5, 2 to 5 % under -4.0, lowest -7.8,
+  highest 8.1), and that curve is sung as it is. Cost, measured: the soft/out balance contrast is 6.47 dB against
+  6.60 (seeds 1-3); the recognisers hear no clear change (10 seeds, paired against the engine before: medium
+  -0.010 ±0.008, better on 6 seeds and worse on 3; large-v3-turbo +0.016 ±0.013, worse on 7 and better on 3), so
+  Toki 1.6's loss from performing on medium stays. Taking the mean of the levels asked instead (a line at the
+  song's middle then gets no `ten`) gave 7.40 dB but turbo heard it worse by 0.065 ±0.019 (5 of 6 seeds), so it
+  was not taken. Not judged by ear. The snapshots of the performance for such a voice (`perform_*.json`: only
+  `ten` moved; `conditions_toki-1.6.json`: only the tension fed) and the pin of Toki 1.6 performed
+  (`tests/golden/hub/toki-1.6.json`) were written again for this and for the bullet above; Toki 1.5's snapshots and
+  pins are as they were, and Toki 1.6 sung plain is the same samples (docs/performance.md, docs/voices.md).
 - **`toki song` and `toki cover` perform for the song's voice, as `toki sing` does.** Until now they performed
   the score without asking the voice what it takes, so no note got `ten` (tension) or `gen`; now a voice that takes
   them gets them (and its own `toki.json` tension mapping). **Covers made with these commands sound different

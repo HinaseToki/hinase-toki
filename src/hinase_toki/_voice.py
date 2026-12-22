@@ -45,6 +45,20 @@ from .errors import LyricError, NotAVoice
 log = logging.getLogger("hinase_toki")
 PAD = 0.3  # silence around each phrase in its own pass
 TEN_RAMP = 8  # frames a note's own tension moves over at its edges (wider than the other curves': no step heard)
+# the tension (logit) a voice with a tension predictor was trained on, where its toki.json names no "range": the
+# 5th and 95th percentile of Toki 1.6's training data. A note's ten never takes the tension sung out of it.
+TEN_RANGE = (-4.0, 2.5)
+
+
+def within(own: Array, ten: Array, span: tuple[float, float] | None) -> Array:
+    """The tension sung: the voice's own curve (predictor and bias) plus the notes' ten, where the ten is cut so
+    that it never takes the sum out of span (low, high). The voice's own curve is never changed: where it is
+    outside span by itself a ten may bring it nearer (or leave it), not further. span None: the plain sum."""
+    fed = own + ten
+    if span is not None:
+        low, high = span
+        fed = np.where(ten < 0, np.maximum(fed, np.minimum(own, low)), np.minimum(fed, np.maximum(own, high)))
+    return np.asarray(fed, np.float32)
 
 
 class Voice:
@@ -80,7 +94,16 @@ class Voice:
         self.ten_dir: Path | None = self.dir / ten["folder"] if ten else None
         self.ten_bias = float(ten.get("bias", 0.0))
         # how the performance turns a note's asked level into tension, where the voice says (perform.tension_map)
-        self.ten_map = {k: float(ten[k]) for k in ("per_db", "over", "under") if k in ten}
+        self.ten_map = {k: float(ten[k]) for k in ("per_db", "over", "under", "slew") if ten.get(k) is not None}
+        if "slew" in ten and not ten["slew"]:
+            self.ten_map["slew"] = 0.0  # null or 0: no limit on how fast the notes' ten moves
+        # the tension the voice was trained on ("range": [low, high]; null: any): what the notes' ten is kept inside
+        span = ten.get("range", TEN_RANGE) if ten else None
+        if span is not None and not (
+            isinstance(span, (list, tuple)) and len(span) == 2 and float(span[0]) <= float(span[1])
+        ):
+            raise NotAVoice(f'{meta}: "tension": "range" is [low, high] or null (got {span!r})')
+        self.ten_range: tuple[float, float] | None = (float(span[0]), float(span[1])) if span is not None else None
         known = sorted(self.ten_dir.glob("*.phonemes.json")) if self.ten_dir is not None else []
         if known and json.loads(known[0].read_text(encoding="utf-8")) != self.ids:
             raise NotAVoice(f"{self.ten_dir}: its phonemes are not the acoustic model's")
@@ -419,7 +442,7 @@ class Voice:
             extra["energy"] = curves["energy"].astype(np.float32)
         if self.flags.get("use_tension_embed"):
             ten = phoneme_curve(ph, durs, ph_note, notes, "ten", ramp=TEN_RAMP)[None]
-            extra["tension"] = (curves["tension"] + ten).astype(np.float32)
+            extra["tension"] = within(curves["tension"], ten, self.ten_range)
         for key, flag in (("gen", "use_key_shift_embed"), ("ten", "use_tension_embed")):
             if not self.flags.get(flag) and key not in self._told and any(n.expr.get(key) for n in notes):
                 self._told.add(key)
