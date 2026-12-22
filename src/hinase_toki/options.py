@@ -62,6 +62,7 @@ class SingOptions:
     vowel_br: float | _Off | None = None  # every sung vowel this many dB less breathy
     gate: bool | None = None  # silent margins, quiet inner rests, softer breaths
     breaths: str | _Off | None = None  # where she breathes: auto (before phrases and in rests), few, none or score
+    tail: bool | None = None  # a phrase fades out over 30 ms from its last sung frame: nothing hums on in the rest
 
     def replace(self, **changes: Any) -> SingOptions:
         """A copy with these fields changed."""

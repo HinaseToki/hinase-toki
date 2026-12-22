@@ -1,0 +1,89 @@
+"""Options.tail: a phrase falls silent 30 ms after its last sung frame (hinase_toki._render.place)."""
+
+import numpy as np
+
+import hinase_toki as toki
+from hinase_toki import _render
+from hinase_toki._audio import HOP, SR
+
+N = toki.Note
+FADE = int(_render.TAIL * SR)
+
+
+def _score():
+    return toki.Score([N("か", 69, 2), N("ら", 71, 2), N.rest(3), N("と", 67, 1), N("あ", 69, 3), N.rest(2)], 120)
+
+
+def test_the_last_sung_frame_is_where_the_last_sound_that_is_no_rest_ends():
+    assert _render.sung_end(["SP", "k", "a", "SP"], [26, 4, 40, 26]) == 70 * HOP
+    assert _render.sung_end(["SP", "k", "a", "SP", "a", "SP"], [26, 4, 40, 9, 12, 26]) == 91 * HOP  # an inner rest
+    assert _render.sung_end(["SP", "a", "AP", "SP"], [26, 40, 20, 26]) == 86 * HOP  # a breath it ends on is sound
+    assert _render.sung_end(["SP", "SP"], [26, 26]) == 52 * HOP  # nothing sung: its whole length
+
+
+def test_place_fades_from_the_last_sung_frame_and_is_silent_after():
+    wav = np.full(3 * SR, 0.5, np.float32)
+    at = 2 * SR
+    plain, tailed = np.zeros(4 * SR, np.float32), np.zeros(4 * SR, np.float32)
+    _render.place(plain, wav, 0.5, None)
+    _render.place(tailed, wav, 0.5, None, tail=at)
+    lead = int((0.5 - _render.PAD) * SR)  # where the phrase's first sample lands in the song
+    assert (tailed[: lead + at] == plain[: lead + at]).all()  # up to the last sung frame: the same samples
+    fade = tailed[lead + at : lead + at + FADE]
+    assert fade[0] == 0.5 and (np.diff(fade) < 0).all() and fade[-1] < 0.5 / FADE * 2  # a straight fall to nothing
+    assert not tailed[lead + at + FADE :].any() and plain[lead + at + FADE :].any()  # the hum after it is gone
+    _render.place(tailed, wav, 0.5, None, sign=-1.0, tail=at)
+    assert not tailed.any()  # taken out again as it was put in (a retake)
+
+
+def test_the_tail_never_reaches_past_where_the_next_phrase_begins():
+    wav = np.full(3 * SR, 0.5, np.float32)
+    mix = np.zeros(4 * SR, np.float32)
+    _render.place(mix, wav, 0.5, 2.0, tail=int(2.5 * SR))  # the next phrase starts before this one's last frame
+    assert not mix[2 * SR :].any() and mix[2 * SR - 2 * FADE].item() == 0.5
+
+
+def test_by_default_nothing_changes_and_with_tail_only_the_rests_after_phrases(voice):
+    plain = voice.sing(_score())
+    again = voice.sing(_score(), options=toki.SingOptions(tail=False))
+    tailed = voice.sing(_score(), options=toki.SingOptions(tail=True))
+    assert (plain.audio == again.audio).all() and voice.defaults.tail is False
+    assert tailed.plan.options.tail is True and len(tailed.audio) == len(plain.audio)
+    changed = np.zeros(len(plain.audio), bool)
+    for ph in tailed.phrases:
+        a = int((ph.start - _render.PAD) * SR) + _render.sung_end(ph.ph, ph.durs)
+        assert not tailed.audio[a + FADE : a + int(0.25 * SR)].any()  # silent 30 ms after the last sung frame
+        assert np.abs(plain.audio[a + FADE : a + int(0.15 * SR)]).max() > 0.1  # where the stand-in voice hums on
+        changed[a : a + int(_render.PAD * SR)] = True
+    assert (tailed.audio[~changed] == plain.audio[~changed]).all()
+
+
+def test_the_voice_s_toki_json_may_turn_the_tail_on(voice_dir):
+    import json
+
+    from fakes import TOKI_JSON, StandIn
+    from hinase_toki.voice import Voice
+
+    (voice_dir / "toki.json").write_text(
+        json.dumps({**TOKI_JSON, "defaults": {**TOKI_JSON["defaults"], "tail": True}}), encoding="utf-8"
+    )
+    v = Voice(voice_dir, feel="plain", _session=StandIn)
+    assert v.defaults.tail is True and v.sing(_score()).plan.options.tail is True
+
+
+def test_a_retake_with_tail_leaves_every_other_sample(voice):
+    song = voice.sing(_score(), options=toki.SingOptions(tail=True))
+    again = voice.retake(song, phrase=1, seed=song.plan.phrases[1].seed)  # the same seed: the same phrase
+    assert np.abs(again.audio - song.audio).max() < 1e-6
+    ph = again.phrases[0]
+    a = int((ph.start - _render.PAD) * SR) + _render.sung_end(ph.ph, ph.durs)
+    assert not again.audio[a + FADE : a + int(0.25 * SR)].any()
+
+
+def test_phrases_sung_side_by_side_and_from_the_cache_fade_the_same(voice, tmp_path):
+    opts = toki.SingOptions(tail=True)
+    plan = voice.plan(_score(), options=opts)
+    one = voice.render(plan)
+    two = voice.render(plan, workers=2, cache=tmp_path / "cache")
+    three = voice.render(plan, cache=tmp_path / "cache")
+    assert (one.audio == two.audio).all() and (one.audio == three.audio).all()

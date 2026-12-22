@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from . import _finish, _rough
+from . import _finish, _limits, _rough
 from ._audio import FT, Array
 from ._curves import (
     clamp_durations,
@@ -70,6 +70,7 @@ class Voice:
         self.ids: dict[str, int] = json.loads(_one(ac, "*.phonemes.json").read_text(encoding="utf-8"))
         self.flags = {**_flags(ac), **_flags(self.var_dir)}
         self._told: set[str] = set()
+        self._ranged: set[str] = set()  # the curves already said to leave the trained range (once per render)
         self.dict = read_dictionary(ac / "dictionary-ja.txt")
         meta = self.dir / "toki.json"
         raw = json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {}
@@ -128,6 +129,7 @@ class Voice:
         if seed not in self._seeded:
             v = Voice(self.dir, self._make, seed=seed)
             v.timing = self.timing
+            v._ranged = self._ranged
             if self.noise_inputs:
                 v._sessions = self._sessions
             self._seeded[seed] = v
@@ -432,7 +434,30 @@ class Voice:
             "depth": np.array(o.depth, np.float32),
             "steps": np.array(o.steps, np.int64),
         }
+        self._ranges(feeds, curves)
         return feeds, apply_lane(curve("dyn"), self.lanes.get("dynamics"), times)
+
+    def _ranges(self, feeds: dict[str, Array], curves: dict[str, Array]) -> None:
+        """One warning per curve and render where what the score asks takes breathiness, voicing or tension out of
+        the range the voices were trained on (hinase_toki._limits.TRAINED). Nothing is changed: a score is sung as
+        written."""
+        for name in _limits.TRAINED:
+            if name in self._ranged or name not in feeds or name not in curves:
+                continue
+            out = _limits.beyond(name, feeds[name], curves[name])
+            if out is not None:
+                self._ranged.add(name)
+                lo, hi = _limits.TRAINED[name]
+                log.warning(
+                    "%s reaches %.1f to %.1f %s in phrase %d: outside what the voice was trained on (%g to %g), "
+                    "where its tone is a guess (sung as written)",
+                    name,
+                    *out,
+                    _limits.UNITS[name],
+                    self.phrase,
+                    lo,
+                    hi,
+                )
 
     def acoustic(self, plan: Plan, o: Options) -> tuple[Array, Array, Array]:
         """The mel spectrogram, f0 [1, n] (Hz) and the dynamics (dB per frame) of a plan (its notes' br, dyn, gen and

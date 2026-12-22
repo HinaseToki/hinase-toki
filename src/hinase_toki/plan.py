@@ -254,6 +254,7 @@ def sing(
     sung again (the same export condition)."""
     mix = np.zeros(int((plan.length + 2) * SR), np.float32)
     done = []
+    engine._ranged.clear()  # a curve outside the trained range is said once per render
     reused = [0]
     if cache is not None and engine.noise_inputs:
         cache.mkdir(parents=True, exist_ok=True)
@@ -285,13 +286,13 @@ def sing(
         with ThreadPoolExecutor(workers) as pool:
             sung = pool.map(one, plan.phrases)  # in the song's order, whichever is ready first
             for i, (p, ph) in enumerate(zip(plan.phrases, sung)):
-                _render.place(mix, ph.wav, p.start, p.next_start)
+                _render.place(mix, ph.wav, p.start, p.next_start, tail=_render.tail_of(ph, plan.options))
                 done.append(ph)
                 if progress is not None:
                     progress(i + 1, len(plan.phrases))
     for i, p in enumerate(plan.phrases if workers == 1 else []):
         ph = one(p)
-        _render.place(mix, ph.wav, p.start, p.next_start)
+        _render.place(mix, ph.wav, p.start, p.next_start, tail=_render.tail_of(ph, plan.options))
         done.append(ph)
         if progress is not None:
             progress(i + 1, len(plan.phrases))
@@ -355,8 +356,8 @@ def retake(
     old = song.phrases[target.index]
     audio = np.array(song.audio, copy=True)
     tmp = np.zeros_like(audio)
-    _render.place(tmp, old.wav, target.start, target.next_start)
-    _render.place(tmp, new.wav, target.start, target.next_start, sign=-1.0)
+    _render.place(tmp, old.wav, target.start, target.next_start, tail=_render.tail_of(old, plan.options))
+    _render.place(tmp, new.wav, target.start, target.next_start, sign=-1.0, tail=_render.tail_of(new, plan.options))
     audio -= tmp * song.gain
     phrases = list(song.phrases)
     phrases[target.index] = new
