@@ -72,6 +72,23 @@ Changed); bakes with the defaults are byte for byte as before. (A slice of a sco
 as the whole score does; before, the slice lost them.)
 
 ### Added
+- Four note expressions for the tone of the sung audio (`hinase_toki/_tone.py`; docs/performance.md, "The tone of
+  a note"): `pres` (dB: the harmonics around 3 kHz; `pres_hz` moves the bell's top), `press` (dB: the first
+  harmonic against the second, a pressed or a slack voice), `asp` (dB: the noise between the harmonics of a
+  vowel) and `sib` (dB: the hiss of s, sh, ts, ch, z, j, f, h). Vowel keys leave every consonant as sung, a note
+  stays as loud as it was sung, and a phrase that asks for none is the same samples. No manner writes them:
+  nothing sings differently unless a score or a feel file asks. `voice.info.controls` lists them; a UST names
+  them as left out.
+- `hinase_toki/_hn.py`: the split of a sung phrase into its harmonics and the noise between them, shared by the
+  rough voices (moved from `_rough.py`, which sings the same samples) and the tone keys, with the voice's
+  envelope read at its harmonics (`harmonic_envelope`), the steadiness of the pitch (`stability`), the bins
+  clear of every harmonic (`noise_mask`), and a spectrum whose frames follow a pitch that moves
+  (`_stft_following`): a frame on the flank of a vibrato is read so that its pitch stands still, so its harmonics
+  stay as narrow as a held note's and apart from the breath between them. A frame whose pitch moves faster than
+  is followed (a semitone a frame: the step to the next note) has harmonic lobes as wide as its harmonics lie
+  smeared, so `pres` and `press` are all there through a note change.
+- `tests/data/voice_clip.npz`: 2.6 s of Toki 1.5 singing one of the project's own test lines, with its pitch and
+  phoneme frames, so that what is made from sung audio is tested on a voice and not only on a made-up tone.
 - `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where
   the engine makes its phrases (`plan`, `render`, `retake`, `toki song`'s takes, and where `toki song` numbers
   them for retakes, `--jobs` and `high_phrases`). `OFF` (or `null` in the defaults) is `none`.

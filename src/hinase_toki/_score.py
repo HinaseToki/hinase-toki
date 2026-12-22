@@ -58,6 +58,13 @@ EXPRESSION = (
     "fit",
     "tilt",
     "art",
+    # the tone of the sung audio (hinase_toki._tone): presence (dB) and where its bell peaks (Hz), a pressed or
+    # slack voice (dB), the breath in the vowels (dB), the hiss of the sibilants (dB)
+    "pres",
+    "pres_hz",
+    "press",
+    "asp",
+    "sib",
 )
 LISTS = ("ph", "ph_len")  # a note's own phonemes, and their lengths (s; empty: the model's)
 
