@@ -168,11 +168,26 @@ def _held(e: dict[str, float], more: dict[str, float], before: float) -> dict[st
     return out
 
 
+# Syllables that make up most of written and sung Korean (a few hundred of the 2350 in EUC-KR), for _decode.
+_KOREAN = frozenset(
+    "가각간갈감갑값강갖같개거걱건걸검것게겠겨격견결경계고곡곤골곳공과관광괜교구국군굴궁권귀그극근글금급기긴길김깊까깨꺼께꼭꽃꿈끝"
+    "나난날남낮내너널넘네녀년념노녹논놀높놓누눈눌느는늘능니님다단달담답당대더던덕데도독돈돌동돼되된될두둘뒤드든들듯등디따딱때떠떤또뜨"
+    "라락란람랑래러런럼렇레려력련렬령로록론롭료루류르른를름리린림립마막만많말맘망맞매머먹먼멀며면명모목몸못무문물뭐미민믿밀및"
+    "바박반받발밝밤방배백버번벌법변별병보복본볼봄부북분불비빛빠빨뿐사산살삶삼상새색생서석선설성세셔소속손송수순술숨쉬스슬습시식신실심싶"
+    "싸써쓰씨아악안않알았앞애야약양어억언얼엄없었에여역연열영예오온올와완왔왜외요용우운울움워원월위유으은을음의이인일읽잃입있잊"
+    "자작잔잘잠장재저적전절점정제져조족존종좋죠주죽준줄중즐지직진질집짜째쪽차착참창찾채처천철첫청체쳐초추춤충취치친침"
+    "카커코크키타터테토통트티파편포표프피하학한할함합항해했행향허험혀현형호혼화확환활회후흐흔흘희히힘"
+)
+
+
 def _decode(data: bytes) -> str | None:
-    """A UST's text: UTF-8, else Shift-JIS (what UTAU writes), else Korean (cp949).  Korean bytes are almost
-    always valid Shift-JIS too (Hangul reads as half-width katakana), so one that also reads as Korean of the
-    standard set (EUC-KR; Japanese text does not) with Hangul in it is Korean when the Shift-JIS reading is not
-    clean Japanese: the test the MIDI reader makes (_score_io.text_encoding)."""
+    """A UST's text: UTF-8 (a byte order mark is not part of it), else Shift-JIS (what UTAU writes), else Korean
+    (cp949).  Korean bytes are almost always valid Shift-JIS too (Hangul reads as half-width katakana), so one
+    that also reads as Korean of the standard set (EUC-KR; Japanese text does not) with Hangul in it is Korean
+    when the Shift-JIS reading is not clean Japanese: the test the MIDI reader makes (_score_io.text_encoding).
+    Where the Shift-JIS reading is half-width katakana and nothing else the bytes alone do not tell (ｶﾞ is 뜅, ｶｷ
+    is 떱), and the file is Korean only if the Korean reading is Korean as it is written: Hangul only, two in
+    three of its syllables among the common ones."""
     from ._score_io import _clean_japanese
 
     def reads(enc: str) -> str | None:
@@ -183,11 +198,15 @@ def _decode(data: bytes) -> str | None:
 
     text = reads("utf-8")
     if text is not None:
-        return text
+        return text.removeprefix("\ufeff")
     jp, ko = reads("cp932"), reads("euc_kr")
-    if ko is not None and any("가" <= c <= "힣" for c in ko) and not (jp is not None and _clean_japanese(jp)):
-        return ko
-    return jp if jp is not None else reads("cp949")
+    if ko is None or not any("가" <= c <= "힣" for c in ko) or (jp is not None and _clean_japanese(jp)):
+        return jp if jp is not None else reads("cp949")
+    if jp is not None and all(c < "\x80" or "\uff61" <= c <= "\uff9f" for c in jp):
+        found = {c for c in ko if c >= "\x80"}
+        if any(not "가" <= c <= "힣" for c in found) or 3 * len(found & _KOREAN) < 2 * len(found):
+            return jp
+    return ko
 
 
 _SECTION = re.compile(r"[ \t]*\[#([^\]]+)\][ \t]*")

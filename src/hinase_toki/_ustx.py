@@ -392,11 +392,12 @@ def _phonemes(n: dict[str, Any], lyric: str, prev: str) -> list[str] | None:
     return out
 
 
-def _sample(points: list[tuple[int, float]], x: int, default: float) -> float:
-    """A curve at tick x as OpenUtau samples it: straight between its points, the default outside them."""
+def _sample(points: list[tuple[int, float]], x: int, default: float, xs: list[int] | None = None) -> float:
+    """A curve at tick x as OpenUtau samples it: straight between its points, the default outside them (xs: the
+    points' ticks, for a caller that samples one curve many times)."""
     if not points or x < points[0][0] or x > points[-1][0]:
         return default
-    i = bisect.bisect_right([p[0] for p in points], x) - 1
+    i = bisect.bisect_right([p[0] for p in points] if xs is None else xs, x) - 1
     if i + 1 == len(points):
         return points[i][1]
     (x0, y0), (x1, y1) = points[i], points[i + 1]
@@ -414,7 +415,8 @@ def _lane_points(
     parts overlap, the one of the part whose note is sung counts (owners: [(tick a note starts at, its part)])."""
     spans = sorted(((k, end, sorted(pts, key=lambda p: p[0])) for k, end, pts in parts), key=lambda s: s[2][0][0])
     if any(b[2][0][0] <= a[2][-1][0] for a, b in zip(spans, spans[1:])):
-        by_part = {k: pts for k, _, pts in spans}
+        by_part = {k: (pts, [x for x, _ in pts]) for k, _, pts in spans}
+        none: tuple[list[tuple[int, float]], list[int]] = ([], [])
         starts = [at for at, _ in owners]
         changes = {at for (at, k), (_, before) in zip(owners[1:], owners) if k != before}
         ticks = sorted({x for _, _, pts in spans for x, _ in pts} | changes | {at - 1 for at in changes})
@@ -422,7 +424,8 @@ def _lane_points(
         def owner(x: int) -> int:
             return owners[max(bisect.bisect_right(starts, x) - 1, 0)][1] if owners else spans[0][0]
 
-        return [(x, _sample(by_part.get(owner(x), []), x, default)) for x in ticks]
+        sampled = ((x, by_part.get(owner(x), none)) for x in ticks)
+        return [(x, _sample(pts, x, default, xs)) for x, (pts, xs) in sampled]
     out: list[tuple[int, float]] = []
     for _, end, pts in spans:
         held = len(pts) > 1 and pts[-1][0] == end and pts[-1][1] == pts[-2][1] and pts[-2][0] < end

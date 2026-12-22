@@ -901,3 +901,98 @@ def test_score_files_are_written_with_line_feeds_on_every_system(tmp_path, monke
     openutau.Project(120).save(tmp_path / "p.ustx")
     assert seen and all(newline == "\n" for _, newline in seen), seen
     assert {kind for kind, _ in seen} == {"txt", "yaml", "ustx"}
+
+
+# ---------------------------------------------------------------- the release review of 17.2
+def _sung(score):
+    return [(n.midi, round(n.beats * 480)) if n.lyric else ("rest", round(n.beats * 480)) for n in score]
+
+
+def test_a_midi_note_on_that_is_never_ended_leaves_the_later_notes_alone(tmp_path):
+    tune = [(0, 60, 400), (480, 62, 440), (960, 64, 480), (1920, 62, 400), (2400, 62, 1380), (5760, 62, 480)]
+    clean = [e for at, p, n in tune for e in ((at, "on", p), (at + n, "off", p))]
+    want = _sung(Score.from_midi(_midi(tmp_path / "clean.mid", clean)))
+    assert want[:4] == [(60, 400), ("rest", 80), (62, 440), ("rest", 40)] and want[-2:] == [("rest", 1980), (62, 480)]
+    # a note of no length written off before on, a note-on written twice, a note-on whose note-off is missing
+    ghost = [(0, "off", 62), (0, "on", 62), *clean]
+    twice = sorted([*clean, (1920, "on", 62)], key=lambda e: e[0])
+    for name, events in (("ghost", ghost), ("twice", twice)):
+        back = Score.from_midi(_midi(tmp_path / f"{name}.mid", events))
+        assert _sung(back) == want, name
+        assert Score.midi_tracks(tmp_path / f"{name}.mid")[0]["notes"] == len(tune), name
+    lost = [e for e in clean if e != (920, "off", 62)]  # the first D4 is never ended: it alone is lost
+    back = Score.from_midi(_midi(tmp_path / "lost.mid", lost))
+    assert _sung(back) == [(60, 400), ("rest", 560), *want[4:]]
+    # a pitch struck again while it sounds is still two notes after such a note-on
+    again = [(0, "on", 60), (0, "on", 60), (480, "off", 60), (960, "on", 60), (1440, "on", 60), (1450, "off", 60)]
+    back = Score.from_midi(_midi(tmp_path / "again.mid", [*again, (1920, "off", 60)]))
+    assert _sung(back) == [(60, 480), ("rest", 480), (60, 480), (60, 480)]
+
+
+def test_an_output_that_can_be_written_is_not_refused_for_its_folder(tmp_path, monkeypatch):
+    import os
+
+    from hinase_toki import cli
+
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    (shut / "own.wav").write_bytes(b"")
+    (shut / "locked.wav").write_bytes(b"")
+    real = os.access
+
+    def access(path, mode, **kw):  # a user who may not write in `shut` nor to locked.wav (root may write anywhere)
+        if mode == os.W_OK and str(path) in (str(shut), str(shut / "locked.wav")):
+            return False
+        return real(path, mode, **kw)
+
+    monkeypatch.setattr(cli.os, "access", access)
+    cli._check_out(shut / "own.wav")  # the file is there and can be written: its folder is not asked
+    cli._check_out(tmp_path / "new.wav")
+    cli._check_out(tmp_path / "made" / "later" / "new.wav")
+    for bad in (shut / "new.wav", shut / "locked.wav", shut / "made" / "new.wav"):
+        with pytest.raises(ScoreError, match="no permission"):
+            cli._check_out(bad)
+    if os.path.exists("/dev/null"):
+        folder = os.path.dirname(os.path.realpath("/dev/null"))
+        monkeypatch.setattr(cli.os, "access", lambda path, mode, **kw: str(path) != folder and real(path, mode, **kw))
+        cli._check_out(__import__("pathlib").Path("/dev/null"))
+
+
+def test_a_ust_in_utf8_with_a_byte_order_mark_keeps_its_tempo(tmp_path):
+    text = "[#SETTING]\r\nTempo=150.00\r\n[#0000]\r\nLength=480\r\nLyric=か\r\nNoteNum=60\r\n[#TRACKEND]\r\n"
+    (tmp_path / "plain.ust").write_bytes(text.encode("utf-8"))
+    (tmp_path / "bom.ust").write_bytes(text.encode("utf-8-sig"))
+    want = Score.load(tmp_path / "plain.ust")
+    back = Score.load(tmp_path / "bom.ust")
+    assert back.tempo == want.tempo == 150.0 and list(back) == list(want)
+    (tmp_path / "bom0.ust").write_bytes(text.replace("[#SETTING]\r\nTempo=150.00\r\n", "").encode("utf-8-sig"))
+    assert list(Score.load(tmp_path / "bom0.ust")) == list(want)  # the first note is not lost either
+
+
+@pytest.mark.parametrize("words", ["ｶｷ ｷｶ ｸｹ ｹｸ", "ｶﾞ ｷﾞ ｸﾞ ｹﾞ", "ｶﾞ", "ｷｬ ｷｭ ｷｮ", "ｻｸ ﾗｻ ｸｺ ｺﾆ"])
+def test_a_shift_jis_ust_of_half_width_katakana_in_pairs_is_not_read_as_korean(tmp_path, words):
+    from hinase_toki._ust import _decode
+
+    rows = [(480, 60, w, {}) for w in words.split()]
+    text = _decode(_ust(tmp_path / "jp.ust", rows, enc="cp932").read_bytes())
+    assert [line[6:] for line in text.splitlines() if line.startswith("Lyric=")] == words.split()
+
+
+def test_ustx_curves_of_parts_that_meet_on_one_tick_are_read_in_linear_time():
+    import time
+
+    from hinase_toki import _ustx
+
+    n, step = 20000, 5
+    end = n * step
+    first = [(x, float(x % 7)) for x in range(0, end + 1, step)]  # its last point is on the part's end tick
+    second = [(end + x, float(x % 5)) for x in range(0, end + 1, step)]  # and the next part's curve starts there
+    owners = [(0, 0), (end, 1)]
+    began = time.process_time()
+    points = _ustx._lane_points([(0, end, first), (1, 2 * end, second)], 0.0, 2 * end, owners)
+    spent = time.process_time() - began
+    want = dict(first[:-1])
+    want[end - 1] = first[-2][1] + (first[-1][1] - first[-2][1]) * (step - 1) / step  # between the last two points
+    want.update(second)
+    assert points == sorted(want.items())
+    assert spent < 2.0, f"{spent:.1f} s for {2 * n} points: the time grows with the square of the song's length"

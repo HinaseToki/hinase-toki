@@ -105,8 +105,7 @@ def midi_tracks(path: str | Path) -> list[dict[str, Any]]:
     enc = _file_encoding(mid)
     for i, tr in enumerate(mid.tracks):
         tick, name, words = 0, "", 0
-        on: dict[int, list[int]] = {}
-        notes: list[tuple[int, int, int]] = []
+        struck: dict[int, list[tuple[int, bool]]] = {}
         mixed = _mixed(tr)  # drums and other instruments on one track (a type-0 file): the drums are not the tune
         for m in tr:
             tick += m.time
@@ -117,11 +116,11 @@ def midi_tracks(path: str | Path) -> list[dict[str, Any]]:
             elif mixed and m.type in ("note_on", "note_off") and m.channel == 9:
                 continue
             elif m.type in ("note_on", "note_off"):
-                _strike(on, notes, m, tick)
+                struck.setdefault(m.note, []).append((tick, m.type == "note_on" and m.velocity > 0))
         drums = not mixed and any(m.type == "note_on" and m.velocity and m.channel == 9 for m in tr)
+        notes = sorted(_paired(struck))
         if not notes:
             continue
-        notes.sort()
         alone = sum(1 for (_, e, _), (a, _, _) in zip(notes, notes[1:]) if a >= e - 1) + 1
         low, high = min(n[2] for n in notes), max(n[2] for n in notes)
         mid_pitch = sorted(n[2] for n in notes)[len(notes) // 2]
@@ -169,8 +168,7 @@ def _mixed(tr: Any) -> bool:
 def _track(tr: Any, enc: str | None) -> tuple[list[tuple[int, int, int]], list[tuple[int, str]]]:
     """A track's notes (start, end, pitch in ticks) and its own lyric events (tick, text)."""
     tick, words, mixed = 0, [], _mixed(tr)
-    on: dict[int, list[int]] = {}
-    notes: list[tuple[int, int, int]] = []
+    struck: dict[int, list[tuple[int, bool]]] = {}
     for m in tr:
         tick += m.time
         if m.type == "lyrics":
@@ -178,18 +176,43 @@ def _track(tr: Any, enc: str | None) -> tuple[list[tuple[int, int, int]], list[t
         elif mixed and m.type in ("note_on", "note_off") and m.channel == 9:
             continue  # a type-0 file's drums are not the tune
         elif m.type in ("note_on", "note_off"):
-            _strike(on, notes, m, tick)
-    return notes, words
+            struck.setdefault(m.note, []).append((tick, m.type == "note_on" and m.velocity > 0))
+    return _paired(struck), words
 
 
-def _strike(on: dict[int, list[int]], notes: list[tuple[int, int, int]], m: Any, tick: int) -> None:
-    """A note_on or note_off at `tick`: `on` holds where each pitch's sounding notes started, `notes` takes
-    (start, end, pitch) as they end. A pitch struck again while it sounds is another note, and each note_off ends
-    the one struck first (one_voice then ends a note where the next starts)."""
-    if m.type == "note_on" and m.velocity:
-        on.setdefault(m.note, []).append(tick)
-    elif on.get(m.note):
-        notes.append((on[m.note].pop(0), tick, m.note))
+def _paired(struck: dict[int, list[tuple[int, bool]]]) -> list[tuple[int, int, int]]:
+    """A track's notes (start, end, pitch), in the order they end, from each pitch's note_on and note_off events
+    [(tick, whether it is a note_on)] in the file's order.  A pitch struck again while it sounds is another note,
+    and each note_off ends the one struck first (one_voice then ends a note where the next starts).  That holds
+    for a run of strikes that are all ended.  A strike that is never ended (a note_on written twice, a note of
+    no length written off before on, a missing note_off) is no note, and it does not take the note_off of the
+    notes after it: where the strikes still sounding are never all ended, the first of them is the one left out."""
+    notes: list[tuple[int, int, int]] = []
+    for pitch, events in struck.items():
+        level, levels = 0, []  # strikes less note_offs after each event
+        for _, on in events:
+            level += 1 if on else -1
+            levels.append(level)
+        lowest = levels[:]  # the lowest level from each event on
+        for i in range(len(levels) - 2, -1, -1):
+            lowest[i] = min(lowest[i], lowest[i + 1])
+        i = 0
+        while i < len(events):
+            before = levels[i] - 1
+            if not events[i][1] or lowest[i] > before:  # a note_off with nothing sounding, or a strike never ended
+                i += 1
+                continue
+            sounding: list[int] = []
+            while True:
+                tick, on = events[i]
+                if on:
+                    sounding.append(tick)
+                else:
+                    notes.append((sounding.pop(0), tick, pitch))
+                i += 1
+                if not sounding:
+                    break
+    return sorted(notes, key=lambda n: n[1])
 
 
 def from_midi(cls: Any, Note: Any, path: str | Path, track: int | None, lyrics: str | None) -> Any:

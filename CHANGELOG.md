@@ -114,6 +114,8 @@ as the whole score does; before, the slice lost them.)
   quotes, and `Score.load` reads it; it wrote a file that `Score.load` refused.
 - MIDI: a note struck again while the same pitch still sounds is a note of its own. Its start replaced the first
   note's, so the first note was read as a rest (and both were lost where the second started a few ticks early).
+  A note-on that is never ended (written twice, or with its note-off missing or before it) is no note, as before,
+  and the notes after it are read as they are written.
 - MIDI: a tempo of 0 or a header with 0 ticks a beat raises a `ScoreError` that names the file; both divided by
   zero.
 - UST, read: a `[` in a value no longer ends the note's section. A lyric such as `か [k a]` lost the note's
@@ -122,7 +124,8 @@ as the whole score does; before, the slice lost them.)
   (`Ng-10B80`, `g+10`; they were dropped), and a field that cannot be read (`Intensity=loud`) leaves the note's
   other fields alone (every field after it was dropped).
 - UST, read: a Korean file in cp949 whose bytes are all valid Shift-JIS is read as Korean (it came back as
-  half-width katakana).
+  half-width katakana). A file that is half-width katakana and nothing else stays Japanese unless its Korean
+  reading is made of syllables Korean commonly uses: the bytes of `ｶﾞ` and `ｶｷ` are also those of `뜅` and `떱`.
 - UST, read: an extender (`+`, `+~`) at another pitch than the note before it is a held note at its own pitch
   (`ー`); it was joined to the note before, and its pitch was lost.
 - UST, read: a tempo of 0, a negative one, NaN or infinity, and a length that is no whole number of ticks
@@ -170,7 +173,8 @@ as the whole score does; before, the slice lost them.)
   has no tracks (`Score.load("score.txt", track=3)`), it is refused.
 - The command says what is wrong and exits 3, where it ended in a traceback and exit 1: an output that is a
   folder or lies under a file, or no permission to write it (checked before anything is sung: `toki sing` only
-  opened its output after the whole render), a folder given as the score, a `song.yaml` that is not valid YAML or
+  opened its output after the whole render; a file that is there and can be written is written whatever its
+  folder allows, `-o /dev/null` and `-o /dev/stdout` too), a folder given as the score, a `song.yaml` that is not valid YAML or
   is a list, a vocal given to `toki check` that is not a WAV file.
 - `toki sing --tempo 0` and `toki check --tempo 0` are refused (`tempo must be positive`); they were sung and
   measured at the score's own tempo. `--tempo nan` is refused by name. `toki sing --keep-score` without
@@ -207,7 +211,9 @@ as the whole score does; before, the slice lost them.)
   the snapshots of the performance, the plan and the bakes are unchanged). None was judged by ear.
   - A pause written as rests side by side, or as a rest and a written breath, is phrased by its whole length: it
     separates phrases and takes a breath as one rest of that length does. To get the old phrasing, write the pause
-    as the pieces were judged: only the last piece counted for the breath.
+    as the pieces were judged: only the last piece counted for the breath. Where such a pause now separates two
+    phrases, every phrase after it has a new number: check the `phrase_seeds` saved with such a score (a kept
+    `.toki.yaml`) and the `high_phrases` of its `song.yaml`, which name phrases by number.
   - With a feel whose `breath` element is not 0.5, the breath before the first line of a score that starts with a
     rest is shaped like every other breath (`--feel plain` sings as before).
   - A `.ustx`: a note `AP` is a breath (sung as the breath policy says, not as a note on its tone), a curve is at

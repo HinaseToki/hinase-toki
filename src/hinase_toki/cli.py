@@ -181,15 +181,21 @@ def _read(path: Path, lyrics: str | None, track: int | None) -> Any:
 
 
 def _check_out(out: Path) -> None:
-    """Refuses an output that cannot be written before anything is sung: a folder, a path under a file, a folder
-    or file without write permission (a missing folder is made when the file is written)."""
+    """Refuses an output that cannot be written before anything is sung: a folder, a path under a file, a file
+    there without write permission, or a file not there yet whose folder gives none (a missing folder is made
+    when the file is written).  What is there and can be written is written, whatever its folder allows:
+    /dev/null, /dev/stdout, one's own file in a folder of someone else."""
     if out.is_dir():
         raise ScoreError(f"{out}: is a folder (the output is a file)")
+    if out.exists():
+        if not os.access(out, os.W_OK):
+            raise ScoreError(f"{out}: no permission to write there")
+        return
     for parent in out.parents:
         if parent.exists():
             if not parent.is_dir():
                 raise ScoreError(f"{out}: {parent} is a file, not a folder")
-            if not os.access(parent, os.W_OK) or (out.exists() and not os.access(out, os.W_OK)):
+            if not os.access(parent, os.W_OK):
                 raise ScoreError(f"{out}: no permission to write there")
             break
 
