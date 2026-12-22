@@ -1,9 +1,10 @@
 """OpenUtau projects (`.ustx`): read into a Score, written from one.
 
-Read: every voice part of the first track, notes (rests in the gaps), lyrics (``+``, ``+~`` and ``-`` hold the
-vowel), phoneme overrides, vibrato, pitch drawn on a note (its pitch points, where they leave the note's own
-pitch: added to the pitch curve in cents; the plain glide OpenUtau gives every note is the voice's own to sing),
-the tempo map, time signatures, and these curves:
+Read: every voice part of one track (the first that has notes, or the one asked for), notes (rests in the gaps;
+a note ``AP`` is a breath), lyrics (``+``, ``+~`` and ``-`` hold the vowel), phoneme overrides (each replaces the
+phoneme at its index), vibrato, pitch drawn on a note (its pitch
+points, where they leave the note's own pitch: added to the pitch curve in cents; the plain glide OpenUtau gives
+every note is the voice's own to sing), the tempo map, time signatures, and these curves:
 
     OpenUtau  Toki lane     conversion (as OpenUtau's DiffSinger renderer reads them)
     PITD      pitch         cents, added to the model's pitch
@@ -12,8 +13,17 @@ the tempo map, time signatures, and these curves:
     VOIC      voicing       (value - 100) x 0.12 dB
     GENC      gender        -value x 12 / 5 / 100 (100 is 12 semitones down; the voice's range is 5)
     VELC      velocity      2 ^ ((value - 100) / 100), scaling
+    TENC      tension       value / 20 (logit), added to the model's tension (a voice that takes tension)
 
-Written: one track, one part, the same mapping back. The track sings with the newest OpenUtau voicebank (Toki 1.5's)
+A curve means what it means in OpenUtau: outside a part's points it is at its default (a Toki curve holds its
+last value), so one that ends off the default is brought back to it a tick after its last point, and each part's
+curve keeps to its part (where parts overlap, the curve of the part whose note is sung counts). A project saved
+before ustx 0.6 has its one tempo and time signature at the top (`bpm`, `beat_per_bar`, `beat_unit`).
+
+Written: one track, one part, the same mapping back; every note at the tick of the beat it starts on; a curve in
+whole numbers within its range (OpenUtau's are ints), no two points on a tick, and one that ends off its default
+held by a last point at the part's end (read back as the curve it was).
+The track sings with the newest OpenUtau voicebank (Toki 1.5's)
 (DiffSinger renderer, Japanese phonemizer), or with the singer and phonemizer of the .ustx the score was read from.
 Lyrics the voicebank's dictionary has no entry for (っ, ー, two morae on one note) are written as the phonemes Toki
 sings them with (`k a cl`), the way OpenUtau's DiffSinger phonemizer takes them, and read back as phonemes.
@@ -22,6 +32,10 @@ A round trip keeps notes, the dictionary's lyrics, phonemes, the tempo map and
 from the notes and comes back as an `add` curve; any other mode OpenUtau's curve has no place for is an error.
 Phrase seeds have no place in a .ustx (.toki.yaml keeps them).
 PITD bends OpenUtau's own base pitch, not Toki's, so the same values do not sound the same in both.
+A note that starts before the note before it in its part has ended is left out, as OpenUtau leaves it out (it
+marks it red), with a warning. Notes of parts that overlap, which OpenUtau sings together, are all kept: a score
+sings one at a time, so a note is cut short where the next starts (left out when both start on the same tick), with
+a warning. A whole project, every track and wave part, is read and written by hinase_toki.openutau.Project.
 """
 
 from __future__ import annotations
@@ -29,6 +43,7 @@ from __future__ import annotations
 import bisect
 import math
 import re
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -81,9 +96,9 @@ def _ustx_lyric(n: Note, prev: str) -> tuple[str, list[str] | None, list[str]]:
     """(lyric, phoneme overrides, phonemes sung) for OpenUtau's DiffSinger phonemizer, which knows only the
     dictionary's entries: anything else (っ, ー, two morae on a note) goes in as the phonemes Toki sings."""
     d = _dictionary()
-    if n.lyric in d:
-        sung = list(n.phonemes or d[n.lyric])
-        return n.lyric, list(n.phonemes) if n.phonemes else None, sung
+    if n.lyric in d and (not n.phonemes or len(n.phonemes) >= len(d[n.lyric])):
+        sung = list(n.phonemes or d[n.lyric])  # an override replaces the lyric's phoneme at its index: fewer
+        return n.lyric, list(n.phonemes) if n.phonemes else None, sung  # phonemes than the lyric has cannot be
     if n.phonemes:
         return " ".join(n.phonemes), None, list(n.phonemes)
     if n.lyric in ("ー", "-", "+"):
@@ -103,7 +118,14 @@ LANES: dict[str, tuple[str, str, str, Conv, Conv]] = {  # abbr: (lane, unit, mod
     "voic": ("voicing", "dB", "add", lambda y: (y - 100) * 0.12, lambda v: v / 0.12 + 100),
     "genc": ("gender", "", "add", lambda y: -y * 12 / 5 / 100, lambda v: -v * 100 * 5 / 12),
     "velc": ("velocity", "", "scale", lambda y: 2 ** ((y - 100) / 100), lambda v: 100 + 100 * math.log2(max(v, 1e-3))),
+    "tenc": ("tension", "logit", "add", lambda y: y / 20, lambda v: v * 20),  # DiffSingerUtils: x + y / 20
 }
+# what OpenUtau's curve gives where it has no points (UCurve.Sample: the default before the first point and after
+# the last), and the range its values are kept in; both in OpenUtau's units, whole numbers (UCurve's xs and ys are
+# lists of int: a project with 12.5 in them does not load)
+DEFAULTS = {"pitd": 0, "dyn": 0, "brec": 0, "voic": 100, "genc": 0, "velc": 100, "tenc": 0}
+LIMITS = {"pitd": (-1200, 1200), "dyn": (-240, 120), "brec": (-100, 100), "voic": (0, 100), "genc": (-100, 100)}
+LIMITS.update(velc=(0, 200), tenc=(-100, 100))
 HOLD = ("+", "+~", "-", "+*")
 _EASE: dict[str, Callable[[float], float]] = {  # OpenUtau's pitch point shapes (MusicMath.InterpolateShape)
     "io": lambda u: (1 - math.cos(u * math.pi)) / 2,
@@ -180,36 +202,296 @@ def _by_hand(
     return drawn, offsets
 
 
-def load(path: Path) -> Score:
+def read(path: Path) -> dict[str, Any]:
+    """The project file as YAML holds it, shaped as OpenUtau writes one (anything else: a ScoreError that names
+    the file and what is wrong, not a KeyError from the reader)."""
     try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8-sig")) or {}
     except yaml.YAMLError as e:
         raise ScoreError(f"{path}: {e}") from None
-    res = int(raw.get("resolution", RESOLUTION))
-    tempos = raw.get("tempos") or [{"position": 0, "bpm": raw.get("bpm", 120)}]
-    tmap = sorted((int(t["position"]) / res, float(t["bpm"])) for t in tempos)
-    if tmap[0][0] != 0:
-        tmap.insert(0, (0.0, tmap[0][1]))
-    track = (raw.get("tracks") or [{}])[0] or {}
-    singer = {k: track[k] for k in ("singer", "phonemizer") if track.get(k)}
+    if not isinstance(raw, dict):
+        raise ScoreError(f"{path}: not an OpenUtau project")
+    try:
+        _check(raw)
+    except ScoreError as e:
+        raise ScoreError(f"{path}: {e}") from None
+    return raw
+
+
+def _number(owner: dict[str, Any], key: str, what: str, low: float | None = None, need: bool = False) -> None:
+    """owner[key] is a number (not below `low`); it may be missing unless `need`."""
+    x = owner.get(key)
+    if x is None and not need:
+        return
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or (low is not None and x < low):
+        least = "" if low is None else " above 0" if 0 < low < 1e-6 else f" of {low:g} or more"
+        raise ScoreError(f"{what}: {key} is {x!r} (a number{least})")
+
+
+def _rows(owner: dict[str, Any], key: str, what: str, empty: bool = False) -> list[dict[str, Any]]:
+    """owner[key] as a list of mappings (missing: none; empty: a row may be empty, as a track is)."""
+    got = owner.get(key)
+    if got is None:
+        return []
+    if not isinstance(got, list) or not all(isinstance(r, dict) or (empty and r is None) for r in got):
+        raise ScoreError(f"{what}: {key} is not a list of mappings")
+    return [r or {} for r in got]
+
+
+def _check_note(n: dict[str, Any], what: str) -> None:
+    _number(n, "position", what, need=True)
+    _number(n, "duration", what, 0, need=True)
+    _number(n, "tone", what, 0, need=True)
+    if n["tone"] > 127:
+        raise ScoreError(f"{what}: tone is {n['tone']!r} (a MIDI number, 0 to 127)")
+    for key in ("vibrato", "pitch"):
+        if n.get(key) is not None and not isinstance(n[key], dict):
+            raise ScoreError(f"{what}: {key} is not a mapping")
+    for key in n.get("vibrato") or {}:
+        _number(n["vibrato"], key, f"{what}: vibrato")
+    for o in _rows(n, "phoneme_overrides", what):
+        _number(o, "index", f"{what}: a phoneme override", 0, need=True)
+        _number(o, "offset", f"{what}: a phoneme override")
+    for point in _rows(n.get("pitch") or {}, "data", f"{what}: pitch"):
+        _number(point, "x", f"{what}: a pitch point", need=True)
+        _number(point, "y", f"{what}: a pitch point", need=True)
+
+
+def _check(raw: dict[str, Any]) -> None:
+    _number(raw, "resolution", "the project", 1)
+    for key in ("bpm", "beat_per_bar", "beat_unit"):
+        _number(raw, key, "the project", 1e-9)
+    for t in _rows(raw, "tempos", "the project"):
+        _number(t, "position", "a tempo", 0, need=True)
+        _number(t, "bpm", "a tempo", 1e-9, need=True)
+    for t in _rows(raw, "time_signatures", "the project"):
+        _number(t, "bar_position", "a time signature", 0)
+        _number(t, "beat_per_bar", "a time signature", 1)
+        _number(t, "beat_unit", "a time signature", 1)
+    _rows(raw, "tracks", "the project", empty=True)
+    for k, part in enumerate(_rows(raw, "voice_parts", "the project")):
+        what = f"voice part {k}"
+        for key in ("track_no", "position", "duration"):
+            _number(part, key, what, 0)
+        for i, n in enumerate(_rows(part, "notes", what)):
+            _check_note(n, f"{what}, note {i}")
+        for c in _rows(part, "curves", what):
+            for key in ("xs", "ys"):
+                got = c.get(key, [] if key == "xs" or not c.get("xs") else None)
+                if not isinstance(got, list) or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in got):
+                    raise ScoreError(f"{what}: curve {c.get('abbr')!r}: {key} is not a list of numbers")
+    for k, part in enumerate(_rows(raw, "wave_parts", "the project")):
+        for key in ("track_no", "position", "file_duration_ms", "skip", "trim"):
+            _number(part, key, f"wave part {k}", 0)
+
+
+def tempos_of(raw: dict[str, Any]) -> list[tuple[int, float]]:
+    """A project's tempo changes [(tick, bpm)], the first at tick 0. A project saved before ustx 0.6 has none: its
+    one tempo is the top-level `bpm` (OpenUtau reads such a file the same way)."""
+    tempos = sorted((int(t["position"]), t["bpm"]) for t in raw.get("tempos") or [])
+    tempos = tempos or [(0, raw.get("bpm", 120))]
+    return tempos if tempos[0][0] == 0 else [(0, tempos[0][1]), *tempos]
+
+
+def signatures_of(raw: dict[str, Any]) -> list[tuple[int, int, int]]:
+    """A project's time signatures [(bar, beats a bar, beat unit)]; before ustx 0.6 the one the top-level
+    `beat_per_bar` and `beat_unit` name. Empty when the file names none."""
+    sigs = [
+        (int(t.get("bar_position", 0)), int(t.get("beat_per_bar", 4)), int(t.get("beat_unit", 4)))
+        for t in raw.get("time_signatures") or []
+    ]
+    if not sigs and ("beat_per_bar" in raw or "beat_unit" in raw):
+        sigs = [(0, int(raw.get("beat_per_bar", 4)), int(raw.get("beat_unit", 4)))]
+    return sigs
+
+
+def _sung(events: list[tuple[int, dict[str, Any]]], path: Path, track: int) -> list[tuple[int, dict[str, Any]]]:
+    """The notes OpenUtau sings of one part (by position): one that starts before the note before it has ended is
+    left out (UNote.Validate marks it as an error and the phonemizer skips it). Of two notes on the same tick, the
+    one written first comes first (OpenUtau orders them its own way)."""
+    keep: list[tuple[int, dict[str, Any]]] = []
+    out: list[int] = []  # where the notes left out start (ticks)
+    for k, (at, n) in enumerate(events):
+        if k and events[k - 1][0] + int(events[k - 1][1]["duration"]) > at:
+            out.append(at)
+        else:
+            keep.append((at, n))
+    if out:
+        many = len(out) > 1
+        warnings.warn(
+            f"{path}: track {track}: {len(out)} note{'s' if many else ''} starting before the note before "
+            f"{'have' if many else 'has'} ended {'are' if many else 'is'} left out, as OpenUtau leaves "
+            f"{'them' if many else 'it'} out (the first at tick {out[0]})",
+            stacklevel=3,
+        )
+    return keep
+
+
+def _one_at_a_time(
+    events: list[tuple[int, dict[str, Any]]], path: Path, track: int
+) -> list[tuple[int, dict[str, Any]]]:
+    """The notes of a track's parts, which OpenUtau sings together where parts overlap, one at a time: a note is cut
+    short where the next starts, and left out when both start on the same tick."""
+    keep: list[tuple[int, dict[str, Any]]] = []
+    cut: list[int] = []  # where the notes cut short start (ticks)
+    for k, (at, n) in enumerate(events):
+        nxt = events[k + 1][0] if k + 1 < len(events) else None
+        if nxt is not None and at + int(n["duration"]) > nxt:
+            cut.append(at)
+            if nxt == at:
+                continue
+            n = {**n, "duration": nxt - at}
+        keep.append((at, n))
+    if cut:
+        warnings.warn(
+            f"{path}: track {track}: parts overlap, which OpenUtau sings together; a score sings one note at a time, "
+            f"so {len(cut)} note{'s' if len(cut) > 1 else ''} cut short where the next starts (the first at tick "
+            f"{cut[0]})",
+            stacklevel=3,
+        )
+    return keep
+
+
+def _track(raw: dict[str, Any], path: Path, track: int | None) -> tuple[int, dict[str, str], list[dict[str, Any]]]:
+    """(the track, its singer and phonemizer, its voice parts by position): `track`, or the first that has notes."""
+    tracks = raw.get("tracks") or [{}]
+    voiced = sorted({int(p.get("track_no", 0)) for p in raw.get("voice_parts") or [] if p.get("notes")})
+    if track is None:
+        track = voiced[0] if voiced else 0
+    if not 0 <= track < len(tracks):
+        raise ScoreError(f"{path}: no track {track} (the project has {len(tracks)})")
+    singer = {k: tracks[track][k] for k in ("singer", "phonemizer") if (tracks[track] or {}).get(k)}
     parts = sorted(
-        (p for p in raw.get("voice_parts") or [] if int(p.get("track_no", 0)) == 0),
+        (p for p in raw.get("voice_parts") or [] if int(p.get("track_no", 0)) == track),
         key=lambda p: int(p.get("position", 0)),
     )
-    events: list[tuple[int, dict[str, Any]]] = []
+    return track, singer, parts
+
+
+def _phonemes(n: dict[str, Any], lyric: str, prev: str) -> list[str] | None:
+    """The phonemes a note is sung with when they are not its lyric's reading: a lyric that is phonemes
+    ("k a cl"), and the phonemes overridden in OpenUtau, each of which replaces the one at its index (か with
+    {index: 1, phoneme: o} is `k o`, not `o`)."""
+    spelled = _as_phonemes(lyric)
+    overrides = sorted(
+        (int(o["index"]), str(o["phoneme"])) for o in n.get("phoneme_overrides") or [] if o.get("phoneme")
+    )
+    if not overrides:
+        return spelled
+    out = list(spelled or [])
+    if not out:  # the phonemes that are not overridden are the lyric's own
+        try:
+            out = [prev] if lyric in ("ー", "-", "+") else kana_phonemes(_dictionary(), lyric, prev)
+        except ValueError:
+            out = []
+    for i, ph in overrides:
+        if i < len(out):
+            out[i] = ph
+        else:
+            out.append(ph)
+    return out
+
+
+def _sample(points: list[tuple[int, float]], x: int, default: float, xs: list[int] | None = None) -> float:
+    """A curve at tick x as OpenUtau samples it: straight between its points, the default outside them (xs: the
+    points' ticks, for a caller that samples one curve many times)."""
+    if not points or x < points[0][0] or x > points[-1][0]:
+        return default
+    i = bisect.bisect_right([p[0] for p in points] if xs is None else xs, x) - 1
+    if i + 1 == len(points):
+        return points[i][1]
+    (x0, y0), (x1, y1) = points[i], points[i + 1]
+    return y0 + (y1 - y0) * (x - x0) / max(x1 - x0, 1)
+
+
+def _lane_points(
+    parts: list[tuple[int, int, list[tuple[int, float]]]], default: float, track_end: int, owners: list[tuple[int, int]]
+) -> list[tuple[int, float]]:
+    """One lane's curve over the track (tick, value in OpenUtau's units), from its parts' curves [(part, the part's
+    end tick, its points)], meaning what it means in OpenUtau: outside a part's points the default, where a Toki
+    curve would hold its last value.  So a curve that ends off the default is brought back to it a tick later,
+    except at the end of the track, where holding it changes nothing; a last point at the part's end that repeats
+    the one before it is how Score.save writes a curve held to the end, and is read as that.  Where the curves of
+    parts overlap, the one of the part whose note is sung counts (owners: [(tick a note starts at, its part)])."""
+    spans = sorted(((k, end, sorted(pts, key=lambda p: p[0])) for k, end, pts in parts), key=lambda s: s[2][0][0])
+    if any(b[2][0][0] <= a[2][-1][0] for a, b in zip(spans, spans[1:])):
+        by_part = {k: (pts, [x for x, _ in pts]) for k, _, pts in spans}
+        none: tuple[list[tuple[int, float]], list[int]] = ([], [])
+        starts = [at for at, _ in owners]
+        changes = {at for (at, k), (_, before) in zip(owners[1:], owners) if k != before}
+        ticks = sorted({x for _, _, pts in spans for x, _ in pts} | changes | {at - 1 for at in changes})
+
+        def owner(x: int) -> int:
+            return owners[max(bisect.bisect_right(starts, x) - 1, 0)][1] if owners else spans[0][0]
+
+        sampled = ((x, by_part.get(owner(x), none)) for x in ticks)
+        return [(x, _sample(pts, x, default, xs)) for x, (pts, xs) in sampled]
+    out: list[tuple[int, float]] = []
+    for _, end, pts in spans:
+        held = len(pts) > 1 and pts[-1][0] == end and pts[-1][1] == pts[-2][1] and pts[-2][0] < end
+        if out and pts[0][1] != default:
+            out.append((pts[0][0] - 1, default))
+        if held and end >= track_end:
+            pts = pts[:-1]  # Score.save's own hold: the curve as it was saved
+        elif pts[-1][1] != default and min(pts[-1][0], end) < track_end:
+            pts = [*pts, (pts[-1][0] + 1, default)]
+        out += pts
+    return out
+
+
+def _read_curves(score: Score, parts: list[dict[str, Any]], res: int, owners: list[tuple[int, int]]) -> None:
+    """The parts' curves into the score's lanes (see _lane_points)."""
+    ends = []
     for part in parts:
         base = int(part.get("position", 0))
-        events += [(base + int(n["position"]), n) for n in part.get("notes") or []]
-    events.sort(key=lambda e: e[0])
+        last = max((int(n["position"]) + int(n["duration"]) for n in part.get("notes") or []), default=0)
+        ends.append(base + max(int(part.get("duration", 0)), last))
+    track_end = max(ends, default=0)
+    lanes: dict[str, list[tuple[int, int, list[tuple[int, float]]]]] = {}
+    for k, part in enumerate(parts):
+        base = int(part.get("position", 0))
+        for c in part.get("curves") or []:
+            abbr = str(c.get("abbr", "")).lower()
+            if abbr in LANES and c.get("xs"):
+                pts = [(base + int(x), float(y)) for x, y in zip(c["xs"], c["ys"])]
+                lanes.setdefault(abbr, []).append((k, ends[k], pts))
+    for abbr, found in lanes.items():
+        lane, unit, mode, to_toki, _ = LANES[abbr]
+        points = _lane_points(found, DEFAULTS[abbr], track_end, owners)
+        score.curves[lane] = Curve(
+            [(score.time_at(x / res), float(to_toki(y))) for x, y in points], unit=unit, mode=mode
+        )
+
+
+def load(path: Path, track: int | None = None) -> Score:
+    """The score of one track: ``track`` (0, 1, ...), by default the first track that has notes."""
+    raw = read(path)
+    res = int(raw.get("resolution", RESOLUTION))
+    tmap = [(at / res, float(bpm)) for at, bpm in tempos_of(raw)]
+    track, singer, parts = _track(raw, path, track)
+    events: list[tuple[int, dict[str, Any]]] = []
+    owners: list[tuple[int, int]] = []  # (tick a sung note starts at, its part)
+    for k, part in enumerate(parts):  # OpenUtau's overlap rule holds inside a part; overlapping parts are sung together
+        base = int(part.get("position", 0))
+        mine = sorted(((base + int(n["position"]), n) for n in part.get("notes") or []), key=lambda e: e[0])
+        kept = _sung(mine, path, track)
+        events += kept
+        owners += [(at, k) for at, _ in kept]
+    events = _one_at_a_time(sorted(events, key=lambda e: e[0]), path, track)
+    owners.sort()
     score = Score([], tmap if len(tmap) > 1 else tmap[0][1])
     notes: list[Note] = []
     drawn, offsets = _by_hand(events, score, res)
-    pos = 0
+    pos, prev = 0, "a"
     for at, n in events:
         if at > pos:
             notes.append(Note.rest((at - pos) / res))
         dur = int(n["duration"])
+        pos = at + dur
         lyric = str(n.get("lyric", "a"))
+        if lyric == "AP":  # a breath, as DiffSinger writes one (and toki bake): not a note sung on its tone
+            notes.append(Note.breath(dur / res))
+            continue
         lyric = "ー" if lyric in HOLD else lyric
         expr: dict[str, float] = {}
         vib = n.get("vibrato") or {}
@@ -223,31 +505,22 @@ def load(path: Path) -> Score:
                 vib_in=max(length * float(vib.get("in", 10)) / 100, 0.01),
                 vib_out=max(length * float(vib.get("out", 10)) / 100, 0.01),
             )
-        overrides = sorted((o for o in n.get("phoneme_overrides") or [] if o.get("phoneme")), key=lambda o: o["index"])
-        phonemes = [str(o["phoneme"]) for o in overrides] or _as_phonemes(lyric)
+        phonemes = _phonemes(n, lyric, prev)
+        try:
+            sung = phonemes or kana_phonemes(_dictionary(), lyric, prev)
+        except ValueError:
+            sung = []
+        prev = last_vowel(list(sung)) or prev
         notes.append(Note(lyric, int(n["tone"]), dur / res, phonemes=phonemes, **expr))  # type: ignore[arg-type]
-        pos = at + dur
     score = score._with(notes)
-    for part in parts:
-        base = int(part.get("position", 0))
-        for c in part.get("curves") or []:
-            spec = LANES.get(str(c.get("abbr", "")).lower())
-            if spec is None or not c.get("xs"):
-                continue
-            lane, unit, mode, to_toki, _ = spec
-            pts = [(score.time_at((base + int(x)) / res), float(to_toki(float(y)))) for x, y in zip(c["xs"], c["ys"])]
-            if lane in score.curves:
-                pts = list(score.curves[lane].points) + pts
-            score.curves[lane] = Curve(pts, unit=unit, mode=mode)
+    _read_curves(score, parts, res, owners)
     if drawn:
         score.curves["pitch"] = _add_cents(score.curves.get("pitch"), drawn)
     if offsets:  # phoneme starts moved by hand in OpenUtau (ticks, by note position): hinase_toki.openutau keeps them
         score.meta["openutau_offsets"] = offsets
-    if raw.get("time_signatures"):
-        score.meta["time_signatures"] = [
-            [int(t.get("bar_position", 0)), int(t.get("beat_per_bar", 4)), int(t.get("beat_unit", 4))]
-            for t in raw["time_signatures"]
-        ]
+    sigs = signatures_of(raw)
+    if sigs:
+        score.meta["time_signatures"] = [list(sig) for sig in sigs]
     if singer:
         score.meta["openutau_track"] = singer
     return score
@@ -255,7 +528,11 @@ def load(path: Path) -> Score:
 
 def _ticks_at(score: Score, seconds: float) -> int:
     """The tick at this time (the tempo map run backwards)."""
-    tmap = score.tempo_map
+    return ticks_in(score.tempo_map, seconds)
+
+
+def ticks_in(tmap: list[tuple[float, float]], seconds: float) -> int:
+    """The tick at this time in a tempo map [(beat, bpm), ...]."""
     t, (b0, bpm) = 0.0, tmap[0]
     for b1, nxt in tmap[1:]:
         seg = (b1 - b0) * 60 / bpm
@@ -307,10 +584,62 @@ def _as_written(score: Score, lane: str, c: Curve) -> list[tuple[float, float]]:
     )
 
 
+def _on_ticks(xs: list[int], ys: list[int]) -> tuple[list[int], list[int]]:
+    """A curve's points with no two on one tick (OpenUtau finds a point by its x): of points on the same tick the
+    first stays, and the last, where it differs, goes on the next tick if that is free (a step stays a step)."""
+    groups: list[tuple[int, int, int]] = []  # (tick, the first value on it, the last)
+    for x, y in zip(xs, ys):
+        if groups and groups[-1][0] == x:
+            groups[-1] = (x, groups[-1][1], y)
+        else:
+            groups.append((x, y, y))
+    out: list[tuple[int, int]] = []
+    for i, (x, first, last) in enumerate(groups):
+        out.append((x, first))
+        if last != first and (i + 1 == len(groups) or groups[i + 1][0] > x + 1):
+            out.append((x + 1, last))
+    return [x for x, _ in out], [y for _, y in out]
+
+
+def _written_curve(score: Score, lane: str, c: Curve, end: int, path: Path) -> dict[str, Any]:
+    """A lane as OpenUtau's curve: ticks and whole values in its range (clipped with a warning), no two points on a
+    tick, and a curve that ends off the default held to the part's end by a last point there, because OpenUtau
+    goes back to the default after a curve's last point where Toki holds it."""
+    abbr, (_, _, _, _, from_toki) = _BACK[lane]
+    points = _as_written(score, lane, c)
+    low, high = LIMITS[abbr]
+    raw = [round(float(from_toki(v))) for _, v in points]
+    if any(not low <= y <= high for y in raw):
+        warnings.warn(
+            f"{path}: curve {lane!r}: values beyond {abbr.upper()}'s range ({low} to {high}) are clipped", stacklevel=4
+        )
+    xs, ys = _on_ticks([_ticks_at(score, t) for t, _ in points], [min(max(y, low), high) for y in raw])
+    if ys[-1] != DEFAULTS[abbr] and xs[-1] < end:
+        xs, ys = [*xs, end], [*ys, ys[-1]]
+    return {"xs": xs, "ys": ys, "abbr": abbr}
+
+
+def _vibrato(score: Score, e: Any, pos: int, dur: int) -> dict[str, float]:
+    """A note's vibrato as OpenUtau's: its length as a share of the note (from vib_delay on), the fades as shares
+    of the vibrato (Toki's own 0.35 s in and 0.12 s out where the note names none; together no more than all)."""
+    secs = score.time_at((pos + dur) / RESOLUTION) - score.time_at(pos / RESOLUTION)
+    length = max(secs - e.get("vib_delay", min(0.28, secs * 0.3)), 0.0)
+    fade_in = min(100 * e.get("vib_in", 0.35) / max(length, 1e-6), 100.0)
+    fade_out = min(100 * e.get("vib_out", 0.12) / max(length, 1e-6), 100.0 - fade_in)
+    return {
+        "length": round(100 * length / max(secs, 1e-6), 1),
+        "depth": round(e["vib"] * 100, 1),
+        "period": round(1000 / e.get("vib_rate", 5.3), 1),
+        "in": round(fade_in, 1),
+        "out": round(fade_out, 1),
+    }
+
+
 def save(score: Score, path: Path) -> None:
-    notes, pos, prev = [], 0, "a"
+    notes, pos, prev, beat = [], 0, "a", 0.0
     for n in score:
-        dur = round(n.beats * RESOLUTION)
+        beat += n.beats  # every note is placed by the beat it starts at, as the tempo map and the curves are:
+        dur = round(beat * RESOLUTION) - pos  # lengths rounded one by one would drift away from them
         if n.midi is not None and n.lyric not in ("", "AP"):
             lyric, overrides, sung = _ustx_lyric(n, prev)
             prev = last_vowel(sung) or prev
@@ -336,33 +665,13 @@ def save(score: Score, path: Path) -> None:
                 "phoneme_expressions": [],
                 "phoneme_overrides": [],
             }
-            e = n.expr
-            if e.get("vib"):
-                start = score.time_at(pos / RESOLUTION)
-                secs = score.time_at((pos + dur) / RESOLUTION) - start
-                length = max(secs - e.get("vib_delay", min(0.28, secs * 0.3)), 0.0)
-                note["vibrato"].update(
-                    length=round(100 * length / max(secs, 1e-6), 1),
-                    depth=round(e["vib"] * 100, 1),
-                    period=round(1000 / e.get("vib_rate", 5.3), 1),
-                )
+            if n.expr.get("vib"):
+                note["vibrato"].update(_vibrato(score, n.expr, pos, dur))
             if overrides:
                 note["phoneme_overrides"] = [{"index": i, "phoneme": p} for i, p in enumerate(overrides)]
             notes.append(note)
         pos += dur
-    curves = []
-    for lane, c in score.curves.items():
-        if lane not in _BACK:
-            continue
-        abbr, (_, _, _, _, from_toki) = _BACK[lane]
-        points = _as_written(score, lane, c)
-        curves.append(
-            {
-                "xs": [_ticks_at(score, t) for t, _ in points],
-                "ys": [round(float(from_toki(v)), 3) for _, v in points],
-                "abbr": abbr,
-            }
-        )
+    curves = [_written_curve(score, lane, c, pos, path) for lane, c in score.curves.items() if lane in _BACK]
     tmap = score.tempo_map
     sigs = score.meta.get("time_signatures") or [[0, 4, 4]]
     track = score.meta.get("openutau_track") or {}
@@ -403,4 +712,4 @@ def save(score: Score, path: Path) -> None:
         ],
         "wave_parts": [],
     }
-    Path(path).write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    Path(path).write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False), encoding="utf-8", newline="\n")

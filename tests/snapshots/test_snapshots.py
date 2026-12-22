@@ -288,14 +288,19 @@ def check_bytes(name: str, written: Path, same: Callable[[str, str], list[str]] 
         if not UPDATE:
             pytest.fail(f"{path.name} was missing and is written now: look at it, commit it")
         return
-    got, want = written.read_text(encoding="utf-8"), path.read_text(encoding="utf-8")
-    if got != want and same is not None:
+    raw, kept = written.read_bytes(), path.read_bytes()  # bytes: read as text, CRLF and LF would be the same file
+    if raw == kept:
+        return
+    got, want = raw.decode("utf-8"), kept.decode("utf-8")
+    if same is not None and got.replace("\r\n", "\n") != want.replace("\r\n", "\n"):
         moved = same(got, want)
         assert not moved, f"{name} differs (TOKI_SNAPSHOTS=update writes it):\n" + "\n".join(moved[:20])
-    elif got != want:
-        rows = [(i, g, w) for i, (g, w) in enumerate(zip(got.splitlines(), want.splitlines()), 1) if g != w]
-        first = f"line {rows[0][0]}: {rows[0][1]!r} != {rows[0][2]!r}" if rows else "the lengths differ"
-        pytest.fail(f"{name} differs (TOKI_SNAPSHOTS=update writes it): {first}")
+        return
+    rows = [(i, g, w) for i, (g, w) in enumerate(zip(got.splitlines(), want.splitlines()), 1) if g != w]
+    first = f"line {rows[0][0]}: {rows[0][1]!r} != {rows[0][2]!r}" if rows else "the lengths differ"
+    if got.replace("\r\n", "\n") == want.replace("\r\n", "\n"):
+        first = "the line ends differ (CRLF and LF)"
+    pytest.fail(f"{name} differs (TOKI_SNAPSHOTS=update writes it): {first}")
 
 
 # ---------------------------------------------------------------- the cases

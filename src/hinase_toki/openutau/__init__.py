@@ -22,6 +22,9 @@ preferences: the project's comment names the values to set.
 
     from hinase_toki import openutau
     openutau.bake(voice, score, "song.ustx")
+
+A project of several tracks (voice parts from :func:`bake_part`, a backing as a wave part, volume and pan) is
+built with :class:`Project` (hinase_toki.openutau.project).
 """
 
 from __future__ import annotations
@@ -30,18 +33,28 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
 
-from . import _ustx, _voice
-from . import plan as _plan
-from ._audio import FT
-from ._text import VOWELS, last_vowel
-from .options import SingOptions
-from .plan import Plan
-from .score import Note, Score
-from .voice import RuleSwitch, Voice
+from .. import _ustx, _voice
+from .. import plan as _plan
+from .._audio import FT
+from .._text import VOWELS, last_vowel
+from ..options import SingOptions
+from ..plan import Plan
+from ..score import Note, Score
+from ..voice import RuleSwitch, Voice
+from .project import Project, Track, VoicePart, WavePart
 
-__all__ = ["BREATH_STEP", "GENDER_RANGE", "PITCH_TICKS", "bake"]
+__all__ = [
+    "BREATH_STEP",
+    "GENDER_RANGE",
+    "PITCH_TICKS",
+    "Project",
+    "Track",
+    "VoicePart",
+    "WavePart",
+    "bake",
+    "bake_part",
+]
 
 PITCH_TICKS = 5  # OpenUtau samples its pitch and curves every 5 ticks
 BREATH_STEP = 0.12  # dB a step of BREC / VOIC (DiffSingerUtils.VarianceDeltaFunctions: 100 is 12 dB)
@@ -116,7 +129,28 @@ def bake(
     the dB of voicing OpenUtau cannot carry. feel: a performance (hinase_toki.perform) written into the project
     with the rest; the default bakes the voice alone, and a rough voice is never baked (OpenUtau's renderer has
     none)."""
-    score = voice.perform(score, feel, tempo=tempo, seed=seed).score
+    part = bake_part(voice, score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, feel=feel)
+    sigs = score.meta.get("time_signatures") or [[0, 4, 4]]
+    song = Project(part.tempo_map or [], time_signatures=sigs, comment=part.comment)
+    song.add_voice(part)
+    song.save(path)
+    return {"path": str(path), **part.report}
+
+
+def bake_part(
+    voice: Voice,
+    score: Score,
+    *,
+    tempo: float | None = None,
+    lyrics: str | None = None,
+    rules: RuleSwitch = True,
+    options: SingOptions | None = None,
+    seed: int | None = None,
+    feel: Any = "plain",
+) -> VoicePart:
+    """`score` baked as :func:`bake` bakes it, as one voice part at tick 0 to place in a :class:`Project` (its
+    ticks counted in the score's tempo, or `tempo`). The part's `report` is what :func:`bake` returns."""
+    score = voice.perform(score, feel, tempo=tempo, seed=seed, options=options).score
     plan = voice.plan(score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, feel="plain")
     beat = 60 / plan.tempo
     timed = score if tempo is None else Score(list(score), tempo)  # the tempo the ticks are counted in
@@ -227,54 +261,13 @@ def bake(
     o = plan.options
     name = voice.info.name
     singer = _ustx.singer_for(name)  # toki-1.6 has no voicebank of its own: Toki 1.5's sings its notes
-    tmap = timed.tempo_map
-    sigs = score.meta.get("time_signatures") or [[0, 4, 4]]
     comment = (
         f"baked by hinase-toki from {name}: OpenUtau Preferences > DiffSinger: steps {o.steps}, "
         f"depth {o.depth:g}, pitch and variance steps {o.vsteps}. Do not use Load Rendered Pitch: PITD is Toki's line."
     )
     if name.startswith("toki-") and singer != "HinaseToki_" + name.split("-", 1)[1]:
         comment += f" {name} has no OpenUtau voicebank: {singer} sings these notes, in its own timbre."
-    out = {
-        "name": Path(path).stem,
-        "comment": comment,
-        "output_dir": "Vocal",
-        "cache_dir": "UCache",
-        "ustx_version": "0.6",
-        "resolution": _ustx.RESOLUTION,
-        "bpm": tmap[0][1],
-        "beat_per_bar": sigs[0][1],
-        "beat_unit": sigs[0][2],
-        "time_signatures": [{"bar_position": b, "beat_per_bar": n, "beat_unit": u} for b, n, u in sigs],
-        "tempos": [{"position": round(b * _ustx.RESOLUTION), "bpm": bpm} for b, bpm in tmap],
-        "tracks": [
-            {
-                "singer": singer,
-                "phonemizer": _ustx.PHONEMIZER,
-                "renderer_settings": {"renderer": "DIFFSINGER"},
-                "track_name": "Toki (baked)",
-                "mute": False,
-                "solo": False,
-                "volume": 0,
-                "pan": 0,
-            }
-        ],
-        "voice_parts": [
-            {
-                "duration": end_tick + _ustx.RESOLUTION,
-                "name": "Toki (baked)",
-                "comment": comment,
-                "track_no": 0,
-                "position": 0,
-                "notes": notes,
-                "curves": curves,
-            }
-        ],
-        "wave_parts": [],
-    }
-    Path(path).write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False, width=200), encoding="utf-8")
-    return {
-        "path": str(path),
+    report = {
         "voice": name,
         "singer": singer,
         "notes": sum(1 for n in notes if n["lyric"] != "AP"),
@@ -284,3 +277,12 @@ def bake(
         "voicing_cut_short": {"frames": cut_voicing, "most_db": round(lost, 1)},
         "set_in_openutau": {"steps": o.steps, "depth": o.depth, "pitch_and_variance_steps": o.vsteps},
     }
+    return VoicePart(
+        notes,
+        curves,
+        duration=end_tick + _ustx.RESOLUTION,
+        name="Toki (baked)",
+        comment=comment,
+        tempo_map=timed.tempo_map,
+        report=report,
+    )

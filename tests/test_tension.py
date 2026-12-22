@@ -64,6 +64,19 @@ def test_a_declared_predictor_runs_on_the_voices_lengths_and_pitch_and_its_bias_
     assert np.abs(np.diff(t)).max() < 0.2  # the note's own tension moves over several frames, no step
 
 
+def test_a_tension_curve_is_added_to_the_tension_the_voice_takes(tmp_path):
+    v = Voice(_tension_voice(tmp_path / "v", bias=0.5), feel="plain", _session=WithTension)
+    score = toki.Score([N("か", 69, 2), N("ら", 71, 2), N.rest(1)], 120)
+    StandIn.calls = []
+    v.sing(score)
+    plain = dict(StandIn.calls)["acoustic"]["tension"][0]
+    score.curves["tension"] = toki.Curve([(0.0, 2.0)], unit="logit")  # an OpenUtau TENC of 40
+    StandIn.calls = []
+    v.sing(score)
+    added = dict(StandIn.calls)["acoustic"]["tension"][0] - plain
+    assert set(np.round(added, 4)) == {0.0, 2.0} and (added[-50:] == 2.0).all()  # from the song's start on
+
+
 def test_a_predictor_with_other_phonemes_is_refused(tmp_path):
     with pytest.raises(NotAVoice, match="phonemes"):
         Voice(_tension_voice(tmp_path / "v", ids={"a": 0}), _session=WithTension)

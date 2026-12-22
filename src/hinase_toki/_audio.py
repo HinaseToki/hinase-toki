@@ -48,11 +48,18 @@ def read_wav(path: str | Path) -> tuple[Array, int]:
     return (y.mean(axis=1) if y.shape[1] > 1 else y[:, 0]), sr
 
 
+class NotAWav(wave.Error, ValueError):
+    """A file given as audio that is not a WAV file (also a wave.Error, which it was before it had a name)."""
+
+
 def read_wav_channels(path: str | Path) -> tuple[Array, int]:
     """Float [-1, 1] as (samples, channels) and sample rate; 16/24/32-bit PCM."""
-    with wave.open(str(path)) as w:
-        ch, sw, sr, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
-        raw = w.readframes(n)
+    try:
+        with wave.open(str(path)) as w:
+            ch, sw, sr, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
+            raw = w.readframes(n)
+    except (wave.Error, EOFError) as e:
+        raise NotAWav(f"{path}: not a WAV file ({e or 'it is empty'})") from None
     if sw == 2:
         y = np.frombuffer(raw, "<i2").astype(np.float64) / 32768
     elif sw == 3:

@@ -1,0 +1,4 @@
+# Snapshots and fixtures are compared byte for byte: never converted to a system's line ends on checkout.
+tests/snapshots/data/** -text
+tests/data/** -text
+tests/golden/** -text

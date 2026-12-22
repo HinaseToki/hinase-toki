@@ -125,11 +125,11 @@ def test_ustx_curves_are_read_and_written_as_openutau_means_them(tmp_path):
     part = yaml.safe_load((tmp_path / "c.ustx").read_text(encoding="utf-8"))["voice_parts"][0]
     ys = {c["abbr"]: c["ys"][0] for c in part["curves"]}
     assert ys["brec"] == pytest.approx(50) and ys["voic"] == pytest.approx(50)  # 6 dB is 50 steps of 0.12
-    assert ys["genc"] == pytest.approx(-0.5 * 100 * 5 / 12, abs=0.01) and ys["velc"] == pytest.approx(200)
+    assert ys["genc"] == round(-0.5 * 100 * 5 / 12) == -21 and ys["velc"] == 200  # whole steps: UCurve's ys are ints
     back = toki.Score.load(tmp_path / "c.ustx")
     assert back.curves["breathiness"].points[0][1] == pytest.approx(6.0)
     assert back.curves["voicing"].points[0][1] == pytest.approx(-6.0)
-    assert back.curves["gender"].points[0][1] == pytest.approx(0.5, abs=1e-3)
+    assert back.curves["gender"].points[0][1] == pytest.approx(21 * 12 / 5 / 100)  # 0.504: a step of GENC is 0.024
     assert back.curves["velocity"].points[0][1] == pytest.approx(2.0)
 
 
