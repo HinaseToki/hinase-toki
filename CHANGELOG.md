@@ -9,7 +9,8 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   30 ms from its last sung frame and is silent after, so a voice that hums on into the rest is not heard there
   (`toki check`'s "sound in rests" after a phrase). Off by default: a take with the defaults is the same sample for
   sample; with it on, only the samples after each phrase's last sung frame change. Checked on the stand-in voice of
-  the test suite, which hums through every rest (2 leaks without, 0 with); not yet on a real take, not by ear. The
+  the test suite, which hums through every rest (2 leaks without, 0 with); not yet on a real take, not by ear. Its
+  value is true or false: anything else (a quoted "false", a number) is an error, not a fade turned on. The
   fade is made where a phrase is put into the song, so a `cache=` folder serves the same phrases with and without it.
 - One warning per render when what a person wrote (a note's `br`, `voi` or `ten`, a breathiness, voicing or
   tension curve over the song) takes one of those curves on a sung vowel out of the range the voices were trained
@@ -21,9 +22,13 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   score is sung as written. A phrase taken from the phrase cache (`cache=`, the default of `toki sing`) is the
   same take and is warned of like one sung, and every `retake` says what its own phrase does (the phrase cache
   of the takes of `toki cover` is another: a phrase it serves is not looked at again). Who wrote a value is known while a score is in memory (`Voice.sing`, `toki sing`,
-  `toki bake`); a performed score saved to a file is a score like any other when it is read again, so what it
-  holds then counts as written (the takes of `toki cover` sing such a file: their logs may name the engine's own
-  values). `hinase_toki._limits` holds those ranges, the limits a style may write within and their
+  `toki bake`) and in a `.toki.yaml`: a note whose `br`, `voi` or `ten` the performance wrote is saved with
+  `auto: [ten]` beside them, so a performance saved and sung again is as quiet as it was from memory (a value
+  changed in the file is a person's once its key is taken out of that list; a score nobody performed is written
+  as before; a file with `auto` is not read by 17.2 or earlier). No other format keeps the mark: a performed
+  score read back from a `.txt`, `.ust` or `.ustx` is a score like any other, and what it holds counts as
+  written. Sung side by side (`workers=`), the line is still one per curve and names the same first phrase: it
+  is then said when all phrases are sung. `hinase_toki._limits` holds those ranges, the limits a style may write within and their
   clamp (used by the styles to come; nothing calls it on a score; a style's value that is no number is left
   out, not written). The three ranges are the design's first
   values, not yet checked against a voice's training data.

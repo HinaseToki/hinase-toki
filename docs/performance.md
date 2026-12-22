@@ -307,7 +307,7 @@ CHANGELOG entry for 17.0.
 **Phrase ends.** A voice may hum on for a moment after a phrase's last note, into the rest (`toki check` lists it
 under sound in rests). `SingOptions(tail=True)` (`options: {tail: true}` in a `.toki.yaml`, `"tail": true` in a
 voice's `toki.json` defaults) fades each phrase out over 30 ms from its last sung frame and keeps it silent after.
-It is off by default: with it on, the release after every phrase is shorter, which is a change of sound. Everything
+Its value is true or false (anything else is an error). It is off by default: with it on, the release after every phrase is shorter, which is a change of sound. Everything
 before a phrase's last sung frame is the same samples either way.
 
 **Ranges.** The voices were trained on breathiness from -96 to -20 dB, voicing from -96 to -12 dB and tension
@@ -320,8 +320,11 @@ phrase's silent margins, voicing above -12 dB on its loudest vowels), and the pe
 options write `br`, `voi` and `ten` of their own: none of that is reported, and none of it hides what a note asks,
 because each frame is compared with the same frame without the score's own values. A value that is no number is
 warned of too. A render whose phrases come from the phrase cache says it like the render that sang them, and a
-retake says what its own phrase does. Who wrote a value is known while a score is in memory; a performed score saved to a file and read
-again is a score like any other, and what it holds then counts as written. The values a style
+retake says what its own phrase does. Sung side by side (`workers=`), the line is the same and is said when all phrases
+are sung. Who wrote a value is known while a score is in memory and in a `.toki.yaml` (a note keeps
+`auto: [ten]` for the `br`, `voi` and `ten` the performance wrote; take a key out of the list when you change its
+value by hand); a performed score read back from any other format is a score like any other, and what it holds
+then counts as written. The values a style
 may write on a note are narrower and are clamped (`hinase_toki._limits`: `br` within 6 dB, `voi` and `ten` never
 raised, the gains on the harmonics within 6 dB together); nothing a person writes is clamped.
 

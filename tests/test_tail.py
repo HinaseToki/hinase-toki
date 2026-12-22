@@ -1,6 +1,7 @@
 """Options.tail: a phrase falls silent 30 ms after its last sung frame (hinase_toki._render.place)."""
 
 import numpy as np
+import pytest
 
 import hinase_toki as toki
 from hinase_toki import _render
@@ -145,3 +146,24 @@ def test_turning_the_tail_on_or_off_sings_no_phrase_again(tmp_path):
     assert _plan.phrase_key(voice._engine, other.phrases[0], other) != _plan.phrase_key(
         voice._engine, tailed.phrases[0], tailed
     )
+
+
+@pytest.mark.parametrize("wrong", ["false", "no", "off", "true", [1], 2.5, 1, 0])
+def test_a_tail_that_is_not_true_or_false_is_refused_not_turned_on(voice, tmp_path, wrong):
+    """Any truthy value turned the fade on: a quoted "false" in a project's options changed the sound."""
+    score = toki.Score([toki.Note("か", "A4", 2), toki.Note.rest(2)], 120)
+    with pytest.raises(toki.ScoreError, match="option tail: .* \\(true or false\\)"):
+        voice.sing(score, options=toki.SingOptions(tail=wrong))
+    f = tmp_path / "s.toki.yaml"  # and as `toki render` reads a project's options
+    score.meta["options"] = {"tail": wrong}
+    score.save(f)
+    with pytest.raises(toki.ScoreError, match="option tail"):
+        voice.sing(score, options=toki.SingOptions(**toki.Score.load(f).meta["options"]))
+
+
+def test_true_false_and_off_are_the_tail_s_values(voice):
+    score = toki.Score([toki.Note("か", "A4", 2), toki.Note.rest(2)], 120)
+    assert voice.plan(score, options=toki.SingOptions(tail=True)).options.tail is True
+    assert not voice.plan(score, options=toki.SingOptions(tail=np.bool_(False))).options.tail
+    assert not voice.plan(score, options=toki.SingOptions(tail=toki.OFF)).options.tail
+    assert not voice.plan(score).options.tail

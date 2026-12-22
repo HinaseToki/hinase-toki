@@ -145,3 +145,14 @@ def test_a_song_says_when_its_voice_cannot_hold_its_highest_notes(tmp_path):
     bare = make_voice_dir(tmp_path / "bare", None)  # no toki.json: the folder's name
     assert rn.voice_name(SimpleNamespace(voice={"timbre": str(bare)})) == "bare"
     assert rn.voice_name(SimpleNamespace(voice={"timbre": None})) == ""
+
+
+def test_whole_numbers_wider_than_a_wav_s_are_refused_not_read_at_a_scale_of_their_own():
+    """A wav's int16 samples in an int64 array (a list of ints, .astype(int)) were read at a full scale of 2^63."""
+    score, y = _score(), _clean()
+    pcm = np.round(y * 32767).astype(np.int16)
+    want = au.guards(pcm, score, gain=1.0)
+    assert au.guards(pcm.astype(np.int32) * 65536, score, gain=1.0) == want  # a 32-bit wav's
+    for wide in (pcm.astype(np.int64), pcm.astype(np.uint64), [int(x) for x in pcm[:2000]]):
+        with pytest.raises(ValueError, match="guards: whole-number samples in u?int64 have no full scale"):
+            au.guards(wide, score, gain=1.0)

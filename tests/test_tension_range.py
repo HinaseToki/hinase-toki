@@ -69,3 +69,81 @@ def test_the_voice_s_own_tension_in_the_silent_margins_hides_no_note(tmp_path, c
     assert len(said) == 1, said
     low, high = (float(x) for x in re.match(r"tension reaches (\S+) to (\S+) logit", said[0]).groups())
     assert high == 4.0 and 1.0 <= low <= 4.0  # what the notes got (1 + 3), not the margins' -7.8 and 7.3
+
+
+def test_the_range_warning_is_one_line_naming_the_first_phrase_however_many_sing_at_once(tmp_path, caplog, monkeypatch):
+    """Phrases sung side by side all reached the check before one of them had said its line."""
+    import time
+
+    from fakes import TOKI_JSON, make_voice_dir
+    from hinase_toki import _limits
+    from test_seeds import NoisySession
+
+    v = Voice(make_voice_dir(tmp_path / "v", {**TOKI_JSON, "noise_inputs": True}), feel="plain", _session=NoisySession)
+    notes = [n for _ in range(8) for n in (N("か", 60, 1, br=30.0), N("ら", 62, 1, voi=20.0), N.rest(2))]
+    notes[0] = notes[0].replace(br=None)  # the first phrase leaves the range in its voicing only
+    plan = v.plan(toki.Score(notes, 120))
+    beyond = _limits.beyond
+
+    def slow(*args, **kwargs):  # every phrase is still looking when the next one starts
+        time.sleep(0.02)
+        return beyond(*args, **kwargs)
+
+    monkeypatch.setattr(_limits, "beyond", slow)
+    lines = {}
+    cache = tmp_path / "cache"  # filled by the first render with it: then no model runs between the checks
+    for workers, kept in ((1, None), (4, None), (1, cache), (4, cache), (8, cache)):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+            song = v.render(plan, workers=workers, cache=kept)
+        lines[workers, song.reused] = sorted(r.getMessage() for r in caplog.records if "trained" in r.getMessage())
+    assert set(lines) == {(1, 0), (4, 0), (4, 8), (8, 8)}
+    one = lines[1, 0]
+    assert len(one) == 2 and "in phrase 2" in one[0] and "in phrase 1" in one[1]  # breathiness, then voicing
+    assert all(said == one for said in lines.values()), lines
+
+
+def test_a_performance_saved_and_sung_again_is_warned_of_no_more_than_from_memory(tmp_path, caplog):
+    """The mark of what the performance wrote was lost in the file: its own ten was then warned of as a person's."""
+    v = Voice(_tension_voice(tmp_path / "v", bias=0.5), _session=WithTension)
+    one = [N("か", 60, 1), N("ら", 62, 1), N("と", 64, 1), N("な", 65, 0.5), N("て", 67, 0.5), N("あ", 69, 3)]
+    two = [N("す", 67, 0.5), N("く", 69, 0.5), N("わ", 71, 1), N("ぼ", 64, 1), N("か", 72, 0.5), N("ぜ", 74, 3.5)]
+    score = toki.Score([*one, N.rest(2), *two, N.rest(2), *one, N.rest(2), *two, N.rest(2)], 120)
+    plain = tmp_path / "plain.toki.yaml"
+    score.save(plain)
+    assert "auto" not in plain.read_text(encoding="utf-8")  # a score nobody performed is written as before
+    wrote = 0
+    for feel in ("lead:1", "rock:1", "shout:1", "bright:1", "husky:1"):
+        done = v.perform(score, feel).score
+        f = tmp_path / "performed.toki.yaml"
+        done.save(f)
+        back = toki.Score.load(f)
+        assert list(back) == list(done) and [n._auto & {"br", "voi", "ten"} for n in back] == [
+            n._auto & {"br", "voi", "ten"} for n in done
+        ]
+        wrote += sum("ten" in n._auto for n in back)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+            v.sing(back, feel="plain")
+        assert not [r.getMessage() for r in caplog.records if "trained" in r.getMessage()], feel
+        # what a person then writes in the file is theirs again: the key is taken out of the list
+        i = next(i for i, n in enumerate(back) if n.midi == 69)
+        rows = list(back)
+        rows[i] = rows[i].replace(ten=3.0)
+        assert "ten" not in rows[i]._auto
+        back._with(rows).save(f)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+            v.sing(toki.Score.load(f), feel="plain")
+        assert len([r for r in caplog.records if "trained" in r.getMessage()]) == 1, feel
+    assert wrote  # the performance did write tension here
+
+
+def test_a_file_s_auto_is_a_list_of_keys(tmp_path):
+    f = tmp_path / "s.toki.yaml"
+    f.write_text("tempo: 120\nnotes:\n  - [か, A4, 1, {ten: -1, vib: 0.3, auto: [ten, vib, br]}]\n", encoding="utf-8")
+    (note,) = toki.Score.load(f)
+    assert note._auto == {"ten"} and dict(note.expr) == {"ten": -1.0, "vib": 0.3}  # only br, voi, ten; only if set
+    f.write_text("tempo: 120\nnotes:\n  - [か, A4, 1, {ten: -1, auto: ten}]\n", encoding="utf-8")
+    with pytest.raises(toki.ScoreError, match=r"notes\[0\]: auto: 'ten'"):
+        toki.Score.load(f)

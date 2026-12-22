@@ -139,8 +139,9 @@ class Note:
 
     def _by_engine(self, keys: Iterable[str]) -> Note:
         """The note with these keys of its expression also marked as written by the engine (the performance, a
-        score rule) and not by a person (in place: for a note just made). Nothing sung or saved reads the mark: a
-        score that leaves the range the voices were trained on is warned of only for what a person wrote."""
+        score rule) and not by a person (in place: for a note just made). Nothing sung reads the mark: a score that
+        leaves the range the voices were trained on is warned of only for what a person wrote. A `.toki.yaml`
+        keeps the mark of br, voi and ten (`auto`, hinase_toki._project); no other file does."""
         object.__setattr__(self, "_auto", frozenset(k for k in {*self._auto, *keys} if k in self._expr))
         return self
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -48,6 +49,74 @@ PAD = 0.3  # silence around each phrase in its own pass
 TEN_RAMP = 8  # frames a note's own tension moves over at its edges (wider than the other curves': no step heard)
 
 
+class _Ranged:
+    """The curves already said to leave the trained range: one warning per curve and render, also when phrases
+    are sung side by side (every seed's voice and every phrase's copy shares this). Sung one after the other, a
+    curve is said at the first phrase that leaves the range. Side by side (`clear(hold=True)`) what is found is
+    kept, the lowest phrase of each curve, and said by `flush` when all are sung: the same line, naming the same
+    phrase, however many sing at once."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._said: set[str] = set()
+        self._held: dict[str, tuple[int, tuple[float, float]]] | None = None
+
+    def clear(self, hold: bool = False) -> None:
+        """A new render (hold: nothing is said before `flush`)."""
+        with self._lock:
+            self._said.clear()
+            self._held = {} if hold else None
+
+    def due(self, name: str, phrase: int) -> bool:
+        """Whether this phrase may still be the one the curve's warning names."""
+        with self._lock:
+            if self._held is None:
+                return name not in self._said
+            return name not in self._held or phrase < self._held[name][0]
+
+    def say(self, name: str, phrase: int, out: tuple[float, float]) -> None:
+        """The curve leaves the range in this phrase (out: `_limits.beyond`): said now, or kept for `flush`."""
+        with self._lock:
+            if self._held is not None:
+                if name not in self._held or phrase < self._held[name][0]:
+                    self._held[name] = (phrase, out)
+                return
+            if name in self._said:
+                return
+            self._said.add(name)
+            _out_of_range(name, phrase, out)
+
+    def flush(self) -> None:
+        """Says what was kept, each curve once, and holds nothing more."""
+        with self._lock:
+            held, self._held = self._held or {}, None
+            for name in _limits.KEYS:
+                if name in held and name not in self._said:
+                    self._said.add(name)
+                    _out_of_range(name, *held[name])
+
+
+def _out_of_range(name: str, phrase: int, out: tuple[float, float]) -> None:
+    if out[0] != out[0]:  # a NaN in the score
+        log.warning(
+            "%s is not a number where the score sets it in phrase %d: nothing the voice was trained on "
+            "(sung as written)",
+            name,
+            phrase,
+        )
+        return
+    log.warning(
+        "%s reaches %.1f to %.1f %s where the score sets it in phrase %d: outside what the voice was trained "
+        "on (%g to %g) and further than the voice goes there by itself; its tone there is a guess (sung as "
+        "written)",
+        name,
+        *out,
+        _limits.UNITS[name],
+        phrase,
+        *_limits.TRAINED[name],
+    )
+
+
 class Voice:
     """An export folder (acoustic/, variance/, vocoder/) ready to sing.
 
@@ -71,7 +140,7 @@ class Voice:
         self.ids: dict[str, int] = json.loads(_one(ac, "*.phonemes.json").read_text(encoding="utf-8"))
         self.flags = {**_flags(ac), **_flags(self.var_dir)}
         self._told: set[str] = set()
-        self._ranged: set[str] = set()  # the curves already said to leave the trained range (once per render)
+        self._ranged = _Ranged()  # the curves already said to leave the trained range (once per render)
         self.dict = read_dictionary(ac / "dictionary-ja.txt")
         meta = self.dir / "toki.json"
         raw = json.loads(meta.read_text(encoding="utf-8")) if meta.exists() else {}
@@ -470,7 +539,7 @@ class Voice:
             name
             for name, key in _limits.KEYS.items()
             if (name != "tension" or self.flags.get("use_tension_embed"))
-            and name not in self._ranged
+            and self._ranged.due(name, self.phrase)
             and (self.lanes.get(name) is not None or any(n.expr.get(key) and key not in n.auto for n in plan.notes))
         ]
         if not names:
@@ -485,25 +554,7 @@ class Voice:
             out = _limits.beyond(name, feeds[name], base[name], sung)
             if out is None:
                 continue
-            self._ranged.add(name)
-            if out[0] != out[0]:  # a NaN in the score
-                log.warning(
-                    "%s is not a number where the score sets it in phrase %d: nothing the voice was trained on "
-                    "(sung as written)",
-                    name,
-                    self.phrase,
-                )
-                continue
-            log.warning(
-                "%s reaches %.1f to %.1f %s where the score sets it in phrase %d: outside what the voice was trained "
-                "on (%g to %g) and further than the voice goes there by itself; its tone there is a guess (sung as "
-                "written)",
-                name,
-                *out,
-                _limits.UNITS[name],
-                self.phrase,
-                *_limits.TRAINED[name],
-            )
+            self._ranged.say(name, self.phrase, out)
 
     def acoustic(self, plan: Plan, o: Options) -> tuple[Array, Array, Array]:
         """The mel spectrogram, f0 [1, n] (Hz) and the dynamics (dB per frame) of a plan (its notes' br, dyn, gen and

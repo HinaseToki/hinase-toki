@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
+import numpy as np
+
 from . import _voice
 from .errors import ScoreError
 
@@ -86,6 +88,9 @@ class SingOptions:
             if name not in _EXPERIMENTAL:
                 raise ScoreError(f"unknown experimental option {name!r} (one of {', '.join(_EXPERIMENTAL)})")
             merged[name] = value
+        tail = merged.get("tail")
+        if tail is not None and not isinstance(tail, (bool, np.bool_)):  # "false" in a file would turn it on
+            raise ScoreError(f"option tail: {tail!r} (true or false)")
         if "breaths" in merged and merged["breaths"] is None:  # breaths turned off: none
             merged["breaths"] = "none"
         return _voice.Options(**merged)
