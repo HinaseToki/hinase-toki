@@ -190,7 +190,7 @@ of bench B are then named by the nearest centre. Passed when every style is name
 
 ## The calibration
 
-27 short renders over the two voices, made once. To make them again, into a new file:
+27 short renders over the two voices. To make them again, into a new file:
 
     python tools/style_bench.py --calibrate --voice toki-1.6 --list        # what it would render
     python tools/style_bench.py --calibrate --voice toki-1.6 --out calibration_toki-1.6.json
