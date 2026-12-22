@@ -24,6 +24,7 @@ from typing import Any
 
 import yaml
 
+from . import _yaml
 from ._audio import midi_to_note
 from .errors import ScoreError
 from .score import Curve, Note, Score
@@ -96,7 +97,7 @@ def _curve(lane: Any, c: Any) -> Curve:
 
 def load(path: Path) -> Score:
     try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        raw = _yaml.load(Path(path).read_text(encoding="utf-8")) or {}  # a key written `on` is the word
     except yaml.YAMLError as e:
         raise ScoreError(f"{path}: {e}") from None
     try:

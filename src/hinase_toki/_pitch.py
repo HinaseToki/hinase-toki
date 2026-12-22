@@ -75,11 +75,18 @@ def steady_notes(
     return p
 
 
-def _wobble(x: Array, a: int, rate: float, jitter: bool) -> tuple[Array, Array]:
+def _wobble(x: Array, a: int, rate: float, jitter: bool, ramp: Array | None = None) -> tuple[Array, Array]:
     """A vibrato's phase (radians) and depth factor over x (s, evenly spaced): a steady `rate`, or with jitter a
     rate drifting +-0.3 Hz and a depth +-15 %, slowly, as a singer's does; `a` (the note's first frame) sets
-    where in that drift the note starts, so the same note always sings the same."""
+    where in that drift the note starts, so the same note always sings the same. ramp: the rate times this, frame
+    by frame (a note's `vib_ramp`)."""
     x = np.asarray(x, float)
+    if ramp is not None:
+        r = (rate + (0.3 * np.sin(2 * np.pi * 0.7 * x + a) if jitter else 0.0)) * ramp
+        step = np.diff(x, prepend=x[0] if len(x) else 0.0)
+        cycles = np.cumsum((r + np.concatenate([r[:1], r[:-1]])) / 2 * step)  # the rate between two frames: their mean
+        depth = 1 + 0.15 * np.sin(2 * np.pi * 0.45 * x + 2 * a) if jitter else np.ones_like(x)
+        return 2 * np.pi * ((x[0] * rate if len(x) else 0.0) + cycles), depth
     if not jitter:
         return 2 * np.pi * rate * x, np.ones_like(x)
     r = rate + 0.3 * np.sin(2 * np.pi * 0.7 * x + a)
@@ -109,6 +116,55 @@ def flatten_notes(
     return p
 
 
+def _vib_late(e: dict[str, float], n: int, late: float) -> float:
+    """Where a note of n frames starts its vibrato (s): at the share `vib_at` of the note where it says so."""
+    return float(np.clip(e["vib_at"], 0.0, 1.0)) * n * FT if "vib_at" in e else late
+
+
+def _vib_shape(e: dict[str, float], t: Array, late: float) -> tuple[Array | None, Array | None]:
+    """A note's `vib_ramp` and `vib_grow` as factors on its vibrato's rate and depth over t (s from the note's
+    start, the note's frames): 1 where the vibrato starts (`late`), the value at the note's end, a straight line
+    between. None: the note does not ask."""
+    if "vib_ramp" not in e and "vib_grow" not in e:
+        return None, None
+    x = np.clip((t - late) / max(len(t) * FT - late, FT), 0.0, 1.0)
+    return (
+        1 + (max(float(e["vib_ramp"]), 0.0) - 1) * x if "vib_ramp" in e else None,
+        1 + (max(float(e["vib_grow"]), 0.0) - 1) * x if "vib_grow" in e else None,
+    )
+
+
+def _note_vibrato(e: dict[str, float], n: int, a: int, depth: float, jitter: bool) -> Array:
+    """The vibrato (semitones) over a note of n frames that starts at frame a: `depth` at its fullest, the note's
+    own delay, fades, rate and shape (vib_delay or vib_at, vib_in, vib_out, vib_rate, vib_grow, vib_ramp)."""
+    t = np.arange(n) * FT
+    late = _vib_late(e, n, e["vib_delay"] if "vib_delay" in e else min(0.28, n * FT * 0.3))
+    grow, fade = max(e.get("vib_in", 0.35), 1e-3), max(e.get("vib_out", 0.12), 1e-3)
+    env = np.clip((t - late) / grow, 0, 1) * np.clip((n * FT - t) / fade, 0, 1)
+    rate = e["vib_rate"] if "vib_rate" in e else 5.3 + 0.25 * np.sin(a)
+    faster, deeper = _vib_shape(e, t, late)
+    phase, scale = _wobble(t - late, a, rate, jitter, faster)
+    if deeper is not None:
+        scale = scale * deeper
+    out: Array = depth * env * scale * np.sin(phase)
+    return out
+
+
+def own_vibrato(frames: list[int], notes: list[Note], jitter: bool = False) -> Array:
+    """The vibratos the notes ask for themselves (`vib`), per frame, each as a share of its note's `vib`: +-1
+    where it is fully grown, more where `vib_grow` deepens it, 0 on every other frame. What add_vibrato adds for
+    those notes, so a level that follows it (`lvib`, hinase_toki._curves.level_shape) moves with the pitch."""
+    out = np.zeros(sum(frames))
+    pos = 0
+    for n, note in zip(frames, notes):
+        a = pos
+        pos += n
+        want = note.expr.get("vib")
+        if note.midi is not None and want:
+            out[a : a + n] = _note_vibrato(note.expr, n, a, want, jitter) / abs(want)
+    return out
+
+
 def add_vibrato(
     pitch: Array, frames: list[int], notes: list[Note], depth: float = 0.13, min_len: float = 0.62, jitter: bool = False
 ) -> Array:
@@ -122,7 +178,6 @@ def add_vibrato(
         want = note.expr.get("vib")
         if note.midi is None or want == 0 or (want is None and n * FT < min_len):
             continue
-        t = np.arange(n) * FT
         if want is None:
             core = p[0, a + int(0.25 / FT) : a + n - 6]
             if len(core) < 20:
@@ -131,13 +186,7 @@ def add_vibrato(
             slow = np.convolve(np.pad(core, k // 2, mode="edge"), np.ones(k) / k, "valid")[: len(core)]
             if (core - slow).std() >= 0.09:
                 continue
-        e = note.expr
-        late = e["vib_delay"] if "vib_delay" in e else min(0.28, n * FT * 0.3)
-        grow, fade = max(e.get("vib_in", 0.35), 1e-3), max(e.get("vib_out", 0.12), 1e-3)
-        env = np.clip((t - late) / grow, 0, 1) * np.clip((n * FT - t) / fade, 0, 1)
-        rate = e["vib_rate"] if "vib_rate" in e else 5.3 + 0.25 * np.sin(a)
-        phase, scale = _wobble(t - late, a, rate, jitter)
-        p[0, a : a + n] += ((depth if want is None else want) * env * scale * np.sin(phase)).astype("float32")
+        p[0, a : a + n] += _note_vibrato(note.expr, n, a, depth if want is None else want, jitter).astype("float32")
     return p
 
 
@@ -175,7 +224,7 @@ def sing_long(
     """Long notes as a singer holds them (as tuned by ear, 2026-11-27): from `every` s (the phrase's
     last note from `last` s) a vibrato of `rate` Hz, +-`depth` semitones, growing in over .4 s after `onset` s;
     the phrase's last note also falls up to `fall` semitones over its last `tail`, eased. A note's own vib or
-    fall is left to shape_pitch / add_vibrato."""
+    fall is left to shape_pitch / add_vibrato; its vib_at, vib_grow and vib_ramp shape this vibrato too."""
     p = np.array(pitch, dtype="float32", copy=True)
     end = max((i for i, n in enumerate(notes) if n.midi is not None), default=-1)
     pos = 0
@@ -187,11 +236,15 @@ def sing_long(
         t = np.arange(n) * FT
         y = np.zeros(n)
         if "vib" not in note.expr:
-            if jitter:
-                phase, scale = _wobble(t - onset, a, rate, True)  # before the onset the envelope is 0
+            late = _vib_late(note.expr, n, onset)
+            faster, deeper = _vib_shape(note.expr, t, late)
+            if jitter or faster is not None:
+                phase, scale = _wobble(t - late, a, rate, jitter, faster)  # before the onset the envelope is 0
             else:
-                phase, scale = 2 * np.pi * rate * np.maximum(t - onset, 0), np.float64(1.0)
-            y += depth * np.clip((t - onset) / 0.4, 0, 1) * scale * np.sin(phase)
+                phase, scale = 2 * np.pi * rate * np.maximum(t - late, 0), np.float64(1.0)
+            if deeper is not None:
+                scale = scale * deeper
+            y += depth * np.clip((t - late) / 0.4, 0, 1) * scale * np.sin(phase)
         k = int(n * tail) if i == end and "fall" not in note.expr else 0
         if k:
             y[-k:] -= fall * (1 - np.cos(np.linspace(0, np.pi / 2, k)))
@@ -227,4 +280,108 @@ def shape_pitch(pitch: Array, frames: list[int], notes: list[Note]) -> Array:
             - e.get("scoop", 0) * _ease(t / min(0.16, n * FT / 2))
             - e.get("fall", 0) * _ease((n * FT - FT - t) / min(0.2, n * FT / 2))
         ).astype("float32")
+    return p
+
+
+# ---------------------------------------------------------------- gestures
+GESTURES = frozenset({"kobushi", "flip", "ovs", "drop"})  # the note keys gesture_pitch reads (and kobushi_n, drop_ms)
+KOBUSHI_MIN = 0.45  # s: a shorter note has no room for a turn
+KOBUSHI_LEN, KOBUSHI_GAP, KOBUSHI_AT = 0.09, 0.03, 0.35  # s a turn, s between two, the share of the note before
+FLIP_UP, FLIP_IN = 0.04, 0.03  # s: the break upward at a note's end, the way in from above at its start
+OVS_RISE, OVS_FALL = 0.06, 0.12  # s: to the overshoot's top (the glide into the note is over by then), and back
+DROP_MS = 130.0  # a drop's length where the note has no drop_ms
+
+
+def _half(x: Array) -> Array:
+    """Half a raised cosine: 0 up to x = 0, 1 from x = 1."""
+    out: Array = 0.5 - 0.5 * np.cos(np.pi * np.clip(x, 0.0, 1.0))
+    return out
+
+
+def _turns(count: float) -> int:
+    """A note's `kobushi_n` as a number of turns: 1..3, and 1 where it is not a number."""
+    return 1 if np.isnan(count) else int(round(float(np.clip(count, 1, 3))))
+
+
+def _written(note: Note, n: int, beat: float | None) -> float:
+    """How long a note of n frames is (s): its written length (`beat` s a beat) where its frames are its own
+    length's, so that notes written alike are treated alike whichever way their frames were rounded (a note of
+    0.45 s is 38 or 39 frames) and wherever a performance has moved their starts (`written`: the timing makes a
+    row of such notes 0.43 to 0.48 s long); else, and without `beat`, its frames (phoneme lengths changed by hand:
+    the note as it is sung)."""
+    if beat is not None and abs(note.beats * beat / FT - n) <= 1:
+        return (note.beats if note.written is None else note.written) * beat
+    return n * FT
+
+
+def consonant_tails(words: list[list[str]], durs: list[int], ph_note: list[int]) -> list[int]:
+    """The frames at each note's end that are not its own: the consonants of the note after it, which are sung
+    before that note starts (words: each note's phonemes as they lie in its frames)."""
+    out, k = [], 0
+    for i, word in enumerate(words):
+        own = [ph_note[j] == i for j in range(k, k + len(word))]
+        last = max((j for j, mine in enumerate(own) if mine), default=-1)
+        out.append(int(sum(durs[k + last + 1 : k + len(word)])))
+        k += len(word)
+    return out
+
+
+def gesture_pitch(
+    pitch: Array, frames: list[int], notes: list[Note], beat: float | None = None, tails: list[int] | None = None
+) -> Array:
+    """The pitch gestures notes ask for, added to the pitch curve [1, n] (MIDI). All in cents, upward above 0:
+
+    kobushi   `kobushi_n` (1..3, 1 where left out) quick turns of 90 ms each, 30 ms apart, the first from 35 % of
+              the note (earlier where they would not fit); not on notes under 0.45 s (as written, where `beat`,
+              the seconds of a beat, is given: see _written). Where a note written that long is sung shorter
+              (its start or end moved by hand), only the turns that fit are sung: none is cut off
+    flip      above 0: a break upward over the last 40 ms the note itself sounds; below 0: the note enters
+              from |flip| cents above over its first 30 ms
+    ovs       after a leap from the note just before: past the note in the leap's direction, at its most after
+              60 ms, back on the note over the next 120 ms
+    drop      a fall over the last `drop_ms` (130) the note itself sounds, at most half of that stretch, a
+              cosine's shape
+
+    tails: the frames at each note's end that hold the next note's consonants (consonant_tails; None: none). A
+    note sounds up to them: a break upward and a drop end where they start and stay through them, and the turns
+    are laid out before them where they fit there. Each turn's and overshoot's top sits on a frame, so its size is
+    the size asked; the ones at a note's edge are measured from that edge. Every gesture is over inside its note:
+    the notes around it are not touched."""
+    p = np.array(pitch, dtype="float32", copy=True)
+    pos, prev = 0, None
+    for i, (n, note) in enumerate(zip(frames, notes)):
+        a = pos
+        pos += n
+        e, before, prev = note.expr, prev, note.midi  # before: the note just before, where it is sung
+        if note.midi is None or n < 2 or not e.keys() & GESTURES:
+            continue
+        t, y = np.arange(n) * FT, np.zeros(n)
+        secs = max(n - (tails[i] if tails else 0), 2) * FT  # what the note itself sounds
+        end = secs - FT  # its last frame
+        if e.get("kobushi") and _written(note, n, beat) >= KOBUSHI_MIN - 1e-9:  # 0.75 x 0.6 is not quite 0.45
+            count = _turns(e.get("kobushi_n", 1))
+            room = count * KOBUSHI_LEN + (count - 1) * KOBUSHI_GAP
+            space = secs if room <= secs - 2 * FT else n * FT  # before the next note's consonants, where they fit
+            while count and room > space - 2 * FT:  # sung shorter than written: the turns there is room for
+                count -= 1
+                room = count * KOBUSHI_LEN + (count - 1) * KOBUSHI_GAP
+            first = min(KOBUSHI_AT * n * FT, space - room - 2 * FT)
+            for j in range(count):
+                top = round((first + j * (KOBUSHI_LEN + KOBUSHI_GAP) + KOBUSHI_LEN / 2) / FT) * FT
+                y += e["kobushi"] / 100 * (1 - _half(np.abs(t - top) / (KOBUSHI_LEN / 2)))
+        flip = e.get("flip", 0)
+        if flip > 0:
+            k = min(FLIP_UP, secs / 2)
+            y += flip / 100 * _half((t - (end - k)) / k)
+        elif flip < 0:
+            y -= flip / 100 * (1 - _half(t / min(FLIP_IN, secs / 2)))
+        if e.get("ovs") and before is not None and before != note.midi and n >= 6:
+            up = max(1, min(round(OVS_RISE / FT), n // 3)) * FT
+            back = min(OVS_FALL, (n - 1) * FT - up)
+            way = 1.0 if note.midi > before else -1.0
+            y += way * e["ovs"] / 100 * np.where(t < up, _half(t / up), 1 - _half((t - up) / back))
+        if e.get("drop"):
+            k = min(max(float(e.get("drop_ms", DROP_MS)) / 1000, FT), secs / 2)
+            y -= e["drop"] / 100 * _half((t - (end - k)) / k)
+        p[0, a : a + n] += y.astype("float32")
     return p
