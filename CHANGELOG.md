@@ -9,8 +9,10 @@ rests of 0.25 s or more: what the engine always did, and the default of `toki si
 `few` (only in rests of 0.6 s or more), `none` (no breaths; a breath the score writes is a rest) or `score` (only
 the breaths the score writes, `AP`, as long as written). A take with the defaults is the same sample for sample.
 
-Apart from new covers (Sound changes, below), no sound changes: every score sings as in 17.1. (A slice of a
-score that has curves now sings them, as the whole score does; before, the slice lost them.)
+Apart from new covers (Sound changes, below), no sound changes: every score sings as in 17.1, except a `.ustx`
+with a TENC curve, overlapping notes or parts, or a first track without notes (see Changed); bakes with the defaults
+are byte for byte as before. (A slice of a score that has curves now sings them, as the whole score does; before,
+the slice lost them.)
 
 ### Added
 - `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where
@@ -29,6 +31,17 @@ score that has curves now sings them, as the whole score does; before, the slice
   (`tests/golden/hub/`), checked with `TOKI_HUB_GOLDEN=1`. Toki 1.5 and Toki 1.6 are pinned for Linux x86-64 with
   onnxruntime 1.32.0.
 - CONTRIBUTING.md: the checks, the snapshots, and the rule for sound changes.
+- `hinase_toki.openutau.Project`: an OpenUtau project of several tracks, each with its volume, pan, mute and
+  solo; voice parts placed by tick; wave parts (a backing). `offset` (the backing's time of the score's start)
+  moves the voice parts, because OpenUtau does not skip the start of a wave part's audio: 1.25 s at 120 BPM puts
+  them at tick 1200 and the backing at 0; a negative offset places the backing at that time of the score,
+  through its tempo map. `Project.load` reads every track and part of a `.ustx` (`offset=`: the lead-in it was
+  made with, so that more baked parts line up with it).
+- `openutau.bake_part()`: a baked voice part to place in a project (its `report` is what `bake` returns).
+  `openutau.bake()` writes a project of one such part, byte for byte as before.
+- `Score.load(path, track=n)` reads any track of a `.ustx`.
+- A `tension` curve lane (logit, added to the tension a voice that takes it sings), read from and written to a
+  `.ustx` as TENC (100 = 5 logit, as OpenUtau's DiffSinger renderer adds it).
 - `Score.save("song.ust")` writes a UTAU score: cp932 (UTF-8 with `Charset=UTF-8` when a lyric needs it), 480
   ticks a beat, tempo changes, and a note's dyn, vel, vibrato, scoop/fall/port and gen/br as Intensity, Velocity,
   VBR, PBS/PBW/PBY and the g and B flags. It warns of what a UST has no place for.
@@ -39,6 +52,16 @@ score that has curves now sings them, as the whole score does; before, the slice
   `openutau_offsets`).
 
 ### Changed
+- A `.ustx` is read from the first track that has notes (before: always track 0, so a project whose first track
+  holds only audio read as empty).
+- A note of a `.ustx` that starts before the note before it in its part has ended is left out with a warning, as
+  OpenUtau leaves it out (before: it was sung, and every note after it moved later). Notes of parts that overlap,
+  which OpenUtau sings together, are all kept, each cut short where the next starts, with a warning (before: every
+  note after them moved later).
+- A `.ustx` with a TENC curve now carries it as a tension curve: singing it with a voice that takes no tension
+  (Toki 1.5) raises `UnsupportedControl`, as any curve the voice has no control for does (before: TENC was
+  ignored).
+- `hinase_toki.openutau` is a package (`openutau/__init__.py`, `openutau/project.py`); its names are unchanged.
 - `toki sing --breaths` sets where the engine breathes. Before, `none` and `few` only edited the score's AP notes,
   which the engine then replaced with its own breaths, so nothing heard changed. Its old names `keep` and `normal`
   are read as `auto`. `--cut` is as it was.

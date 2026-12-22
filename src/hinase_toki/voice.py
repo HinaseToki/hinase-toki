@@ -114,7 +114,7 @@ def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
     if flags.get("use_key_shift_embed"):
         have |= {"gen", "gender"}
     if flags.get("use_tension_embed"):
-        have.add("ten")
+        have |= {"ten", "tension"}
     if flags.get("use_speed_embed"):
         have |= {"vel", "velocity"}
     if flags.get("use_expr"):

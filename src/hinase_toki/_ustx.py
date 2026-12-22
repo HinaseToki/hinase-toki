@@ -1,9 +1,9 @@
 """OpenUtau projects (`.ustx`): read into a Score, written from one.
 
-Read: every voice part of the first track, notes (rests in the gaps), lyrics (``+``, ``+~`` and ``-`` hold the
-vowel), phoneme overrides, vibrato, pitch drawn on a note (its pitch points, where they leave the note's own
-pitch: added to the pitch curve in cents; the plain glide OpenUtau gives every note is the voice's own to sing),
-the tempo map, time signatures, and these curves:
+Read: every voice part of one track (the first that has notes, or the one asked for), notes (rests in the gaps),
+lyrics (``+``, ``+~`` and ``-`` hold the vowel), phoneme overrides, vibrato, pitch drawn on a note (its pitch
+points, where they leave the note's own pitch: added to the pitch curve in cents; the plain glide OpenUtau gives
+every note is the voice's own to sing), the tempo map, time signatures, and these curves:
 
     OpenUtau  Toki lane     conversion (as OpenUtau's DiffSinger renderer reads them)
     PITD      pitch         cents, added to the model's pitch
@@ -12,6 +12,7 @@ the tempo map, time signatures, and these curves:
     VOIC      voicing       (value - 100) x 0.12 dB
     GENC      gender        -value x 12 / 5 / 100 (100 is 12 semitones down; the voice's range is 5)
     VELC      velocity      2 ^ ((value - 100) / 100), scaling
+    TENC      tension       value / 20 (logit), added to the model's tension (a voice that takes tension)
 
 Written: one track, one part, the same mapping back. The track sings with the newest OpenUtau voicebank (Toki 1.5's)
 (DiffSinger renderer, Japanese phonemizer), or with the singer and phonemizer of the .ustx the score was read from.
@@ -22,6 +23,10 @@ A round trip keeps notes, the dictionary's lyrics, phonemes, the tempo map and
 from the notes and comes back as an `add` curve; any other mode OpenUtau's curve has no place for is an error.
 Phrase seeds have no place in a .ustx (.toki.yaml keeps them).
 PITD bends OpenUtau's own base pitch, not Toki's, so the same values do not sound the same in both.
+A note that starts before the note before it in its part has ended is left out, as OpenUtau leaves it out (it
+marks it red), with a warning. Notes of parts that overlap, which OpenUtau sings together, are all kept: a score
+sings one at a time, so a note is cut short where the next starts (left out when both start on the same tick), with
+a warning. A whole project, every track and wave part, is read and written by hinase_toki.openutau.Project.
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ from __future__ import annotations
 import bisect
 import math
 import re
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -103,6 +109,7 @@ LANES: dict[str, tuple[str, str, str, Conv, Conv]] = {  # abbr: (lane, unit, mod
     "voic": ("voicing", "dB", "add", lambda y: (y - 100) * 0.12, lambda v: v / 0.12 + 100),
     "genc": ("gender", "", "add", lambda y: -y * 12 / 5 / 100, lambda v: -v * 100 * 5 / 12),
     "velc": ("velocity", "", "scale", lambda y: 2 ** ((y - 100) / 100), lambda v: 100 + 100 * math.log2(max(v, 1e-3))),
+    "tenc": ("tension", "logit", "add", lambda y: y / 20, lambda v: v * 20),  # DiffSingerUtils: x + y / 20
 }
 HOLD = ("+", "+~", "-", "+*")
 _EASE: dict[str, Callable[[float], float]] = {  # OpenUtau's pitch point shapes (MusicMath.InterpolateShape)
@@ -180,27 +187,95 @@ def _by_hand(
     return drawn, offsets
 
 
-def load(path: Path) -> Score:
+def read(path: Path) -> dict[str, Any]:
+    """The project file as YAML holds it."""
     try:
         raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as e:
         raise ScoreError(f"{path}: {e}") from None
+    if not isinstance(raw, dict):
+        raise ScoreError(f"{path}: not an OpenUtau project")
+    return raw
+
+
+def _sung(events: list[tuple[int, dict[str, Any]]], path: Path, track: int) -> list[tuple[int, dict[str, Any]]]:
+    """The notes OpenUtau sings of one part (by position): one that starts before the note before it has ended is
+    left out (UNote.Validate marks it as an error and the phonemizer skips it). Of two notes on the same tick, the
+    one written first comes first (OpenUtau orders them its own way)."""
+    keep: list[tuple[int, dict[str, Any]]] = []
+    out: list[int] = []  # where the notes left out start (ticks)
+    for k, (at, n) in enumerate(events):
+        if k and events[k - 1][0] + int(events[k - 1][1]["duration"]) > at:
+            out.append(at)
+        else:
+            keep.append((at, n))
+    if out:
+        many = len(out) > 1
+        warnings.warn(
+            f"{path}: track {track}: {len(out)} note{'s' if many else ''} starting before the note before "
+            f"{'have' if many else 'has'} ended {'are' if many else 'is'} left out, as OpenUtau leaves "
+            f"{'them' if many else 'it'} out (the first at tick {out[0]})",
+            stacklevel=3,
+        )
+    return keep
+
+
+def _one_at_a_time(
+    events: list[tuple[int, dict[str, Any]]], path: Path, track: int
+) -> list[tuple[int, dict[str, Any]]]:
+    """The notes of a track's parts, which OpenUtau sings together where parts overlap, one at a time: a note is cut
+    short where the next starts, and left out when both start on the same tick."""
+    keep: list[tuple[int, dict[str, Any]]] = []
+    cut: list[int] = []  # where the notes cut short start (ticks)
+    for k, (at, n) in enumerate(events):
+        nxt = events[k + 1][0] if k + 1 < len(events) else None
+        if nxt is not None and at + int(n["duration"]) > nxt:
+            cut.append(at)
+            if nxt == at:
+                continue
+            n = {**n, "duration": nxt - at}
+        keep.append((at, n))
+    if cut:
+        warnings.warn(
+            f"{path}: track {track}: parts overlap, which OpenUtau sings together; a score sings one note at a time, "
+            f"so {len(cut)} note{'s' if len(cut) > 1 else ''} cut short where the next starts (the first at tick "
+            f"{cut[0]})",
+            stacklevel=3,
+        )
+    return keep
+
+
+def _track(raw: dict[str, Any], path: Path, track: int | None) -> tuple[int, dict[str, str], list[dict[str, Any]]]:
+    """(the track, its singer and phonemizer, its voice parts by position): `track`, or the first that has notes."""
+    tracks = raw.get("tracks") or [{}]
+    voiced = sorted({int(p.get("track_no", 0)) for p in raw.get("voice_parts") or [] if p.get("notes")})
+    if track is None:
+        track = voiced[0] if voiced else 0
+    if not 0 <= track < len(tracks):
+        raise ScoreError(f"{path}: no track {track} (the project has {len(tracks)})")
+    singer = {k: tracks[track][k] for k in ("singer", "phonemizer") if (tracks[track] or {}).get(k)}
+    parts = sorted(
+        (p for p in raw.get("voice_parts") or [] if int(p.get("track_no", 0)) == track),
+        key=lambda p: int(p.get("position", 0)),
+    )
+    return track, singer, parts
+
+
+def load(path: Path, track: int | None = None) -> Score:
+    """The score of one track: ``track`` (0, 1, ...), by default the first track that has notes."""
+    raw = read(path)
     res = int(raw.get("resolution", RESOLUTION))
     tempos = raw.get("tempos") or [{"position": 0, "bpm": raw.get("bpm", 120)}]
     tmap = sorted((int(t["position"]) / res, float(t["bpm"])) for t in tempos)
     if tmap[0][0] != 0:
         tmap.insert(0, (0.0, tmap[0][1]))
-    track = (raw.get("tracks") or [{}])[0] or {}
-    singer = {k: track[k] for k in ("singer", "phonemizer") if track.get(k)}
-    parts = sorted(
-        (p for p in raw.get("voice_parts") or [] if int(p.get("track_no", 0)) == 0),
-        key=lambda p: int(p.get("position", 0)),
-    )
+    track, singer, parts = _track(raw, path, track)
     events: list[tuple[int, dict[str, Any]]] = []
-    for part in parts:
+    for part in parts:  # OpenUtau's overlap rule holds inside a part; overlapping parts are sung together
         base = int(part.get("position", 0))
-        events += [(base + int(n["position"]), n) for n in part.get("notes") or []]
-    events.sort(key=lambda e: e[0])
+        mine = sorted(((base + int(n["position"]), n) for n in part.get("notes") or []), key=lambda e: e[0])
+        events += _sung(mine, path, track)
+    events = _one_at_a_time(sorted(events, key=lambda e: e[0]), path, track)
     score = Score([], tmap if len(tmap) > 1 else tmap[0][1])
     notes: list[Note] = []
     drawn, offsets = _by_hand(events, score, res)
@@ -255,7 +330,11 @@ def load(path: Path) -> Score:
 
 def _ticks_at(score: Score, seconds: float) -> int:
     """The tick at this time (the tempo map run backwards)."""
-    tmap = score.tempo_map
+    return ticks_in(score.tempo_map, seconds)
+
+
+def ticks_in(tmap: list[tuple[float, float]], seconds: float) -> int:
+    """The tick at this time in a tempo map [(beat, bpm), ...]."""
     t, (b0, bpm) = 0.0, tmap[0]
     for b1, nxt in tmap[1:]:
         seg = (b1 - b0) * 60 / bpm

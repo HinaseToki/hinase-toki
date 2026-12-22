@@ -78,6 +78,10 @@ off the note is a fall. A file is read as UTF-8 first, then Shift-JIS, then Kore
 
 ## OpenUtau (.ustx)
 
+A project's tracks are read one at a time: `Score.load(path)` reads the first track that has notes,
+`Score.load(path, track=n)` any other, and `hinase_toki.openutau.Project.load` the whole project (README,
+OpenUtau). `Score.save` writes a project of one track.
+
 | OpenUtau | Toki lane | Conversion (as OpenUtau's DiffSinger renderer reads them) |
 |---|---|---|
 | PITD | pitch | cents, added to the model's pitch |
@@ -86,6 +90,7 @@ off the note is a fall. A file is read as UTF-8 first, then Shift-JIS, then Kore
 | VOIC | voicing | (value - 100) x 0.12 dB |
 | GENC | gender | -value x 12 / 5 / 100 (100 is 12 semitones down; the voice's range is 5) |
 | VELC | velocity | 2^((value - 100) / 100), scaling |
+| TENC | tension | value / 20 logit (100 is 5), added to the tension a voice that takes it sings |
 
 A curve is written in the mode its OpenUtau curve has: `add` (velocity: `scale`). A pitch curve that replaces the
 pitch (`mode="replace"`, MIDI note numbers) is written as PITD cents from the note sung at each point (in a rest,
