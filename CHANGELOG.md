@@ -15,6 +15,19 @@ are byte for byte as before. (A slice of a score that has curves now sings them,
 the slice lost them.)
 
 ### Added
+- Four note expressions for the tone of the sung audio (`hinase_toki/_tone.py`; docs/performance.md, "The tone of
+  a note"): `pres` (dB: the harmonics around 3 kHz; `pres_hz` moves the bell's top), `press` (dB: the first
+  harmonic against the second, a pressed or a slack voice), `asp` (dB: the noise between the harmonics of a
+  vowel) and `sib` (dB: the hiss of s, sh, ts, ch, z, j, f, h). Vowel keys leave every consonant as sung, a note
+  stays as loud as it was sung, and a phrase that asks for none is the same samples. No manner writes them:
+  nothing sings differently unless a score or a feel file asks. `voice.info.controls` lists them; a UST names
+  them as left out.
+- `hinase_toki/_hn.py`: the split of a sung phrase into its harmonics and the noise between them, shared by the
+  rough voices (moved from `_rough.py`, which sings the same samples) and the tone keys, with the voice's
+  envelope read at its harmonics (`harmonic_envelope`), the steadiness of the pitch (`stability`) and the bins
+  clear of every harmonic (`noise_mask`).
+- `tests/data/voice_clip.npz`: 2.6 s of Toki 1.5 singing one of the project's own test lines, with its pitch and
+  phoneme frames, so that what is made from sung audio is tested on a voice and not only on a made-up tone.
 - `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where
   the engine makes its phrases (`plan`, `render`, `retake`, `toki song`'s takes, and where `toki song` numbers
   them for retakes, `--jobs` and `high_phrases`). `OFF` (or `null` in the defaults) is `none`.
