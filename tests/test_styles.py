@@ -9,7 +9,9 @@ import numpy as np
 import pytest
 
 import hinase_toki as toki
-from hinase_toki import _limits, _style_check, _voice, perform, styles
+from hinase_toki import _limits, _score, _style_check, _voice, perform, styles
+from hinase_toki._audio import HOP, SR, true_peak
+from hinase_toki._curves import let_go
 from hinase_toki.cli import main
 from hinase_toki.errors import ScoreError
 from hinase_toki.voice import _controls
@@ -1010,3 +1012,76 @@ def test_what_was_softened_names_only_what_the_engine_gave(monkeypatch, tmp_path
     free = toki.Score([n.replace(drop=None, ovs=None) for n in s], 120)
     three = audit.refine(v, free, rounds=1, seeds=(), over=-1, feel="shout@2", seed=2).report["refine"]["softened"]
     assert any("drop" in e for e in three)
+
+
+# ---------------------------------------------------------------- the room over the voice
+@pytest.mark.parametrize("style", list(styles.STYLES))
+def test_no_note_is_asked_further_over_the_voice_than_there_is_room(style):
+    """Asked 4 dB over the voice at the last line's top, a song was turned down by up to 3 dB for that one note."""
+    done, plain = sung(f"{style}@2"), sung("plain")
+    tops = [max(0.0, float(s["level"])) for s in done.sections]
+    levels = [n.expr.get("dyn", 0.0) for n in notes(done)]
+    assert max(levels) <= max(tops) + perform.ROOM + 1e-9 and len(levels) == len(notes(plain))
+
+
+def test_a_level_is_eased_over_the_knee_and_left_under_it():
+    assert [perform.eased(x, 0.0) for x in (-9.0, -0.1, 0.0)] == [-9.0, -0.1, 0.0]
+    up = [perform.eased(x, 0.0) for x in np.arange(0, 6.1, 0.5)]
+    assert np.all(np.diff(up) > 0) and up[-1] < perform.ROOM and up[1] == pytest.approx(0.5, abs=0.03)
+    assert perform.eased(5.0, 3.0) == pytest.approx(3.0 + perform.eased(2.0, 0.0))  # over a part's own level
+
+
+def test_the_ceiling_holds_what_lies_between_the_samples_when_a_style_is_sung():
+    t = np.arange(SR)
+    mix = (0.97 * np.sin(np.pi / 2 * t + np.pi / 4) / np.sin(np.pi / 4)).astype(np.float32)  # samples 0.97, top 1.37
+    mix *= np.interp(t, [0, 2000, SR - 2000, SR], [0, 1, 1, 0]).astype(np.float32)
+    assert np.abs(mix).max() < _score.CEILING and true_peak(mix) == pytest.approx(0.97 * np.sqrt(2), rel=2e-3)
+    assert _score.ceiling_gain(mix, False) == 1.0  # revision 1: the samples alone, as before
+    assert true_peak(mix * _score.ceiling_gain(mix, True)) == pytest.approx(_score.CEILING, rel=1e-4)
+    assert true_peak(np.zeros(100)) == 0.0 and true_peak([]) == 0.0 and _score.ceiling_gain(np.zeros(0), True) == 1.0
+    noise = np.random.default_rng(3).standard_normal(3 * (1 << 14) + 77)  # read in parts as it is read whole
+    noise[[0, -1]] = 0.0
+    whole = np.fft.irfft(np.pad(np.fft.rfft(noise), (0, 3 * len(noise) // 2 + 1)), 4 * len(noise)) * 4
+    assert true_peak(noise) == pytest.approx(np.abs(whole).max(), rel=2e-2)
+
+
+def test_a_styled_song_is_sung_under_the_ceiling_between_its_samples_too(performer):
+    loud = toki.Score([N("か", 81, 1, dyn=20), N("ら", 83, 1, dyn=20), N("か", 84, 2, dyn=20)], 120)
+    song_ = performer.sing(loud, feel="bright@2")
+    assert song_.gain < 1.0 and true_peak(song_.audio) <= _score.CEILING * 1.001
+
+
+# ---------------------------------------------------------------- the last release
+def _release(levels):
+    """A phrase of a vowel (20 frames) and a rest (26 frames) of noise at `levels` (dB; (s after the vowel, dB))."""
+    n = 46 * HOP
+    t = np.arange(n) / SR - 20 * HOP / SR
+    x = np.random.default_rng(1).standard_normal(n) * 10 ** (np.interp(t, *zip(*levels)) / 20)
+    return (0.3 * x).astype(np.float32), ["a", "SP"], [20, 26]
+
+
+def _at(y, s):
+    a = int((20 * HOP / SR + s) * SR)
+    return 20 * np.log10(np.sqrt(np.mean(np.square(y[a : a + 882], dtype=float))) / 0.3)
+
+
+def test_a_breath_the_voice_lets_out_after_its_last_vowel_is_not_heard_and_a_release_that_falls_is_left():
+    """`close` on both voices: the release fell to -23 dB and rose to -14 a tenth of a second into the rest."""
+    puff = [(-0.2, 0.0), (0.0, 0.0), (0.03, -23.0), (0.05, -23.0), (0.12, -14.0), (0.18, -14.0), (0.28, -60.0)]
+    y, ph, durs = _release(puff)
+    out = let_go(y, ph, durs)
+    assert _at(y, 0.15) > -16.0 and _at(out, 0.15) < -30.0
+    assert np.array_equal(out[: 20 * HOP], y[: 20 * HOP]) and out.dtype == y.dtype  # the vowel is as sung
+    falls, ph, durs = _release([(-0.2, 0.0), (0.0, 0.0), (0.2, -40.0), (0.3, -60.0)])
+    assert np.array_equal(let_go(falls, ph, durs), falls)
+    assert let_go(y, ["a", "a"], durs) is y  # no rest at its end
+
+
+def test_only_a_styled_phrase_lets_go(performer, monkeypatch):
+    called = []
+    monkeypatch.setattr(_voice, "let_go", lambda wav, ph, durs: called.append(ph) or wav)
+    score = toki.Score([N("か", 69, 1), N("ら", 71, 2)], 120)
+    performer.sing(score, feel="close")
+    assert not called
+    performer.sing(score, feel="close@2")
+    assert len(called) == 1

@@ -102,6 +102,10 @@ SCALE = {"soft": 0.75, "mid": 0.9, "out": 1.0, "last": 1.15}
 # dB at dynamics 1, under the manner's own level: the song's loudest part is where the voice is, the rest under it
 # (the voice's own peaks lie 2 dB under full scale: there is no room over it, see `Voice.render`'s ceiling)
 LEVEL = {"soft": -16.0, "mid": -9.0, "out": -2.0, "last": 0.0}
+# dB at revision 2: how far over its part's level (over 0, where that lies under it) a note is asked at most, eased
+# toward it from 0 on. The voice's own peaks lie about 2 dB under full scale and a pressed, forward tone's 1 dB
+# nearer: a line's top asked 4 dB over the voice made the ceiling turn the whole song down by up to 3 dB
+ROOM = 1.5
 PLAN_MOST = 0.7  # the song's plan grows with dynamics up to here: past it only the lines' own shapes grow
 RISE = 2.0  # dB a part of the song grows by from its start to its end, at dynamics 1
 ARC_MOST = 6.0  # dB a note is asked over or under its line at most (eased toward it, not cut)
@@ -540,6 +544,12 @@ def _draw(seed: int, place: int, tag: str) -> float:
 
 def _sung(n: Note) -> bool:
     return n.midi is not None and n.lyric not in ("", "AP")
+
+
+def eased(level: float, knee: float) -> float:
+    """A level (dB) as it is asked for at revision 2: what lies over `knee` eased toward `ROOM` dB over it."""
+    over = level - knee
+    return level if over <= 0 else knee + ROOM * float(np.tanh(over / ROOM))
 
 
 def sections(score: Score, *, gap: float = 0.25, least: float = 8.0) -> list[tuple[float, float, str]]:
@@ -1103,7 +1113,8 @@ class _Engine:
     def styled(self, i: int, arc: float, own: set[str], asked: Collection[str] = ()) -> dict[str, float]:
         """`level` at revision 2: the note's level and how far the sung one is brought to it, what the model is told
         and the tone, each `amount x the style's value + slope x how far the note is over the song's middle level`,
-        inside the style's limits. A level the person wrote on the note is the level. What goes with a tone key
+        inside the style's limits. The level is held to the room there is over the voice (`eased`); the tone goes on
+        from there. A level the person wrote on the note is the level. What goes with a tone key
         (pres_hz with pres, keep with any of them) is written only where the style wrote that key (asked: what a
         feel file's line says of the note)."""
         beat, dur = self.starts[i], self.length(i)
@@ -1113,9 +1124,10 @@ class _Engine:
             level = float(self.rows[i].expr["dyn"])
         else:
             rise = RISE * d * (beat - s["from"]) / max(s["to"] - s["from"], 1e-9) if many else 0.0
-            level = float(s["level"]) + rise + arc
-            if round(level, 1):
-                new["dyn"] = round(level, 1)
+            level = float(s["level"]) + rise + arc  # the tone follows this; the level itself, what there is room for
+            held = round(eased(level, max(0.0, float(s["level"]))), 1)
+            if held:
+                new["dyn"] = held
         over = level - self.middle
         fit = round(float(self.block("level").get("fit", FIT_MOST)) * self.strength, 2)
         if d and fit:

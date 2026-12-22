@@ -322,8 +322,7 @@ def sing(
         done.append(ph)
         if progress is not None:
             progress(i + 1, len(plan.phrases))
-    peak = float(np.abs(mix).max()) if len(mix) else 0.0
-    gain = _score.CEILING / peak if peak > _score.CEILING else 1.0
+    gain = _score.ceiling_gain(mix, any(_voice._styled(p._plan.notes) for p in plan.phrases))
     if cache is not None:
         _trim(cache)
     return mix * gain, done, gain, reused[0]

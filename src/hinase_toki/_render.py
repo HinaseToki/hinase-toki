@@ -9,8 +9,8 @@ from typing import Any
 import numpy as np
 
 from ._audio import HOP, SR
-from ._score import CEILING, Note, phrases
-from ._voice import PAD, Options, Phrase, Voice
+from ._score import Note, ceiling_gain, phrases
+from ._voice import PAD, Options, Phrase, Voice, _styled
 from .errors import LyricError, ScoreError
 
 
@@ -125,10 +125,8 @@ def render(
         done.append(p)
         if progress:
             progress(i + 1, len(todo), p, ns)
-    peak = float(np.abs(mix).max())
-    gain = 1.0
-    if ceiling and peak > CEILING:  # the model's own level, kept; only clipping is
-        gain = CEILING / peak
+    gain = ceiling_gain(mix, _styled(notes)) if ceiling else 1.0  # the model's own level, kept; only clipping is
+    if gain != 1.0:
         mix *= gain  # turned down (whole songs and retakes alike)
     return Song(mix, done, sum(1 for _, (_, ns) in todo for n in ns if n.lyric == "AP"), gain)
 

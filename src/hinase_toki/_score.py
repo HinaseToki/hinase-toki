@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from . import _rough
-from ._audio import FT, midi_to_note, note_to_midi
+from ._audio import FT, midi_to_note, note_to_midi, true_peak
 from .errors import ScoreError
 
 EXPRESSION = (
@@ -214,6 +214,18 @@ def _trim(notes: list[Note]) -> list[Note]:
 
 CEILING = 0.98  # a render is turned down only above this peak: no per-file normalising,
 # so a retake of a few phrases has their level in the whole song
+
+
+def ceiling_gain(mix: np.ndarray, styled: bool) -> float:
+    """What a render is turned down by (1: not at all) so that no sample passes `CEILING`. styled: a style of
+    revision 2 wrote on its notes; then what lies between the samples is held under it too (a bright, pressed
+    voice peaks up to 0.2 dB higher there)."""
+    peak = float(np.abs(mix).max()) if len(mix) else 0.0
+    if styled and peak > 0.5 * CEILING:
+        peak = max(peak, true_peak(mix))
+    return CEILING / peak if peak > CEILING else 1.0
+
+
 CUT_PAUSE = 0.3  # a long phrase is cut where the voice pauses at least this long (s)
 
 

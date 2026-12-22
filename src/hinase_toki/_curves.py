@@ -351,6 +351,38 @@ def dynamics_gain(db: np.ndarray) -> np.ndarray:
     return gain
 
 
+FALL = 100.0  # dB a second a line's last release falls by at the least, from where the voice breathes out again
+AGAIN = 2.0  # dB a release has to rise again by to be such a breath, and not its own unevenness
+
+
+def let_go(wav: np.ndarray, ph: list[str], durs: list[int]) -> np.ndarray:
+    """A phrase whose last release only falls. After a line's last vowel the voice often breathes out once more: the
+    vowel's release drops, and 0.1 s later a puff of breath stands in the rest, as loud after a soft line as after a
+    loud one (14 dB under a soft one's singing). From the lowest point before it the level is held to a fall of
+    `FALL` dB a second. A release that falls by itself is returned as it is."""
+    if len(ph) < 2 or ph[-1] != "SP":
+        return wav
+    hop, win = int(0.005 * SR), int(0.02 * SR)
+    a = max(0, int(sum(durs[:-1])) * HOP - win // 2)  # the first level is read around the vowel's end
+    y = np.asarray(wav[a:], np.float64)
+    if len(y) < 2 * win:
+        return wav
+    power = np.concatenate([[0.0], np.cumsum(y**2)])
+    at = np.arange(0, len(y) - win + 1, hop)
+    level = 10 * np.log10((power[at + win] - power[at]) / win + 1e-14)
+    lowest = np.minimum.accumulate(level)
+    up = np.flatnonzero((level > lowest + AGAIN) & (level > -70.0))
+    if not len(up):
+        return wav
+    dip = int(np.argmin(level[: up[0]]))
+    line = level[dip] - FALL * (at - at[dip]) / SR
+    down = np.where(at >= at[dip], np.minimum(line - level, 0.0), 0.0)
+    out: np.ndarray = wav.copy()
+    gain = 10 ** (np.interp(np.arange(len(y)), at + win / 2, down) / 20)
+    out[a:] = (y * gain).astype(wav.dtype)
+    return out
+
+
 def gate(wav: np.ndarray, ph: list[str], durs: list[int], soft: bool = False) -> np.ndarray:
     """Silent margins (the model may hum a stray note there), rests inside a phrase at 8 % keeping the
     vowel's release, breaths about 7 dB down. soft: the inner rests eased down over up to 0.12 s and back up

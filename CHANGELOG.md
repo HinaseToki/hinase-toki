@@ -18,6 +18,10 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   The phrase is then finished in the order tone, consonants, level, the level measured again after it is moved.
   A performed score saved as a `.toki.yaml` keeps the voice's options its style asked for (`style_options`), and
   `retake(score=, feel="shout@2")` sings its phrase with them.
+  A note is asked at most 1.5 dB over its part's level (over 0 where the part lies under it), so that one high
+  note no longer has the ceiling turn the whole song down (by up to 3 dB on the meter's bench); a styled song is
+  held under the ceiling between its samples too; and after a phrase's last vowel the level only falls
+  (`_curves.let_go`: a breath let out into the rest is sound where nothing is sung).
 - `toki style check SCORE --feel NAME@2`: the score sung plain and in the style, and the style's targets on the
   difference (met, missed, not measured).
 - Note expression `scoop_ms` (how long a scoop takes, 160 ms where it is left out), and `keep` and `rev`, which the
@@ -122,6 +126,12 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   graphs, with the steps after the vocoder also one by one), on the test suite's stand-in voice or a real one. A
   test holds the stand-in numbers under two limits (all of the engine's own time; the part outside the named
   steps), so a cost added anywhere in the render fails the suite, and tests show that it does.
+
+### Fixed
+- `toki check` no longer calls a pitch a squeak where the note itself asks it to move there (`drop`, `fall`,
+  `scoop`, `kobushi`, `flip`, `ovs`, `port`): a line's end dropped by 300 cents read as one every time. What goes
+  2.5 semitones past the pitch asked still is one. `--mend` and `--refine` count squeaks the same way, so they may
+  keep a phrase that they used to sing again for such a fall.
 
 ### Sound changes
 - **`toki song` and `toki cover` mix around what the performed score asks.** The voice's levelling and compression

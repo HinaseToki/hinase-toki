@@ -24,6 +24,7 @@ from ._curves import (
     gate,
     head_window,
     high_notes,
+    let_go,
     level_shape,
     phoneme_curve,
     scale_durations,
@@ -534,6 +535,8 @@ class Voice:
         rough = self.roughness(plan)
         if rough:  # after the level, before the gate: the vowels made rough, nothing else touched
             wav = _rough.apply(wav, f0[0], rough, seed=self.rough_seed()).astype(np.float32)
+        if o.gate and _styled(plan.notes):  # revision 2: no breath out in the rest after the line
+            wav = let_go(wav, plan.ph, plan.durs)
         return Phrase(
             0.0, gate(wav, plan.ph, plan.durs, o.gate_soft) if o.gate else wav, plan.ph, plan.durs, plan.pitch[0]
         )
