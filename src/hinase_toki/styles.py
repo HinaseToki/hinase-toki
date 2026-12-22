@@ -12,8 +12,8 @@ asked for (`--feel shout@2`, `rev: 2` in a feel file).
 
 The numbers started from published measures and estimates and were then set by the style bench (tools/style_bench.py)
 on takes of two voices, Toki 1.5 and Toki 1.6, by small moves towards each style's targets. Most are met there, some
-are not, and some only just (docs/style-meter.md, "What the styles read"). That is measured, not judged by ear: nobody has listened to
-them yet, so nothing is said of how they sound, and they may still change.
+are not, and some only just (docs/style-meter.md, "What the styles read"). That is measured, not judged by ear: nobody
+has listened to them yet, so nothing is said of how they sound, and they may still change.
 
 No style writes `gen`: neither voice answers to it (0.2 moves no formant; docs/data/README.md). A style may still say
 it, for a voice that does. Breathiness (`br`) past 4 dB added nothing either: the curve is then at the end of what the
