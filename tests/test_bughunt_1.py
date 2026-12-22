@@ -883,19 +883,18 @@ def test_the_snapshot_suite_compares_bytes_not_text(tmp_path, monkeypatch):
 
 
 def test_score_files_are_written_with_line_feeds_on_every_system(tmp_path, monkeypatch):
-    import io
+    from pathlib import Path
 
     from hinase_toki import openutau
 
     seen = []
-    real = io.open
+    real = Path.write_text
 
-    def opened(file, mode="r", *args, **kw):  # what Path.write_text opens the file with
-        if "w" in mode and "b" not in mode:
-            seen.append((str(file).rsplit(".", 1)[-1], kw.get("newline", args[3] if len(args) > 3 else None)))
-        return real(file, mode, *args, **kw)
+    def written(self, *args, **kw):  # patched here, not at io.open: Python 3.10's pathlib holds its own io.open
+        seen.append((self.name.rsplit(".", 1)[-1], kw.get("newline")))
+        return real(self, *args, **kw)
 
-    monkeypatch.setattr(io, "open", opened)
+    monkeypatch.setattr(Path, "write_text", written)
     s = Score([Note("か", "A4", 1)], [(0, 120), (1, 90)])
     for name in ("s.txt", "s.toki.yaml", "s.ustx"):
         s.save(tmp_path / name)
