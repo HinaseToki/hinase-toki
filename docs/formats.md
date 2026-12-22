@@ -76,8 +76,13 @@ as what they mean (`Score.from_ust` lists them). The note fields above are read 
 made for a UTAU voicebank carries that bank's own vibrato and bends, and Toki's performance leaves a note's
 expression alone, so reading them by default would change how every UST sings. Pitch points written by another
 tool are read as near as they come: a first point with a height is a scoop, one without is a port, a last point
-off the note is a fall. A file is read as UTF-8 first, then Shift-JIS, then Korean (cp949), so a UTF-8 UST of
-`らららら` is read as written.
+off the note is a fall. Of the flags, `g` and `B` are read wherever they stand among the others (`Ng-10B80`,
+`g+10`; `BRE0` is another flag, not `B`). A field that cannot be read is left out, and only that field. A file is
+read as UTF-8 first, then Shift-JIS, then Korean (cp949), so a UTF-8 UST of `らららら` is read as written; Korean
+bytes are nearly always valid Shift-JIS too, so a file that reads as Korean (EUC-KR, with Hangul in it) and not
+as clean Japanese is Korean. An extender (`+`, `+~`) at the pitch of the note before it holds that note; at
+another pitch it is a note of its own that holds the vowel (`ー`), as in a `.ustx`. A section starts at a line
+that is `[#NAME]` alone, so a bracket in a lyric or in the project's name is part of the value.
 
 ## OpenUtau (.ustx)
 

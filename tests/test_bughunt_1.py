@@ -174,3 +174,100 @@ def test_a_midi_file_with_a_tempo_of_zero_or_no_ticks_a_beat_is_refused_by_name(
     (tmp_path / "tpb0.mid").write_bytes(bytes(data))
     with pytest.raises(ScoreError, match=r"tpb0\.mid.*ticks"):
         Score.from_midi(tmp_path / "tpb0.mid")
+
+
+# ---------------------------------------------------------------- UTAU (.ust), read
+def _ust(path, rows, tempo="120.00", enc="cp932"):
+    """rows: [(ticks, pitch, lyric, {field: value})]."""
+    text = f"[#VERSION]\r\nUST Version1.2\r\n[#SETTING]\r\nTempo={tempo}\r\n"
+    for i, (ticks, pitch, lyric, fields) in enumerate(rows):
+        text += f"[#{i:04d}]\r\nLength={ticks}\r\nLyric={lyric}\r\nNoteNum={pitch}\r\n"
+        text += "".join(f"{k}={v}\r\n" for k, v in fields.items())
+    path.write_bytes((text + "[#TRACKEND]\r\n").encode(enc))
+    return path
+
+
+def test_a_bracket_in_a_ust_value_does_not_end_the_note(tmp_path):
+    back = Score.load(_ust(tmp_path / "br.ust", [(480, 67, "か [k a]", {}), (480, 69, "き", {})]))
+    assert [(n.midi, n.beats) for n in back] == [(67, 1.0), (69, 1.0)]  # 67, not the 60 of a note with no NoteNum
+    Score([Note("か", "A4", 1)], 120).save(tmp_path / "song[#1].ust")  # its ProjectName holds "[#1]"
+    assert list(Score.load(tmp_path / "song[#1].ust")) == [Note("か", "A4", 1)]
+
+
+@pytest.mark.parametrize(
+    "flags, want",
+    [
+        ("Ng-10B80", {"gen": 0.24, "br": 7.2}),  # N has no number: it is not part of g's name
+        ("g+10", {"gen": -0.24}),
+        ("BRE0g20", {"gen": -0.48}),  # BRE is its own flag, not B
+        ("B50g0", {}),
+        ("g-10", {"gen": 0.24}),
+        ("Mt50B60", {"br": 2.4}),
+        ("e", {}),
+        ("H10 g-20 B40", {"gen": 0.48, "br": -2.4}),
+    ],
+)
+def test_ust_flags_are_read_one_flag_at_a_time(tmp_path, flags, want):
+    back = Score.from_ust(_ust(tmp_path / "f.ust", [(480, 60, "か", {"Flags": flags})]), expression=True)
+    assert dict(back[0].expr) == pytest.approx(want)
+
+
+@pytest.mark.parametrize(
+    "bad, kept",
+    [
+        ({"Intensity": "loud"}, {"vel", "gen", "vib", "scoop"}),
+        ({"Velocity": "fast"}, {"dyn", "gen", "vib", "scoop"}),
+        ({"VBR": "80,x,35,20,20,0,0,0"}, {"dyn", "vel", "gen", "scoop"}),
+        ({"Intensity": "nan", "Velocity": "1e999"}, {"gen", "vib", "scoop"}),
+        ({"PBS": "-40;x"}, {"dyn", "vel", "gen", "vib"}),
+    ],
+)
+def test_a_ust_field_that_cannot_be_read_leaves_the_notes_other_fields(tmp_path, bad, kept):
+    fields = {"Intensity": 80, "Velocity": 150, "VBR": "80,200,35,20,20,0,0,0", "Flags": "g-10"}
+    fields.update({"PBS": "-40;-20", "PBW": "80", "PBY": "0"}, **bad)
+    back = Score.from_ust(_ust(tmp_path / "e.ust", [(960, 60, "か", fields)]), expression=True)
+    assert {"dyn", "vel", "gen", "vib", "scoop"} & set(back[0].expr) == kept
+
+
+@pytest.mark.parametrize("words", ["가 나", "학 교 종 이 땡 땡 땡", "사 랑 해 요", "가 나 다 라 마 바 사"])
+def test_a_korean_ust_in_cp949_is_read_as_korean(tmp_path, words):
+    rows = [(480, 60, w, {}) for w in words.split()]
+    want = list(Score.load(_ust(tmp_path / "u8.ust", rows, enc="utf-8")))
+    assert list(Score.load(_ust(tmp_path / "ko.ust", rows, enc="cp949"))) == want
+
+
+@pytest.mark.parametrize("words", ["か き", "ｶ き", "♪ か", "カ ﾀ か", "漢 か", "ｶﾀ ｶﾅ か"])
+def test_a_shift_jis_ust_is_still_read_as_japanese(tmp_path, words):
+    rows = [(480, 60, w, {}) for w in words.split()]
+    want = list(Score.load(_ust(tmp_path / "u8.ust", rows, enc="utf-8")))
+    assert list(Score.load(_ust(tmp_path / "jp.ust", rows, enc="cp932"))) == want
+
+
+def test_a_ust_extender_at_another_pitch_is_a_held_note_of_its_own(tmp_path):
+    rows = [(480, 60, "か", {}), (480, 64, "+", {}), (480, 67, "+~", {}), (240, 67, "+", {}), (480, 65, "き", {})]
+    back = Score.load(_ust(tmp_path / "plus.ust", rows))
+    assert [(n.lyric, n.midi, n.beats) for n in back] == [
+        ("か", 60, 1.0),
+        ("ー", 64, 1.0),
+        ("ー", 67, 1.5),
+        ("き", 65, 1.0),
+    ]
+    same = [(480, 60, "か", {}), (480, 60, "+", {}), (480, 65, "き", {})]  # what save() writes for a split note
+    assert [(n.lyric, n.midi, n.beats) for n in Score.load(_ust(tmp_path / "s.ust", same))] == [
+        ("か", 60, 2.0),
+        ("き", 65, 1.0),
+    ]
+
+
+@pytest.mark.parametrize("tempo", ["0", "-10", "nan", "inf", "abc"])
+def test_a_ust_tempo_that_is_no_tempo_is_refused_by_name(tmp_path, tempo):
+    with pytest.raises(ScoreError, match=r"t\.ust.*tempo"):
+        Score.load(_ust(tmp_path / "t.ust", [(480, 60, "か", {})], tempo=tempo))
+    with pytest.raises(ScoreError, match=r"n\.ust.*tempo"):
+        Score.load(_ust(tmp_path / "n.ust", [(480, 60, "か", {}), (480, 60, "き", {"Tempo": tempo})]))
+
+
+@pytest.mark.parametrize("length", ["inf", "nan", "-480", "x"])
+def test_a_ust_length_that_is_no_length_is_refused_by_name(tmp_path, length):
+    with pytest.raises(ScoreError, match=r"l\.ust.*#0000"):
+        Score.load(_ust(tmp_path / "l.ust", [(length, 60, "か", {})]))

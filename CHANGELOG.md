@@ -107,6 +107,17 @@ the slice lost them.)
   note's, so the first note was read as a rest (and both were lost where the second started a few ticks early).
 - MIDI: a tempo of 0 or a header with 0 ticks a beat raises a `ScoreError` that names the file; both divided by
   zero.
+- UST, read: a `[` in a value no longer ends the note's section. A lyric such as `か [k a]` lost the note's
+  `NoteNum` (it was sung at 60), and a file `Score.save` wrote under a name with `[#1]` in it could not be loaded.
+- UST, read with `expression=True`: the `g` and `B` flags are read among flags without a number and with a sign
+  (`Ng-10B80`, `g+10`; they were dropped), and a field that cannot be read (`Intensity=loud`) leaves the note's
+  other fields alone (every field after it was dropped).
+- UST, read: a Korean file in cp949 whose bytes are all valid Shift-JIS is read as Korean (it came back as
+  half-width katakana).
+- UST, read: an extender (`+`, `+~`) at another pitch than the note before it is a held note at its own pitch
+  (`ー`); it was joined to the note before, and its pitch was lost.
+- UST, read: a tempo of 0, a negative one, NaN or infinity, and a length that is no whole number of ticks
+  (`inf`, negative), raise a `ScoreError` that names the file (`Tempo=0` divided by zero).
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
