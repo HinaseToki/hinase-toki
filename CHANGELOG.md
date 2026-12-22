@@ -24,8 +24,10 @@ the slice lost them.)
   them as left out.
 - `hinase_toki/_hn.py`: the split of a sung phrase into its harmonics and the noise between them, shared by the
   rough voices (moved from `_rough.py`, which sings the same samples) and the tone keys, with the voice's
-  envelope read at its harmonics (`harmonic_envelope`), the steadiness of the pitch (`stability`) and the bins
-  clear of every harmonic (`noise_mask`).
+  envelope read at its harmonics (`harmonic_envelope`), the steadiness of the pitch (`stability`), the bins
+  clear of every harmonic (`noise_mask`), and a spectrum whose frames follow a pitch that moves
+  (`_stft_following`): a frame on the flank of a vibrato is read so that its pitch stands still, so its harmonics
+  stay as narrow as a held note's and apart from the breath between them.
 - `tests/data/voice_clip.npz`: 2.6 s of Toki 1.5 singing one of the project's own test lines, with its pitch and
   phoneme frames, so that what is made from sung audio is tested on a voice and not only on a made-up tone.
 - `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where

@@ -272,7 +272,9 @@ them.
 | `sib=dB` | the hiss of s, sh, ts, ch, z, j, f and h: 5 to 10 kHz on those consonants, up or down (within 6 dB) |
 
 `pres`, `press` and `asp` act on voiced vowels only, coming in over 8 ms inside the vowel: every consonant,
-breath and rest is the samples the voice sang. `sib` acts on the hissing consonants only. All keys together move
+breath and rest is the samples the voice sang. `sib` acts on the hissing consonants only. `pres` and `press` move
+the harmonics and leave the breath between them, `asp` moves that breath and leaves the harmonics, on a note with
+vibrato as on a held one, so the three can be written on one note and each does what it says. All keys together move
 the harmonics by 6 dB at most. A note stays as loud as it was sung (its vowel's level is measured before and
 after and the difference taken back), so a tone key is not a hidden `dyn`. It is done first, on the vocoder's own
 output, before `art`, `fit`, `dyn` and a rough voice. A phrase none of whose notes has one of the four is not

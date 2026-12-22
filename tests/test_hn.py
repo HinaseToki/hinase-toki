@@ -190,3 +190,105 @@ def test_the_envelope_reads_a_pitch_that_is_no_pitch_without_harm():
     assert env.shape == mag.shape and np.isfinite(env).all() and (env > 0).all()
     assert np.array_equal(env[3:6], _hn._smooth(mag, 15)[3:6])  # not a pitch: as unvoiced
     assert np.array_equal(env[0], _hn.harmonic_envelope(mag, np.where(odd == 1e-7, 1.0, odd))[0])  # under 1 Hz: 1 Hz
+
+
+def test_the_envelope_reads_the_harmonics_up_to_16_khz():
+    """A voice with a peak at 12 kHz: the envelope has it, and is held flat from the last harmonic under 16 kHz."""
+    f0 = 500.0
+    t = np.arange(int(0.5 * SR)) / SR
+    level = lambda k: 1.0 + 9.0 * np.exp(-0.5 * ((k * f0 - 12000.0) / 800.0) ** 2)  # noqa: E731
+    y = 0.01 * sum(level(k) * np.sin(2 * np.pi * k * f0 * t + k * k) for k in range(1, 40))
+    frames = len(y) // HOP
+    env = 20 * np.log10(_hn.harmonic_envelope(np.abs(_hn._stft(y, frames)), np.full(frames, f0))[frames // 2])
+    at = lambda hz: int(round(hz / (SR / _hn.NFFT)))  # noqa: E731
+    assert _hn.ENVELOPE_TOP == 16000.0
+    assert env[at(12000.0)] - env[at(6000.0)] == pytest.approx(20.0, abs=0.5)
+    assert env[at(15000.0)] - env[at(6000.0)] == pytest.approx(0.0, abs=0.5)
+    assert np.allclose(env[at(15500.0) :], env[at(15500.0)])  # 31 x 500 Hz is the last one read
+
+
+# ---------------------------------------------------------------- frames that follow a pitch that moves
+def _sung(f0, cents, rate=5.5, frames=100, top=16000.0):
+    """A voice without breath, its pitch moving `cents` either way: (wav, f0 per frame, read at its middle)."""
+    n = frames * HOP
+    hz = f0 * 2 ** (cents / 1200 * np.sin(2 * np.pi * rate * np.arange(n) / SR))
+    phase = 2 * np.pi * np.cumsum(hz) / SR
+    y = 0.05 * sum(np.sin(k * phase) / k**1.2 for k in range(1, int(top / (1.1 * f0))))
+    return y, hz[HOP // 2 :: HOP][:frames]
+
+
+def test_a_phrase_whose_pitch_stands_still_has_the_plain_spectrum_and_comes_back_the_plain_way():
+    y, f0 = _sung(220.0, 0.0, frames=40)
+    f0[:6] = 0.0
+    spec, follow = _hn._stft_following(y, f0, 40)
+    assert len(follow.frames) == 0 and np.array_equal(spec, _hn._stft(y, 40))
+    assert np.array_equal(_hn._istft_following(spec * 0.5, len(y), follow), _hn._istft(spec * 0.5, len(y)))
+    for none in (np.zeros(40), np.full(40, np.nan), np.full(40, np.inf), -np.ones(40)):  # no pitch: nothing to follow
+        spec, follow = _hn._stft_following(y, none, 40)
+        assert len(follow.frames) == 0 and np.array_equal(spec, _hn._stft(y, 40))
+    assert len(_hn.Follow(np.zeros(0), 0, 0).frames) == 0 and len(_hn.Follow(np.full(1, 220.0), 1, HOP).frames) == 0
+
+
+def test_which_frames_follow_their_pitch():
+    """Those whose window (two frames either side) sees voiced frames only and a step of 0.02 to 1 semitone."""
+    semis = np.r_[np.zeros(10), 0.1 * np.arange(1, 11), np.full(10, 1.0), 1.0 + 1.5 * np.arange(1, 6), np.full(15, 8.5)]
+    semis[36:] += 0.1 * np.arange(1, 15)
+    f0 = 220.0 * 2 ** (semis / 12)
+    f0[45:] = 0.0
+    got = set(_hn.Follow(f0, len(f0), len(f0) * HOP).frames.tolist())
+    assert got == set(range(8, 21)) | set(range(36, 43))
+    #   0-7 and 21-27: held; 28-35: within two frames of a step of 1.5 semitones; 43, 44: beside unvoiced frames
+    assert _hn.FOLLOW == (0.02, 1.0)
+
+
+@pytest.mark.parametrize(("f0", "cents", "left"), [(220.0, 50.0, 0.002), (146.8, 50.0, 0.02), (330.0, 100.0, 0.005)])
+def test_a_frame_that_follows_its_pitch_has_harmonics_as_narrow_as_a_held_notes(f0, cents, left):
+    """How much of a breathless voice's 4 to 16 kHz lies in the bins the noise mask calls noise: on a vibrato a
+    twentieth and more in the plain spectrum, next to nothing where the frames follow the pitch, as on a held
+    note. And the harmonics stand where the frame's own pitch puts them."""
+    y, hz = _sung(f0, cents)
+    frames = len(hz)
+    mask = _hn.noise_mask(hz)[10:-10] ** 2
+    f = np.arange(_hn.NFFT // 2 + 1) * SR / _hn.NFFT
+    band = (f > 4000) & (f < 16000)
+    share = (
+        lambda spec: float(  # noqa: E731
+            (np.abs(spec[10:-10]) ** 2 * mask)[:, band].sum() / (np.abs(spec[10:-10]) ** 2)[:, band].sum()
+        )
+    )
+    spec, follow = _hn._stft_following(y, hz, frames)
+    assert len(follow.frames) >= frames - 8
+    assert share(_hn._stft(y, frames)) > 0.05 and share(spec) < left
+    t = int(np.argmax(np.abs(np.gradient(hz))[10:-10])) + 10  # where the pitch moves most
+    row = np.abs(spec[t])
+    for k in (1, 5, 20):
+        at = int(round(k * hz[t] / (SR / _hn.NFFT)))
+        assert abs(int(np.argmax(row[at - 4 : at + 5])) - 4) <= 1
+
+
+@pytest.mark.parametrize(("f0", "cents", "rate"), [(220.0, 50.0, 5.5), (146.8, 100.0, 6.0), (440.0, 150.0, 6.5)])
+def test_a_spectrum_that_follows_the_pitch_comes_back_as_the_samples_that_went_in(f0, cents, rate):
+    y, hz = _sung(f0, cents, rate)
+    frames = len(hz)
+    rng = np.random.default_rng(2)
+    hiss = np.convolve(rng.standard_normal(len(y)), np.hanning(5) / 2, "same") * 0.01  # breath, little over 16 kHz
+    inner = slice(2 * _hn.NFFT, -2 * _hn.NFFT)
+    for x in (y, y + hiss):
+        spec, follow = _hn._stft_following(x, hz, frames)
+        back = _hn._istft_following(spec, len(x), follow)
+        assert back.shape == x.shape
+        assert np.mean((back - x)[inner] ** 2) < 1e-3**2 * np.mean(x[inner] ** 2)  # 60 dB under it
+        half = _hn._istft_following(spec * 0.5, len(x), follow)  # what is made of it is put back as a whole
+        assert np.mean((half - 0.5 * x)[inner] ** 2) < 1e-3**2 * np.mean(x[inner] ** 2)
+
+
+def test_reading_between_samples():
+    t = np.arange(400)
+    rows = np.stack([np.sin(2 * np.pi * 0.05 * t), np.cos(2 * np.pi * 0.31 * t)])  # 2.2 and 13.7 kHz
+    at = np.stack([np.linspace(20.0, 380.0, 777), np.linspace(380.0, 20.0, 777)])
+    got = _hn._read(rows, at)
+    assert np.abs(got[0] - np.sin(2 * np.pi * 0.05 * at[0])).max() < 2e-3
+    assert np.abs(got[1] - np.cos(2 * np.pi * 0.31 * at[1])).max() < 5e-3
+    assert np.abs(_hn._read(rows, t[None, :] * np.ones((2, 1))) - rows).max() < 1e-12  # at the samples: the samples
+    out = _hn._read(rows, np.array([[-50.0, -8.0, 407.0, 1e9], [-1e9, -9.0, 408.0, 500.0]]))
+    assert np.array_equal(out, np.zeros((2, 4)))  # outside a row: nothing

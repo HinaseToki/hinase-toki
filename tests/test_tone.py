@@ -460,8 +460,8 @@ def test_a_key_that_changes_between_two_notes_makes_no_click():
 def test_a_value_takes_four_frames_to_change_between_two_notes_in_the_audio():
     """`pres` of +4 on one note and -4 on the next, sung through: the harmonic at 3.2 kHz goes from one to the
     other over about 46 ms, half of it done at the seam, and never back."""
-    wav, f0, ph, durs, ph_note, notes = _phrase("aa", [{"pres": 4.0}, {"pres": -4.0}], f0=800.0)
-    out = _tone.apply(wav, f0, ph, durs, ph_note, notes, keep=1.0)
+    wav, f0, ph, durs, ph_note, notes = _phrase("aa", [{"pres": 4.0}, {"pres": -4.0}], f0=800.0, noise=0.0)
+    out = _tone.apply(wav, f0, ph, durs, ph_note, notes, keep=1.0)  # no breath: `pres` is not meant to move it
     seam = durs[0] * HOP
     at = np.arange(seam - 8 * HOP, seam + 8 * HOP, 64)
     gain = np.array([_harmonic(out[a - 256 : a + 256], 3200.0) - _harmonic(wav[a - 256 : a + 256], 3200.0) for a in at])
@@ -737,3 +737,181 @@ def test_the_keys_are_written_and_read_in_a_score_and_named_by_a_ust_as_not_carr
     for key in ("pres", "pres_hz", "press", "asp", "sib"):
         assert re.search(rf"\b{key}\b", told), told
     assert not any(n.expr for n in toki.Score.load(tmp_path / "song.ust"))
+
+
+# ---------------------------------------------------------------- the keys beside each other, and what a review found
+@pytest.mark.parametrize("pitch", [196.0, 220.0, 262.0, 330.0, 440.0])
+def test_asp_moves_the_noise_by_what_it_says_beside_pres_and_press(pitch):
+    """`pres` and `press` are a gain on the harmonics alone. Between the harmonics the noise moves by `asp` and by
+    nothing else, in the presence bell as well (as a recipe writes the three: pres 4, press 4, asp -3)."""
+    tone, noise, f0 = _vibrato(pitch, 0.0)
+    durs = [len(f0)]
+    cases = [
+        ({"pres": 4.0, "press": 4.0, "asp": -3.0}, -3.0),
+        ({"pres": 4.0, "press": 4.0, "asp": -6.0}, -6.0),
+        ({"pres": -4.0, "press": -4.0, "asp": 6.0}, 6.0),
+        ({"pres": 4.0, "press": 4.0}, 0.0),  # the two alone: the noise between the harmonics stays
+        ({"pres": -6.0}, 0.0),
+    ]
+    for expr, want in cases:
+        hiss, _ = _done_to_each(tone, noise, f0, expr)
+        for lo, hi in ((2000, 8000), (2500, 4500)):
+            got = _noise(hiss, f0, durs, 0, lo, hi) - _noise(noise, f0, durs, 0, lo, hi)
+            assert got == pytest.approx(want, abs=0.5 if want else 0.3), (pitch, expr, lo)
+
+
+@pytest.mark.parametrize(
+    ("pitch", "cents", "rate", "within"),
+    [
+        (146.8, 50.0, 5.5, 0.3),
+        (196.0, 50.0, 5.5, 0.1),
+        (220.0, 50.0, 5.5, 0.1),
+        (330.0, 50.0, 5.5, 0.1),
+        (440.0, 50.0, 5.5, 0.1),
+        (220.0, 100.0, 6.0, 0.1),  # a semitone either way: steady no longer in full, followed still
+    ],
+)
+def test_asp_leaves_the_harmonics_of_a_note_with_vibrato(pitch, cents, rate, within):
+    """A voice with no breath at all, so that all there is are harmonics: `asp` either way moves no band of it,
+    on the flank of the vibrato or at its crest. (In a plain spectrum the flank's harmonics lie in the bins
+    between them from a few kHz up; +6 dB of `asp` then raised 4-8 kHz by 0.6 to 1.9 dB, coming and going with
+    the vibrato.)"""
+    tone, _, f0 = _vibrato(pitch, cents, rate)
+    args = (f0, ["a"], [len(f0)], [0])
+    mid = _span([len(f0)], 0)
+    for asp in (6.0, -6.0, -12.0):
+        out = _tone.apply(tone, *args, [Note("ら", 57, 1.0, {"asp": asp})], keep=1.0)
+        assert not np.array_equal(out, tone)
+        for lo, hi in ((100, 2000), (2000, 4000), (4000, 8000), (8000, 16000)):
+            assert _band(out[mid], lo, hi) == pytest.approx(_band(tone[mid], lo, hi), abs=within), (asp, lo)
+        for a in range(mid.start, mid.stop - 4 * HOP, 4 * HOP):  # and at no time: a window of 46 ms at a time
+            part = slice(a, a + 4 * HOP)
+            assert _band(out[part], 4000, 8000) == pytest.approx(_band(tone[part], 4000, 8000), abs=3 * within)
+
+
+@pytest.mark.parametrize(("pitch", "cents"), [(220.0, 50.0), (330.0, 100.0)])
+def test_pres_and_press_move_the_harmonics_of_a_note_with_vibrato_as_they_do_a_held_ones(pitch, cents):
+    held, _, f0_held = _vibrato(pitch, 0.0)
+    moving, noise, f0 = _vibrato(pitch, cents, 5.5)
+    mid = _span([len(f0)], 0)
+    for expr in ({"pres": 4.0}, {"pres": -4.0, "press": -4.0}, {"press": 4.0}):
+        hiss, sung = _done_to_each(moving, noise, f0, expr)
+        _, still = _done_to_each(held, noise, f0_held, expr)
+        for lo, hi in ((100, 400), (400, 1800), (2500, 4500), (4500, 8000)):
+            got = _band(sung[mid], lo, hi) - _band(moving[mid], lo, hi)
+            assert got == pytest.approx(_band(still[mid], lo, hi) - _band(held[mid], lo, hi), abs=0.25), (expr, lo)
+        got = _noise(hiss, f0, [len(f0)], 0, 2500, 4500) - _noise(noise, f0, [len(f0)], 0, 2500, 4500)
+        assert got == pytest.approx(0.0, abs=0.5)  # the breath between them stays
+
+
+def test_a_voiced_phrase_of_under_four_frames_is_left():
+    rng = np.random.default_rng(0)
+    for frames in (0, 1, 2, 3):
+        wav = (0.05 * rng.standard_normal(frames * HOP)).astype(np.float32)
+        notes = [Note("ら", 57, 1.0, {"pres": 4.0, "asp": -6.0})]
+        assert _tone.apply(wav, np.full(frames, 220.0), ["a"], [frames], [0], notes) is wav
+    wav = (0.05 * rng.standard_normal(4 * HOP)).astype(np.float32)
+    assert not np.array_equal(_tone.apply(wav, np.full(4, 220.0), ["a"], [4], [0], notes), wav)
+
+
+def test_the_vowel_keys_come_in_over_8_ms_inside_the_vowel():
+    """At the vowel's first sample nothing, 4 ms in about half, 8 ms in nearly all (read a period of 800 Hz at a
+    time); the same from its last sample inwards."""
+    wav, f0, ph, durs, ph_note, notes = _phrase(["s", "a"], [{"pres": 6.0}], noise=0.0, f0=800.0)
+    moved = (_tone.apply(wav, f0, ph, durs, ph_note, notes, keep=1.0) - wav).astype(np.float64)
+    a, b = durs[0] * HOP, (durs[0] + durs[1]) * HOP
+    assert not moved[:a].any()
+    rms = lambda x: float(np.sqrt(np.mean(x**2)))  # noqa: E731
+    full = rms(moved[a + 8 * HOP : b - 8 * HOP])
+    assert full > 1e-3
+    for edge in (moved[a : a + 800], moved[b - 800 : b][::-1]):  # from either edge inwards
+        assert rms(edge[:20]) < 0.01 * full
+        assert rms(edge[55:110]) < 0.1 * full and rms(edge[110:165]) < 0.25 * full  # 2 ms in: hardly begun
+        assert 0.3 * full < rms(edge[220:275]) < 0.75 * full
+        assert rms(edge[330:385]) > 0.8 * full and rms(edge[440:495]) > 0.95 * full  # 8 ms in: there
+
+
+def test_a_notes_level_is_that_of_its_vowels_middle_not_of_its_edges():
+    """A vowel whose first 30 % is sung bright (all its level around 3 kHz) and whose rest is not: `pres` of +6
+    raises the bright part by nearly 6 dB and the rest hardly. The level brought back is the middle's (30 to
+    90 % of the vowel), so the middle comes out as loud as it was, and the bright onset keeps its rise."""
+    frames, pitch = 60, 200.0
+    t = 2 * np.pi * pitch * np.arange(frames * HOP) / SR
+    bright = 0.05 * sum(np.sin(k * t) for k in range(14, 19))
+    dark = 0.05 * sum(np.sin(k * t) / k for k in range(1, 6))
+    share = np.clip((0.3 * frames * HOP - np.arange(frames * HOP)) / (2 * HOP) + 0.5, 0.0, 1.0)
+    wav = (share * bright + (1 - share) * dark).astype(np.float32)
+    args = (np.full(frames, pitch), ["a"], [frames], [0], [Note("ら", 57, 1.0, {"pres": 6.0})])
+    out = _tone.apply(wav, *args, keep=0.0)
+    middle, onset = _span([frames], 0, 0.3, 0.9), _span([frames], 0, 0.05, 0.25)
+    kept = _tone.apply(wav, *args, keep=1.0)
+    assert _db(kept[onset]) - _db(wav[onset]) > 4.0 and _db(kept[middle]) - _db(wav[middle]) < 1.5
+    assert _db(out[middle]) == pytest.approx(_db(wav[middle]), abs=0.05)
+    assert _db(out[onset]) - _db(wav[onset]) > 3.5
+    assert _tone.MIDDLE == (0.3, 0.9)
+
+
+def test_the_gain_that_brings_a_notes_level_back_is_one_for_the_note_and_eased_between_two_notes():
+    """Two notes, the first come out 3 dB louder than sung and the second 3 dB softer: each gets the one gain that
+    undoes it, and between them the gain moves over the four frames the keys themselves take, not within one."""
+    per = 30
+    durs, ph_note = [per, per], [0, 1]
+    n = 2 * per * HOP
+    before = 0.1 * np.random.default_rng(3).standard_normal(n)
+    after = before * np.where(np.arange(n) < per * HOP, 10 ** (3 / 20), 10 ** (-3 / 20))
+    db = 20 * np.log10(_tone._level_back(before, after, np.ones(2 * per), durs, ph_note, 0.0, n))
+    assert db[: (per - 4) * HOP] == pytest.approx(-3.0, abs=1e-6)
+    assert db[(per + 4) * HOP :] == pytest.approx(3.0, abs=1e-6)
+    assert np.all(np.diff(db) >= -1e-12)
+    begun, done = int(np.argmax(db > -2.4)), int(np.argmax(db > 2.4))  # a tenth and nine tenths of the way
+    assert 3.0 * HOP <= done - begun <= 5.0 * HOP and abs((begun + done) / 2 - per * HOP) <= HOP
+    assert np.abs(np.diff(db)).max() < 6.0 / (3.5 * HOP)  # no faster than 6 dB in three and a half frames
+    half = 20 * np.log10(_tone._level_back(before, after, np.ones(2 * per), durs, ph_note, 0.5, n))
+    assert half[: (per - 4) * HOP] == pytest.approx(-1.5, abs=1e-6)
+
+
+@pytest.mark.parametrize("sib", [-6.0, 4.0])
+def test_sib_moves_all_of_a_voiced_sibilant_its_harmonics_too(sib):
+    """z and j are sung with pitch. Their 5 to 10 kHz move as a whole, what is harmonic in it as what is hiss."""
+    frames, pitch = 20, 300.0
+    n = frames * HOP
+    t = 2 * np.pi * pitch * np.arange(n) / SR
+    buzz = 0.02 * sum(np.sin(k * t) for k in range(1, 40))
+    hiss = 0.01 * np.random.default_rng(5).standard_normal(n)
+    vowel = 0.05 * sum(np.sin(k * t) / k for k in range(1, 30))
+    for name in ("z", "j"):
+        f0 = np.full(2 * frames, pitch)
+        notes = [Note("ざ", 57, 1.0, {"sib": sib})]
+        args = (f0, [name, "a"], [frames, frames], [0, 0], notes)
+        tone_out = _tone.apply(np.r_[buzz, vowel], *args, keep=1.0)
+        both_out = _tone.apply(np.r_[buzz + hiss, vowel], *args, keep=1.0)
+        mid = _span([frames, frames], 0, 0.25, 0.75)
+        for k in (20, 25, 30):  # harmonics at 6, 7.5 and 9 kHz
+            assert _harmonic(tone_out[mid], k * pitch) - _harmonic(buzz[mid], k * pitch) == pytest.approx(sib, abs=0.3)
+        assert _harmonic(tone_out[mid], 5 * pitch) == pytest.approx(_harmonic(buzz[mid], 5 * pitch), abs=0.1)
+        done = (both_out - tone_out)[:n]  # what was done to the hiss (the key is a gain per bin)
+        assert _between(done[mid], pitch, 5000, 10000) - _between(hiss[mid], pitch, 5000, 10000) == pytest.approx(
+            sib, abs=0.5
+        )
+        assert np.array_equal(tone_out[n:], np.r_[buzz, vowel][n:])  # the vowel after it: as sung
+
+
+def test_a_note_is_whispered_from_voi_of_minus_10_down_and_sung_just_over_it():
+    from hinase_toki._finish import WHISPER
+
+    assert WHISPER == -10.0
+    for voi, left in ((WHISPER, True), (WHISPER - 0.01, True), (WHISPER + 0.01, False)):
+        wav, f0, ph, durs, ph_note, notes = _phrase("sa", [{"pres": 4.0, "asp": -6.0, "voi": voi}])
+        out = _tone.apply(wav, f0, ph, durs, ph_note, notes)
+        assert np.array_equal(out, wav) == left, voi
+
+
+def test_a_plain_note_is_as_sung_from_two_and_a_half_frames_past_a_note_that_asks():
+    """A value is eased over the two frames either side of a seam; where it has come to nothing the samples are
+    the ones that came in, though the windows of the frames before still reach there."""
+    wav, f0, ph, durs, ph_note, notes = _phrase("aa", [{"pres": 4.0, "asp": -6.0}, {}])
+    seam = durs[0] * HOP
+    for keep in (0.0, 1.0):
+        out = _tone.apply(wav, f0, ph, durs, ph_note, notes, keep=keep)
+        changed = np.flatnonzero(out != wav)
+        assert seam + 2 * HOP < changed.max() <= seam + 2.5 * HOP

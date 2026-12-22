@@ -2,7 +2,8 @@
 
 What the rough voices (hinase_toki._rough) and the tone keys (hinase_toki._tone) share: the short-time spectrum
 and its way back, the mask that says which bins belong to the harmonics of f0, the voice's envelope read at the
-harmonics themselves, and how steady the pitch is.
+harmonics themselves, and how steady the pitch is. For the tone keys also: the bins that are noise alone, and a
+spectrum whose frames follow a pitch that moves, so that a vibrato's harmonics stay apart from the noise.
 """
 
 from __future__ import annotations
@@ -170,9 +171,10 @@ def noise_mask(f0: Array) -> Array:
     lobe leaves a fiftieth of a steady harmonic's energy in the mask at most: 6 dB on the noise moves such a
     harmonic by under 0.2 dB.)
 
-    The mask does not widen where the pitch moves. On the flank of a vibrato a high harmonic is smeared past its
-    lobe, and what is done to the noise there is done to that part of it as well; who uses the mask scales what
-    is done by `stability`, which is how far the pitch may move before nothing should be done."""
+    The mask does not widen where the pitch moves: it is that of the frame's own pitch. In a plain spectrum
+    (`_stft`) a high harmonic on the flank of a vibrato is smeared past its lobe, into what the mask calls noise;
+    in one whose frames follow their pitch (`_stft_following`) it is not, and the mask holds. Past what is
+    followed (a glide) who uses the mask scales what is done by `stability`."""
     hz = np.asarray(f0, float)
     step = SR / NFFT
     f = np.arange(NFFT // 2 + 1) * step
@@ -183,3 +185,120 @@ def noise_mask(f0: Array) -> Array:
     out: Array = np.clip(off / step - lobe, 0.0, 1.0)
     out[~voiced] = 1.0
     return out
+
+
+# ---------------------------------------------------------------- the spectrum of a pitch that moves
+FOLLOW = (0.02, 1.0)  # semitones a frame: a frame's pitch is followed from the first, and not from the second
+_TAPS, _FINE = 16, 1024  # reading between samples: a sinc of 16 samples under a hann window, at 1/1024 sample
+_KERNEL = (lambda x: np.sinc(x) * (0.5 + 0.5 * np.cos(np.pi * x / (_TAPS // 2))))(
+    np.arange(1 - _TAPS // 2, _TAPS // 2 + 1)[None, :] - np.arange(_FINE + 1)[:, None] / _FINE
+)
+
+
+def _read(rows: Array, at: Array) -> Array:
+    """[m, k]: each row of `rows` ([m, n]) read at the places `at` ([m, k], in samples, between them too); what
+    lies outside a row is 0. What is read is the row's own sound up to 16 kHz (50 dB under it or better; over
+    18 kHz it is not)."""
+    m, n = rows.shape
+    half = _TAPS // 2
+    flat = np.pad(rows, ((0, 0), (_TAPS, _TAPS))).reshape(-1)
+    pos = np.clip(at, -float(half), n - 1.0 + half)
+    whole = np.floor(pos)
+    fine = np.rint((pos - whole) * _FINE).astype(int)
+    base = whole.astype(int) + (np.arange(m) * (n + 2 * _TAPS))[:, None] + half + 1
+    out: Array = np.zeros(at.shape)
+    for k in range(_TAPS):
+        out += flat[base + k] * _KERNEL[fine, k]
+    return out
+
+
+class Follow:
+    """Which frames of a phrase follow their pitch, and how (see `_stft_following`)."""
+
+    def __init__(self, f0: Array, frames: int, n: int) -> None:
+        hz = np.asarray(f0, float)[:frames]
+        hz = np.where(np.isfinite(hz) & (hz > 0), hz, 0.0)
+        voiced = hz > 0
+        self.frames: Array = np.zeros(0, int)
+        if frames < 2 or not voiced.any():
+            return
+        semis = 12.0 * np.log2(np.maximum(hz, 1e-6))
+        step = np.where(voiced[1:] & voiced[:-1], np.abs(np.diff(semis)), 0.0)
+        reach = NFFT // HOP // 2  # frames either side that a window sees
+        seen = np.lib.stride_tricks.sliding_window_view(np.pad(step, (reach, reach)), 2 * reach)  # steps in a window
+        whole = np.lib.stride_tricks.sliding_window_view(np.pad(voiced, (reach, reach)), 2 * reach + 1).all(axis=1)
+        most = seen.max(axis=1)
+        self.frames = np.flatnonzero(whole & (most >= FOLLOW[0]) & (most < FOLLOW[1]))
+        if not len(self.frames):
+            return
+        at = np.flatnonzero(voiced)
+        held = np.interp(np.arange(frames), at, hz[at])  # the pitch held through what is unvoiced
+        pad = (NFFT - HOP) // 2
+        size = max((frames - 1) * HOP + NFFT, n + pad)
+        per = np.interp(np.arange(size) - pad, np.arange(frames) * HOP + HOP / 2, held)
+        self.turns: Array = np.cumsum(per) / SR  # how many periods have passed at each sample (of the padded phrase)
+        self.pitch: Array = hz[self.frames]
+
+
+def _places(follow: Follow, part: slice) -> tuple[Array, Array]:
+    """For some of the frames that follow: where in the (padded) phrase each one's window is read so that its
+    pitch stands still, and where in that window each of the phrase's samples under it then is."""
+    start = follow.frames[part] * HOP
+    middle = follow.turns[start + NFFT // 2][:, None]
+    pitch = follow.pitch[part][:, None]
+    there = np.interp(
+        (middle + (np.arange(NFFT) - NFFT // 2)[None, :] * pitch / SR).reshape(-1),
+        follow.turns,
+        np.arange(len(follow.turns)),
+    ).reshape(len(start), NFFT)
+    back = NFFT // 2 + (follow.turns[start[:, None] + np.arange(NFFT)[None, :]] - middle) * SR / pitch
+    return there, back
+
+
+def _stft_following(y: Array, f0: Array, frames: int) -> tuple[Array, Follow]:
+    """The short-time spectrum, with every frame whose pitch moves read so that it stands still.
+
+    A window is 46 ms. A pitch that moves in that time (a vibrato's flank) smears each harmonic over its number
+    times the movement: from a few kHz up the harmonics of such a frame fill the bins between them, and nothing
+    there can be told from them. Such a frame is read at the places where its pitch has turned by equal parts
+    (a little faster where the pitch is under that of the frame's middle, slower where over), which is the same
+    sound with the middle's pitch all through: its harmonics stand as narrow as a held note's, and at the
+    frequencies they have at the frame's middle. `_istft_following` puts what is made of such a frame back at
+    the places it was read from.
+
+    Followed are the voiced frames whose window sees only voiced frames and a step of `FOLLOW[0]` to `FOLLOW[1]`
+    semitones between two of them; every other frame is the one `_stft` gives, bit for bit."""
+    spec = _stft(y, frames)
+    follow = Follow(f0, frames, len(y))
+    if len(follow.frames):
+        pad = (NFFT - HOP) // 2
+        x = np.pad(np.asarray(y, float), (pad, max(0, len(follow.turns) - pad - len(y))))[None, :]
+        for a in range(0, len(follow.frames), 256):
+            part = slice(a, a + 256)
+            there, _ = _places(follow, part)
+            spec[follow.frames[part]] = np.fft.rfft(_read(x, there.reshape(1, -1)).reshape(there.shape) * _WIN, axis=1)
+    return spec, follow
+
+
+def _istft_following(s: Array, n: int, follow: Follow) -> Array:
+    """The sound of a spectrum from `_stft_following` (what `_istft` gives where no frame follows its pitch)."""
+    if not len(follow.frames):
+        return _istft(s, n)
+    pad = (NFFT - HOP) // 2
+    seg = np.fft.irfft(s, NFFT, axis=1) * _WIN
+    more = np.zeros((len(follow.frames), NFFT))  # each followed frame's share of the sum of the windows, less hann^2
+    for a in range(0, len(follow.frames), 256):
+        part = slice(a, a + 256)
+        _, back = _places(follow, part)
+        seg[follow.frames[part]] = _read(seg[follow.frames[part]], back)
+        inside = (back >= 0) & (back <= NFFT)
+        more[part] = np.where(inside, (0.5 - 0.5 * np.cos(2 * np.pi * back / NFFT)) ** 2, 0.0) - _WIN**2
+    out = np.zeros((len(s) - 1) * HOP + NFFT)
+    for k in range(NFFT // HOP):  # overlap-add, a quarter of the frames at a time
+        part_s = seg[k :: NFFT // HOP]
+        a = k * HOP
+        out[a : a + part_s.size] += part_s.reshape(-1)
+    norm = np.full(len(out), _NORM)  # the sum of the windows' squares: a followed frame's is not hann^2 in place
+    np.add.at(norm, (follow.frames * HOP)[:, None] + np.arange(NFFT)[None, :], more)
+    y: Array = out[pad : pad + n] / np.maximum(norm[pad : pad + n], 0.5 * _NORM)
+    return np.pad(y, (0, n - len(y))) if len(y) < n else y

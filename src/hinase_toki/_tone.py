@@ -2,7 +2,9 @@
 
 The voice sings one tone at any `dyn`: its harmonics have the same balance whether a note is asked soft or sung
 out. Four note expressions change that balance on the sung audio, split into its harmonics and the noise between
-them with the pitch it was sung at (hinase_toki._hn):
+them with the pitch it was sung at (hinase_toki._hn). Each bin is shared between the two: what `_hn.noise_mask`
+calls noise is noise, the rest is a harmonic's own lobe. A frame whose pitch moves (a vibrato's flank) is read so
+that its pitch stands still (`_hn._stft_following`), or its harmonics would lie smeared over the bins between them:
 
   pres    dB: presence. The harmonics around 3 kHz up (+) or down (-): a bell from 1.8 kHz over 3.2 kHz to
           5.5 kHz (a raised cosine in log frequency). `pres_hz` moves its top within 2.6-3.8 kHz.
@@ -10,13 +12,15 @@ them with the pitch it was sung at (hinase_toki._hn):
           it by +0.4 x press (fading out from 4 to 7 kHz), so the first harmonic stands `press` dB lower against
           the second. Over 600 Hz the amount fades (none from 900 Hz): there the first harmonic carries most of
           the level, and the change would only be a change of volume.
+          (`pres` and `press` leave the noise between the harmonics where it was, so `asp` beside them moves it
+          by what `asp` says.)
   asp     dB: the breath in the vowels: the noise between the harmonics (the bins clear of every harmonic's
           lobe, `_hn.noise_mask`; the noise under a harmonic cannot be told from it and stays). Under 0: down, by
           12 dB at most. Over 0: the voice's own noise up from 2 to 8 kHz, by 6 dB at most; no noise is added
           here (more air than that is sung: `br`, `voi`). Either way times the steadiness of the pitch
           (`_hn.stability`): all of it under 0.3 semitones a frame, which every vibrato but the widest is, and
-          nothing from 1 (a glide smears the harmonics over the bins between them, and what is done to the noise
-          there would be done to them).
+          nothing from 1 (a glide: from there a frame's pitch is not followed, its harmonics lie smeared over
+          the bins between them, and what is done to the noise there would be done to them).
   sib     dB: the hiss of s, sh, ts, ch, z, j, f and h up or down, by 6 dB at most: everything from 5 to 10 kHz
           on their frames. A consonant has its note's value from its first frame.
 
@@ -36,7 +40,7 @@ import numpy as np
 
 from ._audio import HOP, SR, Array
 from ._finish import WHISPER
-from ._hn import NFFT, _gain, _istft, _per_sample, _stft, harmonic_mask, noise_mask, stability
+from ._hn import NFFT, _gain, _istft, _istft_following, _per_sample, _stft, _stft_following, noise_mask, stability
 from ._score import Note
 from ._text import SUNG
 
@@ -188,9 +192,10 @@ def _on(amount: Array, n: int) -> Array:
 
 
 def _vowel_gains(rows: dict[str, Array], hz: Array) -> tuple[Array, Array]:
-    """[frames, bins] each: the gain on the harmonic part and the gain on the noise part."""
+    """[frames, bins] each: the gain on the harmonic part and the gain on the noise part (the two parts are
+    `1 - noise_mask` and `noise_mask` of every bin, so neither gain acts on the other's part)."""
     harm = rows["pres"][:, None] * presence_bell(rows["pres_hz"]) + rows["press"][:, None] * press_shape(hz)
-    asp = rows["asp"] * stability(hz)  # less where the pitch moves: there the harmonics are smeared into the noise
+    asp = rows["asp"] * stability(hz)  # less where the pitch moves fast: nothing from where it is not followed
     noise = np.minimum(asp, 0.0)[:, None] + np.maximum(asp, 0.0)[:, None] * _band(*ASP_BAND)[None, :]
     return _gain(np.clip(harm, -HARMONIC_MOST, HARMONIC_MOST)), _gain(noise)
 
@@ -249,18 +254,16 @@ def apply(
     w_sib = _weight(hiss, EASE_SIB, n) * _on(np.abs(sib), n)
     if not (w_vowel.any() or w_sib.any()):
         return wav
-    spec = _stft(y, frames)
     out = y.copy()
     if w_vowel.any():
         g_h, g_n = _vowel_gains(rows, hz)
-        change = harmonic_mask(hz) * (g_h - 1.0) if (g_h != 1.0).any() else 0.0
-        if (g_n != 1.0).any():
-            change = change + noise_mask(hz) * (g_n - 1.0)
-        toned = y + w_vowel * _istft(spec * change, n)
+        noise = noise_mask(hz)
+        spec, follow = _stft_following(y, hz, frames)
+        toned = y + w_vowel * _istft_following(spec * ((1.0 - noise) * (g_h - 1.0) + noise * (g_n - 1.0)), n, follow)
         back = _level_back(y, toned, vowel, durs, ph_note, keep, n)
         out += w_vowel * (toned * back - y)
     if w_sib.any():
         band = _gain(sib[:, None] * _band(*SIB_BAND)[None, :]) - 1.0
-        out += w_sib * _istft(spec * band, n)
+        out += w_sib * _istft(_stft(y, frames) * band, n)
     done: Array = np.where(np.maximum(w_vowel, w_sib) > 0, out, y).astype(wav.dtype)
     return done
