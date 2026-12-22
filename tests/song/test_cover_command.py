@@ -181,6 +181,30 @@ def test_a_song_is_performed_in_a_style(tmp_path):
     assert s.voice["attack"] == 0.2
 
 
+def test_a_style_makes_room_for_the_recordings_scoops(tmp_path, caplog):
+    from hinase_toki.song import _run_prepare as rp
+
+    toki.Score([toki.Note("ら", 60 + 12 * (i % 2), 1) for i in range(16)], 120).save(tmp_path / "lead.txt")
+    s = sp.load(cv.prepare(tmp_path / "lead.txt", tmp_path / "out", feel="lead@2"))
+    s.work.mkdir(exist_ok=True)
+    entry = {"scoop", "scoop_ms", "ovs"}
+    assert any("ovs" in n.expr for n in toki.Score.load(rp._perform(s, s.score)))
+    s.style["follow"], s.reference = True, tmp_path / "vocal.wav"
+    assert not any(entry & set(n.expr) for n in toki.Score.load(rp._perform(s, s.score)))
+    assert not caplog.records
+
+
+def test_a_kept_take_of_a_style_is_covered_with_its_options(tmp_path):
+    from hinase_toki.song import _run_prepare as rp
+
+    rows = [toki.Note("ら", 60 + i % 5, 1) for i in range(16)]
+    toki.Score(rows, 120).save(tmp_path / "lead.txt")
+    s = sp.load(cv.prepare(tmp_path / "lead.txt", tmp_path / "out", feel="plain"))
+    kept = tmp_path / "kept.toki.yaml"
+    toki.perform.perform(toki.Score(rows, 120), "shout@2").score.save(kept)
+    assert rp._perform(s, kept) == kept and s.voice["attack"] == 0.05
+
+
 def test_a_recording_that_starts_after_the_score_is_placed_by_a_negative_offset(tmp_path):
     from types import SimpleNamespace
 

@@ -25,14 +25,26 @@ from typing import Any
 
 import yaml
 
-from . import _limits, _yaml
+from . import _limits, _yaml, styles
 from ._audio import midi_to_note
 from .errors import ScoreError
 from .score import Curve, Note, Score
 
 # how to sing it, and what an OpenUtau project it came from says (its singer and phonemizer, the phoneme starts
-# moved by hand: hinase_toki.openutau keeps them)
-META = ("voice", "seed", "feel", "options", "rules", "lyrics", "time_signatures", "openutau_track", "openutau_offsets")
+# moved by hand: hinase_toki.openutau keeps them), and the voice's options
+# the style it was performed in asked for (`style_options`: hinase_toki.styles.OPTIONS)
+META: tuple[str, ...] = (
+    "voice",
+    "seed",
+    "feel",
+    "options",
+    "rules",
+    "lyrics",
+    "time_signatures",
+    "openutau_track",
+    "openutau_offsets",
+    styles.OPTIONS,
+)
 
 # the expression whose mark "the performance wrote this, not a person" is kept with the note (`auto`): what the
 # warning of a score that leaves the trained range reads, so a performance saved and sung again is as quiet as it
@@ -128,6 +140,11 @@ def load(path: Path) -> Score:
     except ScoreError as e:
         raise ScoreError(f"{path}: {e}") from None
     score.meta = {k: raw[k] for k in META if k in raw}
+    if styles.OPTIONS in raw:
+        try:
+            score.meta[styles.OPTIONS] = styles.kept_options(raw[styles.OPTIONS])
+        except ScoreError as e:
+            raise ScoreError(f"{path}: {styles.OPTIONS}: {e}") from None
     return score
 
 

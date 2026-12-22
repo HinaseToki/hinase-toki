@@ -75,17 +75,19 @@ A manner is eight strengths. A style (`hinase_toki.styles`) starts from them and
 | `tone`, `keep` | the tone keys below (`pres`, `press`, `asp`, `sib`, `pres_hz`), and how much of the loudness they change stays |
 | `slope` | how much more `pres`, `press` and `asp` a note gets for every dB it is asked over the song's middle level, 2 dB at most |
 | `level` | `range` (how wide the song's plan and the lines' arcs are), `fit` (how far a note's sung level is brought to the one asked), `offset` (dB), a line end's `fade` and `fade_s`, the least `art` |
-| `pitch` | the vibrato (`vib`), how many notes are scooped into and how (`scoop`), `ovs`, `drop` on line ends, `sharp` on a line's top note, `center` |
+| `pitch` | the vibrato (`vib`; a long note the style gives none is sung straight, without the voice's own late vibrato), how many notes are scooped into and how (`scoop`), `ovs`, `drop` on line ends, `sharp` on a line's top note, `center` |
 | `time` | `late` (a line starts late, out of the rest before it), `late_mid` (how much of `timing` is kept inside a line; 0.3 where it is not said and the voice takes tension), `on` |
 | `rough` | how much, which kind, on how many notes, for how long |
 | `parts` | how much of `model` and `tone` the soft, middle, sung-out and last parts of the song get |
-| `options` | the voice's `attack`, where you left it alone |
+| `options` | the voice's `attack`, where you left it alone. A performed score you save as a `.toki.yaml` keeps it (`style_options`), so it sings the same again; the other formats have no place for it, and saving one says so |
+| `elements` | its own element strengths. Laid over a style, one counts against what the style has of it, as `--set` does: twice the style's `vibrato` is a vibrato twice its `depth`. `rough` here is the `rough` block's `amount` |
 
 The strength scales what the voice is told, the tone and how *many* notes get a gesture; a scoop at half strength
 is as deep as at full. What a style writes on a note stays inside `styles.limits()`, and what it adds to the
 breathiness, voicing and tension curves never takes them out of the range the voices were trained on (nor
 further out than they are). **What you wrote in the score always wins** and is not held to either: a note with its
-own `pres` keeps it, one with its own `scoop`, `fall` or `drop` gets none of the style's.
+own `pres` keeps it, one with its own `scoop`, `fall` or `drop` gets none of the style's, and a vibrato starts at
+the `vib_delay` you gave it.
 
 At revision 2 the phrase is finished in another order: the tone, then the consonants, then the level. The
 level is measured again after it was moved, so that a note is as loud as asked when everything is done.

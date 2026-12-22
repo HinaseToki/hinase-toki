@@ -8,6 +8,7 @@ double quotes (``"k a cl" A4 1 ph=k,a,cl``).
 from __future__ import annotations
 
 import copy
+import logging
 import math
 import numbers
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -25,6 +26,7 @@ LANES: tuple[str, ...] = _lanes.LANES
 
 EXPRESSION: tuple[str, ...] = _score.EXPRESSION
 
+log = logging.getLogger("hinase_toki")
 _NOT_SAVED = (".mid", ".midi", ".wav", ".flac", ".mp3", ".ogg")  # Score.save would write text into them
 PLACED_META = ("openutau_offsets", "time_signatures")  # meta placed by tick or bar: a slice moves it (_placed_meta)
 
@@ -370,6 +372,13 @@ class Score(Sequence[Note]):
             raise ScoreError(
                 f"{p.name}: Score.save writes no {what} (.txt, .toki.yaml, .ustx or .ust); "
                 + ("sing it with voice.sing(score).save(path)" if what == "audio" else "save a .ust or .ustx")
+            )
+        kept = self.meta.get("style_options") or {}  # (hinase_toki.styles.OPTIONS)
+        if kept and not name.endswith((".toki.yaml", ".toki.yml")):
+            log.warning(
+                "%s has no place for the options the style was sung with (%s): a .toki.yaml keeps them",
+                p.name,
+                ", ".join(f"{k} {v:g}" for k, v in kept.items()),
             )
         if name.endswith(".ust"):
             from . import _ust

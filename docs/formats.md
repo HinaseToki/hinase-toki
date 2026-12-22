@@ -5,7 +5,7 @@ others keep what their format has a place for, and this page says what that is.
 
 | File | Read | Written | Keeps |
 |---|---|---|---|
-| `.toki.yaml` | yes | yes | everything: notes with every expression, phonemes and their lengths, the tempo map, curves, phrase seeds, and how to sing it (voice, seed, feel, options, rules, lyrics, time signatures, the OpenUtau singer and moved phonemes of a project it came from) |
+| `.toki.yaml` | yes | yes | everything: notes with every expression, phonemes and their lengths, the tempo map, curves, phrase seeds, and how to sing it (voice, seed, feel, options, the options of the style it was performed in (`style_options`), rules, lyrics, time signatures, the OpenUtau singer and moved phonemes of a project it came from) |
 | `.txt` | yes | yes | notes with every expression, phonemes and their lengths, the tempo map |
 | `.ustx` (OpenUtau) | yes | yes | notes, the dictionary's lyrics, phonemes, vibrato, the tempo map, time signatures, curves (below) |
 | `.ust` (UTAU) | yes | yes | notes, rests, breaths, the tempo map, and a note's dyn, vel, vibrato, scoop, fall, port, gen and br (below) |

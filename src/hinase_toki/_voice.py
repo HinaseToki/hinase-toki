@@ -95,6 +95,15 @@ def _styled(notes: list[Note], key: str = "") -> bool:
     return any(n.expr.get("rev", 1) >= 2 and (not key or (key in n.auto and key in n.expr)) for n in notes)
 
 
+HELD = ("br", "voi", "vel")  # what a style wrote of these is kept in a range, and what a person wrote is not
+
+
+def held_keys(n: Note) -> tuple[str, ...]:
+    """The expression on this note that is sung differently because a style wrote it (the phrase cache's name for a
+    take reads it: `plan.phrase_key`)."""
+    return tuple(f"a style's {k}" for k in HELD if _styled([n], k))
+
+
 def _by_style(notes: list[Note], key: str) -> list[Note]:
     """The notes with this expression only where a style wrote it."""
     return [n if _styled([n], key) else n.copy(expr={}) for n in notes]

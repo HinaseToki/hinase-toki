@@ -17,9 +17,11 @@ One entry (every block may be left out; the numbers are those at strength 1):
 
   base      the manner whose element strengths it starts from
   about     a few words
-  elements  element strengths of its own (`perform.ELEMENTS`)
+  elements  element strengths of its own (`perform.ELEMENTS`). Laid over a style, one is read against what the named
+            style has of it, as `--set` is: twice its vibrato is a vibrato twice the style's `depth`, twice its
+            entry twice the `share` of scoops. rough is another name for the rough block's amount
   model     told to the model on a note: br, voi (dB), gen, ten (logit), vel (x), vs (added to the vowel's share)
-  options   the voice's options, where the caller left them alone: attack (s)
+  options   the voice's options, where the caller left them alone: attack (s). A performed score keeps them
   tone      made after singing (hinase_toki._tone): pres, press, asp, sib (dB), pres_hz (Hz)
   slope     pres, press, asp: dB more for every dB a note is asked over the song's middle level, 2 dB at most
   keep      0..1: how much of the loudness the tone changes stays (0: as loud as it was sung)
@@ -59,6 +61,7 @@ REV = 2  # the engine's revision that sings the styles
 # dB of `press` a unit of `ten` under 0 becomes on a voice that takes no tension (Toki 1.5, every bake): not
 # measured yet, so nothing
 TEN_TO_PRESS = 0.0
+OPTIONS = "style_options"  # where a performed score keeps the options its style asked for (`Score.meta`)
 SLOPE_MOST = 2.0  # dB a note's level moves its tone by at most
 LATE_MID_TENSE = 0.3  # `late_mid` left out: on a voice with tension (timing costs it words); on others 1
 
@@ -214,6 +217,7 @@ STYLES: dict[str, dict[str, Any]] = {
         targets=[
             _t("presence", 2.5, must=True, control="pres"),
             _t("sub", 10.0, must=True, control="rough"),
+            _t("am_x", 3.0, must=True, control="rough"),  # the swing of the level, as a ratio to plain's
             _t("h1h2", most=-3.0, control="press"),
             _t("level_sd", most=3.0, abs=True, control="range"),
             _t("gesture.drop.gain", 0.6, 1.2),
@@ -367,6 +371,7 @@ def validate(style: Mapping[str, Any], *, whole: bool = True) -> None:
             _over(name, value)
         else:
             _check(name, value, _BLOCKS[name])
+    _once("", style)
     if whole and "base" not in style:
         raise ScoreError("style: base (the manner it starts from) is missing")
 
@@ -382,6 +387,14 @@ def _over(where: str, part: Any) -> None:
         if name not in _OVER:
             raise ScoreError(f"style: {where}: unknown block {name!r} (one of {_names(_OVER)})")
         _check(f"{where}: {name}", value, _BLOCKS[name])
+    _once(f"{where}: ", part)
+
+
+def _once(where: str, part: Mapping[str, Any]) -> None:
+    """elements: rough and rough: amount are the same number: not two of them."""
+    one, two = part.get("elements", {}).get("rough"), part.get("rough", {}).get("amount")
+    if one is not None and two is not None and one != two:
+        raise ScoreError(f"style: {where}rough is said twice (elements: rough {one:g}, rough: amount {two:g})")
 
 
 def _check(where: str, value: Any, form: Any) -> None:
@@ -414,7 +427,7 @@ def _targets(value: Any) -> None:
         if not isinstance(t, Mapping) or not isinstance(t.get("measure"), str) or not {"min", "max"} & set(t):
             raise ScoreError(f"style: a target is {{measure: a name, min: and/or max: a number}}, not {t!r}")
         if set(t) - set(_TARGET):
-            raise ScoreError(f"style: target {t['measure']}: unknown key {min(set(t) - set(_TARGET))!r}")
+            raise ScoreError(f"style: target {t['measure']}: unknown key {min(set(t) - set(_TARGET), key=str)!r}")
         for key in ("min", "max"):
             v = t.get(key, 0.0)
             if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
@@ -430,6 +443,18 @@ def merged(style: Mapping[str, Any], over: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _laid(style: Mapping[str, Any], over: Mapping[str, Any]) -> dict[str, Any]:
+    """`merged`, with an element strength of `rough` as what it is: the rough block's amount."""
+    rough = over.get("elements", {}).get("rough")
+    return merged(merged(style, {} if rough is None else {"rough": {"amount": rough}}), over)
+
+
+def kept_options(value: Any) -> dict[str, float]:
+    """The options a performed score keeps (`OPTIONS`) as a file gives them, or a ScoreError."""
+    _check("options", value, _BLOCKS["options"])
+    return {str(k): float(v) for k, v in value.items()}
+
+
 def resolved(name: str, over: Mapping[str, Any] | None = None, singer: Singer | None = None) -> dict[str, Any]:
     """The style as it is sung: the named one, what it says for this voice and for a bake, and `over` (what a feel
     file's `style:` says, which has the last word)."""
@@ -438,10 +463,10 @@ def resolved(name: str, over: Mapping[str, Any] | None = None, singer: Singer | 
     # a bake is sung by Toki 1.5's voicebank, whatever voice plans it
     voice = "toki-1.5" if singer.openutau else singer.name
     for said in (style, over):
-        style = merged(style, {k: v for k, v in said.items() if k not in ("per_voice", "openutau")})
-        style = merged(style, (said.get("per_voice") or {}).get(voice, {}))
+        style = _laid(style, {k: v for k, v in said.items() if k not in ("per_voice", "openutau")})
+        style = _laid(style, (said.get("per_voice") or {}).get(voice, {}))
         if singer.openutau:
-            style = merged(style, said.get("openutau") or {})
+            style = _laid(style, said.get("openutau") or {})
     out: dict[str, Any] = copy.deepcopy(style)
     return out
 

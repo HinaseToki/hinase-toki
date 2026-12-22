@@ -72,6 +72,22 @@ def read(result: Mapping[str, Any], name: str) -> float:
     return float(at)
 
 
+STILL = 0.02  # a note whose level swings by less than this (a share) is still: what a ratio to it is read against
+
+
+def swing(styled: Mapping[str, Any], plain: Mapping[str, Any]) -> float:
+    """How many times as much the level swings on the notes made rough as on the same notes sung plain (`am_x`; the
+    median over them), nan where none was. The meter gives the two swings (`am`), and their difference."""
+    theirs = {n["index"]: n for n in plain["notes"]}
+    got = [
+        float(n["am"]) / max(float(theirs[n["index"]]["am"]), STILL)
+        for n in styled["notes"]
+        if "rough" in n.get("placed", ()) and n["index"] in theirs
+    ]
+    got = [x for x in got if x == x]
+    return float(np.median(got)) if got else float("nan")
+
+
 def rows(targets: Sequence[Mapping[str, Any]], styled: Any, change: Any) -> list[dict[str, Any]]:
     """Every target with what was got: `met`, `missed` or `not measured`."""
     out = []
@@ -123,7 +139,7 @@ def check(
     say(done.line)
     one = ms.measure(song.audio, song.plan, None, done.score, asked=asked(done.score), grid=score)
     two = ms.measure(plain.audio, plain.plan, None, score, grid=score)
-    change = ms.paired(one, two)
+    change = {"am_x": swing(one, two), **ms.paired(one, two)}
     guards = {k: read(one["take"], k) for k in ("clicks", "leaks", "high_ok")}
     return {
         "style": feel.manner,

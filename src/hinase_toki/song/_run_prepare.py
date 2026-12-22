@@ -44,23 +44,26 @@ def _perform(s: sp.Spec, score: Path) -> Path:
     choices it made (cover/feel.yaml); the score itself when the song is sung plain."""
     from .. import perform as pf
     from ..score import Score
+    from ..styles import OPTIONS
     from . import feel as fl
 
     written = Score.load(score)
     written.tempo = float(s.tempo)
     done = pf.perform(written, s.feel, **_voice_says(s))  # ten (tension) and gen where the voice takes them
+    for k, v in done.options.items():  # what a style asks of the voice, where the song left its setting alone
+        if s.voice.get(k) == sp.VOICE.get(k):
+            s.voice[k] = v
     if done.plain:
         if done.chosen:
             print(done.line, flush=True)
         return score
-    for k, v in done.options.items():  # what a style asks of the voice, where the song left its setting alone
-        if s.voice.get(k) == sp.VOICE.get(k):
-            s.voice[k] = v
     notes = list(done.score)
     if s.style.get("follow") and (s.reference or s.reference_vocal):  # a person's scoops are copied in the next
         for i, got in done.touched.items():  # step: the engine's guesses make room for them
-            if "scoop" in got and "scoop" not in done.pinned.get(i, set()):
-                notes[i] = notes[i].replace(scoop=None, scoop_ms=None)
+            mine = done.pinned.get(i, set())
+            gone = [k for k in ("scoop", "scoop_ms", "ovs") if k in got and k not in mine]
+            if gone:
+                notes[i] = notes[i].replace(**dict.fromkeys(gone))
     # the .txt the takes sing keeps no mark of who wrote a value. Where every ten in it is the engine's, the takes
     # are told so (takes.command): kept inside the tension the voice was trained on, as `toki sing` keeps it, and
     # not warned about. One ten of a person's (in the score, on a note in the feel file) and none is: all are
@@ -71,7 +74,9 @@ def _perform(s: sp.Spec, score: Path) -> Path:
     else:
         s.voice.pop("engine_ten", None)
     out = s.work / "score_0f.txt"
-    fl.bake(done.score._with(notes)).save(out)  # a .txt holds no curves: the fades as the notes' own level
+    sung = done.score._with(notes)
+    sung.meta.pop(OPTIONS, None)  # they are the song's own settings from here on (s.voice)
+    fl.bake(sung).save(out)  # a .txt holds no curves: the fades as the notes' own level
     done.save(s.work / "feel.yaml")
     print(done.line.split("; --feel plain")[0], flush=True)
     print(

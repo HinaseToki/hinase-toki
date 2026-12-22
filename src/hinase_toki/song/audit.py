@@ -505,7 +505,15 @@ def refine(
     same take comes out), and `audit`'s report with `refine`: {before, after, rounds, changed, softened, seed,
     phrases, feel}."""
     perform = getattr(voice, "perform", None)
-    done = perform(score, feel, tempo=sing.get("tempo"), seed=sing.get("seed")) if perform is not None else None
+    asked: dict[str, Any] = {}
+    if perform is not None and sing.get("options") is not None:
+        from ..perform import Feel
+
+        # a style reads the voice's settings (revision 1 is left as it was: the voice's own)
+        if Feel.parse(feel if feel is not None else getattr(voice, "feel", None)).rev > 1:
+            asked = {"options": sing["options"]}
+    tempo, seed = sing.get("tempo"), sing.get("seed")
+    done = perform(score, feel, tempo=tempo, seed=seed, **asked) if perform is not None else None
     if done is not None:
         score = done.score
         if getattr(done, "options", None):  # what a style asks of the voice's options

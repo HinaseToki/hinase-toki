@@ -235,6 +235,7 @@ def phrase_key(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> str:
             (n.lyric, n.midi, n.beats, sorted(n.expr.items()), n.phonemes, n.ph_len)
             + (() if n.written is None else (n.written,))
             + (("engine's ten",) if "ten" in n.auto else ())  # kept inside the voice's range; a person's is not
+            + _voice.held_keys(n)  # and so is what a style wrote
             for n in pl.notes
         ],
         pl.ph,
