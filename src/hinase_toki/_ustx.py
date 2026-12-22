@@ -709,4 +709,4 @@ def save(score: Score, path: Path) -> None:
         ],
         "wave_parts": [],
     }
-    Path(path).write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    Path(path).write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False), encoding="utf-8", newline="\n")

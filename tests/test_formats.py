@@ -310,11 +310,11 @@ def test_txt_and_toki_yaml_bytes_are_as_they_were(tmp_path):
     s.meta = {"voice": "toki-1.4", "seed": 3, "options": {"vowel_br": -6}}
     s.save(tmp_path / "p.txt")
     s.save(tmp_path / "p.toki.yaml")
-    assert (tmp_path / "p.txt").read_text(encoding="utf-8") == (
+    assert (tmp_path / "p.txt").read_bytes().decode("utf-8") == (  # the bytes: read_text would hide a CRLF
         "tempo: 120\ntempo: 90 at 1.5\nか A4 1 vib=0.3 dyn=-2.5\n- 0 0.5\nAP 0 0.25\n"
         "ら C5 2 rough=0.2 rough_type=breathy ph=r,a ph_len=0.04,\n"
     )
-    assert (tmp_path / "p.toki.yaml").read_text(encoding="utf-8") == (
+    assert (tmp_path / "p.toki.yaml").read_bytes().decode("utf-8") == (
         "tempo:\n- - 0.0\n  - 120.0\n- - 1.5\n  - 90.0\nvoice: toki-1.4\nseed: 3\noptions:\n  vowel_br: -6\n"
         "notes:\n- - か\n  - A4\n  - 1.0\n  - vib: 0.3\n    dyn: -2.5\n- - '-'\n  - 0\n  - 0.5\n- - AP\n  - 0\n"
         "  - 0.25\n- - ら\n  - C5\n  - 2.0\n  - rough: 0.2\n    rough_type: 1.0\n    phonemes:\n    - r\n    - a\n"

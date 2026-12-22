@@ -362,7 +362,7 @@ class Score(Sequence[Note]):
         if isinstance(self.tempo, list):
             extra = "".join(f"tempo: {bpm:g} at {b:g}\n" for b, bpm in self.tempo[1:])
             text = p.read_text(encoding="utf-8").splitlines(keepends=True)
-            p.write_text(text[0] + extra + "".join(text[1:]), encoding="utf-8")
+            p.write_text(text[0] + extra + "".join(text[1:]), encoding="utf-8", newline="\n")
 
     @property
     def tempo_map(self) -> list[tuple[float, float]]:

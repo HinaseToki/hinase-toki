@@ -9,10 +9,10 @@ rests of 0.25 s or more: what the engine always did, and the default of `toki si
 `few` (only in rests of 0.6 s or more), `none` (no breaths; a breath the score writes is a rest) or `score` (only
 the breaths the score writes, `AP`, as long as written). A take with the defaults is the same sample for sample.
 
-Apart from new covers (Sound changes, below), no sound changes: every score sings as in 17.1, except a `.ustx`
-with a TENC curve, overlapping notes or parts, or a first track without notes (see Changed); bakes with the defaults
-are byte for byte as before. (A slice of a score that has curves now sings them, as the whole score does; before,
-the slice lost them.)
+Apart from new covers and the fixes listed under Sound changes, below, no sound changes: every score sings as in
+17.1, except a `.ustx` with a TENC curve, overlapping notes or parts, or a first track without notes (see
+Changed); bakes with the defaults are byte for byte as before. (A slice of a score that has curves now sings them,
+as the whole score does; before, the slice lost them.)
 
 ### Added
 - `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where
@@ -183,6 +183,9 @@ the slice lost them.)
   `toki bake` pass it.
 - A score whose only sung note has no length (`か A4 0`) raises `the score has no notes to sing`; the performance
   engine divided by zero.
+- The snapshot suite compares the bytes of a written file (it compared the text, so a file with CRLF line ends
+  passed), and `Score.save` (.txt, .toki.yaml, .ustx) and `openutau.Project.save` write LF line ends on every
+  system (on Windows they wrote CRLF). `.gitattributes` keeps the snapshots and fixtures as they are on checkout.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
@@ -191,6 +194,17 @@ the slice lost them.)
   to 0.18 s before the next note (was 0.30 s, which kept room for the breath), as a rest inside a phrase already
   is. Which rests count as between phrases does not move with `lead` (`assemble.clean_rests`). `toki cover --breaths auto` writes none of it and
   gives the sound of before; a `song.yaml` already written is not changed. Not judged by ear.
+- **Fixes that change how some scores sing** (see Fixed; every other score sings sample for sample as before, and
+  the snapshots of the performance, the plan and the bakes are unchanged). None was judged by ear.
+  - A pause written as rests side by side, or as a rest and a written breath, is phrased by its whole length: it
+    separates phrases and takes a breath as one rest of that length does. To get the old phrasing, write the pause
+    as the pieces were judged: only the last piece counted for the breath.
+  - With a feel whose `breath` element is not 0.5, the breath before the first line of a score that starts with a
+    rest is shaped like every other breath (`--feel plain` sings as before).
+  - A `.ustx`: a note `AP` is a breath (sung as the breath policy says, not as a note on its tone), a curve is at
+    its default after its last point and each part's curve keeps to its part, and a phoneme override replaces the
+    phoneme at its index. A project `Score.save` wrote with 17.1 whose curve ends off its default before the end
+    now sings that curve as OpenUtau does; add a last point at the end to hold it.
 
 ## [17.1] - 2026-12-21
 

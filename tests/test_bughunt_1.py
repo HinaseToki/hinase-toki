@@ -849,6 +849,7 @@ def test_the_breath_element_shapes_a_written_breath_over_its_whole_length(voice_
     assert min(_dips(voice.perform(score, feel, options=SingOptions(breaths="score")))) == pytest.approx(2.0, abs=0.03)
 
 
+@pytest.mark.filterwarnings("error")  # no division by a line's length of zero on the way
 def test_a_score_whose_only_note_has_no_length_has_no_notes_to_sing(performer):
     for feel in (None, "plain", "lead"):
         with pytest.raises(ScoreError, match="no notes to sing"):
@@ -857,3 +858,43 @@ def test_a_score_whose_only_note_has_no_length_has_no_notes_to_sing(performer):
         performer.plan(Score([Note("か", "A4", 0), Note.rest(2), Note("か", "A4", 0)], 120))
     plan = performer.plan(Score([Note("か", "A4", 0), Note.rest(2), Note("か", "A4", 1)], 120))
     assert len(plan.phrases) == 1
+
+
+# ---------------------------------------------------------------- the bytes of a written file
+def test_the_snapshot_suite_compares_bytes_not_text(tmp_path, monkeypatch):
+    import sys
+
+    monkeypatch.syspath_prepend(str(__import__("pathlib").Path(__file__).parent / "snapshots"))
+    import test_snapshots as snap
+
+    assert not snap.UPDATE
+    for name in ("save.txt", "save.toki.yaml", "save.ustx"):
+        good = (snap.DATA / name).read_bytes()
+        (tmp_path / name).write_bytes(good)
+        snap.check_bytes(name, tmp_path / name)
+        (tmp_path / name).write_bytes(good.replace(b"\n", b"\r\n"))  # the same text, other bytes
+        with pytest.raises(pytest.fail.Exception, match="line end"):
+            snap.check_bytes(name, tmp_path / name)
+    sys.modules.pop("test_snapshots", None)
+
+
+def test_score_files_are_written_with_line_feeds_on_every_system(tmp_path, monkeypatch):
+    import io
+
+    from hinase_toki import openutau
+
+    seen = []
+    real = io.open
+
+    def opened(file, mode="r", *args, **kw):  # what Path.write_text opens the file with
+        if "w" in mode and "b" not in mode:
+            seen.append((str(file).rsplit(".", 1)[-1], kw.get("newline", args[3] if len(args) > 3 else None)))
+        return real(file, mode, *args, **kw)
+
+    monkeypatch.setattr(io, "open", opened)
+    s = Score([Note("か", "A4", 1)], [(0, 120), (1, 90)])
+    for name in ("s.txt", "s.toki.yaml", "s.ustx"):
+        s.save(tmp_path / name)
+    openutau.Project(120).save(tmp_path / "p.ustx")
+    assert seen and all(newline == "\n" for _, newline in seen), seen
+    assert {kind for kind, _ in seen} == {"txt", "yaml", "ustx"}

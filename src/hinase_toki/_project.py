@@ -141,4 +141,4 @@ def save(score: Score, path: Path) -> None:
         }
     if score.phrase_seeds:
         out["phrase_seeds"] = dict(score.phrase_seeds)
-    Path(path).write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    Path(path).write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False), encoding="utf-8", newline="\n")

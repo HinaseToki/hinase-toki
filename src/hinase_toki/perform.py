@@ -451,7 +451,8 @@ def sections(score: Score, *, gap: float = 0.25, least: float = 8.0) -> list[tup
     mid = np.array([(ln["a"] + ln["e"]) / 2 for ln in lines])
     span = np.array([ln["e"] - ln["a"] for ln in lines])
     near = np.abs(mid[:, None] - mid[None, :]) <= 6.0
-    smooth = (near * span[None, :] * mark[None, :]).sum(1) / (near * span[None, :]).sum(1)
+    weight = (near * span[None, :]).sum(1)  # 0 where every line near has no length (notes of 0 beats): its own mark
+    smooth = np.where(weight > 0, (near * span[None, :] * mark[None, :]).sum(1) / np.where(weight > 0, weight, 1), mark)
     kinds = ["out" if v >= 0.4 else "soft" if v <= -0.4 else "mid" for v in smooth]
     runs: list[list[Any]] = []  # [kind, first line, last line]
     for i, k in enumerate(kinds):

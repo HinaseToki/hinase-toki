@@ -249,7 +249,9 @@ class Project:
             "voice_parts": voice_parts,
             "wave_parts": wave_parts,
         }
-        Path(path).write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False, width=200), encoding="utf-8")
+        Path(path).write_text(
+            yaml.safe_dump(out, allow_unicode=True, sort_keys=False, width=200), encoding="utf-8", newline="\n"
+        )
 
     @classmethod
     def load(cls, path: str | Path, *, offset: float = 0.0) -> Project:

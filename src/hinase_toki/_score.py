@@ -147,7 +147,7 @@ def write_score(path: Path, notes: list[Note], tempo: float | None = None) -> No
                 raise ScoreError(f"note {lyric!r}: a .txt has no place for a lyric with both spaces and a quote")
             lyric = f'"{lyric}"'
         lines.append(f"{lyric} {midi_to_note(n.midi)} {n.beats:.6g}{kv}")
-    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def score_tempo(path: Path) -> float | None:
