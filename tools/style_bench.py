@@ -22,6 +22,11 @@ measure or every target, what was wanted, what each seed gave, the paired noise 
     below_noise          missed: the change is under 3 x the paired noise (or under the smallest audible step)
     missed               missed, and nothing above explains it
 
+The run passes (exit code 0) when every must target is met and no guard that was measured is tripped; a guard
+that was not measured (words and naturalness need models, squeaks, sung breaths and bad notes the [song] extra)
+is printed as "not measured". The pitch guard takes out the gesture asked of a note before it holds the note's
+pitch against the plain take's.
+
 A threshold is the largest of the target's own value, the smallest audible step (`AUDIBLE`) and 3 x the paired
 noise of the calibration (docs/data/calibration_<voice>.json; 0 until it is measured).
 
@@ -32,7 +37,8 @@ A targets file is a YAML list:
     - {measure: hnr, min: 15, abs: true}          # abs: the styled take's own number, not the change
     - {measure: harm.2, min: 1.5}                 # a band of `harm` or `noise`; gesture.scoop.gain likewise
 
-A target without `abs` is a change, styled less plain (`late`, `vib_share`, `scoop_share`, `vib_rate` as well);
+A target has a `min`, a `max` or both. A target without `abs` is a change, styled less plain (`late`,
+`vib_share`, `scoop_share`, `vib_rate` as well);
 `vib_recall` and `high_ok` are the styled take's own numbers either way. A measure a style places on some notes
 (`vib_cents`, `scoop`, `sub`, `am`) is read on the notes it was asked of; `late` on the line starts, against the
 score as it was written.
@@ -48,6 +54,7 @@ import argparse
 import json
 import os
 import sys
+import wave
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -94,13 +101,18 @@ def get(result: Mapping[str, Any], name: str) -> float:
     for part in name.split("."):
         if isinstance(at, Mapping):
             at = at.get(part)
-        elif isinstance(at, (list, tuple)) and part.isdigit() and int(part) < len(at):
+        elif isinstance(at, (list, tuple)) and _whole(part) and int(part) < len(at):
             at = at[int(part)]
         else:
             at = None
         if at is None:
             return float("nan")
     return float(at) if isinstance(at, (int, float, np.floating, np.integer)) else float("nan")
+
+
+def _whole(text: str) -> bool:
+    """Whether text is a whole number in the digits 0-9 (`str.isdigit` takes "²" as well, `int` does not)."""
+    return text.isascii() and text.isdigit()
 
 
 def audible(name: str) -> float:
@@ -163,9 +175,12 @@ def status(
 def load_targets(path: str | Path) -> list[dict[str, Any]]:
     import yaml
 
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or []
-    if not isinstance(raw, list) or not all(isinstance(t, dict) and "measure" in t for t in raw):
-        raise SystemExit(f"{path}: a targets file is a list of {{measure: ..., min: ..., max: ...}}")
+    try:
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError) as err:
+        raise SystemExit(f"{path}: not a targets file that can be read ({' '.join(str(err).split())})") from None
+    if not isinstance(raw, list) or not raw or not all(isinstance(t, dict) and "measure" in t for t in raw):
+        raise SystemExit(f"{path}: a targets file is a list of {{measure: ..., min: ..., max: ...}}, one or more")
     keys = {"measure", "min", "max", "must", "abs", "control", "guard"}
     for t in raw:
         name = t["measure"]
@@ -175,8 +190,12 @@ def load_targets(path: str | Path) -> list[dict[str, Any]]:
             if not isinstance(t.get(key, False), bool):
                 raise SystemExit(f"{path}: {name}: {key}: {t[key]!r} is not true or false")
         for key in ("min", "max"):
-            if t.get(key) is not None and (isinstance(t[key], bool) or not isinstance(t[key], (int, float))):
+            if t.get(key) is not None and (
+                isinstance(t[key], bool) or not isinstance(t[key], (int, float)) or not np.isfinite(t[key])
+            ):
                 raise SystemExit(f"{path}: {name}: {key}: {t[key]} is not a number")
+        if t.get("min") is None and t.get("max") is None:  # any value would meet it
+            raise SystemExit(f"{path}: {name}: a target has a min, a max or both")
         if t.get("min") is not None and t.get("max") is not None and t["min"] > t["max"]:
             raise SystemExit(f"{path}: {name}: min {t['min']} is over max {t['max']}")
         if not isinstance(name, str) or not known(name, bool(t.get("abs"))):
@@ -199,7 +218,7 @@ def known(name: str, of_take: bool) -> bool:
     """Whether a target can name this measure (`names`; N: a band of `BANDS`, KIND: a kind of gesture)."""
     parts = name.split(".")
     if parts[0] in ("harm", "noise"):
-        return len(parts) == 2 and parts[1].isdigit() and int(parts[1]) < len(ms.BANDS)
+        return len(parts) == 2 and _whole(parts[1]) and int(parts[1]) < len(ms.BANDS)
     if parts[0] == "gesture":
         return not of_take and len(parts) == 3 and bool(parts[1]) and parts[2] in ("gain", "r", "notes")
     return len(parts) == 1 and name in names(of_take)
@@ -356,23 +375,55 @@ def pair(voice: Any, score: Any, feel: Any, seed: int, *, mix: bool = False, pla
     }
 
 
+def steady_off(note: Mapping[str, Any]) -> float:
+    """A note's pitch on its steady part (cents from the note; `off`) with the gesture asked of it taken out: the
+    median over 30-90 % of the note of what was sung less the curve asked (a drop asked on a short line end lies
+    inside that stretch, and is no pitch that is off)."""
+    off = float(note["off"])
+    want = note.get("gesture")
+    if not np.isfinite(off) or not isinstance(want, Mapping) or want.get("cents") is None:
+        return off
+    trace, curve = np.asarray(note["trace"], float), np.asarray(want["cents"], float)
+    k = min(len(trace), len(curve))
+    asked = np.zeros(len(trace))
+    if want.get("anchor") == "end":
+        asked[len(trace) - k :] = curve[len(curve) - k :]
+    else:
+        asked[:k] = curve[:k]
+    t = (np.arange(len(trace)) + 0.5) * ms.THOP / SR
+    body = (t >= 0.3 * note["dur"]) & (t <= 0.9 * note["dur"]) & np.isfinite(trace)
+    if not body.any():
+        return off
+    return off - float(np.median(trace[body])) + float(np.median((trace - asked)[body]))
+
+
+def pitch_off(styled: Sequence[Mapping[str, Any]], plain: Sequence[Mapping[str, Any]]) -> tuple[float, int]:
+    """(the furthest a styled note's steady pitch lies from the plain take's same note, cents, the gesture asked
+    taken out; how many notes the plain take's pitch is read on and the styled take's is not: not sung)."""
+    theirs = {n["index"]: n for n in plain}
+    both = [(steady_off(n), float(theirs[n["index"]]["off"])) for n in styled if n["index"] in theirs]
+    away = [abs(a - b) for a, b in both if np.isfinite(a) and np.isfinite(b)]
+    return (max(away) if away else 0.0), sum(1 for a, b in both if np.isfinite(b) and not np.isfinite(a))
+
+
 def guards(mine: Mapping[str, Any], base: Mapping[str, Any], styled: Any, plain: Any) -> dict[str, Any]:
-    """The guards that need no model: each {"value", "ok"}. Words (CER) and naturalness (SingMOS) need a
-    recogniser and a judge and are named as not measured. The true peak is the take's before the mix: the mix's
+    """The guards that need no model: each {"value", "ok"}; `ok` None: not measured. Words (CER) and naturalness
+    (SingMOS) need a recogniser and a judge and are named as not measured. The pitch is held against the plain
+    take's with the gesture asked taken out (`pitch_off`); a note plain sings and the styled take does not
+    trips `pitch_read`. The true peak is the take's before the mix: the mix's
     voice chain ends at full scale whatever goes in."""
-    theirs = {n["index"]: n for n in plain["notes"]}
-    off = [abs(n["off"] - theirs[n["index"]]["off"]) for n in styled["notes"] if n["index"] in theirs]
-    worst = float(np.nanmax(off)) if len(off) and np.isfinite(off).any() else 0.0
+    worst, unread = pitch_off(styled["notes"], plain["notes"])
     gain = 20 * np.log10(max(mine["song"].gain, 1e-9) / max(base["song"].gain, 1e-9))
     peak = true_peak(mine.get("dry", mine["audio"]))
     high = styled["take"]["high_ok"]
     out: dict[str, Any] = {
         "pitch_cents": {"value": round(worst, 1), "ok": worst <= 50.0},
+        "pitch_read": {"value": unread, "ok": unread == 0},
         "high_ok": {"value": None if np.isnan(high) else high, "ok": bool(np.isnan(high) or high == 1.0)},
         "clicks": {"value": styled["take"]["clicks"], "ok": styled["take"]["clicks"] == 0},
         "leaks": {"value": styled["take"]["leaks"], "ok": styled["take"]["leaks"] == 0},
-        "ceiling_gain": {"value": round(float(gain), 2), "ok": gain >= -1.0},
-        "true_peak": {"value": round(peak, 2), "ok": peak < -0.1},
+        "ceiling_gain": {"value": round(float(gain), 2), "ok": bool(gain >= -1.0)},
+        "true_peak": {"value": round(peak, 2), "ok": bool(peak < -0.1)},
         "cer": {"value": None, "ok": None, "note": "not measured: needs the recognisers"},
         "mos": {"value": None, "ok": None, "note": "not measured: needs the judge"},
     }
@@ -409,12 +460,16 @@ def bench(
     tripped: Sequence[str] = (),
 ) -> dict[str, Any]:
     """A way of singing against the plain voice over the seeds: {"rows": [a target or measure with its values
-    and status], "guards": {name: ok over every seed}, "pairs": [what `pair` gives, a seed], "passed"}."""
+    and status], "guards": {name: ok over every seed; None: not measured}, "pairs": [what `pair` gives, a seed],
+    "passed" (every must target met and no guard tripped; None without targets)}."""
     pairs = [pair(voice, score, feel, int(seed), mix=mix) for seed in seeds]
     noise = dict((calibration or {}).get("paired_noise") or {})
     band = dict((calibration or {}).get("seed_band") or {})
-    held = {name: all(p["guards"][name]["ok"] is not False for p in pairs) for name in pairs[0]["guards"]}
-    failed = [*tripped, *[name for name, ok in held.items() if not ok]]
+    held: dict[str, bool | None] = {}
+    for name in pairs[0]["guards"]:  # tripped on any seed: False; not measured on any: None
+        oks = [p["guards"][name]["ok"] for p in pairs]
+        held[name] = False if any(ok is False for ok in oks) else None if any(ok is None for ok in oks) else True
+    failed = [*tripped, *[name for name, ok in held.items() if ok is False]]
     wanted = list(targets) if targets else [{"measure": name} for name in IDENTITY]
     rows = []
     for t in wanted:
@@ -434,7 +489,9 @@ def bench(
                 "status": status(t, values, float(noise.get(name, 0.0)), at_limit, failed) if targets else "-",
             }
         )
-    passed = all(r["status"] == "met" for r in rows if r["must"]) and all(held.values()) if targets else None
+    passed = None
+    if targets:
+        passed = all(r["status"] == "met" for r in rows if r["must"]) and all(ok is not False for ok in held.values())
     return {"rows": rows, "guards": held, "pairs": pairs, "passed": passed, "calibrated": bool(noise)}
 
 
@@ -456,12 +513,17 @@ def table(result: Mapping[str, Any]) -> list[str]:
             f"{name:<16}{wanted:>16}  {got:<28}{num(r['median']):>8}{num(r['noise']):>7}{num(r['seed_band']):>7}"
             f"  {r['status']}"
         )
-    out.append("guards: " + ", ".join(f"{k} {'ok' if ok else 'TRIPPED'}" for k, ok in result["guards"].items()))
-    out.append("        words (cer) and naturalness (mos) are not measured here")
+    said = {True: "ok", False: "TRIPPED", None: "not measured"}
+    out.append("guards: " + ", ".join(f"{k} {said[ok]}" for k, ok in result["guards"].items()))
+    unmeasured = {k for k, ok in result["guards"].items() if ok is None}
+    if unmeasured & {"cer", "mos"}:
+        out.append("        words (cer) and naturalness (mos) are not measured here: they need models")
+    if unmeasured - {"cer", "mos"}:
+        out.append(f"        {', '.join(sorted(unmeasured - {'cer', 'mos'}))}: not measured without the [song] extra")
     if not result["calibrated"]:
         out.append("noise bands: not measured yet (--calibrate): thresholds are the targets' and the audible steps")
     if result["passed"] is not None:
-        out.append("passed: every must target met and no guard tripped" if result["passed"] else "not passed")
+        out.append("passed: every must target met and no measured guard tripped" if result["passed"] else "not passed")
     return out
 
 
@@ -583,6 +645,11 @@ def calibrate(
         if name not in known_steps:
             raise SystemExit(f"{name}: no such step of the calibration; the steps: {', '.join(known_steps)}")
     data = _stored(path) if path.exists() else stub(str(voice.info.name))
+    if data.get("voice") != str(voice.info.name):  # its bands would be given to the other voice
+        raise SystemExit(
+            f"{path}: the calibration of voice {data.get('voice')!r}, not of {voice.info.name!r}: "
+            "give this voice its own file (--out)"
+        )
     data.pop("note", None)
     score = score if score is not None else toki.Score.load(BENCH_A)
     plain: dict[str, Any] | None = None
@@ -625,7 +692,8 @@ def _stored(path: Path) -> dict[str, Any]:
         raise SystemExit(
             f"{path}: not a calibration file that can be read ({err}); move it away to start again"
         ) from None
-    if not isinstance(data, dict) or not isinstance(data.get("steps", {}), dict) or "status" not in data:
+    steps = data.get("steps", {}) if isinstance(data, dict) else None
+    if not isinstance(steps, dict) or not all(isinstance(s, dict) for s in steps.values()) or "status" not in data:
         raise SystemExit(
             f"{path}: not a calibration file (no `status` and `steps`); move it away to start again"
         ) from None
@@ -735,7 +803,7 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("feel", nargs="?", help="the way of singing to measure: a manner, manner:strength or a feel file")
     ap.add_argument("--voice", help="a voice folder, or a voice's name")
     ap.add_argument("--seeds", default="1,2,3")
-    ap.add_argument("--score", type=Path, default=BENCH_A, help="the score sung (default: bench A)")
+    ap.add_argument("--score", type=Path, help="the score sung (default: bench A)")
     ap.add_argument("--mix", action="store_true", help="measure after the mix's voice chain ([song] extra)")
     ap.add_argument("--targets", type=Path, help="a targets file (YAML): each target gets a status")
     ap.add_argument("--at-limit", default="", help="controls that stand at their limit, comma separated")
@@ -792,7 +860,7 @@ def _slice(score: Any, beats: str | None) -> Any:
 def seeds_of(text: str) -> list[int]:
     """`--seeds`: whole numbers from 1, separated by commas."""
     parts = [s.strip() for s in text.split(",") if s.strip()]
-    if not parts or not all(s.isdigit() and int(s) >= 1 for s in parts):
+    if not parts or not all(_whole(s) and int(s) >= 1 for s in parts):
         raise SystemExit(f"--seeds: whole numbers from 1 separated by commas (1,2,3), not {text!r}")
     return [int(s) for s in parts]
 
@@ -840,12 +908,25 @@ def _special(a: argparse.Namespace, voice: Any) -> int | None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    a = _parser().parse_args(argv)
+    """The command; what the engine refuses by name (a score, a voice, a way of singing) ends it with that
+    message, not with a traceback."""
+    from hinase_toki.errors import TokiError
+
+    try:
+        return _main(_parser().parse_args(argv))
+    except TokiError as err:
+        raise SystemExit(str(err)) from None
+
+
+def _main(a: argparse.Namespace) -> int:
     _there(a)
     if a.offline:
-        if a.score == BENCH_A:
+        if a.score is None:
             raise SystemExit("--offline: --score SCORE, the score the take was sung from")
-        audio, sr = read_wav(a.offline)
+        try:
+            audio, sr = read_wav(a.offline)
+        except (OSError, EOFError, ValueError, wave.Error) as err:
+            raise SystemExit(f"--offline: {a.offline}: not a wav that can be read ({err})") from None
         if sr != SR:
             raise SystemExit(f"--offline: a {SR} Hz take, not {sr}")
         if len(audio) < SR // 10:
@@ -855,23 +936,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not a.voice:
         raise SystemExit("--voice VOICE: a voice folder or a voice's name")
     seeds = seeds_of(a.seeds)
+    targets = load_targets(a.targets) if a.targets else None
     if a.ablate:
         _slice(toki.Score([]), a.beats) if a.beats else None  # said before a model is loaded
+        if a.out:
+            try:
+                a.out.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as err:
+                raise SystemExit(f"--out: {a.out}: its folder cannot be made ({err})") from None
+    elif a.feel and not a.calibrate and a.identify is None:
+        from hinase_toki import perform
+
+        perform.Feel.parse(a.feel)  # an unknown way of singing is said before a model is loaded
     voice = toki.load(a.voice)
     done = _special(a, voice)
     if done is not None:
         return done
     if not a.feel:
         raise SystemExit("a way of singing to measure: python tools/style_bench.py lead --voice VOICE")
-    score = toki.Score.load(a.score)
-    feel = with_sections(a.feel, SECTIONS_A if a.score.resolve() == BENCH_A else None)
+    path = a.score or BENCH_A
+    score = toki.Score.load(path)
+    feel = with_sections(a.feel, SECTIONS_A if path.resolve() == BENCH_A else None)
     result = bench(
         voice,
         score,
         feel,
         seeds,
         mix=a.mix,
-        targets=load_targets(a.targets) if a.targets else None,
+        targets=targets,
         calibration=load_calibration(voice),
         at_limit=[s for s in a.at_limit.split(",") if s],
         tripped=[s for s in a.tripped.split(",") if s],

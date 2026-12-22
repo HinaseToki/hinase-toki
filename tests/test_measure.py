@@ -817,3 +817,114 @@ def test_a_formant_shift_is_read_on_three_pitches_a_vowel(percent, tracts):
 
     got = ms.paired(take(1 + percent / 100), take(1.0))
     assert got["formant"] == pytest.approx(percent, abs=0.7) and got["formant_pitches"] == 3
+
+
+# ---------------------------------------------------------------- a vibrato beside what else a style puts on the note
+RECIPES = [  # (s, vibrato, scoop): lead, sweet, enka and a narrow one, on held notes of three lengths
+    (1.0, (5.2, 40, 0.35), (100, 110)),
+    (0.7, (5.2, 40, 0.35), (150, 110)),
+    (1.5, (5.2, 40, 0.35), (220, 200)),
+    (1.0, (4.9, 32, 0.42), (80, 160)),
+    (1.0, (5.2, 20, 0.35), (100, 110)),
+    (1.0, (5.0, 110, 0.6), (220, 200)),
+]
+
+
+@pytest.mark.parametrize("dur, vib, scoop", RECIPES)
+def test_a_vibrato_is_read_on_a_note_that_scoops_in(dur, vib, scoop):
+    got = one(62, dur, vib=vib, scoop=scoop).measure(asked={0: {"vib": {"rate": vib[0]}}})["notes"][0]
+    assert got["vib"] is True
+    assert got["vib_rate"] == pytest.approx(vib[0], abs=0.2)
+    assert got["vib_cents"] == pytest.approx(vib[1], abs=5.0)  # the vibrato's swing, not the scoop's way in
+    assert got["vib_delay"] == pytest.approx(vib[2], abs=0.05)
+    assert got["scoop"] == pytest.approx(scoop[0], abs=8.0)
+
+
+@pytest.mark.parametrize("step", [2, 5, 9])
+@pytest.mark.parametrize("cents", [20, 40])
+def test_a_vibrato_is_read_on_a_note_that_comes_up_from_the_note_before(step, cents):
+    line = Take(0.0)
+    line.add(62 - step, 0.5, last=False, fall=1.0)
+    line.add(62, 1.0, first=False, rise=1.0, vib=(5.2, cents, 0.35), scoop=(step * 100, 60))
+    got = line.measure(asked={1: {"vib": {"rate": 5.2}}})["notes"][1]
+    assert got["vib"] is True and got["vib_cents"] == pytest.approx(cents, abs=5.0)
+    assert got["vib_delay"] == pytest.approx(0.35, abs=0.05)
+
+
+@pytest.mark.parametrize("scoop", [(100, 110), (150, 110), (220, 200)])
+@pytest.mark.parametrize("dur", [0.7, 1.0])
+def test_a_scoop_alone_is_no_vibrato_and_has_no_extent(dur, scoop):
+    plain = one(62, dur).measure()
+    for asked in (None, {0: {"vib": {"rate": 5.2}}}):
+        styled = one(62, dur, scoop=scoop).measure(asked=asked)
+        assert styled["notes"][0]["vib"] is False and styled["notes"][0]["vib_cents"] < 5.0
+        assert ms.paired(styled, plain)["vib_cents"] == pytest.approx(0.0, abs=5.0)
+
+
+def _dropping(dur, vib, drop):
+    """A note with a drop at its end (cents, s), sung as asked, and a vibrato before it."""
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    curve = np.full(n, 62.0)
+    if vib:
+        curve += vib[1] / 100 * np.sin(2 * np.pi * vib[0] * (t - vib[2])) * (t >= vib[2])
+    if drop:
+        curve -= drop[0] / 100 * 0.5 * (1 - np.cos(np.pi * np.clip((t - (dur - drop[1])) / drop[1], 0, 1)))
+    out = Take()
+    out.audio += [0.1 * voice(curve) * np.clip(t / 0.01, 0, 1) * np.clip((dur - t) / 0.03, 0, 1), np.zeros(SR // 8)]
+    out.curve += [curve, np.zeros(SR // 8)]
+    out.notes.append(ms.Span(0, 0.15, 0.15 + dur, 62, "a", 0.15, True, True, 0.0, "a", 0.15 + dur, None))
+    return out.measure(asked={0: {"vib": {"rate": vib[0]}}} if vib else None)["notes"][0]
+
+
+@pytest.mark.parametrize("drop", [(300, 0.2), (200, 0.12)])
+@pytest.mark.parametrize("dur, vib", [(1.0, (5.2, 40, 0.35)), (1.5, (5.2, 40, 0.35)), (1.5, (5.2, 50, 0.45))])
+def test_a_vibrato_is_read_on_a_note_that_drops_at_its_end(dur, vib, drop):
+    """rock, growl and shout drop the line's last note, which is a held one with a vibrato."""
+    got = _dropping(dur, vib, drop)
+    assert got["vib"] is True and got["vib_rate"] == pytest.approx(vib[0], abs=0.2)
+    assert got["vib_cents"] == pytest.approx(vib[1], abs=5.0)  # not the drop's way out
+    assert got["vib_delay"] == pytest.approx(vib[2], abs=0.05)
+    alone = _dropping(dur, None, drop)
+    assert alone["vib"] is False and alone["vib_cents"] < 5.0
+
+
+@pytest.mark.parametrize("vib", [(5.0, 110, 0.6), (5.2, 40, 0.0), (6.5, 110, 0.1)])
+def test_a_vibrato_that_runs_to_the_notes_end_or_from_its_start_is_no_way_in_or_out(vib):
+    got = one(62, 1.0, vib=vib).measure(asked={0: {"vib": {"rate": vib[0]}}})["notes"][0]
+    assert got["vib"] is True and got["vib_cents"] == pytest.approx(vib[1], abs=5.0)
+    assert got["vib_delay"] == pytest.approx(vib[2], abs=0.05)
+
+
+@pytest.mark.parametrize("midi", [57, 62, 67])
+@pytest.mark.parametrize("vib", [(5.2, 50, 0.45), (5.2, 40, 0.35), (5.2, 110, 0.6), (5.0, 110, 0.0)])
+def test_a_vibrato_is_no_subharmonic(midi, vib):
+    """`sub` gates the rough styles, and they put a vibrato on the same held notes."""
+    plain = one(midi, 1.0).measure(noise=3e-4)
+    styled = one(midi, 1.0, vib=vib).measure(noise=3e-4, asked={0: {"vib": {"rate": vib[0]}, "rough": True}})
+    assert styled["notes"][0]["sub"] < -50.0
+    assert ms.paired(styled, plain)["sub"] == pytest.approx(0.0, abs=3.0)
+
+
+@pytest.mark.parametrize("vib", [None, (5.2, 50, 0.45), (5.0, 110, 0.0)])
+@pytest.mark.parametrize("under", [-30, -20, -10])
+def test_a_subharmonic_is_read_with_and_without_a_vibrato(vib, under):
+    def take(db):
+        n = SR
+        t = np.arange(n) / SR
+        curve = np.full(n, 57.0)
+        if vib:
+            curve += vib[1] / 100 * np.sin(2 * np.pi * vib[0] * (t - vib[2])) * (t >= vib[2])
+        y = voice(curve) + (10 ** (db / 20) * voice(curve - 12) if db is not None else 0.0)  # an octave under
+        y = 0.1 * y * np.clip(t / 0.01, 0, 1) * np.clip((1.0 - t) / 0.03, 0, 1)
+        out = Take()
+        out.audio += [y, np.zeros(int(0.15 * SR))]
+        out.curve += [curve, np.zeros(int(0.15 * SR))]
+        out.notes.append(ms.Span(0, 0.15, 1.15, 57, "a", 0.15, True, True, 0.0, "a", 1.15, None))
+        return out.measure(noise=3e-4)
+
+    straight = one(57, 1.0).measure(noise=3e-4)
+    got = take(under)["notes"][0]["sub"]
+    assert got == pytest.approx(under - 4.5, abs=1.5)  # its odd harmonics lie halfway, under the voice's own
+    assert ms.paired(take(under), straight)["sub"] > 20.0
+    assert take(None)["notes"][0]["sub"] < -50.0

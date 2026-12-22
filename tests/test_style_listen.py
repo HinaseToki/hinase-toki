@@ -155,3 +155,35 @@ def test_answers_that_are_not_answers_are_refused_by_name(tmp_path, capsys):
     for seeds in ("", "one", "0"):
         with pytest.raises(SystemExit, match="--seeds"):
             sl.main(["shout", "--voice", "none", "--out", str(tmp_path / "o"), "--seeds", seeds])
+
+
+def test_a_page_of_more_takes_needs_two_of_every_three():
+    def run(takes, right):
+        key = {"code": "c", "style": "shout", "takes": [{"take": k, "styled": "A"} for k in range(takes)]}
+        rows = [
+            {"take": k, "name": "shout" if k < right else "lead", "processed": "no" if k < right else "yes"}
+            for k in range(takes)
+        ]
+        return sl.verdict({"code": "c", "answers": rows}, key)
+
+    assert run(10, 2)["passed"] is False and run(10, 2)["needed"] == 7 and run(10, 2)["count"] == 2
+    assert run(10, 6)["passed"] is False and run(10, 7)["passed"] is True
+    assert run(3, 2)["passed"] is True and run(3, 2)["needed"] == 2 and run(3, 1)["passed"] is False
+    assert run(4, 2)["passed"] is False and run(4, 3)["passed"] is True and run(6, 4)["passed"] is True
+    assert run(2, 2)["passed"] is True and run(1, 1)["passed"] is False  # never fewer than two
+
+
+def test_answers_whose_take_is_no_number_are_refused_by_name(tmp_path, capsys):
+    key = {"code": "c", "style": "shout", "takes": [{"take": k, "styled": "A"} for k in range(3)]}
+    for take in ([0], {"a": 1}, "0", None, True, 1.5):
+        with pytest.raises(ValueError, match="not what the page saves"):
+            sl.verdict({"code": "c", "answers": [{"take": take, "name": "shout", "processed": "no"}]}, key)
+    with pytest.raises(ValueError, match="the key is not"):
+        sl.verdict({"code": "c", "answers": []}, {**key, "takes": [{"take": [0], "styled": "A"}]})
+    answers, keyfile = tmp_path / "a.json", tmp_path / "k.json"
+    answers.write_text(json.dumps({"code": "c", "answers": [{"take": [0]}]}), encoding="utf-8")
+    keyfile.write_text(json.dumps(key), encoding="utf-8")
+    with pytest.raises(SystemExit, match="a.json: the answers are not what the page saves"):
+        sl.main(["--verdict", str(answers), "--key", str(keyfile)])
+    with pytest.raises(SystemExit, match="--seeds"):
+        sl.main(["shout", "--takes", str(tmp_path), "--out", str(tmp_path / "o"), "--seeds", "\u00b2"])

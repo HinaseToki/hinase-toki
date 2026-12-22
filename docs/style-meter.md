@@ -76,6 +76,16 @@ What to know when reading the numbers:
   (`glide`) are not counted in `scoop_share`.
 - **An octave** over or under the pitch asked fills the comb the pitch is read with. The meter tells them apart
   by the odd harmonics (empty an octave over) and by what stands halfway between the harmonics (an octave under).
+- **A vibrato beside a scoop or a drop.** The way into a note (a scoop, the way up from the note before) and
+  the way out of it (a drop at a line's end) are no swing of a vibrato: nothing is read before the pitch has
+  arrived within 25 cents of where it stays or after it has left, and the extent is the late part's. A vibrato
+  of 20 to 110 cents planted behind a scoop of 80 to 220 cents reads within 5 cents and 50 ms of its delay; a
+  scoop or a drop alone reads no extent. What is left over: a scoop that takes half of a 0.5 s note leaves 10 to
+  20 cents, and a vibrato that has a cycle and a half or less between its delay and a drop (50 cents from
+  0.45 s on a 1 s note that drops over its last 0.2 s) reads up to 8 cents low.
+- **`sub`** is read along the note's own pitch (the slow movement of its cycles' length is taken out first), so
+  a vibrato on the note is no subharmonic: planted vibratos of 40 to 110 cents move it by under 1 dB at a
+  noise 60 dB down, and a voice planted an octave under reads the same with and without one.
 - **A vibrato** has to hold a cycle and a half in the late part of the note, be mostly one sine, and reach 10
   cents each way. The plain voice gives a long note a gentle vibrato by itself (the `vibrato` option), which
   the meter finds: `vib_share` of a plain take is not 0.
@@ -101,7 +111,8 @@ The two scores:
 A targets file is a list. A target is a change, styled less plain (`late`, `vib_share`, `scoop_share` and
 `vib_rate` as well); `abs` takes the styled take's own number instead. `vib_recall` and `high_ok` are the styled
 take's own either way. A measure a style places on some notes only (`vib_cents`, `scoop`, `sub`, `am`) is read on
-the notes it was asked of, `late` on the line starts. A name that is no measure is refused.
+the notes it was asked of, `late` on the line starts. A name that is no measure is refused, and so are a
+target with neither `min` nor `max` (any value would meet it) and a file that holds no target.
 
 ```yaml
 - {measure: presence, min: 2.5, must: true, control: pres}
@@ -123,10 +134,14 @@ calibration. A target whose range holds zero ("within 1.5 dB") and an absolute o
 | `below_noise` | missed: the change is under 3 times the paired noise, or under the audible step |
 | `missed` | missed, and nothing above explains it |
 
-The guards the bench checks by itself: every note within 50 cents of where the plain take has it, `high_ok`,
-no clicks, no leaks, no squeaks, no sung breaths, no more bad notes than plain, the render's ceiling gain no
-more than 1 dB under plain's, the true peak under -0.1 dBFS. Words (CER) and naturalness (SingMOS) need a
-recogniser and a judge; the bench names them as not measured. With `--mix` the true peak is still the take's
+The guards the bench checks by itself: every note within 50 cents of where the plain take has it on its steady
+part, the gesture asked of the note taken out (`pitch_cents`: a drop asked on a short line end is no pitch that
+is off); every note the plain take sings read in the styled take as well (`pitch_read`); `high_ok`, no clicks,
+no leaks, no squeaks, no sung breaths, no more bad notes than plain, the render's ceiling gain no more than 1 dB
+under plain's, the true peak under -0.1 dBFS. Words (CER) and naturalness (SingMOS) need a recogniser and a
+judge, and squeaks, sung breaths and bad notes the [song] extra: a guard that was not measured is printed as
+"not measured" (`null` in `--json`), never as ok, and is not held against the way of singing. The bench passes
+when every must target is met and no measured guard is tripped. With `--mix` the true peak is still the take's
 before the mix: the mix's voice chain ends at full scale whatever goes in (plain as well), so after it the peak
 says nothing about the way of singing.
 
@@ -171,4 +186,4 @@ One page a way of singing, needing nothing from the network: for each of three t
 take as A and B in an order drawn for each, and three questions (which is the styled one, which way of singing
 is it among sixteen, does it sound processed). The file names say nothing; the key lies beside the page. A take
 counts when the way of singing was named right and "processed" was answered no; two of three have to count (a
-page of one take cannot pass).
+page of one take cannot pass; of a page of more takes, two thirds of them).

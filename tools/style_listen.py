@@ -35,7 +35,8 @@ NAMES = (
     "lead", "sweet", "bright", "rock", "shout", "close", "clear", "husky",
     "belt", "falsetto", "soft", "whisper", "cute", "ballad", "enka", "growl",
 )  # fmt: skip
-NEEDED = 2  # takes that have to count, of three: a page of fewer takes passes with no fewer
+NEEDED = 2  # takes that have to count, of three: a page of fewer takes passes with no fewer, one of more with
+# two thirds of them
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Listening {code}</title>
@@ -118,16 +119,22 @@ def page(
     return target
 
 
+def _place(take: Any) -> bool:
+    """Whether `take` is a take's place on a page: a whole number."""
+    return isinstance(take, int) and not isinstance(take, bool)
+
+
 def verdict(answers: dict[str, Any], key: dict[str, Any]) -> dict[str, Any]:
     """What the answers say: for each take whether the way of singing was named right (`named`), whether it was
     heard as processed (`processed`), whether the styled take was told from the plain one (`told`), and `counts`
-    (named right and not processed); `passed`: `NEEDED` takes count (never fewer: one take cannot pass a way of
-    singing). ValueError for answers or a key that are not what the page saves."""
+    (named right and not processed); `passed`: two of three takes count (`needed`: two thirds of the page's
+    takes, never fewer than `NEEDED`: one take cannot pass a way of singing). ValueError for answers or a key
+    that are not what the page saves."""
     rows = answers.get("answers") if isinstance(answers, dict) else None
-    if not isinstance(rows, list) or not all(isinstance(a, dict) and "take" in a for a in rows):
+    if not isinstance(rows, list) or not all(isinstance(a, dict) and _place(a.get("take")) for a in rows):
         raise ValueError('the answers are not what the page saves: {"code": ..., "answers": [{"take": 0, ...}, ...]}')
     takes_of = key.get("takes") if isinstance(key, dict) else None
-    if not isinstance(takes_of, list) or not all(isinstance(t, dict) and "take" in t for t in takes_of):
+    if not isinstance(takes_of, list) or not all(isinstance(t, dict) and _place(t.get("take")) for t in takes_of):
         raise ValueError("the key is not a page's listen_<code>.key.json")
     if answers.get("code") != key.get("code"):
         raise ValueError(f"the answers are of page {answers.get('code')}, the key of page {key.get('code')}")
@@ -146,7 +153,8 @@ def verdict(answers: dict[str, Any], key: dict[str, Any]) -> dict[str, Any]:
             }
         )
     count = sum(t["counts"] for t in takes)
-    return {"style": key.get("style"), "takes": takes, "count": count, "needed": NEEDED, "passed": count >= NEEDED}
+    needed = max(NEEDED, -(-2 * len(takes) // 3))  # two of three: of a page of more takes, two thirds
+    return {"style": key.get("style"), "takes": takes, "count": count, "needed": needed, "passed": count >= needed}
 
 
 def sing(
@@ -209,7 +217,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "a way of singing and --out FOLDER: python tools/style_listen.py shout --voice VOICE --out listen/"
         )
     parts = [s.strip() for s in a.seeds.split(",") if s.strip()]
-    if not parts or not all(s.isdigit() and int(s) >= 1 for s in parts):
+    if not parts or not all(s.isascii() and s.isdigit() and int(s) >= 1 for s in parts):
         raise SystemExit(f"--seeds: whole numbers from 1 separated by commas (1,2,3), not {a.seeds!r}")
     if a.takes:
         takes = stored(a.takes)

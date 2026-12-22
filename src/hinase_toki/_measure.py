@@ -32,7 +32,8 @@ Per note (`notes`; nan where a measure has nothing to read):
                `STEADY`, 4 semitones a second) of 60 ms or more. Under 1 semitone a second, as first planned,
                a real plan's pitch leaves a steady stretch on 9 of bench A's 54 notes; under 4, on 36. A note
                with a vibrato has none.
-  jitter, shimmer, sub, am    `roughness` of the note (moved here from hinase_toki.song.human)
+  jitter, shimmer, sub, am    `roughness` of the note (moved here from hinase_toki.song.human); `sub` is read
+               along the note's own pitch, so that a vibrato is no subharmonic
   level        the note's level; `asked`: the level the score asks of it (`dyn`)
   attack       a line's first note: ms the vowel takes from 10 % to 90 % of its level (one value a millisecond),
                counted from the level its own consonant leaves before it
@@ -41,7 +42,9 @@ Per note (`notes`; nan where a measure has nothing to read):
                the same line (then that way in is the way between the notes, and no scoop for `scoop_share`)
   vib          whether a vibrato was found; `vib_rate` Hz, `vib_cents` each way, `vib_delay` s into the note,
                `lvib` dB each way of the level at that rate; `vib_asked` when the caller asked one of the note.
-               Looked for on notes of 0.5 s or more and on the notes asked; nan on the others
+               Looked for on notes of 0.5 s or more and on the notes asked; nan on the others. The way into
+               the note (a scoop, the way up from the note before) and the way out of it (a drop) are not
+               read as a swing of it
   late         ms the vowel starts after the note's written start (from the plan's phoneme times; against the
                score as it was written when `grid` is given: a performance moves the notes it sings)
   high_ok      a note at A5 or above: whether the harmonics stand at the pitch asked (a comb, not a pitch
@@ -112,6 +115,7 @@ THOP = 256  # samples between two values of the sung pitch `track` reads (5.8 ms
 HELD = 0.5  # a note this long (s) can carry a vibrato
 SCOOP = 40.0  # cents under itself a note comes in to count as scooped
 VIB_LEAST = 10.0  # cents each way: under it a wobble is not a vibrato
+ARRIVED = 25.0  # cents: a pitch this far from where it stays is on its way in, or out
 HIGH = 81  # A5: from here a pitch tracker is not trusted, the comb is
 EDGE = 0.03  # s kept between what is read of a vowel and the consonants beside it (the noise is read over 93 ms)
 STEADY = 4.0  # semitones a second: a pitch that moves less is steady enough to read `hnr` and `cpp` on
@@ -170,11 +174,38 @@ def hnr(x: Array, sr: int, f0: float) -> float:
     return float(np.median(out)) if out else float("nan")
 
 
+def _along_pitch(x: Array, sr: int, f0: float) -> Array:
+    """x read along its own pitch, so that the pitch stands at f0 throughout: the slow movement of its cycles'
+    length (a vibrato, a drift: what stays after a median over five cycles and a mean over 30 ms) is taken out
+    by reading x faster or slower; what moves from one cycle to the next (jitter, a subharmonic) stays. x itself
+    where its cycles cannot be read."""
+    low = _band(x, sr, 0.6 * f0, 1.6 * f0)
+    up = np.flatnonzero((low[:-1] < 0) & (low[1:] >= 0))
+    if len(up) < 8:
+        return x
+    at = up + low[up] / (low[up] - low[up + 1])
+    periods = np.diff(at) / sr
+    ok = (periods > 0.6 / f0) & (periods < 1.6 / f0)
+    if ok.sum() < 6:
+        return x
+    mid = 0.5 * (at[:-1] + at[1:])
+    hz = 1.0 / np.interp(mid, mid[ok], periods[ok])
+    pad = np.pad(hz, 2, mode="edge")
+    hz = np.median(np.stack([pad[i : i + len(hz)] for i in range(5)]), axis=0)
+    per_sample = np.interp(np.arange(len(x)), mid, hz)
+    per_sample = _mean_over(per_sample, int(0.03 * sr))
+    turns = np.concatenate([[0.0], np.cumsum(per_sample[:-1])]) / sr  # cycles sung up to each sample
+    even = np.arange(0.0, turns[-1], f0 / sr)  # the same cycles at f0
+    out: Array = np.interp(even, turns, x)
+    return out
+
+
 def roughness(audio: Array, start: float, end: float, sr: int, f0: float) -> dict[str, float]:
     """A voiced stretch (start..end s) measured: jitter (%, local: the mean change of the period from one cycle to
     the next against the mean period), shimmer (%, the same of the cycles' level), hnr (dB), modulation (the
     level's movement at 30-80 Hz against its mean, 0..1) and sub (dB: the energy halfway between the harmonics
-    against the harmonics). f0: its pitch in Hz."""
+    against the harmonics, read along the stretch's own pitch: a vibrato moves it by under 1 dB). f0: its pitch
+    in Hz."""
     x = np.asarray(audio, float)[int(start * sr) : int(end * sr)]
     if not f0 > 0 or not np.isfinite(f0) or len(x) < int(8 * sr / f0):
         return {k: float("nan") for k in ("f0", "jitter", "shimmer", "hnr", "modulation", "sub")}
@@ -188,8 +219,9 @@ def roughness(audio: Array, start: float, end: float, sr: int, f0: float) -> dic
     f = np.fft.rfftfreq(len(env), 1 / sr)
     band = (f >= 30) & (f <= min(80.0, 0.45 * f0))
     modulation = float(2 * np.sqrt((spec[band] ** 2).sum()) / (np.hanning(len(env)).sum() * env.mean() + 1e-12))
-    full = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
-    ff = np.fft.rfftfreq(len(x), 1 / sr)
+    even = _along_pitch(x, sr, f0)  # a vibrato would carry the upper harmonics into the halfway bins
+    full = np.abs(np.fft.rfft(even * np.hanning(len(even)))) ** 2
+    ff = np.fft.rfftfreq(len(even), 1 / sr)
     k_max = int(min(4000.0, sr / 2 - f0) / f0)
     on = sum(full[np.abs(ff - k * f0) < 0.08 * f0].sum() for k in range(1, k_max + 1))
     half = sum(full[np.abs(ff - (k + 0.5) * f0) < 0.08 * f0].sum() for k in range(0, k_max))
@@ -719,7 +751,8 @@ def vibrato(
     filter at the rate asked (searched within 1.5 Hz of it; 4 to 8 Hz without one). Returns `vib` (found: 10 cents
     or more each way, and the wobble mostly one sine), `vib_rate` (Hz), `vib_cents` (each way, where it has grown),
     `vib_delay` (s from the first value to where it reaches half of that) and `lvib` (dB each way the level moves
-    at that rate; `level`: dB at the same times). The late part of the note has to hold a cycle and a half of it."""
+    at that rate; `level`: dB at the same times). The late part of the note has to hold a cycle and a half of it,
+    and the extent is that part's: the way in (a scoop) and the way out (a drop) are no swing of it (`ARRIVED`)."""
     none = {"vib": False, "vib_rate": NAN, "vib_cents": NAN, "vib_delay": NAN, "lvib": NAN}
     x = np.asarray(cents, float)
     ok = np.isfinite(x)
@@ -738,26 +771,58 @@ def vibrato(
     tail = t >= min(0.4 * t[-1], t[-1] - 0.3)
     low = max(3.0, centre - 1.5) if centre >= 3.0 else max(0.5, centre - 1.5)
     grid = np.arange(low, centre + 1.5 + 1e-9, 0.02) if rate else np.arange(4.0, 8.0 + 1e-9, 0.02)
-    win = np.hanning(int(tail.sum()) + 2)[1:-1]
-    seg = (wob[tail] - wob[tail].mean()) * win
-    amp = np.abs(np.exp(-2j * np.pi * grid[:, None] * t[tail][None, :]) @ seg)
-    j = int(np.argmax(amp))
-    found = float(grid[j])
-    if 0 < j < len(grid) - 1:
-        a, b, c = amp[j - 1], amp[j], amp[j + 1]
-        found += 0.02 * float(0.5 * (a - c) / (a - 2 * b + c)) if a - 2 * b + c != 0 else 0.0
-    wob = x - _mean_over(x, int(round(1 / (found * hop))))
+    rough = wob  # the wobble before the rate is known
+    idx = np.arange(len(x))
+    late = int(np.argmax(tail))
+    part, arrived, left = tail, 0, len(x)
+    for again in (False, True):
+        win = np.hanning(int(part.sum()) + 2)[1:-1]
+        seg = (rough[part] - rough[part].mean()) * win
+        amp = np.abs(np.exp(-2j * np.pi * grid[:, None] * t[part][None, :]) @ seg)
+        j = int(np.argmax(amp))
+        found = float(grid[j])
+        if 0 < j < len(grid) - 1:
+            a, b, c = amp[j - 1], amp[j], amp[j + 1]
+            found += 0.02 * float(0.5 * (a - c) / (a - 2 * b + c)) if a - 2 * b + c != 0 else 0.0
+        cycle = int(round(1 / (found * hop)))
+        line = _mean_over(x, cycle)  # the pitch without the vibrato: a mean over a cycle
+        wob = x - line
+        seg = (wob[part] - wob[part].mean()) * win  # the late part of the note: is it one sine at that rate?
+        swing = 2 * abs(complex(np.exp(-2j * np.pi * found * t[part]) @ seg)) / float(win.sum())
+        if again:
+            break
+        # the way in (a scoop, the way up from the note before) and the way out (a drop at the note's end) are
+        # no swing of a vibrato: nothing is read before the pitch has arrived at where it stays or after it has
+        # left. Where it stays: the mean over a whole cycle (at the note's ends the first and the last whole one:
+        # over a part of a cycle a vibrato's own mean is not zero). A vibrato that sets in within the first
+        # cycle moves that mean by up to 0.64 of its swing; one that sets in later, not from the first value on.
+        half = cycle // 2
+        whole = line.copy()
+        if len(x) > cycle:
+            whole[:half], whole[len(x) - cycle + half :] = line[half], line[len(x) - cycle + half]
+        away = np.abs(whole - float(np.median(whole[part]))) >= max(ARRIVED, 0.8 * swing)
+        if late and away[0]:
+            there = int(np.argmin(away[:late])) if not away[:late].all() else late
+            arrived = min(there + half, late)
+        if away[-1] and not away[late:].all():
+            left = max(int(np.flatnonzero(~away)[-1]) + 1 - half, late + 1)
+        if left == len(x) or int((tail & (idx < left)).sum()) < 4:
+            left = len(x)
+            break  # the late part is read whole
+        part = tail & (idx < left)  # without the way out: the rate and the swing are read again
+    wob[:arrived] = 0.0
+    wob[left:] = 0.0
     extent = _demod(wob, t, found, hop)
-    top = float(np.percentile(extent, 80))
+    top = float(np.percentile(extent[part], 80))
     if top < VIB_LEAST:
         return {**none, "vib_cents": round(top, 1)}
-    grown = extent >= 0.7 * top
-    first = int(np.argmax(extent >= 0.5 * top))
-    seg = (wob[tail] - wob[tail].mean()) * win  # the late part of the note: is it one sine at that rate?
-    swing = 2 * abs(complex(np.exp(-2j * np.pi * found * t[tail]) @ seg)) / float(win.sum())
+    first = late + int(np.argmax(extent[late:left] >= 0.7 * top))
+    while first > arrived and extent[first - 1] >= 0.5 * top:  # back to where it reached half
+        first -= 1
+    grown = (extent >= 0.7 * top) & (idx >= first) & (idx < left)
     pure = (swing**2 / 2) * float((win**2).sum()) / max(float(seg @ seg), 1e-9)
     peaked = 0 < j < len(grid) - 1  # a rate at the edge of the search is a drift, not a vibrato
-    cycles_read = found * float(t[tail][-1] - t[tail][0])
+    cycles_read = found * float(t[part][-1] - t[part][0])
     out: dict[str, Any] = {
         "vib": bool(swing >= 0.5 * VIB_LEAST and pure >= 0.4 and peaked and cycles_read >= 1.5),
         "vib_rate": round(found, 2),
