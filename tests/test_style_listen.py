@@ -126,3 +126,32 @@ def test_the_command_sings_or_takes_stored_takes_and_gives_the_verdict(tmp_path,
     rows[0]["processed"] = rows[1]["processed"] = "yes"
     answers.write_text(json.dumps({"code": key["code"], "answers": rows}), encoding="utf-8")
     assert sl.main(["--verdict", str(answers), "--key", str(key_path)]) == 1
+
+
+def test_one_take_is_not_enough_to_pass():
+    key = {"code": "k", "style": "shout", "takes": [{"take": 0, "styled": "A"}]}
+    one = sl.verdict({"code": "k", "answers": [{"take": 0, "styled": "A", "name": "shout", "processed": "no"}]}, key)
+    assert one["count"] == 1 and one["passed"] is False and one["needed"] == 2
+    two = {"code": "k", "style": "shout", "takes": [{"take": i, "styled": "A"} for i in range(2)]}
+    rows = [{"take": i, "styled": "A", "name": "shout", "processed": "no"} for i in range(2)]
+    assert sl.verdict({"code": "k", "answers": rows}, two)["passed"] is True  # two that count, of two
+
+
+def test_answers_that_are_not_answers_are_refused_by_name(tmp_path, capsys):
+    key = {"code": "k", "style": "shout", "takes": [{"take": i, "styled": "A"} for i in range(3)]}
+    for answers in ({"code": "k", "answers": "yes"}, {"code": "k", "answers": ["shout"]}, {"code": "k"}, ["k"]):
+        with pytest.raises(ValueError, match="answers"):
+            sl.verdict(answers, key)
+    with pytest.raises(ValueError, match="key"):
+        sl.verdict({"code": "k", "answers": []}, {"code": "k", "style": "shout", "takes": "all"})
+    a, k = tmp_path / "a.json", tmp_path / "k.json"
+    a.write_text('{"code": "k", "answers": "yes"}', encoding="utf-8")
+    k.write_text(json.dumps(key), encoding="utf-8")
+    with pytest.raises(SystemExit, match="a.json: .*answers"):
+        sl.main(["--verdict", str(a), "--key", str(k)])
+    a.write_text('{"code": "k", "ans', encoding="utf-8")
+    with pytest.raises(SystemExit, match="a.json: not JSON"):
+        sl.main(["--verdict", str(a), "--key", str(k)])
+    for seeds in ("", "one", "0"):
+        with pytest.raises(SystemExit, match="--seeds"):
+            sl.main(["shout", "--voice", "none", "--out", str(tmp_path / "o"), "--seeds", seeds])

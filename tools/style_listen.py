@@ -12,7 +12,7 @@ drawn for each) and asks which of the two is the styled one, which way of singin
 whether it sounds processed; "Save the answers" writes `answers_<code>.json`.
 
 The verdict (`--verdict`): a take counts when the way of singing was named right and "sounds processed" was
-answered no; the way of singing passes when 2 of its 3 takes count.
+answered no; the way of singing passes when 2 of its takes count (of 3; a page of one take cannot pass).
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ NAMES = (
     "lead", "sweet", "bright", "rock", "shout", "close", "clear", "husky",
     "belt", "falsetto", "soft", "whisper", "cute", "ballad", "enka", "growl",
 )  # fmt: skip
-NEEDED = 2  # takes that have to count, of three
+NEEDED = 2  # takes that have to count, of three: a page of fewer takes passes with no fewer
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Listening {code}</title>
@@ -121,14 +121,21 @@ def page(
 def verdict(answers: dict[str, Any], key: dict[str, Any]) -> dict[str, Any]:
     """What the answers say: for each take whether the way of singing was named right (`named`), whether it was
     heard as processed (`processed`), whether the styled take was told from the plain one (`told`), and `counts`
-    (named right and not processed); `passed`: `NEEDED` takes count."""
+    (named right and not processed); `passed`: `NEEDED` takes count (never fewer: one take cannot pass a way of
+    singing). ValueError for answers or a key that are not what the page saves."""
+    rows = answers.get("answers") if isinstance(answers, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(a, dict) and "take" in a for a in rows):
+        raise ValueError('the answers are not what the page saves: {"code": ..., "answers": [{"take": 0, ...}, ...]}')
+    takes_of = key.get("takes") if isinstance(key, dict) else None
+    if not isinstance(takes_of, list) or not all(isinstance(t, dict) and "take" in t for t in takes_of):
+        raise ValueError("the key is not a page's listen_<code>.key.json")
     if answers.get("code") != key.get("code"):
         raise ValueError(f"the answers are of page {answers.get('code')}, the key of page {key.get('code')}")
-    given = {a["take"]: a for a in answers.get("answers", [])}
+    given = {a["take"]: a for a in rows}
     takes = []
     for t in key["takes"]:
         a = given.get(t["take"], {})
-        named, processed = a.get("name") == key["style"], a.get("processed")
+        named, processed = a.get("name") == key.get("style"), a.get("processed")
         takes.append(
             {
                 "take": t["take"],
@@ -139,7 +146,7 @@ def verdict(answers: dict[str, Any], key: dict[str, Any]) -> dict[str, Any]:
             }
         )
     count = sum(t["counts"] for t in takes)
-    return {"style": key["style"], "takes": takes, "count": count, "passed": count >= min(NEEDED, len(takes)) > 0}
+    return {"style": key.get("style"), "takes": takes, "count": count, "needed": NEEDED, "passed": count >= NEEDED}
 
 
 def sing(
@@ -185,13 +192,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     if a.verdict:
         if not a.key:
             raise SystemExit("--verdict: --key FILE, the page's listen_<code>.key.json")
-        got = verdict(json.loads(a.verdict.read_text(encoding="utf-8")), json.loads(a.key.read_text(encoding="utf-8")))
+        read = []
+        for path in (a.verdict, a.key):
+            try:
+                read.append(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError) as err:
+                raise SystemExit(f"{path}: not JSON that can be read ({err})") from None
+        try:
+            got = verdict(read[0], read[1])
+        except ValueError as err:
+            raise SystemExit(f"{a.verdict}: {err}") from None
         print(json.dumps(got, indent=1))
         return 0 if got["passed"] else 1
     if not a.style or not a.out:
         raise SystemExit(
             "a way of singing and --out FOLDER: python tools/style_listen.py shout --voice VOICE --out listen/"
         )
+    parts = [s.strip() for s in a.seeds.split(",") if s.strip()]
+    if not parts or not all(s.isdigit() and int(s) >= 1 for s in parts):
+        raise SystemExit(f"--seeds: whole numbers from 1 separated by commas (1,2,3), not {a.seeds!r}")
     if a.takes:
         takes = stored(a.takes)
         if not takes:
@@ -199,8 +218,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif a.voice:
         import hinase_toki as toki
 
-        seeds = [int(s) for s in a.seeds.split(",") if s.strip()]
-        takes = sing(toki.load(a.voice), a.style, a.out / "takes", seeds, a.score)
+        takes = sing(toki.load(a.voice), a.style, a.out / "takes", [int(s) for s in parts], a.score)
     else:
         raise SystemExit("--voice VOICE (the takes are sung) or --takes FOLDER (they are there)")
     name = Path(a.style).name.split(".")[0].split(":")[0]

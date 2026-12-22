@@ -15,13 +15,23 @@ def hz_of(midi):
     return 440.0 * 2.0 ** ((np.asarray(midi, float) - 69.0) / 12.0)
 
 
-def envelope(f, shift=1.0):
+# five vowels' tracts: (Hz, width, gain) of each resonance
+TRACTS = {
+    "a": ((800.0, 90.0, 1.0), (1300.0, 110.0, 0.6), (2900.0, 160.0, 0.35), (3900.0, 200.0, 0.2)),
+    "i": ((320.0, 70.0, 1.0), (2500.0, 140.0, 0.5), (3200.0, 160.0, 0.35), (3900.0, 200.0, 0.2)),
+    "u": ((350.0, 70.0, 1.0), (1300.0, 120.0, 0.45), (2600.0, 160.0, 0.25), (3700.0, 200.0, 0.15)),
+    "e": ((520.0, 80.0, 1.0), (2000.0, 130.0, 0.55), (2800.0, 160.0, 0.35), (3900.0, 200.0, 0.2)),
+    "o": ((500.0, 80.0, 1.0), (900.0, 100.0, 0.6), (2800.0, 160.0, 0.3), (3800.0, 200.0, 0.15)),
+}
+
+
+def envelope(f, shift=1.0, tract=FORMANTS):
     """A vocal tract: four resonances over a floor; shift moves them all up the frequency axis."""
     f = np.asarray(f, float) / shift
-    return sum(g / np.sqrt(1 + ((f - c) / w) ** 2) for c, w, g in FORMANTS) + 0.02
+    return sum(g / np.sqrt(1 + ((f - c) / w) ** 2) for c, w, g in tract) + 0.02
 
 
-def voice(midi, amps=None, shift=1.0, top=6000.0):
+def voice(midi, amps=None, shift=1.0, top=6000.0, tract=FORMANTS):
     """A source-filter tone on the pitch curve `midi` (a value a sample). amps: the harmonics' amplitudes in
     place of the tract's (then the level does not move with the pitch)."""
     hz = hz_of(midi)
@@ -29,9 +39,17 @@ def voice(midi, amps=None, shift=1.0, top=6000.0):
     y = np.zeros(len(hz))
     count = len(amps) if amps is not None else int(top / hz.min())
     for k in range(1, count + 1):
-        a = amps[k - 1] if amps is not None else envelope(k * hz, shift) / k
+        a = amps[k - 1] if amps is not None else envelope(k * hz, shift, tract) / k
         y += a * np.sin(k * phase)
     return y
+
+
+def hiss(n, lowest=3000.0, seed=3):
+    """n samples of noise from `lowest` Hz up, at a level (rms) of 1."""
+    spec = np.fft.rfft(np.random.default_rng(seed).standard_normal(n))
+    spec[np.fft.rfftfreq(n, 1 / SR) < lowest] = 0
+    out = np.fft.irfft(spec, n)
+    return out / np.sqrt(np.mean(out**2))
 
 
 class Take:
@@ -42,11 +60,16 @@ class Take:
 
     def add(
         self, midi, dur, *, amps=None, shift=1.0, vib=None, scoop=None, rise=10.0, fall=30.0, lvib=0.0, db=0.0,
-        asked=0.0, sung=None, late=0.0, first=True, last=True, sound="a",
+        asked=0.0, sung=None, late=0.0, first=True, last=True, sound="a", tract=FORMANTS, cons=None, onset=None,
+        grid=None,
     ):  # fmt: skip
         """vib: (Hz, cents each way, s it starts at). scoop: (cents, ms; or a curve in cents). rise, fall: ms of
         the level's straight ramps. lvib: dB each way with the vibrato. sung: the pitch really sung when it is
-        not the one asked. late: s the sound starts after the note."""
+        not the one asked. late: s the sound starts after the note. cons: (s, dB) the next note's consonant as a
+        plan lays it, inside the end of this note: a hiss that long, that far under (or over) the vowel, the
+        voice over where it starts and the pitch asked running on through it. onset: (ms, level against the
+        vowel's, voiced) this note's own consonant, in the rest before the note up to where the vowel starts.
+        grid: s the note was written at before a performance moved it to where it is."""
         n = int(dur * SR)
         t = np.arange(n) / SR
         curve = np.full(n, float(midi))
@@ -60,11 +83,25 @@ class Take:
             curve += cents / 100 * swing
         level = np.clip((t - late) / (rise / 1000), 0, 1) * np.clip((dur - t) / (fall / 1000), 0, 1)
         level = level * 10 ** ((db + lvib * swing) / 20)
-        y = 0.1 * voice(curve if sung is None else np.full(n, float(sung)), amps, shift) * level
+        y = 0.1 * voice(curve if sung is None else np.full(n, float(sung)), amps, shift, tract=tract) * level
         at = sum(len(x) for x in self.audio) / SR
+        until = None
+        if cons is not None:
+            k = int(cons[0] * SR)
+            rms = np.sqrt(np.mean(y[int(0.1 * n) : int(0.5 * n)] ** 2))
+            y = y * (1 - np.clip((np.arange(n) - (n - k)) / (0.005 * SR), 0, 1))  # the voice is over in 5 ms
+            y[n - k :] += hiss(k) * rms * 10 ** (cons[1] / 20)
+            until = at + dur - cons[0]
         self.notes.append(
-            ms.Span(len(self.notes), at, at + dur, int(midi), sound, at + late, first, last, asked, sound)
+            ms.Span(len(self.notes), at, at + dur, int(midi), sound, at + late, first, last, asked, sound, until, grid)
         )
+        if onset is not None:
+            k = int(onset[0] / 1000 * SR)
+            rms = np.sqrt(np.mean(y[int(0.3 * n) : int(0.7 * n)] ** 2))
+            before = (
+                np.sqrt(2) * np.sin(2 * np.pi * float(hz_of(midi)) * np.arange(k) / SR) if onset[2] else hiss(k, 0.0)
+            )
+            self.audio[-1][len(self.audio[-1]) - k :] += before * rms * onset[1]
         self.audio += [y, np.zeros(int(self.gap * SR))]
         self.curve += [curve, np.zeros(int(self.gap * SR))]
         return self
@@ -441,3 +478,342 @@ def test_a_song_of_the_stand_in_voice_is_measured_with_its_plan(voice):
     assert ms.spans(other, song.plan)[0].vowel == 0.0  # a plan of another score is not used
     flat = ms.measure(song.audio, None, None, score)  # and without a plan the notes' own pitch is the guide
     assert all(abs(n["off"] - 20.0) <= 5.0 for n in flat["notes"])
+
+
+# ---------------------------------------------------------------- what a sung line does to the measures
+def _hnr_noise(take, hnr):
+    """White noise that far under the take's first note."""
+    return float(np.sqrt(np.mean(take.audio[1][: len(take.audio[1]) // 2] ** 2) / 10 ** (hnr / 10)))
+
+
+@pytest.mark.parametrize("dur, cons", [(0.2, 0.06), (0.4, 0.1), (0.5, 0.16), (1.0, 0.16)])
+def test_a_vowel_is_read_up_to_where_the_next_notes_consonant_starts(dur, cons):
+    alone = Take().add(64, dur, rise=5.0, fall=5.0, cons=(cons, -200.0))  # the same vowel, nothing after it
+    sigma = _hnr_noise(alone, 30.0)
+    followed = Take().add(64, dur, rise=5.0, fall=5.0, cons=(cons, -15.0))  # an s 15 dB under the vowel
+    assert followed.notes[0].vowel_end == pytest.approx(followed.notes[0].end - cons)
+    a, b = alone.measure(noise=sigma)["notes"][0], followed.measure(noise=sigma)["notes"][0]
+    for key in ("noise_hi", "air", "level", "presence", "h1h2", "off"):
+        assert b[key] == pytest.approx(a[key], abs=0.5), key
+    assert b["noise"][2:4] == pytest.approx(a["noise"][2:4], abs=0.5)
+    if dur >= 0.4:  # long enough to hold a steady stretch: the noise planted in the vowel is what is read
+        assert b["hnr"] == pytest.approx(30.0, abs=0.5)
+        # a vowel this short holds two or three windows of the noise: one draw of it scatters by 0.3 dB
+        read = [followed.measure(noise=sigma, seed=seed)["notes"][0]["noise_hi"] for seed in (1, 2, 3, 4)]
+        assert np.mean(read) == pytest.approx(10 * np.log10(sigma**2 * 6000 / (SR / 2)), abs=0.5)
+    unknown = Take().add(64, dur, rise=5.0, fall=5.0, cons=(cons, -15.0))
+    unknown.notes[0] = ms.Span(*[getattr(unknown.notes[0], k) for k in ("index", "start", "end", "midi", "lyric")],
+                               unknown.notes[0].vowel, True, True, 0.0)  # fmt: skip
+    blind = unknown.measure(noise=sigma)["notes"][0]  # without the vowel's end the consonant is read with it
+    assert blind["noise_hi"] > a["noise_hi"] + 3.0
+
+
+def test_the_vowels_end_is_the_plans_and_without_a_plan_the_notes(voice):
+    N = toki.Note
+    score = toki.Score([N("か", "A4", 1), N("ぜ", "C5", 3), N("す", "D5", 2), N.rest(1)], tempo=120)
+    song = voice.sing(score)
+    notes = ms.spans(score, song.plan)
+    said = ms.phones(song.plan)
+    z, s = (next(p for p in said if p[0] == ph) for ph in ("z", "s"))
+    assert z[1] < notes[0].end and s[1] < notes[1].end  # the next note's consonant lies inside the note before
+    assert notes[0].vowel_end == pytest.approx(z[1]) and notes[1].vowel_end == pytest.approx(s[1])
+    assert notes[2].vowel_end == pytest.approx(notes[2].end, abs=0.02)  # a line's last vowel runs to its end
+    a, b = ms._vowel_part(notes[1])
+    assert notes[1].vowel + ms.EDGE <= a and b <= s[1] - ms.EDGE + 1e-9
+    assert all(n.vowel_end is None for n in ms.spans(score))
+
+
+@pytest.mark.parametrize(
+    "midi, dur, vib", [(60, 0.7, (5.2, 40)), (60, 1.0, (4.9, 32)), (67, 0.7, (5.0, 110)), (72, 1.0, (5.2, 40))]
+)
+def test_a_vibrato_is_read_on_the_vowel_and_not_on_the_consonant_after_it(midi, dur, vib):
+    take = Take().add(midi, dur, vib=(vib[0], vib[1], 0.0), fall=5.0, cons=(0.08, -20.0))
+    got = take.measure(asked={0: {"vib": {"rate": vib[0]}}})["notes"][0]
+    assert got["vib"] is True
+    assert got["vib_rate"] == pytest.approx(vib[0], abs=0.2)
+    assert got["vib_cents"] == pytest.approx(vib[1], abs=5.0)
+    assert got["vib_delay"] == pytest.approx(0.0, abs=0.05)
+    assert np.isnan(got["trace"][-8:]).all()  # no pitch is read in the consonant
+
+
+@pytest.mark.parametrize("midi", [55, 56, 57, 58, 60])
+@pytest.mark.parametrize("vib", [(4.6, 20), (5.2, 20), (6.5, 20)])
+def test_a_short_low_notes_vibrato_is_found_and_its_fade_is_not_read_as_pitch(midi, vib):
+    got = one(midi, 0.6, vib=(vib[0], vib[1], 0.0)).measure(asked={0: {"vib": {"rate": vib[0]}}})["notes"][0]
+    assert got["vib"] is True
+    assert got["vib_rate"] == pytest.approx(vib[0], abs=0.2)
+    assert got["vib_cents"] == pytest.approx(vib[1], abs=5.0)
+    assert np.nanmax(np.abs(one(midi, 0.6).measure()["notes"][0]["trace"])) < 30.0  # a straight note, to its end
+
+
+@pytest.mark.parametrize("midi, hnr, cents", [(57, 40.0, 40), (57, 40.0, 110), (57, 30.0, 55), (69, 40.0, 110)])
+def test_a_vibrato_does_not_read_as_noise(midi, hnr, cents):
+    take = one(midi, 1.2, rise=5.0, fall=5.0, vib=(5.2, cents, 0.0))
+    sigma = _hnr_noise(take, hnr)
+    got = take.measure(noise=sigma)["notes"][0]
+    assert got["noise_hi"] == pytest.approx(10 * np.log10(sigma**2 * (8000 - 2000) / (SR / 2)), abs=0.5)
+    for band in (2, 3):
+        lo, hi = ms.BANDS[band]
+        assert got["noise"][band] == pytest.approx(10 * np.log10(sigma**2 * (hi - lo) / (SR / 2)), abs=0.5)
+
+
+@pytest.mark.parametrize("want", [10.0, 20.0, 30.0])
+def test_hnr_and_cpp_are_read_on_a_pitch_that_drifts_as_a_sung_notes_does(want):
+    n = int(1.0 * SR)
+    drift = 62 + 3.0 * np.arange(n) / SR  # 3 semitones a second: more than most of a real plan's notes move
+    amps = 1 / np.arange(1, 13)  # the same at every pitch: the level, and so the ratio planted, does not drift
+    take = one(62, 1.0, rise=1.0, fall=1.0)
+    take.audio[1], take.curve[1] = 0.1 * voice(drift, amps), drift
+    got = take.measure(noise=_hnr_noise(take, want))["notes"][0]
+    assert got["hnr"] == pytest.approx(want, abs=0.5) and np.isfinite(got["cpp"])
+    fast = one(62, 1.0, rise=1.0, fall=1.0)
+    fast.audio[1], fast.curve[1] = 0.1 * voice(62 + 6.0 * np.arange(n) / SR), 62 + 6.0 * np.arange(n) / SR
+    assert np.isnan(fast.measure()["notes"][0]["hnr"])  # past `STEADY`: not read
+
+
+ONSETS = [None, (40, 0.3, True), (80, 0.3, True), (30, 0.2, True), (40, 0.3, False), (100, 0.12, False)]
+
+
+@pytest.mark.parametrize("onset", ONSETS)
+def test_attack_is_the_vowels_own_rise_whatever_consonant_stands_before_it(onset):
+    got = Take(0.3).add(64, 0.8, rise=20.0, onset=onset).measure()["notes"][0]
+    assert got["attack"] == pytest.approx(16.0, abs=3.0)  # 10 to 90 % of a straight 20 ms ramp
+
+
+def test_late_is_read_against_the_written_grid_when_a_performance_moved_the_notes():
+    take = Take()
+    for late, moved in [(0.004, 0.012), (0.0, 0.009), (0.006, 0.015)]:
+        at = sum(len(x) for x in take.audio) / SR
+        take.add(62, 0.5, late=late, grid=at - moved)  # the note stands `moved` after where it was written
+    got = take.measure()
+    assert [n["late"] for n in got["notes"]] == pytest.approx([16.0, 9.0, 21.0], abs=0.2)
+    assert got["take"]["late"] == pytest.approx(16.0, abs=0.2)
+    assert got["take"]["onset_sd"] == pytest.approx(np.std([16.0, 9.0, 21.0]), abs=0.2)
+
+
+def test_spans_take_the_written_starts_from_the_written_score():
+    N = toki.Note
+    written = toki.Score([N("あ", "A4", 1), N.rest(1), N("あ", "C5", 2)], tempo=120)
+    moved = toki.Score([N.rest(0.02), N("あ", "A4", 1), N.rest(0.98), N("あ", "C5", 2)], tempo=120)
+    notes = ms.spans(moved, None, written)
+    assert [n.grid for n in notes] == pytest.approx([0.0, 1.0]) and notes[0].start == pytest.approx(0.01)
+    y = np.zeros(int(2.2 * SR), np.float32)
+    assert [n["late"] for n in ms.measure(y, None, None, moved, grid=written)["notes"]] == pytest.approx([10.0, 0.0])
+    other = toki.Score([N("あ", "A4", 1)], tempo=120)
+    assert [n.grid for n in ms.spans(moved, None, other)] == [None, None]  # other notes: nothing to read against
+
+
+def test_the_paired_extent_of_a_vibrato_is_read_on_the_notes_that_hold_one():
+    def take(cents, asked):
+        t = Take()
+        for i in range(10):
+            held = i % 4 == 1 or i == 9
+            t.add(62 + i % 5, 0.9 if held else 0.25, vib=(5.2, cents, 0.0) if cents and held else None)
+        return t.measure(asked={i: {"vib": {"rate": 5.2}} for i in (1, 5, 9)} if asked else None)
+
+    plain, styled = take(0, False), take(40, True)
+    assert [n["placed"] for n in styled["notes"][:2]] == [[], ["vib"]]
+    assert np.isnan(plain["notes"][0]["vib_cents"])  # a short note: no vibrato is looked for, so none is read
+    assert ms.paired(styled, plain)["vib_cents"] == pytest.approx(40.0, abs=5.0)
+    unasked = ms.paired(take(60, False), take(20, False))  # nothing asked: on the notes a vibrato was looked for
+    assert unasked["vib_cents"] == pytest.approx(40.0, abs=5.0)
+    assert unasked["vib_share"] == 0.0 and unasked["vib_rate"] == pytest.approx(0.0, abs=0.2)  # changes, both
+
+
+def test_a_vibrato_asked_of_a_short_note_is_held_against_a_plain_note_that_has_none():
+    plain = Take().add(62, 0.45).add(64, 0.3).measure()
+    styled = Take().add(62, 0.45, vib=(6.5, 40, 0.0)).add(64, 0.3).measure(asked={0: {"vib": {"rate": 6.5}}})
+    assert np.isnan(plain["notes"][0]["vib_cents"])  # under 0.5 s and not asked: not looked at
+    assert ms.paired(styled, plain)["vib_cents"] == pytest.approx(40.0, abs=5.0)
+
+
+def test_paired_late_is_read_on_the_line_starts():
+    def take(late):
+        t = Take(0.0)
+        for _line in range(3):
+            for i in range(6):
+                t.add(62 + i, 0.4, late=late if i == 0 else 0.0, first=i == 0, last=i == 5)
+            t.audio.append(np.zeros(SR // 2))
+            t.curve.append(np.zeros(SR // 2))
+        return t.measure()
+
+    got = ms.paired(take(0.05), take(0.0))
+    assert got["late"] == pytest.approx(50.0, abs=0.2)
+
+
+def test_a_placed_measure_is_read_on_the_notes_it_was_asked_of():
+    t = np.arange(int(0.5 * SR) // ms.THOP + 1) * ms.THOP / SR
+    curve = -150 * 0.5 * (1 + np.cos(np.pi * np.clip(t / 0.12, 0, 1)))
+    plain, styled = Take(), Take()
+    for i in range(8):
+        plain.add(62, 0.5)
+        styled.add(62, 0.5, scoop=(150, 120) if i in (2, 5) else None)
+    asked = {i: {"gesture": {"kind": "scoop", "cents": curve}} for i in (2, 5)}
+    got = ms.paired(styled.measure(asked=asked), plain.measure())
+    assert got["scoop"] == pytest.approx(150.0, abs=5.0)  # not the six notes that were left alone
+    assert got["scoop_share"] == pytest.approx(0.25)  # a change: plain scoops nowhere
+    assert ms.paired(styled.measure(), plain.measure())["scoop"] == pytest.approx(0.0, abs=5.0)  # none named: all
+    rough = ms.paired(styled.measure(asked={3: {"rough": True}}), plain.measure())
+    assert rough["notes"] == 8 and np.isfinite(rough["sub"])
+
+
+def test_the_way_up_from_the_note_before_is_not_a_scoop():
+    line = Take(0.0)
+    for i, midi in enumerate((57, 60, 64, 69, 72)):  # legato, rising: each note comes in from the one under it
+        way = (100.0 * (midi - (57, 57, 60, 64, 69)[i]), 80) if i else None
+        line.add(midi, 0.5, scoop=way, first=i == 0, last=i == 4, rise=1.0 if i else 10.0, fall=1.0 if i < 4 else 30.0)
+    got = line.measure()
+    assert [n["glide"] for n in got["notes"]] == [False, True, True, True, True]
+    assert all(n["scoop"] > 100 for n in got["notes"][1:])  # the way in is still read on the note
+    assert got["take"]["scoop_share"] == 0.0  # and not counted: no note of the line scoops
+    apart = Take().add(60, 0.6).add(64, 0.6, scoop=(120, 100))  # after a rest it is a scoop
+    assert apart.measure()["take"]["scoop_share"] == 0.5
+
+
+def test_a_plain_rising_line_of_the_stand_in_voice_scoops_nowhere(voice):
+    N = toki.Note
+    up = [N("あ", "A3", 1), N("あ", "C4", 1), N("な", "E4", 1), N("わ", "A4", 1), N("あ", "C5", 1), N("あ", "E5", 2)]
+    down = [N("あ", "E5", 1), N("あ", "C5", 1), N("な", "A4", 1), N("わ", "E4", 1), N("あ", "C4", 1), N("あ", "A3", 2)]
+    score = toki.Score([*up, N.rest(1), *down, N.rest(1)], tempo=120)
+    song = voice.sing(score, seed=1, feel="plain")
+    got = ms.measure(song.audio, song.plan, None, score)
+    assert sum(n["scoop"] >= ms.SCOOP for n in got["notes"]) >= 3  # the ways up read as coming in from under
+    assert got["take"]["scoop_share"] == 0.0
+
+
+@pytest.mark.parametrize("asked, sung", [(69, 57), (69, 81), (62, 74), (81, 93), (84, 96), (86, 98), (84, 72)])
+def test_a_note_sung_an_octave_off_is_read_an_octave_off(asked, sung):
+    k = np.arange(1, 13)
+    for amps in (None, 1 / k):
+        got = one(asked, 0.8, sung=sung, amps=amps).measure()["notes"][0]
+        assert got["off"] == pytest.approx(1200.0 * np.sign(sung - asked), abs=5.0)
+        assert got["high_ok"] is (False if asked >= ms.HIGH else None)
+        right = one(asked, 0.8, amps=amps).measure()["notes"][0]
+        assert abs(right["off"]) <= 5.0 and right["high_ok"] is (True if asked >= ms.HIGH else None)
+    guide = np.full(SR // HOP + 1, float(hz_of(asked)))
+    leap = ms.octaves(0.1 * voice(np.full(SR, float(sung))), guide)
+    assert np.median(leap[10:-10]) == np.sign(sung - asked)
+
+
+def test_a_high_note_that_is_not_sung_is_not_ok():
+    silent = Take().add(84, 0.6)
+    silent.audio[1] = np.zeros_like(silent.audio[1])
+    got = silent.measure()
+    assert got["notes"][0]["high_ok"] is False and got["take"]["high_ok"] == 0.0
+
+
+def test_a_breath_the_score_writes_is_not_a_leak():
+    N = toki.Note
+    score = toki.Score([N("あ", "A4", 2), N.rest(1), N("AP", None, 1), N("あ", "C5", 2), N.rest(3)], tempo=120)
+    assert ms.breaths(score) == [(1.5, 2.0)]
+    y = np.zeros(int(score.seconds * SR) + 2000)
+    t = np.arange(SR) / SR
+    for a, midi in ((0.0, 69), (2.0, 72)):
+        y[int(a * SR) : int(a * SR) + SR] = (
+            0.1 * voice(np.full(SR, float(midi))) * np.clip(t / 0.02, 0, 1) * np.clip((1.0 - t) / 0.05, 0, 1)
+        )
+    breath = hiss(SR // 2, 800.0) * 0.1 * 10 ** (-22 / 20) * np.hanning(SR // 2) * 1.6  # 22 dB under the voice
+    blown = y.copy()
+    blown[int(1.5 * SR) : int(1.5 * SR) + SR // 2] += breath
+    assert ms.measure(blown.astype(np.float32), None, None, score)["take"]["leaks"] == 0
+    leak = y.copy()  # the same sound where the score has a rest and no breath is a leak
+    leak[int(3.4 * SR) : int(3.4 * SR) + SR // 2] += breath
+    assert ms.measure(leak.astype(np.float32), None, None, score)["take"]["leaks"] == 1
+    from hinase_toki.song import audit
+
+    assert audit.audit(blown.astype(np.float32), score)["leaks"] == []  # as the audit counts them
+    assert len(audit.audit(leak.astype(np.float32), score)["leaks"]) == 1
+
+
+# ---------------------------------------------------------------- what a caller can hand in
+def _tone(seconds, hz=220.0):
+    t = np.arange(int(seconds * SR)) / SR
+    return (0.1 * sum(np.sin(2 * np.pi * k * hz * t) / k for k in range(1, 8))).astype(np.float32)
+
+
+NOTE = [ms.Span(0, 0.1, 1.1, 57, "a", 0.1, True, True, 0.0, "a")]
+
+
+@pytest.mark.parametrize("seconds", [0.0, 1 / SR, 0.01, 0.05])
+def test_a_take_shorter_than_a_window_measures_to_nothing_without_failing(seconds):
+    got = ms.measure(_tone(seconds), None, None, None, notes=NOTE)
+    assert len(got["notes"]) == 1 and np.isnan(got["notes"][0]["presence"]) and got["take"]["clicks"] == 0
+    assert ms.clicks(_tone(seconds), SR) == 0
+
+
+@pytest.mark.parametrize("rate", [1.0, 1.4, 2.0, -2.0, 0.0, 30.0, float("nan"), "5.5", "fast", None])
+def test_any_vibrato_rate_asked_is_searched_without_failing(rate):
+    got = ms.measure(_tone(1.3), None, None, None, notes=NOTE, asked={0: {"vib": {"rate": rate}}})["notes"][0]
+    assert got["vib"] is False and got["vib_asked"] is True  # a straight tone
+    assert ms.measure(_tone(1.3), None, None, None, notes=NOTE, asked={0: {"vib": None}})["notes"][0]["vib"] is False
+
+
+def test_a_slow_vibrato_is_found_at_the_rate_asked():
+    got = one(62, 3.0, vib=(1.4, 40, 0.0)).measure(asked={0: {"vib": {"rate": 1.4}}})["notes"][0]
+    assert got["vib"] is True and got["vib_rate"] == pytest.approx(1.4, abs=0.2)
+    assert got["vib_cents"] == pytest.approx(40.0, abs=5.0)
+
+
+@pytest.mark.parametrize("name", ["A6", "C7", "D7", "E7", "C8"])
+def test_a_very_high_note_is_measured_without_failing(name):
+    score = toki.Score([toki.Note("あ", name, 2)], tempo=120)
+    hz = 440 * 2 ** ((score[0].midi - 69) / 12)
+    t = np.arange(SR) / SR
+    y = 0.2 * sum(np.sin(2 * np.pi * k * hz * t) / k for k in range(1, 10) if k * hz < 21000)
+    got = ms.measure(y.astype(np.float32), None, None, score)["notes"][0]
+    assert abs(got["off"]) <= 5.0 and got["high_ok"] is True
+
+
+def test_what_the_meter_cannot_read_is_refused_by_name():
+    two = np.stack([_tone(1.3)] * 2, 1)
+    with pytest.raises(ValueError, match="one channel"):
+        ms.measure(two, None, None, None, notes=NOTE)
+    with pytest.raises(ValueError, match="one channel"):
+        ms.measure(two.T, None, None, None, notes=NOTE)
+    column = ms.measure(_tone(1.3)[:, None], None, None, None, notes=NOTE)["notes"][0]  # one channel, as a column
+    assert column["off"] == ms.measure(_tone(1.3), None, None, None, notes=NOTE)["notes"][0]["off"]
+    broken = _tone(1.3)
+    broken[5000] = np.inf
+    with pytest.raises(ValueError, match="not numbers"):
+        ms.measure(broken, None, None, None, notes=NOTE)
+    with pytest.raises(ValueError, match="mapping"):
+        ms.measure(_tone(1.3), None, None, None, notes=NOTE, asked={0: "vib"})
+
+
+@pytest.mark.parametrize("f0", [np.zeros(0), np.full(20, 220.0), np.full(120, np.nan), np.full(120, -220.0)])
+def test_a_pitch_that_is_none_reads_as_none(f0):
+    got = ms.measure(_tone(1.3), None, f0, None, notes=NOTE)
+    assert len(got["notes"]) == 1
+    huge = ms.measure(_tone(1.3), None, np.full(120, 30000.0), None, notes=NOTE)["notes"][0]
+    assert np.isnan(huge["presence"])  # past what the spectrum holds: nothing is read
+
+
+def test_the_pieces_take_what_they_are_handed():
+    assert np.isnan(ms.hnr(_tone(1.0), SR, 0.0)) and np.isnan(ms.roughness(_tone(1.0), 0, 1, SR, 0.0)["jitter"])
+    assert ms.lufs(_tone(1.0), SR, np.ones(100, bool)) < 0  # a mask shorter than the take: the rest is not counted
+    assert np.isnan(ms.formant_lag([[(0.0, -10.0)] * 5], [[(0.0, -10.0)] * 5]))
+    a = ms.measure(_tone(1.3), None, None, None, notes=NOTE)
+    b = ms.measure(_tone(1.3), None, None, None, notes=NOTE, asked={0: {"gesture": {"kind": "scoop"}}})
+    assert ms.paired(b, a)["gesture"] == {}  # a gesture without its curve: nothing to hold the pitch against
+
+
+# ---------------------------------------------------------------- formants on few pitches
+BENCH_B = (
+    ("a", 55), ("i", 57), ("u", 59), ("e", 60), ("o", 62), ("a", 64), ("i", 67), ("u", 69), ("e", 71), ("o", 72),
+    ("a", 74), ("i", 76), ("u", 77), ("e", 79), ("o", 81),
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("percent", [3.0, 5.0, 7.0, -4.0])
+@pytest.mark.parametrize("tracts", [False, True])
+def test_a_formant_shift_is_read_on_three_pitches_a_vowel(percent, tracts):
+    """Bench B: each vowel on three pitches, an octave and more apart."""
+
+    def take(shift):
+        out = Take(0.05)
+        for sound, midi in BENCH_B:
+            out.add(midi, 0.6, shift=shift, sound=sound, tract=TRACTS[sound] if tracts else FORMANTS)
+        return out.measure()
+
+    got = ms.paired(take(1 + percent / 100), take(1.0))
+    assert got["formant"] == pytest.approx(percent, abs=0.7) and got["formant_pitches"] == 3

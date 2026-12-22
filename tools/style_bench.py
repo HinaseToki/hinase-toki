@@ -32,14 +32,21 @@ A targets file is a YAML list:
     - {measure: hnr, min: 15, abs: true}          # abs: the styled take's own number, not the change
     - {measure: harm.2, min: 1.5}                 # a band of `harm` or `noise`; gesture.scoop.gain likewise
 
-The mix (`--mix`) is `song.mix.polish` and `song.mix.voice_chain` (which ends at full scale); the post pass's
-steps need several takes of a line and are not part of it. Needs the [song] extra.
+A target without `abs` is a change, styled less plain (`late`, `vib_share`, `scoop_share`, `vib_rate` as well);
+`vib_recall` and `high_ok` are the styled take's own numbers either way. A measure a style places on some notes
+(`vib_cents`, `scoop`, `sub`, `am`) is read on the notes it was asked of; `late` on the line starts, against the
+score as it was written.
+
+The mix (`--mix`) is `song.mix.polish` and `song.mix.voice_chain`; the post pass's steps need several takes of a
+line and are not part of it. The voice chain ends at full scale whatever goes in, so the true-peak guard is read
+on the take before the mix (after it the peak is the chain's, the same for plain). Needs the [song] extra.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -74,6 +81,7 @@ IDENTITY = (
     "late", "vib_cents", "level_sd", "level_range", "loudness", "crest", "sibilance", "vib_share", "scoop_share",
     "formant", "harm.0", "harm.1", "harm.2", "harm.3", "noise.2", "noise.3",
 )  # fmt: skip
+LEAST_BAND = 0.1  # the least seed band of a measure no audible step is known of (a share: one note in ten)
 ENOUGH = 0.8  # the share of held-out takes a style has to be named on
 RUNNING = 40.0  # cents between two values of the pitch (5.8 ms): faster is a way between notes, not a gesture
 STATUS = ("met", "at_bound", "guard", "below_noise", "missed")
@@ -99,13 +107,19 @@ def audible(name: str) -> float:
     return AUDIBLE.get(name.split(".")[0], 0.0)
 
 
+def own(target: Mapping[str, Any]) -> bool:
+    """Whether a target is on the styled take's own number: it says so (`abs`), or the measure is one that has no
+    change against plain (`vib_recall`, `high_ok`)."""
+    return bool(target.get("abs")) or str(target["measure"]) in ms.OWN
+
+
 def threshold(target: Mapping[str, Any], noise: float = 0.0) -> tuple[float, float]:
     """(lowest, highest) value that meets a target. A change that has to leave zero has to leave it by the
     target's own value, the smallest audible step and 3 x the paired noise, whichever is largest; a target whose
-    range holds zero ("within 1.5 dB") and an absolute one (`abs`) are taken as written."""
+    range holds zero ("within 1.5 dB") and one on the take's own number (`own`) are taken as written."""
     lo = float(target["min"]) if target.get("min") is not None else -np.inf
     hi = float(target["max"]) if target.get("max") is not None else np.inf
-    if target.get("abs") or lo <= 0.0 <= hi:
+    if own(target) or lo <= 0.0 <= hi:
         return lo, hi
     least = max(audible(str(target["measure"])), 3.0 * abs(noise))
     return (max(lo, least), hi) if lo > 0 else (lo, min(hi, -least))
@@ -131,7 +145,7 @@ def status(
     """A target's status from its values (one a seed): see the module's notes. at_limit: the controls that stand
     at their limit. tripped: the guards that are tripped (or would be by more of the control)."""
     lo, hi = threshold(target, noise)
-    relative = not target.get("abs")
+    relative = not own(target)
     if passes(values, lo, hi, relative):
         return "met"
     got = np.asarray(values, float)
@@ -152,20 +166,60 @@ def load_targets(path: str | Path) -> list[dict[str, Any]]:
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or []
     if not isinstance(raw, list) or not all(isinstance(t, dict) and "measure" in t for t in raw):
         raise SystemExit(f"{path}: a targets file is a list of {{measure: ..., min: ..., max: ...}}")
-    known = {"measure", "min", "max", "must", "abs", "control", "guard"}
+    keys = {"measure", "min", "max", "must", "abs", "control", "guard"}
     for t in raw:
-        if set(t) - known:
+        name = t["measure"]
+        if set(t) - keys:
+            raise SystemExit(f"{path}: {name}: unknown key {sorted(set(t) - keys)[0]} ({', '.join(sorted(keys))})")
+        for key in ("must", "abs"):
+            if not isinstance(t.get(key, False), bool):
+                raise SystemExit(f"{path}: {name}: {key}: {t[key]!r} is not true or false")
+        for key in ("min", "max"):
+            if t.get(key) is not None and (isinstance(t[key], bool) or not isinstance(t[key], (int, float))):
+                raise SystemExit(f"{path}: {name}: {key}: {t[key]} is not a number")
+        if t.get("min") is not None and t.get("max") is not None and t["min"] > t["max"]:
+            raise SystemExit(f"{path}: {name}: min {t['min']} is over max {t['max']}")
+        if not isinstance(name, str) or not known(name, bool(t.get("abs"))):
+            of = " of a take (abs)" if t.get("abs") else ""
             raise SystemExit(
-                f"{path}: {t['measure']}: unknown key {sorted(set(t) - known)[0]} ({', '.join(sorted(known))})"
+                f"{path}: {name}: no such measure{of}; the measures: {', '.join(names(bool(t.get('abs'))))}"
             )
     return raw
 
 
+def names(of_take: bool) -> list[str]:
+    """The measures a target can name: of a take (`abs`), or of a styled take against the plain one."""
+    if of_take:
+        return sorted({*ms.TAKE, "harm.N", "noise.N"})
+    more = ("level_range_x", "formant", "formant_pitches", "gesture_gain", "gesture_r", "gesture.KIND.gain")
+    return sorted({*ms.PAIRED, *ms.TAKE_CHANGES, *ms.OWN, *more, "gesture.KIND.r", "harm.N", "noise.N"})
+
+
+def known(name: str, of_take: bool) -> bool:
+    """Whether a target can name this measure (`names`; N: a band of `BANDS`, KIND: a kind of gesture)."""
+    parts = name.split(".")
+    if parts[0] in ("harm", "noise"):
+        return len(parts) == 2 and parts[1].isdigit() and int(parts[1]) < len(ms.BANDS)
+    if parts[0] == "gesture":
+        return not of_take and len(parts) == 3 and bool(parts[1]) and parts[2] in ("gain", "r", "notes")
+    return len(parts) == 1 and name in names(of_take)
+
+
 # ---------------------------------------------------------------- telling styles apart
+def band_of(name: str, bands: Mapping[str, float] | None) -> float:
+    """The seed band a measure is divided by: 1 where none is known; never under a tenth of its audible step
+    (`LEAST_BAND` where it has none). A band of nothing (a share that is the same on every plain seed) would
+    make that one measure decide alone."""
+    band = (bands or {}).get(name)
+    if band is None or not np.isfinite(band):
+        return 1.0
+    return max(float(band), audible(name) / 10 or LEAST_BAND)
+
+
 def vector(result: Mapping[str, Any], bands: Mapping[str, float] | None = None) -> np.ndarray:
-    """A take as a point: its paired measures (`IDENTITY`), each divided by its seed band (1 where none is
-    known). A measure that could not be read counts as no change."""
-    out = np.array([get(result, k) / max(float((bands or {}).get(k, 1.0)), 1e-9) for k in IDENTITY])
+    """A take as a point: its paired measures (`IDENTITY`), each divided by its seed band (`band_of`). A measure
+    that could not be read counts as no change."""
+    out = np.array([get(result, k) / band_of(k, bands) for k in IDENTITY])
     return np.where(np.isfinite(out), out, 0.0)
 
 
@@ -226,10 +280,11 @@ def _performed(song: Any, score: Any) -> Any:
 
 
 def asked_of(score: Any, plan: Any, plain_plan: Any, seconds: float) -> dict[int, dict[str, Any]]:
-    """What a performed score asks that the meter reads against: by a note's place, its vibrato (`vib`, the rate)
-    and its gesture (a scoop at its start, a drop at its end): the pitch asked of the styled take less the plain
-    take's, over the 0.3 s the gesture lies in, where neither pitch runs from one note to the next (there the
-    two takes differ by when they change notes, and a pitch read over 23 ms says little)."""
+    """What a performed score asks that the meter reads against: by a note's place, its vibrato (`vib`, the rate),
+    that it was made rough (`rough`) and its gesture (a scoop at its start, a drop at its end): the pitch asked of
+    the styled take less the plain take's, over the 0.3 s the gesture lies in, where neither pitch runs from one
+    note to the next (there the two takes differ by when they change notes, and a pitch read over 23 ms says
+    little)."""
     styled, plain = ms.plan_f0(plan, seconds), ms.plan_f0(plain_plan, seconds)
     theirs = ms.spans(score, plain_plan)
     out: dict[int, dict[str, Any]] = {}
@@ -238,6 +293,8 @@ def asked_of(score: Any, plan: Any, plain_plan: Any, seconds: float) -> dict[int
         want: dict[str, Any] = {}
         if expr.get("vib", 0) > 0:
             want["vib"] = {"rate": float(expr["vib_rate"]) if expr.get("vib_rate") else None}
+        if expr.get("rough", 0) > 0:
+            want["rough"] = True
         kind = "scoop" if expr.get("scoop", 0) > 0 else "drop" if expr.get("fall", 0) > 0 else None
         if kind and k < len(theirs):
             count = int((n.end - n.start) * SR / ms.THOP) + 1
@@ -261,9 +318,21 @@ def asked_of(score: Any, plan: Any, plain_plan: Any, seconds: float) -> dict[int
 
 
 def take(voice: Any, score: Any, feel: Any, seed: int, *, mix: bool = False, options: Any = None) -> dict[str, Any]:
-    """One take sung and measured: {"song", "audio" (after the mix when asked), "score" (as sung)}."""
+    """One take sung: {"song", "audio" (after the mix when asked), "dry" (before it), "score" (as sung),
+    "written" (as it was given)}."""
     song = voice.sing(score, seed=seed, feel=feel, options=options)
-    return {"song": song, "audio": mixed(song.audio) if mix else song.audio, "score": _performed(song, score)}
+    return {
+        "song": song,
+        "audio": mixed(song.audio) if mix else song.audio,
+        "dry": song.audio,
+        "score": _performed(song, score),
+        "written": score,
+    }
+
+
+def measured(got: Mapping[str, Any], asked: Mapping[int, Mapping[str, Any]] | None = None) -> dict[str, Any]:
+    """What the meter reads of a take (`take`): against the plan, the score as sung and, for `late`, as written."""
+    return ms.measure(got["audio"], got["song"].plan, None, got["score"], asked=asked, grid=got["written"])
 
 
 def pair(voice: Any, score: Any, feel: Any, seed: int, *, mix: bool = False, plain: Any = None) -> dict[str, Any]:
@@ -273,8 +342,8 @@ def pair(voice: Any, score: Any, feel: Any, seed: int, *, mix: bool = False, pla
     mine = take(voice, score, feel, seed, mix=mix)
     seconds = max(len(mine["audio"]), len(base["audio"])) / SR
     asked = asked_of(mine["score"], mine["song"].plan, base["song"].plan, seconds)
-    styled = ms.measure(mine["audio"], mine["song"].plan, None, mine["score"], asked=asked)
-    plainly = base.get("measured") or ms.measure(base["audio"], base["song"].plan, None, base["score"])
+    styled = measured(mine, asked)
+    plainly = base.get("measured") or measured(base)
     base["measured"] = plainly
     if len(styled["notes"]) == len(plainly["notes"]):  # the same notes in the same order: matched one to one
         for a, b in zip(styled["notes"], plainly["notes"]):
@@ -289,12 +358,13 @@ def pair(voice: Any, score: Any, feel: Any, seed: int, *, mix: bool = False, pla
 
 def guards(mine: Mapping[str, Any], base: Mapping[str, Any], styled: Any, plain: Any) -> dict[str, Any]:
     """The guards that need no model: each {"value", "ok"}. Words (CER) and naturalness (SingMOS) need a
-    recogniser and a judge and are named as not measured."""
+    recogniser and a judge and are named as not measured. The true peak is the take's before the mix: the mix's
+    voice chain ends at full scale whatever goes in."""
     theirs = {n["index"]: n for n in plain["notes"]}
     off = [abs(n["off"] - theirs[n["index"]]["off"]) for n in styled["notes"] if n["index"] in theirs]
     worst = float(np.nanmax(off)) if len(off) and np.isfinite(off).any() else 0.0
     gain = 20 * np.log10(max(mine["song"].gain, 1e-9) / max(base["song"].gain, 1e-9))
-    peak = true_peak(mine["audio"])
+    peak = true_peak(mine.get("dry", mine["audio"]))
     high = styled["take"]["high_ok"]
     out: dict[str, Any] = {
         "pitch_cents": {"value": round(worst, 1), "ok": worst <= 50.0},
@@ -482,12 +552,14 @@ def stub(voice: str) -> dict[str, Any]:
 
 
 def _numbers(result: Mapping[str, Any]) -> dict[str, float | None]:
-    """The measures of a result (a take's or a pair's) the calibration keeps, by name."""
-    names = sorted(
+    """The measures of a result (a take's or a pair's) the calibration keeps, by name: none of the styled take's
+    own numbers (`ms.OWN`), which are no change against plain and have no noise or response as one."""
+    keep = sorted(
         {*IDENTITY, *ms.NOTE_MEDIANS, "follows_res", "rest_noise", "onset_sd", "vib_rate", "vib_delay", "lvib"}
+        - set(ms.OWN)
     )
     out = {}
-    for k in names:
+    for k in keep:
         v = get(result, k)
         out[k] = round(v, 4) if np.isfinite(v) else None
     return out
@@ -506,7 +578,11 @@ def calibrate(
     content: `steps` (each take's or pair's measures), `seed_band` (each measure's spread over the plain seeds:
     sd), `paired_noise` (its change from timing alone) and `response` (its change per factor)."""
     path = Path(out)
-    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else stub(str(voice.info.name))
+    known_steps = [s["step"] for s in plan_of(voice)]
+    for name in only or ():
+        if name not in known_steps:
+            raise SystemExit(f"{name}: no such step of the calibration; the steps: {', '.join(known_steps)}")
+    data = _stored(path) if path.exists() else stub(str(voice.info.name))
     data.pop("note", None)
     score = score if score is not None else toki.Score.load(BENCH_A)
     plain: dict[str, Any] | None = None
@@ -520,9 +596,7 @@ def calibrate(
             data["steps"][name] = {"skipped": step["skip"]}
         elif name.startswith("plain_seed"):
             got = take(voice, score, "plain", int(name[len("plain_seed") :]))
-            data["steps"][name] = {
-                "take": _numbers(ms.measure(got["audio"], got["song"].plan, None, got["score"])["take"])
-            }
+            data["steps"][name] = {"take": _numbers(measured(got)["take"])}
         else:
             plain = plain or take(voice, score, "plain", 1)
             if name == "timing_only":
@@ -534,7 +608,28 @@ def calibrate(
         log(f"{name}: {'skipped: ' + step['skip'] if step['skip'] else 'measured'}")
         _summarise(data, voice)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        part = path.with_name(path.name + ".part")  # written beside it, then put in its place: whole or not at all
+        try:
+            part.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            os.replace(part, path)
+        finally:
+            part.unlink(missing_ok=True)
+    return data
+
+
+def _stored(path: Path) -> dict[str, Any]:
+    """A calibration file's content; SystemExit when it is not one (it is left as it is)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as err:
+        raise SystemExit(
+            f"{path}: not a calibration file that can be read ({err}); move it away to start again"
+        ) from None
+    if not isinstance(data, dict) or not isinstance(data.get("steps", {}), dict) or "status" not in data:
+        raise SystemExit(
+            f"{path}: not a calibration file (no `status` and `steps`); move it away to start again"
+        ) from None
+    data.setdefault("steps", {})
     return data
 
 
@@ -545,7 +640,7 @@ def _summarise(data: dict[str, Any], voice: Any) -> None:
         data["seed_band"] = {
             k: round(float(np.std([s[k] for s in seeds])), 4) for k in seeds[0] if all(s[k] is not None for s in seeds)
         }
-    if "paired" in steps.get("timing_only", {}):
+    if "paired" in steps.get("timing_only", {}):  # every one a change against plain (`_numbers` keeps no other)
         data["paired_noise"] = {k: abs(v) for k, v in steps["timing_only"]["paired"].items() if v is not None}
     response = {f[0]: steps[f[0]]["paired"] for f in FACTORS if "paired" in steps.get(f[0], {})}
     data["response"] = response or None
@@ -558,7 +653,7 @@ def load_calibration(voice: Any) -> dict[str, Any] | None:
     path = DATA / f"calibration_{voice.info.name}.json"
     if not path.exists():
         return None
-    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    data = _stored(path)
     return None if data.get("status") == NOT_MEASURED else data
 
 
@@ -578,6 +673,8 @@ def offline(wav: np.ndarray, score: Any) -> dict[str, Any]:
 
     def centroid(x: np.ndarray) -> float:
         on = np.repeat(vowels > 0, HOP)[: len(x)]
+        if not on.any():
+            return float("nan")  # no vowel in the take (it is shorter than the score's first note)
         spec = np.abs(np.fft.rfft(np.asarray(x, float)[: len(on)][on])) ** 2
         f = np.fft.rfftfreq(int(on.sum()), 1 / SR)
         return float((f * spec).sum() / max(spec.sum(), 1e-20))
@@ -616,7 +713,7 @@ def ablate(voice: Any, score: Any, seed: int = 1, log: Any = print) -> dict[str,
     {factor: the paired measures}. Four short renders and the plain one."""
     controls = set(getattr(voice.info, "controls", ()) or ())
     plain = take(voice, score, "plain", seed)
-    plain["measured"] = ms.measure(plain["audio"], plain["song"].plan, None, plain["score"])
+    plain["measured"] = measured(plain)
     out: dict[str, Any] = {}
     for name, expr, options in ABLATION:
         missing = sorted(set(expr) - controls)
@@ -626,7 +723,7 @@ def ablate(voice: Any, score: Any, seed: int = 1, log: Any = print) -> dict[str,
             continue
         notes = [n.replace(**expr) if expr and n.midi is not None and n.lyric not in ("", "AP") else n for n in score]
         mine = take(voice, score._with(notes), "plain", seed, options=toki.SingOptions(**options) if options else None)
-        styled = ms.measure(mine["audio"], mine["song"].plan, None, mine["score"])
+        styled = measured(mine)
         out[name] = _numbers(ms.paired(styled, plain["measured"]))
         log(f"{name}: measured")
     return out
@@ -678,12 +775,38 @@ def _slice(score: Any, beats: str | None) -> Any:
     if not beats:
         return score
     lo, _, hi = beats.partition(":")
+    try:
+        first, last = float(lo), float(hi)
+    except ValueError:
+        first, last = 0.0, 0.0
+    if not first < last:
+        raise SystemExit(f"--beats: FROM:TO in beats, FROM under TO (32:64), not {beats!r}")
     at, keep = 0.0, []
     for n in score:
-        if float(lo) <= at < float(hi):
+        if first <= at < last:
             keep.append(n)
         at += n.beats
     return score._with(keep)
+
+
+def seeds_of(text: str) -> list[int]:
+    """`--seeds`: whole numbers from 1, separated by commas."""
+    parts = [s.strip() for s in text.split(",") if s.strip()]
+    if not parts or not all(s.isdigit() and int(s) >= 1 for s in parts):
+        raise SystemExit(f"--seeds: whole numbers from 1 separated by commas (1,2,3), not {text!r}")
+    return [int(s) for s in parts]
+
+
+def _there(a: argparse.Namespace) -> None:
+    """Every file named is there (said before a model is loaded)."""
+    for flag, path in (
+        ("--score", a.score),
+        ("--targets", a.targets),
+        ("--offline", a.offline),
+        ("--ablate", a.ablate),
+    ):
+        if path is not None and not Path(path).is_file():
+            raise SystemExit(f"{flag}: no such file: {path}")
 
 
 def _special(a: argparse.Namespace, voice: Any) -> int | None:
@@ -698,13 +821,19 @@ def _special(a: argparse.Namespace, voice: Any) -> int | None:
         print(f"status: {calibrate(voice, a.out, only=a.step)['status']}")
         return 0
     if a.ablate:
-        got = ablate(voice, _slice(toki.Score.load(a.ablate), a.beats))
+        part = _slice(toki.Score.load(a.ablate), a.beats)
+        if not ms.spans(part):
+            raise SystemExit(f"--beats: no sung note in beats {a.beats} of {a.ablate}")
+        got = ablate(voice, part)
         if a.out:
             a.out.write_text(_dump(got) + "\n", encoding="utf-8")
         print(_dump(got))
         return 0
-    if a.identify:
-        got = identify_styles(voice, [f.strip() for f in a.identify.split(",") if f.strip()], load_calibration(voice))
+    if a.identify is not None:
+        feels = [f.strip() for f in a.identify.split(",") if f.strip()]
+        if len(feels) < 2:
+            raise SystemExit("--identify: two or more ways of singing, comma separated (lead,sweet,shout)")
+        got = identify_styles(voice, feels, load_calibration(voice))
         print(_dump(got))
         return 0 if got["passed"] else 1
     return None
@@ -712,16 +841,22 @@ def _special(a: argparse.Namespace, voice: Any) -> int | None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     a = _parser().parse_args(argv)
+    _there(a)
     if a.offline:
         if a.score == BENCH_A:
             raise SystemExit("--offline: --score SCORE, the score the take was sung from")
         audio, sr = read_wav(a.offline)
         if sr != SR:
             raise SystemExit(f"--offline: a {SR} Hz take, not {sr}")
+        if len(audio) < SR // 10:
+            raise SystemExit(f"--offline: {a.offline} is too short to measure ({len(audio)} samples)")
         print(_dump(offline(audio, toki.Score.load(a.score))))
         return 0
     if not a.voice:
         raise SystemExit("--voice VOICE: a voice folder or a voice's name")
+    seeds = seeds_of(a.seeds)
+    if a.ablate:
+        _slice(toki.Score([]), a.beats) if a.beats else None  # said before a model is loaded
     voice = toki.load(a.voice)
     done = _special(a, voice)
     if done is not None:
@@ -734,7 +869,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         voice,
         score,
         feel,
-        [int(s) for s in a.seeds.split(",") if s.strip()],
+        seeds,
         mix=a.mix,
         targets=load_targets(a.targets) if a.targets else None,
         calibration=load_calibration(voice),
