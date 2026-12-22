@@ -62,6 +62,10 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   follow what was asked, loudness, vibrato (rate, extent, start, the level's swing), scoops, how much of an asked
   gesture was sung, the formant shift, onsets, leaks, clicks and whether a note at A5 or above stands on its pitch.
   Every measure reads back a value planted in a made-up signal (tests/test_measure.py).
+  How noisy a take is is read against its own level (`noise_rel`), a rise from the area it leaves open and not from
+  where 90 % is first touched, and a note whispered on purpose is no part of the pitch or of the levels' spread.
+  The style bench and `toki style check` read every target of the styles by the same code (`release_fade`, `am_x`,
+  the drop at a line's end, and `crest_mix` with the [song] extra).
 - `tools/style_bench.py`: sings a score plain and styled with the same seed and gives every target a status (met,
   at_bound, guard, below_noise, missed); `--mix` measures after the mix's voice chain, `--identify` asks whether
   styles can be told apart, `--calibrate` makes the calibration's renders one at a time, `--offline` and `--ablate`

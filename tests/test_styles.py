@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 import hinase_toki as toki
-from hinase_toki import _limits, _score, _style_check, _voice, perform, styles
+from hinase_toki import _limits, _measure, _score, _style_check, _voice, perform, styles
 from hinase_toki._audio import HOP, SR, true_peak
 from hinase_toki._curves import let_go
 from hinase_toki.cli import main
@@ -367,7 +367,17 @@ class Meter(types.ModuleType):
         self.asked = asked if asked is not None else getattr(self, "asked", None)
         n = 1.0 if asked is not None else 0.0
         take = {"presence": 4.0 * n, "h1h2": n, "attack": None, "hnr": 12.0, "level_range_x": 0.5, "clicks": 0}
+        take |= {"level_range": 5.0}
         return {"notes": [], "take": take}
+
+    def asked_of(self, score, plan, plain_plan, seconds):
+        return _measure.asked_of(score, plan, plain_plan, seconds)
+
+    def spans(self, score, plan):
+        return []
+
+    def crest(self, audio, notes):
+        return 12.0
 
     def paired(self, style, plain):
         a, b = style["take"], plain["take"]
@@ -388,11 +398,11 @@ def test_check_holds_the_take_against_the_targets(tmp_path, meter):
     status = {r["measure"]: r["status"] for r in got["targets"]}
     assert status == {
         "presence": "met",
-        "level_range_x": "met",
+        "level_range": "met",
         "h1h2": "missed",
         "attack": "not measured",
         "hnr": "missed",
-        "noise_hi": "not measured",
+        "noise_rel": "not measured",
     }
     assert any("vib" in w or "rough" in w for w in meter.asked.values())
     text = "\n".join(_style_check.table(got))
@@ -572,7 +582,7 @@ def test_the_targets_a_style_must_meet_are_all_there():
         "sweet": ["h1h2"],
         "bright": ["presence"],
         "rock": ["presence", "sub", "am_x"],
-        "shout": ["presence", "level_range_x"],
+        "shout": ["presence", "level_range"],
         "close": ["presence", "h1h2"],
         "clear": ["vib_share"],  # and the words, which are a guard (cer)
         "husky": ["hnr"],
@@ -580,13 +590,23 @@ def test_the_targets_a_style_must_meet_are_all_there():
     assert styles.STYLES["clear"]["guards"]["cer"] == 0.0
 
 
+def _swing(styled, plain):
+    """What `paired` gives as `am_x` for two takes of which only the swing of the level is said."""
+    take = _measure.measure(np.zeros(100), None, None, toki.Score([N("あ", 60, 1)], 120))
+    full = [
+        {"notes": [{**take["notes"][0], "placed": [], **n} for n in side["notes"]], "take": take["take"]}
+        for side in (styled, plain)
+    ]
+    return _measure.paired(*full)["am_x"]
+
+
 def test_the_swing_of_the_rough_notes_is_read_as_a_ratio():
     one = {"notes": [{"index": 0, "am": 0.3, "placed": ["rough"]}, {"index": 1, "am": 0.05, "placed": []}]}
     two = {"notes": [{"index": 0, "am": 0.06}, {"index": 1, "am": 0.05}]}
-    assert _style_check.swing(one, two) == pytest.approx(5.0)
+    assert _swing(one, two) == pytest.approx(5.0)
     two["notes"][0]["am"] = 0.0  # a still note: no ratio to nothing
-    assert _style_check.swing(one, two) == pytest.approx(0.3 / _style_check.STILL)
-    assert np.isnan(_style_check.swing({"notes": one["notes"][1:]}, two))
+    assert _swing(one, two) == pytest.approx(0.3 / _measure.STILL)
+    assert np.isnan(_swing({"notes": one["notes"][1:]}, two))
 
 
 def test_who_wrote_a_value_is_in_the_phrases_name(tmp_path):
@@ -895,13 +915,14 @@ def test_a_base_is_a_manner():
     styles.validate({"base": "lead"})
 
 
-def test_the_targets_the_meter_does_not_read_yet_are_said(tmp_path, meter):
-    want = {"sweet": ("release_fade", 3.0, None), "rock": ("crest_mix", -3.0, -2.0)}
+@pytest.mark.parametrize("name", list(styles.STYLES))
+def test_every_target_of_a_style_is_measured_by_the_check(tmp_path, name):
+    """With the real meter on the stand-in voice: a target may be missed, none may be "not measured" but where the
+    stand-in's take holds nothing to read it on."""
     v = voice_16(tmp_path / "voice")
-    for name, (measure, least, most) in want.items():
-        got = _style_check.check(v, short(), _style_check.wanted(f"{name}@2"), seed=2, meter=_style_check.meter())
-        row = next(r for r in got["targets"] if r["measure"] == measure)
-        assert (row["min"], row["max"], row["must"], row["status"]) == (least, most, False, "not measured")
+    got = _style_check.check(v, song(), _style_check.wanted(f"{name}@2"), seed=2, meter=_style_check.meter())
+    blank = {r["measure"] for r in got["targets"] if r["status"] == "not measured"}
+    assert not blank, blank
 
 
 @pytest.mark.parametrize(

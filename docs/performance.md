@@ -114,8 +114,9 @@ take. A file written by `--explain` holds `rev: 2`, the `style:` you gave, and o
 
 sings the song twice with the same seed (plain, then the style) and prints the style's targets with what was
 measured: met, missed (and which control moves it), or not measured. It is one seed on one song: a sign, not a
-proof. Two targets are listed and not measured by anything yet: how far a line's end falls (`release_fade`) and the
-crest factor after the mix (`crest_mix`). It does not measure the words, how natural a take is, or how closely a scoop or a drop came out. It needs
+proof. It reads the same measures as the style bench ([the style meter](style-meter.md)); the crest factor after the
+mix (`crest_mix`) needs the `[song]` extra and is "not measured" without it. It does not measure the words or how
+natural a take is. It needs
 the meter (`hinase_toki._measure`) and says so in a version that lacks it.
 
 What does not reach everywhere: `toki bake` writes a style as far as OpenUtau's voicebank carries it (no tension;
