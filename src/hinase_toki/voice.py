@@ -244,7 +244,7 @@ class Voice:
             raise ScoreError("the score has no notes to sing")
         self._check_lyrics(score)
         self._check_controls(score)
-        done = self.perform(score, feel, tempo=tempo, seed=seed)
+        done = self.perform(score, feel, tempo=tempo, seed=seed, options=options)
         score = done.score
         beat_tempo, notes = score._for_engine(tempo)
         _rules.apply(notes, 60 / beat_tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
@@ -262,15 +262,24 @@ class Voice:
         return made
 
     def perform(
-        self, score: Score, feel: FeelLike = None, *, tempo: float | None = None, seed: int | None = None
+        self,
+        score: Score,
+        feel: FeelLike = None,
+        *,
+        tempo: float | None = None,
+        seed: int | None = None,
+        options: SingOptions | None = None,
     ) -> _perform.Performance:
         """The score as this voice will sing it (``.score``) and what the performance engine decided
-        (:mod:`hinase_toki.perform`): what :meth:`sing` does first. feel: as :meth:`sing` takes it."""
+        (:mod:`hinase_toki.perform`): what :meth:`sing` does first. feel: as :meth:`sing` takes it. options: as
+        :meth:`sing` takes them (where the voice breathes decides which breaths the performance shapes)."""
+        breaths = (options or SingOptions()).resolve(self.info.defaults).breaths
         if tempo and score.tempo != float(tempo):  # sung at this tempo: its seconds are counted at it
             score = score._with(list(score))
             score.tempo = float(tempo)
         use = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
-        return _perform.perform(score, feel if feel is not None else self.feel, seed=use, controls=self.info.controls)
+        feel = feel if feel is not None else self.feel
+        return _perform.perform(score, feel, seed=use, controls=self.info.controls, breaths=breaths)
 
     def replan(
         self, plan: Plan, *, keep: str | None = "pitch", seed: int | None = None, phrases: Sequence[int] | None = None
@@ -338,10 +347,9 @@ class Voice:
             was = song.plan.performance
             if feel is None and was is not None:  # the same choices again, on the score as changed
                 feel = "plain" if was.plain else was.feel
-            if isinstance(score.tempo, list):
-                score = self.perform(score, feel, seed=song.seed).score
-            else:
-                score = self.perform(score, feel, tempo=song.plan.tempo, seed=song.seed).score
+            sung_at = None if isinstance(score.tempo, list) else song.plan.tempo
+            as_sung = SingOptions(breaths=song.plan.options.breaths)  # the breaths the song was performed for
+            score = self.perform(score, feel, tempo=sung_at, seed=song.seed, options=as_sung).score
             notes = score._for_engine()[1] if isinstance(score.tempo, list) else score._engine_notes()
             beat = 60 / song.plan.tempo
             _rules.apply(notes, beat, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)

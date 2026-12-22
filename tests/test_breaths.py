@@ -67,7 +67,9 @@ def test_score_sings_the_score_s_own_breaths_where_and_as_long_as_written():
         [("AP", 0.5), ("あ", 1)],
     ]
     auto = _breaths(notes, beat)  # auto: the written breaths are rests, the engine takes its own
-    assert len(auto) == 3 and all(n.beats == pytest.approx(0.7) for n in auto)
+    # the rest of 0.5 and the written breath of 0.25 after it are one rest of 0.375 s: the engine breathes in it
+    # (60 % of it, 0.45 beats); judged piece by piece, as before, that pause had no breath at all
+    assert [n.beats for n in auto] == pytest.approx([0.7, 0.45, 0.7, 0.7])
 
 
 def test_an_unknown_policy_is_named():

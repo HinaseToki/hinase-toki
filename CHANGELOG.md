@@ -4,15 +4,24 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [17.2] - 2026-12-22
+
+17.1 was not published on its own: coming from 17.0, this release also brings what 17.1 lists below, above all
+**the new default voice, Toki 1.6** (`--voice toki-1.5` keeps the old one).
+
+**OpenUtau and UTAU files are read and written as OpenUtau means them.** Projects of several tracks, a UST writer,
+and a round of fixes to every score format (see Fixed). A `.ustx` or `.ust` that was read wrongly before can sing
+differently now (see Sound changes).
+
 **One breath policy.** Where the voice breathes is one setting, `breaths`: `auto` (before each phrase and in its
 rests of 0.25 s or more: what the engine always did, and the default of `toki sing`, `toki render` and `toki bake`),
 `few` (only in rests of 0.6 s or more), `none` (no breaths; a breath the score writes is a rest) or `score` (only
 the breaths the score writes, `AP`, as long as written). A take with the defaults is the same sample for sample.
 
-Apart from new covers (Sound changes, below), no sound changes: every score sings as in 17.1, except a `.ustx`
-with a TENC curve, overlapping notes or parts, or a first track without notes (see Changed); bakes with the defaults
-are byte for byte as before. (A slice of a score that has curves now sings them, as the whole score does; before,
-the slice lost them.)
+Apart from new covers and the fixes listed under Sound changes, below, no sound changes: every score sings as in
+17.1, except a `.ustx` with a TENC curve, overlapping notes or parts, or a first track without notes (see
+Changed); bakes with the defaults are byte for byte as before. (A slice of a score that has curves now sings them,
+as the whole score does; before, the slice lost them.)
 
 ### Added
 - `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where
@@ -85,6 +94,111 @@ the slice lost them.)
   rest is MIDI 60, rests after the last sung note are left out, and a UST of only rests is an error.
 - `Score.load` and `Score.from_ust`: a UST lyric `+` or `+~` (OpenUtau's extenders) holds the note before it; it
   was sung as a note with the lyric `+`.
+- A score with a tempo map can be hashed (in a set, as a dict key); it raised `TypeError`.
+- `Score.transpose` moves a pitch curve that replaces the pitch (MIDI) with the notes. It was left where it was, so
+  the transposed score sang the old pitch wherever the curve ran, and a `.ustx` saved from it undid the move.
+- A note's pitch is checked where the note is made: a MIDI number from 0 to 127 (`G#15`, 200, -5, `true` raise a
+  `ScoreError`). A pitch above 127 reached the models and failed there with onnxruntime's error, a traceback in
+  the command; a negative one was sung.
+- A tempo or a note length of NaN or infinity raises a `ScoreError` (`Score(tempo=nan)`, a `tempo: nan` line,
+  `Note(beats=inf)`). They passed the checks, were saved as `tempo: nan` and `bpm: .nan`, and failed later with
+  other errors. An error in a `.txt`'s tempo lines names the file.
+- A `.txt` score saved as UTF-8 with a byte order mark (Windows Notepad) is read; its first line was refused, or
+  the mark became part of the first lyric. A `--lyrics` file with one starts on the first note (the mark was
+  sung as a syllable, every word one note late).
+- A `.txt`'s tempo line is the same line to every reader: `  tempo: 100`, `Tempo 100`, `tempo : 100` and
+  `tempo:100` give the tempo (the first three were skipped as a tempo line and then gave no tempo). A file whose
+  only tempo line is a change (`tempo: 140 at 32`) is refused, as a tempo map that does not start at beat 0 is;
+  it was read as 140 from the start.
+- `Score.save("x.txt")` writes a lyric that has spaces (the phonemes a `.ustx` gives for っ, `k a cl`) in double
+  quotes, and `Score.load` reads it; it wrote a file that `Score.load` refused.
+- MIDI: a note struck again while the same pitch still sounds is a note of its own. Its start replaced the first
+  note's, so the first note was read as a rest (and both were lost where the second started a few ticks early).
+  A note-on that is never ended (written twice, or with its note-off missing or before it) is no note, as before,
+  and the notes after it are read as they are written.
+- MIDI: a tempo of 0 or a header with 0 ticks a beat raises a `ScoreError` that names the file; both divided by
+  zero.
+- UST, read: a `[` in a value no longer ends the note's section. A lyric such as `か [k a]` lost the note's
+  `NoteNum` (it was sung at 60), and a file `Score.save` wrote under a name with `[#1]` in it could not be loaded.
+- UST, read with `expression=True`: the `g` and `B` flags are read among flags without a number and with a sign
+  (`Ng-10B80`, `g+10`; they were dropped), and a field that cannot be read (`Intensity=loud`) leaves the note's
+  other fields alone (every field after it was dropped).
+- UST, read: a Korean file in cp949 whose bytes are all valid Shift-JIS is read as Korean (it came back as
+  half-width katakana). A file that is half-width katakana and nothing else stays Japanese unless its Korean
+  reading is made of syllables Korean commonly uses: the bytes of `ｶﾞ` and `ｶｷ` are also those of `뜅` and `떱`.
+- UST, read: an extender (`+`, `+~`) at another pitch than the note before it is a held note at its own pitch
+  (`ー`); it was joined to the note before, and its pitch was lost.
+- UST, read: a tempo of 0, a negative one, NaN or infinity, and a length that is no whole number of ticks
+  (`inf`, negative), raise a `ScoreError` that names the file (`Tempo=0` divided by zero).
+- `Score.save("x.ust")` says when it clips a vibrato: a `vib` deeper than 2 semitones, a `vib_rate` whose cycle is
+  outside 10 to 512 ms, and a `vib` too small to write (left out, where a depth of 0 was written). It said nothing.
+- `Score.save("x.ust")` spells a lyric that is phonemes (`k a cl`, as a `.ustx` gives a note with っ) in kana
+  (`かっ`). Written as it was, the UST reader took its last word for a stop: the note was joined to the note
+  before it, or became a rest. A lyric with no such spelling that a reader would take for a rest is named.
+- `.ustx`, written: every note is placed at the tick of the beat it starts on. Lengths were rounded to ticks one
+  by one and added up, so notes whose lengths are not whole ticks (septuplets, MIDI at another resolution) drifted
+  away from the tempo map and the curves, and the saved song was longer or shorter than the score.
+- `.ustx`, read: a note `AP` is a breath (`Note.breath`), as in every other score file. It was read as a sung
+  note on its tone, so `--breaths none` still sang and baked it and `auto` put its own breath in front of it:
+  `toki bake` of a baked project doubled every breath.
+- `.ustx`, read: a phoneme override replaces the phoneme at its index (`か` with `{index: 1, phoneme: o}` is `k o`);
+  the overrides present were taken for the note's whole phoneme list (`o`). A note sung with fewer phonemes than
+  its lyric has is written as those phonemes, not as overrides that leave the lyric's last phonemes in place.
+- `.ustx`, read: a curve is at its default after its last point and each part's curve keeps to its part, as
+  OpenUtau samples them. The last value was held to the end of the song, the curves of a track's parts were
+  joined into one line (a ramp across the gap between two parts, a zig-zag where parts overlap), and a PITD
+  drawn over one note bent every later note. `Score.save` writes a curve Toki holds to the end with a last
+  point at the part's end; a `.ustx` saved before, whose curve ends off its default before the end, now reads as
+  OpenUtau sings it.
+- `.ustx`, written: curve values are whole numbers within the curve's range (clipped with a warning) and no two
+  points share a tick. OpenUtau's curves hold ints: a project with `ys: [0.0, -12.34]` does not load there.
+- `.ustx`: a vibrato's fade in and out are written (they stayed OpenUtau's 10 %), and Toki's own 0.35 s and 0.12 s
+  where the note names none. The known loss of 17.1 is gone.
+- `.ustx`: a file with a missing or wrongly shaped field (a note without `duration`, a tempo without `bpm`,
+  `resolution: 0`, `tracks: abc`, a curve with `xs` and no `ys`) raises a `ScoreError` that names the file and the
+  field, from `Score.load` and `openutau.Project.load`; they raised `KeyError`, `AttributeError`, `TypeError` or
+  `ZeroDivisionError`, a traceback in the command.
+- `openutau.Project.load` reads a project saved before ustx 0.6 at its top-level `bpm` (it was read at 120 and
+  saved back at 120), and both readers keep its `beat_per_bar` and `beat_unit` (a 3/4 project became 4/4).
+- `openutau.Project.load` on Linux and macOS reads the wave part paths OpenUtau writes on Windows: `audio\inst.wav`
+  is the file in `audio/` (it was one file name with a backslash in it), and a path on another drive (`D:\...`)
+  is kept as written (`WavePart.named`) and written back so, where it was joined under the project's folder.
+- A `.toki.yaml` with a wrongly shaped value raises a `ScoreError` that names the file and the value: a tempo
+  that is a flat list, a length that is `null`, `notes`, `curves` or `phrase_seeds` of the wrong kind, curve points
+  that are not pairs, a pitch that is `true` or a list, `voice: 5`, `lyrics: 5`, keys of mixed types. They raised
+  `TypeError` or `AttributeError` (a traceback and exit 1 from `toki render` and `toki bake`), or loaded as a
+  note that failed later.
+- `toki sing`, `toki bake` and `toki check` take `--track` for a `.ustx` too (`Score.load(path, track=n)`). It was
+  dropped for anything but a `.mid`, and the first track with notes was sung without a word. Asked of a file that
+  has no tracks (`Score.load("score.txt", track=3)`), it is refused.
+- The command says what is wrong and exits 3, where it ended in a traceback and exit 1: an output that is a
+  folder or lies under a file, or no permission to write it (checked before anything is sung: `toki sing` only
+  opened its output after the whole render; a file that is there and can be written is written whatever its
+  folder allows, `-o /dev/null` and `-o /dev/stdout` too), a folder given as the score, a `song.yaml` that is not valid YAML or
+  is a list, a vocal given to `toki check` that is not a WAV file.
+- `toki sing --tempo 0` and `toki check --tempo 0` are refused (`tempo must be positive`); they were sung and
+  measured at the score's own tempo. `--tempo nan` is refused by name. `toki sing --keep-score` without
+  `--refine`, which wrote no file and said nothing, is a usage error.
+- `toki sing-exact --help` lists every option (`--breaths`, `--seed`, ...); it listed `--preset`, `--fast` and
+  `--jobs` only.
+- `toki sing --cut`: the help says what it does (a breath the score writes shorter than S is a rest). It promised
+  silent rests, which the engine's own breaths (`--breaths auto`, `few`) do not leave; the flag itself is as it was.
+- A pause is phrased by its whole length however it is written. Rests side by side, and with `auto`, `few` and
+  `none` a breath the score writes beside a rest, were each judged alone: the same silence written as two rests
+  did not separate phrases, and a UST's `R` followed by a breath sample (0.75 s + 0.2 s) got no breath at all
+  under `auto`, where the same pause as one rest gets one. Scores without such pauses sing as before.
+- `breaths: score`: a phrase longer than `max_seconds` is cut at a breath the score writes, as at a rest. A song
+  whose pauses are written breaths was one phrase of any length.
+- The performance's `breath` element shapes the breath before the first line when the score starts with a rest
+  (it was skipped: with `breath=0` every breath but the first was taken down), and with `breaths: score` it shapes
+  a written breath over its whole length (only its last 0.2 s was shaped). `perform.perform(breaths=...)` and
+  `Voice.perform(options=...)` say where the voice will breathe; `plan`, `sing`, `retake`, `toki sing` and
+  `toki bake` pass it.
+- A score whose only sung note has no length (`か A4 0`) raises `the score has no notes to sing`; the performance
+  engine divided by zero.
+- The snapshot suite compares the bytes of a written file (it compared the text, so a file with CRLF line ends
+  passed), and `Score.save` (.txt, .toki.yaml, .ustx) and `openutau.Project.save` write LF line ends on every
+  system (on Windows they wrote CRLF). `.gitattributes` keeps the snapshots and fixtures as they are on checkout.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
@@ -93,12 +207,23 @@ the slice lost them.)
   to 0.18 s before the next note (was 0.30 s, which kept room for the breath), as a rest inside a phrase already
   is. Which rests count as between phrases does not move with `lead` (`assemble.clean_rests`). `toki cover --breaths auto` writes none of it and
   gives the sound of before; a `song.yaml` already written is not changed. Not judged by ear.
-
-### Known losses
-- A `.ustx` round trip loses a vibrato's fade in and out: a test marked as expected to fail until it is fixed.
-  (A `replace` pitch curve in `midi`, the other loss found with the snapshots, is fixed above: its test now passes.)
+- **Fixes that change how some scores sing** (see Fixed; every other score sings sample for sample as before, and
+  the snapshots of the performance, the plan and the bakes are unchanged). None was judged by ear.
+  - A pause written as rests side by side, or as a rest and a written breath, is phrased by its whole length: it
+    separates phrases and takes a breath as one rest of that length does. To get the old phrasing, write the pause
+    as the pieces were judged: only the last piece counted for the breath. Where such a pause now separates two
+    phrases, every phrase after it has a new number: check the `phrase_seeds` saved with such a score (a kept
+    `.toki.yaml`) and the `high_phrases` of its `song.yaml`, which name phrases by number.
+  - With a feel whose `breath` element is not 0.5, the breath before the first line of a score that starts with a
+    rest is shaped like every other breath (`--feel plain` sings as before).
+  - A `.ustx`: a note `AP` is a breath (sung as the breath policy says, not as a note on its tone), a curve is at
+    its default after its last point and each part's curve keeps to its part, and a phoneme override replaces the
+    phoneme at its index. A project `Score.save` wrote with 17.1 whose curve ends off its default before the end
+    now sings that curve as OpenUtau does; add a last point at the end to hold it.
 
 ## [17.1] - 2026-12-21
+
+(Published as part of 17.2.)
 
 **A new default voice: `latest` is Toki 1.6** (`toki-1.6`, internal `jaten1x`, Hugging Face tag `v16.0`; workshop
 v16.0). **A take of the same score differs from 17.0**, with the same feel and seed, because the voice differs.
