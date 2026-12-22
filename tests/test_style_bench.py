@@ -797,3 +797,287 @@ def test_a_take_of_bench_a_is_read_offline_when_its_score_is_named(tmp_path, cap
         assert json.loads(capsys.readouterr().out)["notes"] == sum(n.midi is not None for n in score) > 40
     with pytest.raises(SystemExit, match="--offline: --score SCORE"):
         sb.main(["--offline", str(wav)])
+
+
+# ---------------------------------------------------------------- what the bench does with what it is given
+def _made(*pairs):
+    made = iter(pairs)
+    return lambda *a, **k: next(made)
+
+
+def test_an_abs_target_reads_the_styled_takes_own_number_and_a_change_reads_the_paired_one(monkeypatch):
+    one = {**_pair(0.25), "styled": {"take": {"presence": 6.0}}}
+    two = {**_pair(0.5), "styled": {"take": {"presence": 7.0}}}
+    monkeypatch.setattr(sb, "pair", _made(one, two))
+    targets = [{"measure": "presence", "min": 5.0, "abs": True}, {"measure": "presence", "min": 5.0}]
+    own, change = sb.bench(None, None, "lead", seeds=(1, 2), targets=targets)["rows"]
+    assert own["got"] == [6.0, 7.0] and own["status"] == "met" and own["abs"] is True
+    assert change["got"] == [0.25, 0.5] and change["status"] == "below_noise"
+
+
+def test_a_guard_the_run_itself_found_tripped_explains_a_missed_target(monkeypatch):
+    target = [{"measure": "presence", "min": 4.0, "guard": "clicks", "control": "pres"}]
+    monkeypatch.setattr(sb, "pair", _made(_pair(2.0), _pair(2.0, clicks=False)))
+    got = sb.bench(None, None, "lead", seeds=(1, 2), targets=target)
+    assert got["guards"]["clicks"] is False and got["rows"][0]["status"] == "guard(clicks)"
+    monkeypatch.setattr(sb, "pair", _made(_pair(2.0), _pair(2.0, leaks=False)))  # another guard: no reason
+    assert sb.bench(None, None, "lead", seeds=(1, 2), targets=target)["rows"][0]["status"] == "missed"
+    monkeypatch.setattr(sb, "pair", _made(_pair(2.0), _pair(2.0)))
+    known = sb.bench(None, None, "lead", seeds=(1, 2), targets=target, tripped=["clicks"], at_limit=["pres"])
+    assert known["rows"][0]["status"] == "guard(clicks)"  # a guard known to trip is named before the limit
+    monkeypatch.setattr(sb, "pair", _made(_pair(2.0), _pair(2.0)))
+    assert sb.bench(None, None, "lead", seeds=(1, 2), targets=target, at_limit=["pres"])["rows"][0]["status"] == (
+        "at_bound(pres)"
+    )
+
+
+@pytest.fixture
+def command(voice_dir, tmp_path, monkeypatch):
+    """The command on the stand-in voice with `bench` looked at: (run, the arguments `bench` was called with)."""
+    from hinase_toki.voice import Voice
+
+    monkeypatch.setattr(sb.toki, "load", lambda name: Voice(name, _session=StandIn))
+    monkeypatch.setattr(sb, "DATA", tmp_path / "data")
+    seen = []
+
+    def bench(voice, score, feel, seeds, **more):
+        seen.append({"score": score, "feel": feel, "seeds": list(seeds), **more})
+        return {"rows": [], "guards": {}, "pairs": [], "passed": None, "calibrated": False}
+
+    monkeypatch.setattr(sb, "bench", bench)
+    return (lambda *args: sb.main([*args, "--voice", str(voice_dir)])), seen
+
+
+def test_the_command_gives_bench_a_its_three_parts_and_another_score_none(command, tmp_path, capsys):
+    run, seen = command
+    assert run("lead") == 0
+    assert seen[-1]["feel"].manner == "lead" and seen[-1]["feel"].sections == sb.SECTIONS_A
+    assert len(seen[-1]["score"]) == len(toki.Score.load(sb.BENCH_A)) and seen[-1]["seeds"] == [1, 2, 3]
+    other = tmp_path / "s.toki.yaml"
+    _score().save(other)
+    assert run("lead", "--score", str(other), "--seeds", "4,7") == 0
+    assert seen[-1]["feel"] == "lead" and seen[-1]["seeds"] == [4, 7]  # no parts are known of another score
+    capsys.readouterr()
+
+
+def test_the_command_hands_on_the_mix_the_limits_the_guards_and_the_voices_calibration(command, tmp_path, capsys):
+    run, seen = command
+    assert run("lead") == 0
+    assert seen[-1]["mix"] is False and seen[-1]["at_limit"] == [] and seen[-1]["tripped"] == []
+    assert seen[-1]["calibration"] is None and seen[-1]["targets"] is None  # no file of this voice
+    stored = {**sb.stub("toki-test"), "status": "measured", "paired_noise": {"presence": 0.5}, "seed_band": {"low": 2}}
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "calibration_toki-test.json").write_text(json.dumps(stored), encoding="utf-8")
+    targets = tmp_path / "t.yaml"
+    targets.write_text("- {measure: presence, min: 2.5}\n", encoding="utf-8")
+    assert run("lead", "--mix", "--at-limit", "pres,gen", "--tripped", "cer", "--targets", str(targets)) == 0
+    assert seen[-1]["mix"] is True and seen[-1]["at_limit"] == ["pres", "gen"] and seen[-1]["tripped"] == ["cer"]
+    assert seen[-1]["calibration"] == stored and seen[-1]["targets"] == [{"measure": "presence", "min": 2.5}]
+    capsys.readouterr()
+
+
+def test_a_calibration_file_that_says_another_voice_is_not_read_for_this_one(performer, monkeypatch, tmp_path):
+    """The file is found by its name: one copied or renamed by hand would give its bands to this voice."""
+    monkeypatch.setattr(sb, "DATA", tmp_path)
+    other = {**sb.stub("toki-1.5"), "status": "measured", "paired_noise": {"presence": 9.0}}
+    (tmp_path / "calibration_toki-test.json").write_text(json.dumps(other), encoding="utf-8")
+    with pytest.raises(SystemExit, match="the calibration of voice 'toki-1.5', not of 'toki-test'"):
+        sb.load_calibration(performer)
+    (tmp_path / "calibration_toki-test.json").write_text(json.dumps({**other, "voice": "toki-test"}), encoding="utf-8")
+    assert sb.load_calibration(performer)["paired_noise"] == {"presence": 9.0}
+
+
+# ---------------------------------------------------------------- telling styles apart: which takes, which bands
+def test_the_styles_are_learnt_on_two_seeds_of_bench_a_and_tested_on_takes_not_learnt_from(monkeypatch):
+    sung, bands_seen = [], []
+    a, b = len(toki.Score.load(sb.BENCH_A)), len(toki.Score.load(sb.BENCH_B))
+
+    def take(voice, score, feel, seed, **more):
+        return {"bench": "A" if len(score) == a else "B", "seed": seed}
+
+    def pair(voice, score, feel, seed, plain=None, **more):
+        name = feel if isinstance(feel, str) else feel.manner
+        sections = None if isinstance(feel, str) else feel.sections
+        sung.append((plain["bench"], seed, name, sections is not None))
+        learnt = plain["bench"] == "A" and seed in (1, 2)
+        # learnt: lead up, sweet down. Held out: both sing as lead does: sweet is taken for lead there
+        return {"paired": {"presence": 6.0 if name == "lead" or not learnt else -6.0}}
+
+    def vector(result, bands=None):
+        bands_seen.append(bands)
+        return real(result, bands)
+
+    real = sb.vector
+    assert a != b
+    monkeypatch.setattr(sb, "take", take)
+    monkeypatch.setattr(sb, "pair", pair)
+    monkeypatch.setattr(sb, "vector", vector)
+    bands = {"presence": 0.5}
+    got = sb.identify_styles(None, ["lead", "sweet"], {"seed_band": bands})
+    assert [s[:2] for s in sung[::2]] == [("A", 1), ("A", 2), ("A", 3), ("B", 1), ("B", 2)]
+    assert {s[3] for s in sung if s[0] == "A"} == {True} and {s[3] for s in sung if s[0] == "B"} == {False}
+    assert got["styles"]["lead"] == {"right": 1.0, "taken_for": [], "takes": 3}
+    assert got["styles"]["sweet"] == {"right": 0.0, "taken_for": ["lead"], "takes": 3}  # none of them learnt from
+    assert got["passed"] is False
+    assert len(bands_seen) == 10 and all(seen is bands for seen in bands_seen)  # every take in the voice's bands
+    assert sb.identify_styles(None, ["lead", "sweet"], None)["passed"] is False and bands_seen[-1] is None
+
+
+def test_the_seed_bands_decide_what_a_take_is_taken_for():
+    """A measure that scatters widely from seed to seed says little: in its band's units it lies near."""
+    lead = {"presence": 3.0, "low": 0.0}
+    sweet = {"presence": 0.0, "low": 3.0}
+    take = {"presence": 2.0, "low": 2.5}  # nearer sweet as written; presence is the steadier measure
+    for bands, name in (
+        (None, "sweet"),
+        ({"presence": 0.2, "low": 3.0}, "lead"),
+        ({"presence": 3.0, "low": 0.2}, "sweet"),
+    ):
+        centres = {"lead": sb.vector(lead, bands), "sweet": sb.vector(sweet, bands)}
+        assert sb.identify(sb.vector(take, bands), centres) == name, bands
+
+
+def test_the_identify_command_passes_or_fails_with_what_was_found(command, monkeypatch, tmp_path, capsys):
+    run, _ = command
+    stored = {**sb.stub("toki-test"), "status": "measured", "seed_band": {"presence": 0.5}}
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "calibration_toki-test.json").write_text(json.dumps(stored), encoding="utf-8")
+    asked = []
+
+    def found(passed):
+        def identify_styles(voice, feels, calibration=None):
+            asked.append((list(feels), calibration))
+            return {"styles": {}, "passed": passed}
+
+        return identify_styles
+
+    monkeypatch.setattr(sb, "identify_styles", found(True))
+    assert run("--identify", "lead, sweet") == 0
+    monkeypatch.setattr(sb, "identify_styles", found(False))
+    assert run("--identify", "lead,sweet") == 1
+    assert asked == [(["lead", "sweet"], stored)] * 2
+    assert json.loads(capsys.readouterr().out.split("}\n{")[0] + "}")["passed"] is True
+    with pytest.raises(SystemExit, match="feel: one of .*not 'nosuch'"):  # said before anything is sung
+        run("--identify", "lead,nosuch")
+    assert len(asked) == 2
+
+
+# ---------------------------------------------------------------- the audit's guards
+@pytest.mark.parametrize(
+    "name, mine, base, ok",
+    [
+        ("squeaks", {"squeaks": [3]}, {}, False),
+        ("squeaks", {}, {"squeaks": [3]}, True),  # the plain take's own: not the style's
+        ("sung_breaths", {"sung_breaths": [1, 2]}, {}, False),
+        ("sung_breaths", {}, {"sung_breaths": [1]}, True),
+        ("bad_notes", {"bad_notes": [4, 5]}, {"bad_notes": [4]}, False),  # more than plain sings badly
+        ("bad_notes", {"bad_notes": [4]}, {"bad_notes": [4]}, True),
+        ("bad_notes", {}, {"bad_notes": [4]}, True),
+    ],
+)
+def test_the_audits_guards_trip_on_what_they_guard_against_and_on_nothing_else(monkeypatch, name, mine, base, ok):
+    pytest.importorskip("scipy")
+    from hinase_toki.song import audit
+
+    empty = {"squeaks": [], "sung_breaths": [], "bad_notes": []}
+    found = {"mine": {**empty, **mine}, "base": {**empty, **base}}
+    monkeypatch.setattr(audit, "audit", lambda audio, score, plan=None: found[audio])
+    takes = [{"audio": who, "score": None, "song": type("Song", (), {"plan": None})()} for who in ("mine", "base")]
+    got = sb._audit(*takes)
+    assert {k: g["ok"] for k, g in got.items()} == {k: (ok if k == name else True) for k in empty}
+    assert got[name]["value"] == len(found["mine"][name])
+
+
+# ---------------------------------------------------------------- the calibration: what is sung, what is kept
+def test_the_seed_band_is_the_spread_over_every_plain_seed(performer):
+    data = sb.stub("toki-test")
+    for seed, value in zip(sb.CALIBRATION_SEEDS, (1.0, 2.0, 3.0, 6.0, 8.0)):
+        data["steps"][f"plain_seed{seed}"] = {"take": {"presence": value, "low": 1.0, "air": None}}
+    sb._summarise(data, performer)
+    assert data["seed_band"] == {"presence": round(float(np.std([1.0, 2.0, 3.0, 6.0, 8.0])), 4), "low": 0.0}
+    assert data["seed_band"]["presence"] == pytest.approx(2.6077, abs=1e-4)
+    one = sb.stub("toki-test")
+    one["steps"]["plain_seed1"] = {"take": {"presence": 1.0}}
+    sb._summarise(one, performer)
+    assert one["seed_band"] is None  # one seed has no spread
+
+
+def test_each_calibration_step_sings_what_it_is_named_for(performer, tmp_path, monkeypatch):
+    sung = []
+    real = sb.pair
+
+    def pair(voice, score, feel, seed, **more):
+        sung.append((feel, seed, [dict(n.expr) for n in score if n.midi is not None]))
+        return real(voice, score, feel, seed, **more)
+
+    monkeypatch.setattr(sb, "pair", pair)
+    steps = ["timing_only", "br+3", "br-3", "voi-3"]
+    done = sb.calibrate(performer, tmp_path / "c.json", score=_score(), only=steps, log=lambda _: None)
+    by_step = dict(zip(steps, sung))
+    assert len(sung) == len(steps) and {s[1] for s in sung} == {1}
+    assert by_step["timing_only"][0] == sb.TIMING_ONLY and by_step["timing_only"][2] == [{}] * 4  # the score as it is
+    for name, key, value in (("br+3", "br", 3.0), ("br-3", "br", -3.0), ("voi-3", "voi", -3.0)):
+        assert by_step[name][0] == "plain", name  # the factor alone, on the plain voice
+        assert by_step[name][2] == [{key: value}] * 4, name  # on every sung note
+    assert done["steps"]["timing_only"]["paired"]["late"] is not None
+    assert set(done["response"]) == {"br+3", "br-3", "voi-3"}
+
+
+def test_the_ablation_sings_each_factor_and_no_other(performer, monkeypatch):
+    sung = []
+    real = sb.take
+
+    def take(voice, score, feel, seed, **more):
+        sung.append((feel, [dict(n.expr) for n in score if n.midi is not None], more.get("options")))
+        return real(voice, score, feel, seed, **more)
+
+    monkeypatch.setattr(sb, "take", take)
+    sb.ablate(performer, _score(), log=lambda _: None)
+    assert [s[0] for s in sung] == ["plain"] * 4  # plain, then the three factors this voice takes
+    assert sung[0][1] == [{}] * 4 and sung[0][2] is None
+    assert sung[1][1] == [{"tilt": 3.0}] * 4 and sung[1][2] is None
+    assert sung[2][1] == [{}] * 4 and sung[2][2].vowel_br == -8.0
+    assert sung[3][1] == [{"rough": 0.8, "rough_type": sb._rough.code("shout")}] * 4 and sung[3][2] is None
+
+
+# ---------------------------------------------------------------- more that ends with a message
+def test_a_target_too_large_to_be_a_number_a_seed_too_large_and_a_score_that_is_no_text_are_refused(
+    voice_dir, tmp_path, monkeypatch
+):
+    from hinase_toki.voice import Voice
+
+    loaded = []
+    monkeypatch.setattr(sb.toki, "load", lambda name: loaded.append(name) or Voice(name, _session=StandIn))
+    targets = tmp_path / "t.yaml"
+    for key in ("min", "max"):
+        targets.write_text(f"- {{measure: presence, {key}: 1{'0' * 400}}}\n", encoding="utf-8")
+        with pytest.raises(SystemExit, match=f"presence: {key}: 10+ is not a number"):
+            sb.load_targets(targets)
+    targets.write_text(f"- {{measure: presence, min: 1{'0' * 30}}}\n", encoding="utf-8")
+    assert sb.load_targets(targets)[0]["min"] == 10**30  # a whole number a float holds is one
+    score = tmp_path / "s.toki.yaml"
+    _score().save(score)
+    common = ["lead", "--voice", str(voice_dir), "--score", str(score)]
+    for seeds in ("9" * 30, "1,1000000000", "0"):
+        with pytest.raises(SystemExit, match="--seeds: whole numbers from 1 to 999999999"):
+            sb.main([*common, "--seeds", seeds])
+    assert sb.seeds_of("1, 999999999") == [1, 999999999]
+    binary = tmp_path / "b.toki.yaml"
+    binary.write_bytes(bytes(range(256)))
+    with pytest.raises(SystemExit, match="--score: .*b.toki.yaml: not a score that can be read"):
+        sb.main(["lead", "--voice", str(voice_dir), "--score", str(binary), "--seeds", "1"])
+    assert loaded == []  # each said before a model is loaded
+    wav = write_wav(tmp_path / "take.wav", np.zeros(SR, np.float32))
+    with pytest.raises(SystemExit, match="--score: .*b.toki.yaml: not a score that can be read"):
+        sb.main(["--offline", str(wav), "--score", str(binary)])
+    with pytest.raises(SystemExit, match="--ablate: .*b.toki.yaml: not a score that can be read"):
+        sb.main(["--ablate", str(binary), "--voice", str(voice_dir)])
+
+
+def test_a_vibrato_rate_no_voice_sings_does_not_end_the_bench(performer):
+    """A score may carry any `vib_rate`: the meter finds no vibrato at 400 Hz, and says so."""
+    score = toki.Score(
+        [N("か", "A4", 1), N("ぜ", "C5", 3, vib=0.4, vib_rate=400), N.rest(1), N("ら", "B4", 1)], tempo=120
+    )
+    got = sb.pair(performer, score, "lead", 1)
+    assert got["styled"]["notes"][1]["vib_asked"] is True and got["styled"]["notes"][1]["vib"] is False

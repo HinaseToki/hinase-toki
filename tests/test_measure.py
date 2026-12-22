@@ -741,7 +741,9 @@ def test_a_take_shorter_than_a_window_measures_to_nothing_without_failing(second
     assert ms.clicks(_tone(seconds), SR) == 0
 
 
-@pytest.mark.parametrize("rate", [1.0, 1.4, 2.0, -2.0, 0.0, 30.0, float("nan"), "5.5", "fast", None])
+@pytest.mark.parametrize(
+    "rate", [1.0, 1.4, 2.0, -2.0, 0.0, 30.0, 344.0, 345.0, 400.0, 1e3, 1e9, float("nan"), "5.5", "fast", None]
+)
 def test_any_vibrato_rate_asked_is_searched_without_failing(rate):
     got = ms.measure(_tone(1.3), None, None, None, notes=NOTE, asked={0: {"vib": {"rate": rate}}})["notes"][0]
     assert got["vib"] is False and got["vib_asked"] is True  # a straight tone
@@ -928,3 +930,166 @@ def test_a_subharmonic_is_read_with_and_without_a_vibrato(vib, under):
     assert got == pytest.approx(under - 4.5, abs=1.5)  # its odd harmonics lie halfway, under the voice's own
     assert ms.paired(take(under), straight)["sub"] > 20.0
     assert take(None)["notes"][0]["sub"] < -50.0
+
+
+# ---------------------------------------------------------------- the vibrato on the pitch itself (no audio)
+EVERY = ms.THOP / SR  # s between two values of a note's pitch
+
+
+def _pitch(dur, vib=None, grow=0.0, scoop=None, drop=None, drift=0.0, turns=0):
+    """A note's pitch (cents, a value every `EVERY` s). vib: (Hz, cents each way, s it sets in at), growing over
+    `grow` s. scoop: (cents, s; then its shape: 2 a square, 1 a line). drop: (cents, s) at the end. drift: cents
+    over the note. turns: so many kobushi as the plan lays them (raised cosines of 90 ms, +200 cents, 30 ms
+    apart, the first at 35 % of the note)."""
+    t = np.arange(int(dur / EVERY)) * EVERY
+    x = drift * (t / dur - 0.5)
+    if vib:
+        rate, cents, at = vib
+        x += cents * (np.clip((t - at) / grow, 0, 1) if grow else t >= at) * np.sin(2 * np.pi * rate * (t - at))
+    if scoop:
+        x -= scoop[0] * np.clip(1 - t / scoop[1], 0, 1) ** (scoop[2] if len(scoop) > 2 else 2)
+    if drop:
+        x -= drop[0] * np.clip((t - (dur - drop[1])) / drop[1], 0, 1) ** 2
+    for k in range(turns):
+        x += 100 * (1 - np.cos(2 * np.pi * np.clip((t - 0.35 * dur - 0.12 * k) / 0.09, 0, 1)))
+    return x
+
+
+def _read(got, vib, cents=5.0, rate=0.2):
+    assert got["vib"] is True, got
+    assert got["vib_rate"] == pytest.approx(vib[0], abs=rate), got
+    assert got["vib_cents"] == pytest.approx(vib[1], abs=cents), got
+
+
+LATE = [  # (s, vibrato, s it grows over): belt, rock, enka and sweet on the held notes of bench A and shorter
+    (1.0, (5.7, 55, 0.6), 0.0),
+    (0.9, (5.7, 55, 0.6), 0.0),
+    (0.9, (5.5, 50, 0.45), 0.15),
+    (1.0, (5.5, 50, 0.45), 0.15),
+    (0.9, (5.0, 110, 0.5), 0.0),
+    (0.9, (5.0, 110, 0.5), 0.15),
+    (0.8, (5.0, 110, 0.48), 0.1),
+    (1.0, (5.0, 110, 0.6), 0.1),
+    (0.9, (4.9, 32, 0.42), 0.15),
+    (1.0, (5.31, 50, 0.45), 0.15),
+]
+
+
+@pytest.mark.parametrize("dur, vib, grow", LATE)
+@pytest.mark.parametrize("asked", [True, False])
+def test_a_vibrato_that_sets_in_late_on_a_note_of_a_second_or_less_is_read_at_its_own_rate(dur, vib, grow, asked):
+    """The part of the note it is read on starts where it sets in, not before: under two cycles of it are
+    enough for the rate (0.2 Hz) and the extent (5 cents)."""
+    got = ms.vibrato(_pitch(dur, vib, grow), EVERY, vib[0] if asked else None)
+    _read(got, vib)
+    assert got["vib_delay"] == pytest.approx(vib[2] + grow / 2, abs=0.06)
+
+
+@pytest.mark.parametrize("dur", [0.5, 0.55, 0.6])
+@pytest.mark.parametrize("rate", [4.5, 4.7, 4.9, 5.0, 5.2])
+@pytest.mark.parametrize("at", [0.0, 0.1])
+def test_a_slow_vibrato_on_a_note_of_half_a_second_is_found(dur, rate, at):
+    """`HELD` is 0.5 s, and soft and sweet sing 4.9 Hz on such notes: two cycles of it are a vibrato."""
+    _read(ms.vibrato(_pitch(dur, (rate, 22, at)), EVERY, rate), (rate, 22))
+
+
+@pytest.mark.parametrize("rate", [86.0, 172.0, 344.0, 345.0, 400.0, 1000.0, 1e12])
+def test_a_rate_no_pitch_read_every_6_ms_can_show_is_no_vibrato_and_no_failure(rate):
+    t = np.arange(170) * EVERY
+    got = ms.vibrato(40 * np.sin(2 * np.pi * 5 * t), EVERY, rate)
+    assert got["vib"] is False
+
+
+@pytest.mark.parametrize("dur", [0.6, 0.7, 0.8, 1.0, 1.5])
+@pytest.mark.parametrize("turns", [1, 2])
+@pytest.mark.parametrize("rate", [None, 5.0])
+def test_a_kobushi_alone_is_no_vibrato_and_has_no_extent(dur, turns, rate):
+    got = ms.vibrato(_pitch(dur, turns=turns), EVERY, rate)
+    assert got["vib"] is False and got["vib_cents"] < 5.0, got
+
+
+@pytest.mark.parametrize("dur", [0.8, 1.0, 1.25, 1.5, 2.0])
+@pytest.mark.parametrize("turns", [1, 2])
+def test_a_vibrato_is_read_behind_a_kobushi_on_the_same_note(dur, turns):
+    """enka: the turns from 35 % of the note, then 110 cents at 5.0 Hz from 60 % of it."""
+    vib = (5.0, 110, 0.6 * dur)
+    got = ms.vibrato(_pitch(dur, vib, 0.1, turns=turns), EVERY, 5.0)
+    _read(got, vib)
+    assert got["vib_delay"] == pytest.approx(0.6 * dur + 0.05, abs=0.06)
+
+
+FROM_THE_START = [  # (vibrato, scoop): bright, cute, a soft one, enka's width and a wide one
+    ((5.7, 28, 0.0), (80, 0.09)),
+    ((5.5, 22, 0.0), (100, 0.09)),
+    ((4.9, 20, 0.0), (80, 0.16)),
+    ((5.0, 110, 0.0), (220, 0.2)),
+    ((4.5, 80, 0.0), (100, 0.11)),
+    ((4.5, 55, 0.0), (100, 0.11)),
+]
+
+
+@pytest.mark.parametrize("vib, scoop", FROM_THE_START)
+@pytest.mark.parametrize("dur", [0.6, 0.8, 1.0, 1.5])
+@pytest.mark.parametrize("shape", [2, 1])
+def test_a_vibrato_that_runs_from_the_notes_start_is_read_whole_beside_a_scoop(vib, scoop, dur, shape):
+    got = ms.vibrato(_pitch(dur, vib, scoop=(*scoop, shape)), EVERY, vib[0])
+    # the extent on every length (within 10 cents where the scoop takes a third of the note); the rate from 0.8 s
+    _read(got, vib, cents=10.0 if scoop[1] >= dur / 3 else 5.0, rate=0.45 if dur < 0.8 else 0.2)
+    assert got["vib_delay"] <= scoop[1] + 0.06  # where under the scoop it sets in cannot be read
+
+
+@pytest.mark.parametrize("drift", [30, 50, -50, 80, -80])
+@pytest.mark.parametrize("dur", [1.0, 1.5, 2.0])
+@pytest.mark.parametrize("vib", [(5.2, 20, 0.0), (5.2, 30, 0.1), (5.2, 40, 0.2)])
+def test_a_pitch_that_drifts_over_the_note_does_not_move_where_the_vibrato_starts(drift, dur, vib):
+    """belt and ballad are held to `vib_delay`: a drift is no way in."""
+    got = ms.vibrato(_pitch(dur, vib, drift=drift), EVERY, 5.2)
+    _read(got, vib)
+    assert got["vib_delay"] == pytest.approx(vib[2], abs=0.05)
+
+
+SLOW_BEFORE_A_DROP = [  # (Hz, cents, s it sets in at): the manners' own rates reach down to 4.5 Hz
+    (4.6, 20, 0.0),
+    (4.8, 40, 0.0),
+    (5.0, 20, 0.0),
+    (5.0, 40, 0.2),
+    (4.95, 40, 0.35),
+    (5.3, 50, 0.45),
+]
+
+
+@pytest.mark.parametrize("vib", SLOW_BEFORE_A_DROP)
+@pytest.mark.parametrize("drop", [(300, 0.2), (200, 0.12)])
+def test_a_slow_or_narrow_vibrato_is_found_on_a_note_of_a_second_that_drops_at_its_end(vib, drop):
+    got = _dropping(1.0, vib, drop)
+    _read(got, vib)
+    assert got["vib_delay"] == pytest.approx(vib[2], abs=0.05)
+
+
+def test_a_vibrato_between_a_scoop_and_a_drop_is_read_and_neither_alone_is_one():
+    """rock on a line's last note: 150 cents in over 110 ms, 50 cents at 5.3 Hz from 0.45 s, 300 cents out."""
+    both = {"scoop": (150, 0.11), "drop": (300, 0.2)}
+    got = ms.vibrato(_pitch(1.0, (5.3, 50, 0.45), **both), EVERY, 5.3)
+    _read(got, (5.3, 50))
+    for dur in (0.7, 0.8, 1.0):
+        alone = ms.vibrato(_pitch(dur, **both), EVERY, 5.3)
+        assert alone["vib"] is False and alone["vib_cents"] < 5.0, alone
+
+
+def test_the_paired_extent_is_none_where_a_kobushi_and_no_vibrato_was_sung():
+    """`paired` takes a note's `vib_cents` whether a vibrato was found or not: a turn must leave none there."""
+    turn = 2 * (1 - np.cos(2 * np.pi * np.clip((np.arange(int(0.8 * SR)) / SR - 0.28) / 0.09, 0, 1))) / 2
+
+    def take(turned):
+        out = Take()
+        n = int(0.8 * SR)
+        t = np.arange(n) / SR
+        curve = np.full(n, 62.0) + (turn if turned else 0.0)
+        out.audio += [0.1 * voice(curve) * np.clip(t / 0.01, 0, 1) * np.clip((0.8 - t) / 0.03, 0, 1), np.zeros(SR // 8)]
+        out.curve += [curve, np.zeros(SR // 8)]
+        out.notes.append(ms.Span(0, 0.15, 0.95, 62, "a", 0.15, True, True, 0.0, "a", 0.95, None))
+        return out.measure(asked={0: {"vib": {"rate": 5.0}}} if turned else None)
+
+    styled, plain = take(True), take(False)
+    assert styled["notes"][0]["vib"] is False and styled["notes"][0]["vib_cents"] < 5.0
+    assert ms.paired(styled, plain)["vib_cents"] == pytest.approx(0.0, abs=5.0)

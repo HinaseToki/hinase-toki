@@ -134,15 +134,27 @@ def verdict(answers: dict[str, Any], key: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(rows, list) or not all(isinstance(a, dict) and _place(a.get("take")) for a in rows):
         raise ValueError('the answers are not what the page saves: {"code": ..., "answers": [{"take": 0, ...}, ...]}')
     takes_of = key.get("takes") if isinstance(key, dict) else None
-    if not isinstance(takes_of, list) or not all(isinstance(t, dict) and _place(t.get("take")) for t in takes_of):
-        raise ValueError("the key is not a page's listen_<code>.key.json")
+    if (
+        not isinstance(takes_of, list)
+        or not takes_of
+        or not all(isinstance(t, dict) and _place(t.get("take")) and t.get("styled") in ("A", "B") for t in takes_of)
+        or len({t["take"] for t in takes_of}) != len(takes_of)  # a take listed twice would count twice
+        or not isinstance(key.get("style"), str)
+        or not key["style"]
+    ):
+        raise ValueError(
+            "the key is not a page's listen_<code>.key.json: "
+            '{"code": ..., "style": "lead", "takes": [{"take": 0, "styled": "A"}, ...]}, every take once'
+        )
+    if len({a["take"] for a in rows}) != len(rows):
+        raise ValueError("the answers hold a take twice: not what the page saves")
     if answers.get("code") != key.get("code"):
         raise ValueError(f"the answers are of page {answers.get('code')}, the key of page {key.get('code')}")
     given = {a["take"]: a for a in rows}
     takes = []
     for t in key["takes"]:
         a = given.get(t["take"], {})
-        named, processed = a.get("name") == key.get("style"), a.get("processed")
+        named, processed = a.get("name") == key["style"], a.get("processed")
         takes.append(
             {
                 "take": t["take"],
@@ -163,13 +175,11 @@ def sing(
     """Sings the plain and the styled take of each seed (bench A unless a score is given), one after another."""
     import importlib.util
 
-    import hinase_toki as toki
-
     spec = importlib.util.spec_from_file_location("style_bench", ROOT / "tools" / "style_bench.py")
     assert spec is not None and spec.loader is not None
     bench = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bench)
-    score = toki.Score.load(score_path or bench.BENCH_A)
+    score = bench.load_score(score_path or bench.BENCH_A)
     feel = bench.with_sections(style, bench.SECTIONS_A if score_path is None else None)
     folder.mkdir(parents=True, exist_ok=True)
     out = []
@@ -187,6 +197,17 @@ def stored(folder: Path) -> list[tuple[Path, Path]]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """The command; what the engine refuses by name (a score, a voice, a way of singing) ends it with that
+    message, not with a traceback."""
+    from hinase_toki.errors import TokiError
+
+    try:
+        return _main(argv)
+    except TokiError as err:
+        raise SystemExit(str(err)) from None
+
+
+def _main(argv: Sequence[str] | None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ap.add_argument("style", nargs="?", help="the way of singing: a manner, manner:strength or a feel file")
     ap.add_argument("--voice", help="a voice folder or a voice's name: the takes are sung")
@@ -217,20 +238,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             "a way of singing and --out FOLDER: python tools/style_listen.py shout --voice VOICE --out listen/"
         )
     parts = [s.strip() for s in a.seeds.split(",") if s.strip()]
-    if not parts or not all(s.isascii() and s.isdigit() and int(s) >= 1 for s in parts):
-        raise SystemExit(f"--seeds: whole numbers from 1 separated by commas (1,2,3), not {a.seeds!r}")
+    if not parts or not all(s.isascii() and s.isdigit() and len(s) <= 9 and int(s) >= 1 for s in parts):
+        raise SystemExit(
+            f"--seeds: whole numbers from 1 to 999999999 separated by commas (1,2,3), not {a.seeds[:60]!r}"
+        )
+    if a.out.exists() and not a.out.is_dir():
+        raise SystemExit(f"--out: {a.out} is a file; the page and its takes are written to a folder")
     if a.takes:
         takes = stored(a.takes)
         if not takes:
             raise SystemExit(f"{a.takes}: no <n>_plain.wav with its <n>_styled.wav")
     elif a.voice:
         import hinase_toki as toki
+        from hinase_toki import perform
 
+        perform.Feel.parse(a.style)  # an unknown way of singing is said before a model is loaded
+        if a.score is not None and not a.score.is_file():
+            raise SystemExit(f"--score: no such file: {a.score}")
         takes = sing(toki.load(a.voice), a.style, a.out / "takes", [int(s) for s in parts], a.score)
     else:
         raise SystemExit("--voice VOICE (the takes are sung) or --takes FOLDER (they are there)")
     name = Path(a.style).name.split(".")[0].split(":")[0]
-    print(page(name, takes, a.out))
+    try:
+        print(page(name, takes, a.out))
+    except OSError as err:
+        raise SystemExit(f"--out: {a.out}: the page cannot be written ({err})") from None
     return 0
 
 

@@ -43,8 +43,8 @@ Per note (`notes`; nan where a measure has nothing to read):
   vib          whether a vibrato was found; `vib_rate` Hz, `vib_cents` each way, `vib_delay` s into the note,
                `lvib` dB each way of the level at that rate; `vib_asked` when the caller asked one of the note.
                Looked for on notes of 0.5 s or more and on the notes asked; nan on the others. The way into
-               the note (a scoop, the way up from the note before) and the way out of it (a drop) are not
-               read as a swing of it
+               the note (a scoop, the way up from the note before), the way out of it (a drop) and a turn
+               inside it (a kobushi) are not read as a swing of it
   late         ms the vowel starts after the note's written start (from the plan's phoneme times; against the
                score as it was written when `grid` is given: a performance moves the notes it sings)
   high_ok      a note at A5 or above: whether the harmonics stand at the pitch asked (a comb, not a pitch
@@ -79,7 +79,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -115,7 +115,6 @@ THOP = 256  # samples between two values of the sung pitch `track` reads (5.8 ms
 HELD = 0.5  # a note this long (s) can carry a vibrato
 SCOOP = 40.0  # cents under itself a note comes in to count as scooped
 VIB_LEAST = 10.0  # cents each way: under it a wobble is not a vibrato
-ARRIVED = 25.0  # cents: a pitch this far from where it stays is on its way in, or out
 HIGH = 81  # A5: from here a pitch tracker is not trusted, the comb is
 EDGE = 0.03  # s kept between what is read of a vowel and the consonants beside it (the noise is read over 93 ms)
 STEADY = 4.0  # semitones a second: a pitch that moves less is steady enough to read `hnr` and `cpp` on
@@ -747,12 +746,18 @@ def _comb(power: Array, want: Array, sr: int) -> tuple[Array, Array, Array, Arra
 def vibrato(
     cents: Array, hop: float = THOP / SR, rate: float | None = None, level: Array | None = None
 ) -> dict[str, Any]:
-    """The vibrato of a note's sung pitch (cents, a value every `hop` s; nan where nothing was read): a matched
-    filter at the rate asked (searched within 1.5 Hz of it; 4 to 8 Hz without one). Returns `vib` (found: 10 cents
-    or more each way, and the wobble mostly one sine), `vib_rate` (Hz), `vib_cents` (each way, where it has grown),
-    `vib_delay` (s from the first value to where it reaches half of that) and `lvib` (dB each way the level moves
-    at that rate; `level`: dB at the same times). The late part of the note has to hold a cycle and a half of it,
-    and the extent is that part's: the way in (a scoop) and the way out (a drop) are no swing of it (`ARRIVED`)."""
+    """The vibrato of a note's sung pitch (cents, a value every `hop` s; nan where nothing was read): the sine
+    that fits it best, at the rate asked (searched within 1.5 Hz of it; 4 to 8 Hz without one). Returns `vib`
+    (found: 10 cents or more each way over a cycle and a half or more, and what it runs over mostly that one
+    sine), `vib_rate` (Hz), `vib_cents` (each way, where it has grown), `vib_delay` (s from the first value to
+    where it reaches half of that) and `lvib` (dB each way the level moves at that rate; `level`: dB at the same
+    times).
+
+    What is fitted is the note as a style lays it: a slow curve (where the pitch stays, and its drift) and a
+    sine that sets in at some time, grows over some time and may fade at the note's end; the rate, the three
+    times and the extent are the ones that leave the least. The fit is a robust one (`_fits`), so what is no
+    part of that picture (the way in of a scoop, the way out of a drop, a turn inside the note) is left out of
+    it and not read as swing. Without a vibrato found, `vib_cents` is the swing of a sine over the whole note."""
     none = {"vib": False, "vib_rate": NAN, "vib_cents": NAN, "vib_delay": NAN, "lvib": NAN}
     x = np.asarray(cents, float)
     ok = np.isfinite(x)
@@ -760,95 +765,209 @@ def vibrato(
         return none
     if rate is not None and not (np.isfinite(rate) and rate > 0):
         rate = None  # not a rate: searched as if none was asked
-    before = int(np.argmax(ok))  # nothing is read before the first value or after the last
-    x, ok = x[before : len(x) - int(np.argmax(ok[::-1]))], ok[before : len(ok) - int(np.argmax(ok[::-1]))]
-    if level is not None and len(level) == len(cents):
-        level = np.asarray(level, float)[before : before + len(x)]
-    t = np.arange(len(x)) * hop
-    x = np.interp(t, t[ok], x[ok])
+    if rate is not None and rate * hop > 0.25:
+        return none  # under four values to a cycle: no such swing can be read off these values
+    t = (np.arange(len(x)) * hop)[ok]
+    x = x[ok]
+    t0, t1 = float(t[0]), float(t[-1])
     centre = rate or 5.5
-    wob = x - _mean_over(x, int(round(1 / (centre * hop))))
-    tail = t >= min(0.4 * t[-1], t[-1] - 0.3)
     low = max(3.0, centre - 1.5) if centre >= 3.0 else max(0.5, centre - 1.5)
-    grid = np.arange(low, centre + 1.5 + 1e-9, 0.02) if rate else np.arange(4.0, 8.0 + 1e-9, 0.02)
-    rough = wob  # the wobble before the rate is known
-    idx = np.arange(len(x))
-    late = int(np.argmax(tail))
-    part, arrived, left = tail, 0, len(x)
-    for again in (False, True):
-        win = np.hanning(int(part.sum()) + 2)[1:-1]
-        seg = (rough[part] - rough[part].mean()) * win
-        amp = np.abs(np.exp(-2j * np.pi * grid[:, None] * t[part][None, :]) @ seg)
-        j = int(np.argmax(amp))
-        found = float(grid[j])
-        if 0 < j < len(grid) - 1:
-            a, b, c = amp[j - 1], amp[j], amp[j + 1]
-            found += 0.02 * float(0.5 * (a - c) / (a - 2 * b + c)) if a - 2 * b + c != 0 else 0.0
-        cycle = int(round(1 / (found * hop)))
-        line = _mean_over(x, cycle)  # the pitch without the vibrato: a mean over a cycle
-        wob = x - line
-        seg = (wob[part] - wob[part].mean()) * win  # the late part of the note: is it one sine at that rate?
-        swing = 2 * abs(complex(np.exp(-2j * np.pi * found * t[part]) @ seg)) / float(win.sum())
-        if again:
+    low, high = (low, centre + 1.5) if rate else (4.0, 8.0)
+    # every rate, with every time the vibrato may set in and end at that leaves a cycle and a half of it (coarsely:
+    # on every second value); then finer around the best of them, with every way it may grow and fade
+    rates = np.arange(low, high + 1e-9, 0.1)
+    step = max(0.06, (t1 - t0) / 40)  # of a note longer than 2.4 s: no more than 40 times
+    sets_in = np.arange(t0, max(t1 - 1.5 / high, t0) + 1e-9, step)
+    f, d, r, e = (
+        a.ravel() for a in np.meshgrid(rates, sets_in, np.array([0.02, 0.3]), t1 - np.array([0.0, 0.2]), indexing="ij")
+    )
+    keep = ((e - d) * f >= 1.5 - 1e-9) | ((d == t0) & (e == t1))  # the whole note stays in, however short
+    f, d, r, e = f[keep], d[keep], r[keep], e[keep]
+    fit = _fits(t[::2], x[::2], f, d, r, e, np.zeros(len(f)), steps=8, starts=(False,))
+    order = np.argsort(fit.cost)
+    picked: list[int] = []  # the best of them, and the next two that are another rate, start or end
+    for k in order:
+        if all(abs(f[k] - f[j]) > 0.15 or abs(d[k] - d[j]) > 1.5 * step or e[k] != e[j] for j in picked):
+            picked.append(int(k))
+        if len(picked) == CLOSER:
             break
-        # the way in (a scoop, the way up from the note before) and the way out (a drop at the note's end) are
-        # no swing of a vibrato: nothing is read before the pitch has arrived at where it stays or after it has
-        # left. Where it stays: the mean over a whole cycle (at the note's ends the first and the last whole one:
-        # over a part of a cycle a vibrato's own mean is not zero). A vibrato that sets in within the first
-        # cycle moves that mean by up to 0.64 of its swing; one that sets in later, not from the first value on.
-        half = cycle // 2
-        whole = line.copy()
-        if len(x) > cycle:
-            whole[:half], whole[len(x) - cycle + half :] = line[half], line[len(x) - cycle + half]
-        away = np.abs(whole - float(np.median(whole[part]))) >= max(ARRIVED, 0.8 * swing)
-        if late and away[0]:
-            there = int(np.argmin(away[:late])) if not away[:late].all() else late
-            arrived = min(there + half, late)
-        if away[-1] and not away[late:].all():
-            left = max(int(np.flatnonzero(~away)[-1]) + 1 - half, late + 1)
-        if left == len(x) or int((tail & (idx < left)).sum()) < 4:
-            left = len(x)
-            break  # the late part is read whole
-        part = tail & (idx < left)  # without the way out: the rate and the swing are read again
-    wob[:arrived] = 0.0
-    wob[left:] = 0.0
-    extent = _demod(wob, t, found, hop)
-    top = float(np.percentile(extent[part], 80))
-    if top < VIB_LEAST:
-        return {**none, "vib_cents": round(top, 1)}
-    first = late + int(np.argmax(extent[late:left] >= 0.7 * top))
-    while first > arrived and extent[first - 1] >= 0.5 * top:  # back to where it reached half
-        first -= 1
-    grown = (extent >= 0.7 * top) & (idx >= first) & (idx < left)
-    pure = (swing**2 / 2) * float((win**2).sum()) / max(float(seg @ seg), 1e-9)
-    peaked = 0 < j < len(grid) - 1  # a rate at the edge of the search is a drift, not a vibrato
-    cycles_read = found * float(t[part][-1] - t[part][0])
+    grows = np.array([0.02, 0.1, 0.2, 0.35, 0.5])
+
+    def around(k: int, rates_by: Array, sets_in_by: Array) -> Array:
+        """Candidates around coarse fit k: [f, d, r, e, q] by candidate."""
+        ends = [(t1, 0.0), (t1, 0.12)] if e[k] == t1 else [(e[k] + by, 0.0) for by in (-0.08, -0.04, 0.0, 0.04, 0.08)]
+        f2, d2, r2, end = (
+            a.ravel()
+            for a in np.meshgrid(
+                np.clip(f[k] + rates_by, low, high),
+                np.clip(d[k] + sets_in_by, t0, None),
+                grows,
+                np.arange(len(ends)),
+                indexing="ij",
+            )
+        )
+        e2, q2 = np.array(ends)[end.astype(int)].T
+        keep = ((e2 - d2) * f2 >= 1.5 - 1e-9) | ((d2 == t0) & (e2 == t1))
+        out: Array = np.stack([f2, d2, r2, e2, q2])[:, keep]
+        return out
+
+    # on every value, with every way it may grow and end: which of them it is, then finer around that one
+    each = [around(k, np.array([-0.04, 0.0, 0.04]), step * np.array([-1, 0, 1]) / 3) for k in picked]
+    closer = _fits(t, x, *np.concatenate(each, axis=1))
+    k = picked[int(np.searchsorted(np.cumsum([c.shape[1] for c in each]), int(np.argmin(closer.cost)), side="right"))]
+    fine = _fits(t, x, *around(k, np.arange(-0.06, 0.0601, 0.02), step * np.arange(-2, 3) / 3))
+    # of the fits that leave as little (within one value's worth), the one that sets in first: under a scoop,
+    # whose values have no say, a vibrato cannot be told to have started late
+    near = np.flatnonzero(fine.cost <= fine.cost.min() + 1.0)
+    first = near[fine.d[near] == fine.d[near].min()]
+    k = int(first[np.argmin(fine.cost[first])])
+    found, at, grow, end_at, fade = (float(a[k]) for a in (fine.f, fine.d, fine.r, fine.e, fine.q))
+    inside = (t >= at) & (t <= end_at)
+    has_say = fine.weight(t, x, k) > 0
+    gate = inside & has_say  # what of the note the sine is held against, and agrees with
+    grown = np.hypot(*_basis(t, *(a[k : k + 1] for a in (fine.f, fine.d, fine.r, fine.e, fine.q)))[0, :, 3:].T)
+    swing = float(fine.swing[k]) * float(grown[gate].max(initial=0.0))  # as far as it is seen to grow on this note
+    peaked = low + 0.03 < found < high - 0.03  # a rate at the edge of the search is a drift, not a vibrato
+    is_one = bool(
+        swing >= VIB_LEAST
+        and peaked
+        and (end_at - at) * found >= 1.5 - 1e-9
+        and found * float(gate.sum()) * hop >= 1.2
+        and float(gate.sum()) >= 0.5 * float(inside.sum())
+        and fine.pure[k] >= 0.5
+        and fine.cost[k] <= 0.8 * fine.none
+    )
+    if not is_one:
+        # no vibrato: the swing a sine over the whole note has, at the rate that fits best
+        every = np.ones(len(rates))
+        whole = _fits(t, x, rates, t0 * every, 0.02 * every, t1 * every, 0 * every, starts=(True,))
+        j = int(np.argmin(whole.cost))
+        return {**none, "vib_cents": round(float(whole.swing[j]), 1)}
     out: dict[str, Any] = {
-        "vib": bool(swing >= 0.5 * VIB_LEAST and pure >= 0.4 and peaked and cycles_read >= 1.5),
+        "vib": True,
         "vib_rate": round(found, 2),
-        "vib_cents": round(_swing(x, t, found, grown, float(np.median(extent[grown]))), 1),
-        "vib_delay": round(float(t[first]) + before * hop, 3),
+        "vib_cents": round(swing, 1),
+        "vib_delay": round(at + (grow / 2 if at > t0 or grow > 0.05 else 0.0), 3),
         "lvib": NAN,
     }
-    if level is not None and len(level) == len(x):
-        lv = np.asarray(level, float)
-        moved = lv - _mean_over(lv, int(round(1 / (found * hop))))
-        out["lvib"] = round(float(np.median(_demod(moved, t, found, hop)[grown])), 2)
+    if level is not None and len(level) == len(cents):
+        lv = np.asarray(level, float)[ok]
+        fair = np.isfinite(lv) & has_say
+        if fair.sum() >= 8:
+            basis = _basis(t, *(a[k : k + 1] for a in (fine.f, fine.d, fine.r, fine.e, fine.q)))[0]
+            got = np.linalg.lstsq(basis[fair], lv[fair], rcond=None)[0]
+            out["lvib"] = round(float(np.hypot(got[3], got[4])), 2)
     return out
 
 
-def _swing(x: Array, t: Array, rate: float, grown: Array, otherwise: float) -> float:
-    """How far x swings each way at `rate` over the stretch where the vibrato has grown: a sine and a line
-    fitted by least squares (exact for a sine, where the moving fits read a note's ends low). `otherwise`: where
-    that stretch holds less than a cycle and a half."""
-    on = np.flatnonzero(grown)
-    lo, hi = int(on[0]), int(on[-1]) + 1
-    if (t[hi - 1] - t[lo]) * rate < 1.5:
-        return otherwise
-    tt = t[lo:hi] - t[lo]
-    basis = np.stack([np.ones(hi - lo), tt, np.sin(2 * np.pi * rate * tt), np.cos(2 * np.pi * rate * tt)], 1)
-    fit = np.linalg.lstsq(basis, x[lo:hi], rcond=None)[0]
-    return float(np.hypot(fit[2], fit[3]))
+class _Fits(NamedTuple):
+    f: Array  # of every candidate: rate (Hz)
+    d: Array  # where the sine sets in (s)
+    r: Array  # how long it grows (s)
+    e: Array  # where it ends (s)
+    q: Array  # how long it fades before that (s)
+    coef: Array  # [candidate, 5]: what `_basis` is weighted by
+    swing: Array  # cents each way, grown
+    cost: Array  # what the fit leaves, every candidate held to the same spread
+    pure: Array  # the share of the movement, where the sine runs, that is the sine
+    none: float  # the cost of the slow curve alone
+
+    def weight(self, t: Array, x: Array, k: int) -> Array:
+        """The say each value has in candidate k's fit: 0 where it is left out of it."""
+        basis = _basis(t, *(a[k : k + 1] for a in (self.f, self.d, self.r, self.e, self.q)))
+        out: Array = _weigh(x[None, :] - (basis @ self.coef[k : k + 1, :, None])[:, :, 0])[0]
+        return out
+
+
+def _basis(t: Array, f: Array, d: Array, r: Array, e: Array, q: Array) -> Array:
+    """[candidate, value, 5]: a slow curve (1, u, u*u) and a sine at f that sets in at d, grows over r, fades
+    over q and ends at e."""
+    u = (t - t[0]) / max(float(t[-1] - t[0]), 1e-9)
+    env = np.clip((t[None, :] - d[:, None]) / np.maximum(r[:, None], 1e-6), 0.0, 1.0) * (t[None, :] <= e[:, None])
+    env = env * np.where(
+        q[:, None] > 0, np.clip((e[:, None] - t[None, :]) / np.maximum(q[:, None], 1e-6), 0.0, 1.0), 1.0
+    )
+    turn = 2 * np.pi * f[:, None] * t[None, :]
+    out = np.empty((len(f), len(t), 5))
+    out[:, :, 0], out[:, :, 1], out[:, :, 2] = 1.0, u, u * u
+    out[:, :, 3], out[:, :, 4] = env * np.sin(turn), env * np.cos(turn)
+    return out
+
+
+CUT = 4.685  # spreads from a fit a value lies to be left out of it (Tukey's biweight)
+SPREAD = 3.0  # cents: the least spread a fit is held to (what a pitch read every 6 ms scatters by)
+CLOSER = 3  # of the coarse fits, so many are looked at closer
+AT_ONCE = 400_000  # values (candidates x the note's) fitted at once: 16 MB of `_basis`
+
+
+def _spread(left: Array) -> Array:
+    """The spread of what each fit leaves ([candidate, value]): the median's, never under `SPREAD`."""
+    out: Array = np.maximum(1.4826 * np.median(np.abs(left), axis=1), SPREAD)
+    return out
+
+
+def _weigh(left: Array) -> Array:
+    z = left / (CUT * _spread(left)[:, None])
+    out: Array = np.where(np.abs(z) < 1, (1 - z * z) ** 2, 0.0)
+    return out
+
+
+def _fits(
+    t: Array, x: Array, f: Array, d: Array, r: Array, e: Array, q: Array, steps: int = 10,
+    starts: Sequence[bool] = (False, True),
+) -> _Fits:  # fmt: skip
+    """Each candidate vibrato (rate f, set in at d, grown over r, faded over q, over at e) fitted to the cents x
+    at the times t together with a slow curve, by least squares that are weighted again and again (Tukey's
+    biweight on the spread of what is left): values far from the fit lose their say, so a scoop, a drop or a
+    turn is left out of it. `starts`: what the weights start from, every value having its say (False) or those
+    near the note's median (True: what is far from where the note stays has none from the first fit on); of the
+    two fits a candidate keeps the one that leaves less. `AT_ONCE` values are fitted at a time."""
+    eye = 1e-9 * np.eye(5)
+    near = _weigh((x - np.median(x))[None, :])
+
+    def left_by(b: Array, coef: Array) -> Array:
+        out: Array = x[None, :] - (b @ coef[:, :, None])[:, :, 0]
+        return out
+
+    def robust(b: Array, stays: bool) -> Array:
+        w = np.repeat(near, len(b), axis=0) if stays else np.ones(b.shape[:2])
+        for _ in range(steps + 1):
+            bw = (b * w[:, :, None]).transpose(0, 2, 1)
+            coef: Array = np.linalg.solve(bw @ b + eye, (bw @ x)[:, :, None])[:, :, 0]
+            w = _weigh(left_by(b, coef))
+        return coef
+
+    parts = [slice(i, i + max(1, AT_ONCE // len(t))) for i in range(0, len(f), max(1, AT_ONCE // len(t)))]
+    coefs = np.empty((len(starts), len(f), 5))
+    spreads = np.empty((len(starts), len(f)))
+    for part in parts:
+        basis = _basis(t, f[part], d[part], r[part], e[part], q[part])
+        for i, stays in enumerate(starts):
+            coefs[i, part] = robust(basis, stays)
+            spreads[i, part] = _spread(left_by(basis, coefs[i, part]))
+    flat = _basis(t, f[:1], d[:1], r[:1], e[:1], q[:1])
+    flat[:, :, 3:] = 0.0
+    alone = [left_by(flat, robust(flat, stays)) for stays in starts]
+    common = max(min([float(np.min(spreads)), *(float(_spread(left)[0]) for left in alone)]), SPREAD)
+
+    def cost(rest: Array) -> Array:
+        z = np.clip(np.abs(rest) / (CUT * common), 0.0, 1.0)
+        out: Array = (1 - (1 - z * z) ** 3).sum(axis=1)
+        return out
+
+    coef, costs, pure = np.empty((len(f), 5)), np.empty(len(f)), np.empty(len(f))
+    for part in parts:
+        basis = _basis(t, f[part], d[part], r[part], e[part], q[part])
+        lefts = np.stack([left_by(basis, coefs[i, part]) for i in range(len(starts))])
+        each = np.stack([cost(left) for left in lefts])
+        best = np.argmin(each, axis=0)
+        here = np.arange(lefts.shape[1])
+        left, coef[part], costs[part] = lefts[best, here], coefs[:, part][best, here], each[best, here]
+        wave = (basis[:, :, 3:] @ coef[part][:, 3:, None])[:, :, 0]
+        on = (t[None, :] >= d[part, None]) * (t[None, :] <= e[part, None]) * _weigh(left)
+        pure[part] = 1.0 - (on * left**2).sum(axis=1) / np.maximum((on * (left + wave) ** 2).sum(axis=1), 1e-9)
+    least = min(float(cost(left)[0]) for left in alone)
+    return _Fits(f, d, r, e, q, coef, np.hypot(coef[:, 3], coef[:, 4]), costs, pure, least)
 
 
 def _mean_over(x: Array, k: int) -> Array:
@@ -861,18 +980,6 @@ def _mean_over(x: Array, k: int) -> Array:
     return out
 
 
-def _demod(x: Array, t: Array, rate: float, hop: float) -> Array:
-    """How far x swings each way at `rate` around each time: a sine fitted over two periods."""
-    k = min(max(3, int(round(2 / (rate * hop))) | 1), len(x))  # no longer than x: a value for each of x
-    win = np.hanning(k + 2)[1:-1]
-    turn = x * np.exp(-2j * np.pi * rate * t)
-    num = np.convolve(turn, win, "same")
-    den = np.convolve(np.ones(len(x)), win, "same")
-    out: Array = 2 * np.abs(num / np.maximum(den, 1e-12))
-    return out
-
-
-# ---------------------------------------------------------------- one take
 def measure(
     wav: Array,
     plan: Any,

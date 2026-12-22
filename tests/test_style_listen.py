@@ -187,3 +187,69 @@ def test_answers_whose_take_is_no_number_are_refused_by_name(tmp_path, capsys):
         sl.main(["--verdict", str(answers), "--key", str(keyfile)])
     with pytest.raises(SystemExit, match="--seeds"):
         sl.main(["shout", "--takes", str(tmp_path), "--out", str(tmp_path / "o"), "--seeds", "\u00b2"])
+
+
+def _key(**more):
+    return {"code": "c", "style": "shout", "takes": [{"take": k, "styled": "A"} for k in range(3)], **more}
+
+
+def _answers(count=3, name="shout"):
+    return {"code": "c", "answers": [{"take": k, "name": name, "processed": "no"} for k in range(count)]}
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        _key(takes=[{"take": 0}, {"take": 1}, {"take": 2}]),  # no `styled`
+        _key(takes=[{"take": 0, "styled": "C"}, {"take": 1, "styled": "A"}]),
+        _key(takes=[{"take": 0, "styled": "A"}] * 3),  # one take three times: one answer would count three times
+        _key(takes=[]),
+        _key(style=None),
+        _key(style=""),
+        _key(style=["shout"]),
+        {k: v for k, v in _key().items() if k != "style"},
+    ],
+)
+def test_a_key_that_is_not_what_the_page_writes_is_refused_by_name(key, tmp_path):
+    for answers in (_answers(), _answers(1), _answers(name=None)):
+        with pytest.raises(ValueError, match="the key is not a page's listen_<code>.key.json"):
+            sl.verdict(answers, key)
+    a, k = tmp_path / "a.json", tmp_path / "k.json"
+    a.write_text(json.dumps(_answers()), encoding="utf-8")
+    k.write_text(json.dumps(key), encoding="utf-8")
+    with pytest.raises(SystemExit, match="the key is not a page's"):
+        sl.main(["--verdict", str(a), "--key", str(k)])
+
+
+def test_a_page_on_which_no_way_of_singing_was_picked_does_not_pass_and_a_take_answered_twice_is_refused():
+    got = sl.verdict(_answers(name=None), _key())  # the page saves a name not picked as null
+    assert got["passed"] is False and got["count"] == 0 and [t["named"] for t in got["takes"]] == [False] * 3
+    assert sl.verdict(_answers(), _key())["passed"] is True
+    twice = {"code": "c", "answers": [*_answers(1)["answers"], *_answers(1)["answers"]]}
+    with pytest.raises(ValueError, match="a take twice"):
+        sl.verdict(twice, _key())
+
+
+def test_the_listening_command_ends_with_a_message_and_not_with_a_traceback(tmp_path, voice_dir, monkeypatch):
+    import hinase_toki as toki
+    from hinase_toki.voice import Voice
+
+    loaded = []
+    monkeypatch.setattr(toki, "load", lambda name: loaded.append(name) or Voice(name, _session=StandIn))
+    out = tmp_path / "listen"
+    with pytest.raises(SystemExit, match="feel: one of .*not 'nosuchfeel'"):
+        sl.main(["nosuchfeel", "--voice", str(voice_dir), "--out", str(out), "--seeds", "1"])
+    with pytest.raises(SystemExit, match="--score: no such file: .*none.yaml"):
+        sl.main(["lead", "--voice", str(voice_dir), "--out", str(out), "--score", str(tmp_path / "none.yaml")])
+    file = tmp_path / "file"
+    file.write_text("x", encoding="utf-8")
+    for source in (["--voice", str(voice_dir)], ["--takes", str(_takes(tmp_path / "takes")[0][0].parent)]):
+        with pytest.raises(SystemExit, match="--out: .*file is a file"):
+            sl.main(["lead", *source, "--out", str(file), "--seeds", "1"])
+    with pytest.raises(SystemExit, match="--seeds: whole numbers from 1 to 999999999"):
+        sl.main(["lead", "--voice", str(voice_dir), "--out", str(out), "--seeds", "9" * 30])
+    assert loaded == [] and not out.exists()  # each said before a model is loaded
+    binary = tmp_path / "b.toki.yaml"
+    binary.write_bytes(bytes(range(256)))
+    with pytest.raises(SystemExit, match="--score: .*b.toki.yaml: not a score that can be read"):
+        sl.main(["lead", "--voice", str(voice_dir), "--out", str(out), "--seeds", "1", "--score", str(binary)])

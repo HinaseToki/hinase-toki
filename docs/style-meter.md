@@ -76,19 +76,34 @@ What to know when reading the numbers:
   (`glide`) are not counted in `scoop_share`.
 - **An octave** over or under the pitch asked fills the comb the pitch is read with. The meter tells them apart
   by the odd harmonics (empty an octave over) and by what stands halfway between the harmonics (an octave under).
-- **A vibrato beside a scoop or a drop.** The way into a note (a scoop, the way up from the note before) and
-  the way out of it (a drop at a line's end) are no swing of a vibrato: nothing is read before the pitch has
-  arrived within 25 cents of where it stays or after it has left, and the extent is the late part's. A vibrato
-  of 20 to 110 cents planted behind a scoop of 80 to 220 cents reads within 5 cents and 50 ms of its delay; a
-  scoop or a drop alone reads no extent. What is left over: a scoop that takes half of a 0.5 s note leaves 10 to
-  20 cents, and a vibrato that has a cycle and a half or less between its delay and a drop (50 cents from
-  0.45 s on a 1 s note that drops over its last 0.2 s) reads up to 8 cents low.
+- **A vibrato** is read by fitting the note's pitch with what a style lays on it: a slow curve (where the pitch
+  stays, and its drift) and one sine that sets in at some time, grows, and may fade or end before the note
+  does. The rate (within 1.5 Hz of the one asked, 4 to 8 Hz when none was), the times and the extent are those
+  that leave the least. The fit is a robust one: values far from it lose their say, so the way into a note (a
+  scoop, the way up from the note before), the way out of it (a drop at a line's end) and a turn inside it (a
+  kobushi) are left out and are no swing of the vibrato. A vibrato is found when the sine reaches 10 cents each
+  way over a cycle and a half or more and most of what it runs over agrees with it. `vib_cents` is as far as it
+  grows on the note, `vib_delay` where it reaches half of that; without a vibrato found, `vib_cents` is the
+  swing of a sine over the whole note (0 on a straight one, with or without a scoop, a drop or a turn).
+  Planted on the pitch itself and through audio, the tests read back within 0.2 Hz and 5 cents: a vibrato of
+  32 to 110 cents that sets in at 0.42 to 0.6 s of a note of 0.8 to 1 s (under two cycles of it); 22 cents at
+  4.5 to 5.2 Hz on a note of 0.5 s; 20 to 110 cents from the note's start beside a scoop of 80 to 220 cents;
+  20 to 50 cents at 4.6 to 5.3 Hz before a drop of 200 or 300 cents on a note of 1 s; 110 cents behind one or
+  two kobushi from a note of 0.8 s; and its delay within 50 ms beside a drift of up to 80 cents over the note.
+  What is left over: under a scoop a vibrato cannot be told to have set in (its delay reads up to 60 ms past
+  the scoop's end); a vibrato with under a cycle and a half between where it sets in and where the note or a
+  drop ends is not found, and `vib_cents` is then the whole note's (low); one that is still growing when the
+  note ends or a drop takes over, with under two cycles in between, reads within 10 cents and 0.3 Hz for the
+  most part and up to 25 cents off at worst (how far it would have grown cannot be seen); on a note under 0.8 s that also
+  scoops, the rate of a vibrato of 20 cents can read 0.4 Hz off (the extent holds), and beside a scoop that
+  takes a third of the note the extent reads within 10 cents; a scoop and a drop that
+  together take half of a note leave about 5 cents; and a rate over a quarter of the rate the pitch is read at
+  (43 Hz) is not searched. The plain voice gives a long note a gentle vibrato by itself (the `vibrato`
+  option), which the meter finds: `vib_share` of a plain take is not 0. A note's fit takes about 0.15 s (a held
+  note of bench A), more on a note of several seconds.
 - **`sub`** is read along the note's own pitch (the slow movement of its cycles' length is taken out first), so
   a vibrato on the note is no subharmonic: planted vibratos of 40 to 110 cents move it by under 1 dB at a
   noise 60 dB down, and a voice planted an octave under reads the same with and without one.
-- **A vibrato** has to hold a cycle and a half in the late part of the note, be mostly one sine, and reach 10
-  cents each way. The plain voice gives a long note a gentle vibrato by itself (the `vibrato` option), which
-  the meter finds: `vib_share` of a plain take is not 0.
 - **`gesture_gain`** is read where neither take's pitch runs from one note to the next.
 
 The rough-voice measures (`cycles`, `hnr`, `roughness`) moved here from `hinase_toki.song.human`, and `clicks`
@@ -162,7 +177,7 @@ The file is written whole after every render, so a run that is stopped goes on w
 one). It holds each step's measures, `seed_band` (each measure's spread over five plain seeds), `paired_noise`
 (what timing alone changes at one seed: the null band of every paired measure) and `response` (what one step of
 one input changes: breathiness, voicing, gender, velocity, tension). The bench reads the file of the voice it
-sings with.
+sings with, and refuses one that stands under that voice's name and says it is another voice's.
 
 Steps this engine cannot make yet are written into the file as skipped, with the reason: the tone shift (no
 `shift` on a note), tension on a voice that takes none, and the C6-D6 take (no `high_shift` option).
@@ -186,4 +201,6 @@ One page a way of singing, needing nothing from the network: for each of three t
 take as A and B in an order drawn for each, and three questions (which is the styled one, which way of singing
 is it among sixteen, does it sound processed). The file names say nothing; the key lies beside the page. A take
 counts when the way of singing was named right and "processed" was answered no; two of three have to count (a
-page of one take cannot pass; of a page of more takes, two thirds of them).
+page of one take cannot pass; of a page of more takes, two thirds of them). A key that is not what the page wrote
+(no way of singing named, a take without its A or B, a take listed twice) is refused, as are answers that hold a
+take twice. Seeds are whole numbers from 1 to 999999999, for both tools.

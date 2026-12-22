@@ -190,10 +190,8 @@ def load_targets(path: str | Path) -> list[dict[str, Any]]:
             if not isinstance(t.get(key, False), bool):
                 raise SystemExit(f"{path}: {name}: {key}: {t[key]!r} is not true or false")
         for key in ("min", "max"):
-            if t.get(key) is not None and (
-                isinstance(t[key], bool) or not isinstance(t[key], (int, float)) or not np.isfinite(t[key])
-            ):
-                raise SystemExit(f"{path}: {name}: {key}: {t[key]} is not a number")
+            if t.get(key) is not None and not _number(t[key]):
+                raise SystemExit(f"{path}: {name}: {key}: {str(t[key])[:40]} is not a number")
         if t.get("min") is None and t.get("max") is None:  # any value would meet it
             raise SystemExit(f"{path}: {name}: a target has a min, a max or both")
         if t.get("min") is not None and t.get("max") is not None and t["min"] > t["max"]:
@@ -204,6 +202,17 @@ def load_targets(path: str | Path) -> list[dict[str, Any]]:
                 f"{path}: {name}: no such measure{of}; the measures: {', '.join(names(bool(t.get('abs'))))}"
             )
     return raw
+
+
+def _number(value: Any) -> bool:
+    """Whether a target's min or max is a number a value can be held against: finite, and no whole number too
+    large to be one (YAML reads a long row of digits as a whole number of any size)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return bool(np.isfinite(float(value)))
+    except OverflowError:
+        return False
 
 
 def names(of_take: bool) -> list[str]:
@@ -717,11 +726,17 @@ def _summarise(data: dict[str, Any], voice: Any) -> None:
 
 
 def load_calibration(voice: Any) -> dict[str, Any] | None:
-    """The voice's calibration from docs/data, when it has been measured (even partly)."""
+    """The voice's calibration from docs/data, when it has been measured (even partly). A file under this voice's
+    name that says it is another voice's is refused: its bands and noise would be given to this one."""
     path = DATA / f"calibration_{voice.info.name}.json"
     if not path.exists():
         return None
     data = _stored(path)
+    if data.get("voice") != str(voice.info.name):
+        raise SystemExit(
+            f"{path}: the calibration of voice {data.get('voice')!r}, not of {voice.info.name!r}: "
+            "move it away, or measure this voice's own (--calibrate)"
+        )
     return None if data.get("status") == NOT_MEASURED else data
 
 
@@ -857,12 +872,23 @@ def _slice(score: Any, beats: str | None) -> Any:
     return score._with(keep)
 
 
+MOST_SEED = 999_999_999  # the engine adds to a seed for a phrase sung again, and its runtime takes no more than 64 bits
+
+
 def seeds_of(text: str) -> list[int]:
-    """`--seeds`: whole numbers from 1, separated by commas."""
+    """`--seeds`: whole numbers from 1 (to `MOST_SEED`), separated by commas."""
     parts = [s.strip() for s in text.split(",") if s.strip()]
-    if not parts or not all(_whole(s) and int(s) >= 1 for s in parts):
-        raise SystemExit(f"--seeds: whole numbers from 1 separated by commas (1,2,3), not {text!r}")
+    if not parts or not all(_whole(s) and len(s) <= 9 and 1 <= int(s) <= MOST_SEED for s in parts):
+        raise SystemExit(f"--seeds: whole numbers from 1 to {MOST_SEED} separated by commas (1,2,3), not {text[:60]!r}")
     return [int(s) for s in parts]
+
+
+def load_score(path: str | Path, flag: str = "--score") -> Any:
+    """A score file read; what is no text (not UTF-8) or cannot be opened ends with a message that names it."""
+    try:
+        return toki.Score.load(path)
+    except (OSError, UnicodeError) as err:
+        raise SystemExit(f"{flag}: {path}: not a score that can be read ({err})") from None
 
 
 def _there(a: argparse.Namespace) -> None:
@@ -889,7 +915,7 @@ def _special(a: argparse.Namespace, voice: Any) -> int | None:
         print(f"status: {calibrate(voice, a.out, only=a.step)['status']}")
         return 0
     if a.ablate:
-        part = _slice(toki.Score.load(a.ablate), a.beats)
+        part = _slice(load_score(a.ablate, "--ablate"), a.beats)
         if not ms.spans(part):
             raise SystemExit(f"--beats: no sung note in beats {a.beats} of {a.ablate}")
         got = ablate(voice, part)
@@ -918,36 +944,51 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SystemExit(str(err)) from None
 
 
-def _main(a: argparse.Namespace) -> int:
-    _there(a)
-    if a.offline:
-        if a.score is None:
-            raise SystemExit("--offline: --score SCORE, the score the take was sung from")
-        try:
-            audio, sr = read_wav(a.offline)
-        except (OSError, EOFError, ValueError, wave.Error) as err:
-            raise SystemExit(f"--offline: {a.offline}: not a wav that can be read ({err})") from None
-        if sr != SR:
-            raise SystemExit(f"--offline: a {SR} Hz take, not {sr}")
-        if len(audio) < SR // 10:
-            raise SystemExit(f"--offline: {a.offline} is too short to measure ({len(audio)} samples)")
-        print(_dump(offline(audio, toki.Score.load(a.score))))
-        return 0
-    if not a.voice:
-        raise SystemExit("--voice VOICE: a voice folder or a voice's name")
-    seeds = seeds_of(a.seeds)
-    targets = load_targets(a.targets) if a.targets else None
+def _offline(a: argparse.Namespace) -> int:
+    if a.score is None:
+        raise SystemExit("--offline: --score SCORE, the score the take was sung from")
+    try:
+        audio, sr = read_wav(a.offline)
+    except (OSError, EOFError, ValueError, wave.Error) as err:
+        raise SystemExit(f"--offline: {a.offline}: not a wav that can be read ({err})") from None
+    if sr != SR:
+        raise SystemExit(f"--offline: a {SR} Hz take, not {sr}")
+    if len(audio) < SR // 10:
+        raise SystemExit(f"--offline: {a.offline} is too short to measure ({len(audio)} samples)")
+    print(_dump(offline(audio, load_score(a.score))))
+    return 0
+
+
+def _before(a: argparse.Namespace) -> None:
+    """What can be refused before a model is loaded: where the ablation writes, a way of singing the engine
+    does not know, a score that cannot be read."""
     if a.ablate:
-        _slice(toki.Score([]), a.beats) if a.beats else None  # said before a model is loaded
+        _slice(toki.Score([]), a.beats) if a.beats else None
         if a.out:
             try:
                 a.out.parent.mkdir(parents=True, exist_ok=True)
             except OSError as err:
                 raise SystemExit(f"--out: {a.out}: its folder cannot be made ({err})") from None
-    elif a.feel and not a.calibrate and a.identify is None:
+    elif not a.calibrate:
         from hinase_toki import perform
 
-        perform.Feel.parse(a.feel)  # an unknown way of singing is said before a model is loaded
+        asked = [a.feel] if a.identify is None else [f.strip() for f in a.identify.split(",") if f.strip()]
+        for feel in asked:
+            if feel:
+                perform.Feel.parse(feel)
+        if a.identify is None and a.score is not None:
+            load_score(a.score)
+
+
+def _main(a: argparse.Namespace) -> int:
+    _there(a)
+    if a.offline:
+        return _offline(a)
+    if not a.voice:
+        raise SystemExit("--voice VOICE: a voice folder or a voice's name")
+    seeds = seeds_of(a.seeds)
+    targets = load_targets(a.targets) if a.targets else None
+    _before(a)
     voice = toki.load(a.voice)
     done = _special(a, voice)
     if done is not None:
@@ -955,7 +996,7 @@ def _main(a: argparse.Namespace) -> int:
     if not a.feel:
         raise SystemExit("a way of singing to measure: python tools/style_bench.py lead --voice VOICE")
     path = a.score or BENCH_A
-    score = toki.Score.load(path)
+    score = load_score(path)
     feel = with_sections(a.feel, SECTIONS_A if path.resolve() == BENCH_A else None)
     result = bench(
         voice,
