@@ -460,7 +460,8 @@ class Score(Sequence[Note]):
         return self._notes == other._notes and self.tempo == other.tempo
 
     def __hash__(self) -> int:
-        return hash((self._notes, self.tempo))
+        tempo = tuple(self.tempo) if isinstance(self.tempo, list) else self.tempo  # a tempo map is a list
+        return hash((self._notes, tempo))
 
     def __repr__(self) -> str:
         return f"Score({len(self._notes)} notes, tempo={self.tempo})"
