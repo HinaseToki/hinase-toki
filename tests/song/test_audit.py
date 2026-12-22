@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 import hinase_toki as toki
-from hinase_toki._audio import SR
+from hinase_toki._audio import FT, SR
 from hinase_toki.song import audit as au
 
 
@@ -257,3 +257,36 @@ def test_a_drop_the_note_asks_for_is_no_squeak_and_past_it_or_unasked_it_is():
     low, high = au.asked_moves(asks)[0]
     assert low[0] == 0.0 and low[-1] == pytest.approx(-3.0, abs=0.01) and not high.any()
     assert not any(a.any() or b.any() for a, b in au.asked_moves(toki.Score([N("あ", 69, 2, cents=80)], 120)))
+
+
+def test_a_leap_the_plan_starts_early_is_no_squeak_and_what_the_plan_does_not_say_is():
+    """A breathy take's leap of nine semitones was on its way 30 ms before the next note is written to start: the
+    voice did what the plan says. The same sound where the plan says nothing of it is a squeak as before."""
+    N = toki.Note
+    score = toki.Score([N("あ", 74, 2), N("い", 65, 2)], 120)  # the seam at 1 s
+
+    def plan(midis):
+        pad = np.full(round(0.3 / FT), midis[0])
+        row = np.concatenate([pad, midis]).astype(np.float32)
+        inner = type("Inner", (), {"notes": [], "words": [], "durs": [], "ph_note": []})()
+        lengths = [round(0.3 / FT), round(1 / FT), round(1 / FT)]
+        said = {"start": 0.0, "pitch": row, "_plan": inner, "phonemes": ["SP", "a", "i"], "durations": lengths}
+        one = type("Phrase", (), said)()
+        return type("Plan", (), {"phrases": [one]})()
+
+    y = np.concatenate([_tone(74, 1), _tone(65, 1)])
+    _put(y, 0.955, _tone(70, 0.05))
+    at = np.arange(int(2 / FT)) * FT
+    gliding = np.where(at < 0.95, 74.0, np.where(at < 1.005, 70.0, 65.0))
+    assert len(au.audit(y, score)["squeaks"]) == 1
+    assert au.audit(y, score, plan=plan(gliding))["squeaks"] == []
+    straight = np.where(at < 1.0, 74.0, 65.0)
+    assert len(au.audit(y, score, plan=plan(straight))["squeaks"]) == 1
+    past = y.copy()
+    _put(past, 0.955, _tone(60, 0.05))  # under both notes: no way from one to the other
+    under = np.where(at < 0.95, 74.0, np.where(at < 1.005, 60.0, 65.0))
+    assert len(au.audit(past, score, plan=plan(under))["squeaks"]) >= 1
+    inside = np.concatenate([_tone(74, 1), _tone(65, 1)])
+    _put(inside, 0.5, _tone(70, 0.05))  # far from the seam, though the plan says so too
+    middle = np.where((at >= 0.495) & (at < 0.555), 70.0, straight)
+    assert len(au.audit(inside, score, plan=plan(middle))["squeaks"]) == 1

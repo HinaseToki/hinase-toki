@@ -3,7 +3,9 @@
     toki check vocal.wav score.ust [--json]         (.txt, .ustx, .ust, .mid, .toki.yaml)
 
   squeaks       voiced frames more than 2.5 semitones from the note being sung, for 30 ms or longer; where the note
-                itself asks its pitch to move (a drop, a fall, a scoop ...), from all it is asked to pass through
+                itself asks its pitch to move (a drop, a fall, a scoop ...), from all it is asked to pass through;
+                at the seam of two notes sung on without a rest, where the plan is at hand and the voice does what
+                it says, from both notes
   leaks         sound in a rest (no note, no breath) within 30 dB of the singing, for 40 ms or longer
   sung breaths  breaths that came out as notes (voiced for more than 40 % of their length)
   notes         per note (hinase_toki.song.judge): off pitch, unvoiced, too quiet, rough
@@ -59,6 +61,7 @@ import numpy as np
 from .. import rules as _rules
 from .._audio import FT, SR
 from .._pitch import GESTURES, consonant_tails, gesture_pitch, shape_pitch
+from .._voice import PAD
 from ..score import Note, Score
 from . import diction as dc
 from . import judge as jd
@@ -192,6 +195,23 @@ def asked_moves(score: Score, plan: Any = None) -> list[tuple[np.ndarray, np.nda
     return out
 
 
+SEAM = 0.06  # s either side of where one note is sung on into the next: the pitch lies between the two
+FOLLOWED = 1.0  # semitones from the planned pitch a glide at such a seam is sung within
+
+
+def planned(plan: Any, t: np.ndarray) -> np.ndarray:
+    """The pitch (MIDI) the song's plan has at these times (s); nan outside its phrases, and without a plan."""
+    out = np.full(len(t), np.nan)
+    for p in getattr(plan, "phrases", None) or []:
+        if getattr(p, "_plan", None) is None:
+            continue
+        row = np.asarray(p.pitch, float)
+        at = np.floor((t - (p.start - PAD)) / FT).astype(int)
+        inside = (at >= 0) & (at < len(row))
+        out[inside] = row[at[inside]]
+    return out
+
+
 def _measure(
     audio: np.ndarray, score: Score, sr: int, whisper: Sequence[bool], plan: Any = None
 ) -> tuple[dict[str, Any], list[jd.Sung], np.ndarray, list[int]]:
@@ -219,6 +239,14 @@ def _measure(
             want[w] = n.midi
             at = np.clip(((t[w] - n.start) / FT).astype(int), 0, len(under) - 1)
             least[w], most[w] = under[at], over[at]
+    glides = np.abs(m - planned(plan, t)) <= FOLLOWED
+    for one, two in zip(sung, sung[1:]):  # a leap is on its way a little before the next note is written to start
+        seam = two.start
+        if one.whisper or two.whisper or abs(one.start + one.dur - seam) > 1e-3:
+            continue
+        w = glides & (np.abs(t - seam) <= SEAM)
+        least[w] = np.minimum(least[w], np.minimum(one.midi, two.midi) - want[w])
+        most[w] = np.maximum(most[w], np.maximum(one.midi, two.midi) - want[w])
 
     def describe(span: tuple[float, float]) -> dict[str, Any]:
         a, e = span
