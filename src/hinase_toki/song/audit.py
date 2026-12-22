@@ -118,6 +118,7 @@ def whispered(
 
 
 ROUGH_ON_PURPOSE = 0.1  # a note this rough or more is meant to be
+EASED = ("scoop", "ovs", "fall", "drop", "vib")  # what the engine gave a note that `refine` takes back first
 SUB_KINDS = ("fry", "growl", "scream")  # their sub-harmonics read as the octave under the note
 
 
@@ -505,6 +506,8 @@ def refine(
     done = perform(score, feel, tempo=sing.get("tempo"), seed=sing.get("seed")) if perform is not None else None
     if done is not None:
         score = done.score
+        if getattr(done, "options", None):  # what a style asks of the voice's options
+            sing = {**sing, "options": done.sing_options(sing.get("options"))}
         sing = {**sing, "feel": "plain"}  # the score is the performed one from here on
     pinned = done.pinned if done is not None else {}
     engine = done.touched if done is not None else {}
@@ -545,11 +548,7 @@ def refine(
                 continue
             mine = pinned.get(i, set())
             if pitch[k] and abs(row[1]) > over:
-                soft = [
-                    key
-                    for key in ("scoop", "fall", "vib")
-                    if old.expr.get(key) and key in engine.get(i, {}) and key not in mine
-                ]
+                soft = [key for key in EASED if old.expr.get(key) and key in engine.get(i, {}) and key not in mine]
                 if soft and i not in softened:  # the engine's own shaping of this note first
                     softened.add(i)
                     new = old.replace(**{key: (round(old.expr[key] / 2, 2) if key == "vib" else None) for key in soft})
@@ -597,10 +596,10 @@ def refine(
         {
             "index": i,
             "note": f"{n.lyric} {n.midi}",
-            **{k: n.expr.get(k) for k in ("scoop", "fall", "vib") if k in o.expr},
+            **{k: n.expr.get(k) for k in EASED if k in o.expr},
         }
         for i, (n, o) in enumerate(zip(notes, score))
-        if i in softened and any(n.expr.get(k) != o.expr.get(k) for k in ("scoop", "fall", "vib"))
+        if i in softened and any(n.expr.get(k) != o.expr.get(k) for k in EASED)
     ]
     rep["refine"] = {
         "before": before,

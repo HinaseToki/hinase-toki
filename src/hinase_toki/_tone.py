@@ -39,6 +39,8 @@ A phrase none of whose notes has one of the four is not touched (`wanted` is fal
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
 
 from ._audio import HOP, SR, Array
@@ -204,10 +206,16 @@ def _vowel_gains(rows: dict[str, Array], hz: Array) -> tuple[Array, Array]:
 
 
 def _level_back(
-    before: Array, after: Array, vowel: Array, durs: list[int], ph_note: list[int], keep: float, n: int
+    before: Array,
+    after: Array,
+    vowel: Array,
+    durs: list[int],
+    ph_note: list[int],
+    keep: float | Sequence[float],
+    n: int,
 ) -> Array:
-    """Per sample: the gain that brings each note's vowel middle back to the level it had (`keep` of the change
-    stays), one gain for a note, eased between notes, `LOUD_MOST` dB at most."""
+    """Per sample: the gain that brings each note's vowel middle back to the level it had (`keep` of the change,
+    its own where there is one a note, stays), one gain for a note, eased between notes, `LOUD_MOST` dB at most."""
     frames = len(vowel)
     note = np.concatenate([np.full(d, k) for d, k in zip(durs, ph_note)])[:frames]
     db = np.zeros(frames)
@@ -219,7 +227,8 @@ def _level_back(
         was, now = float(np.mean(before[seg] ** 2)), float(np.mean(after[seg] ** 2))
         if was > 1e-12 and now > 1e-12:
             change = 10.0 * np.log10(now / was)
-            db[note == k] = np.clip(-(1.0 - keep) * change, -LOUD_MOST, LOUD_MOST)
+            stays = keep if isinstance(keep, (int, float)) else keep[k]
+            db[note == k] = np.clip(-(1.0 - stays) * change, -LOUD_MOST, LOUD_MOST)
     return _gain(_per_sample(_ease(db), n))
 
 
@@ -230,23 +239,23 @@ def apply(
     durs: list[int],
     ph_note: list[int],
     notes: list[Note],
-    keep: float = 0.0,
+    keep: float | Sequence[float] = 0.0,
     seed: int = 0,
 ) -> Array:
     """The phrase with its notes' `pres`, `press`, `asp` and `sib` made (see the module's notes).
 
     wav: the sung phrase (44.1 kHz). f0: Hz per frame (HOP samples), the pitch it was sung at (0: unvoiced). ph,
     durs, ph_note, notes: the plan's phonemes, their frames, the note each belongs to, and the notes. keep: the
-    share of the loudness change that stays (0: every note as loud as it was sung). seed: nothing made here is
-    drawn at random; the same phrase always comes out the same. Returns the type and length that came in; where
-    nothing is asked, and off the vowels and sibilants, the samples that came in."""
+    share of the loudness change that stays (0: every note as loud as it was sung), or one share a note.
+    seed: nothing made here is drawn at random; the same phrase always comes out the same. Returns the type and
+    length that came in; where nothing is asked, and off the vowels and sibilants, the samples that came in."""
     del seed
     frames = min(len(f0), len(wav) // HOP, int(sum(durs)))
     if frames < 4 or not wanted(notes):
         return wav
     rows = {k: v[:frames] for k, v in _asked(durs, ph_note, notes).items()}
     hiss, sib = (v[:frames] for v in _hiss(ph, durs, ph_note, notes))
-    keep = float(np.clip(np.nan_to_num(keep, nan=0.0), 0.0, 1.0))
+    shares = np.broadcast_to(np.clip(np.nan_to_num(np.asarray(keep, float), nan=0.0), 0.0, 1.0), len(notes)).tolist()
     hz = np.where(np.isfinite(np.asarray(f0, float)[:frames]), np.asarray(f0, float)[:frames], 0.0)
     y = np.asarray(wav, np.float64)
     n = len(y)
@@ -263,7 +272,7 @@ def apply(
         spec, follow = _stft_following(y, hz, frames)
         noise = noise_mask(hz, follow.spread)  # a frame that is not followed has its harmonics as wide as they lie
         toned = y + w_vowel * _istft_following(spec * ((1.0 - noise) * (g_h - 1.0) + noise * (g_n - 1.0)), n, follow)
-        back = _level_back(y, toned, vowel, durs, ph_note, keep, n)
+        back = _level_back(y, toned, vowel, durs, ph_note, shares, n)
         out += w_vowel * (toned * back - y)
     if w_sib.any():
         band = _gain(sib[:, None] * _band(*SIB_BAND)[None, :]) - 1.0

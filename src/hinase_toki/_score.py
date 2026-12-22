@@ -44,6 +44,8 @@ EXPRESSION = (
     "ovs",
     "drop",
     "drop_ms",
+    # how long a scoop takes to come up (ms; hinase_toki._pitch.shape_pitch; 160 where it is left out)
+    "scoop_ms",
     # the vibrato's shape: its depth and its rate at the note's end (x), where in the note it starts (0..1)
     "vib_grow",
     "vib_ramp",
@@ -65,6 +67,10 @@ EXPRESSION = (
     "press",
     "asp",
     "sib",
+    # written by a style (hinase_toki.styles): how much of the loudness its tone changes stays (0..1), and the
+    # engine's revision its note is finished in (2: tone, consonants, level against what was asked)
+    "keep",
+    "rev",
 )
 LISTS = ("ph", "ph_len")  # a note's own phonemes, and their lengths (s; empty: the model's)
 

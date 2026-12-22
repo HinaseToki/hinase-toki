@@ -12,13 +12,13 @@ from typing import Any
 
 import numpy as np
 
-from . import _limits, _voice
+from . import _limits, _voice, styles
 from . import perform as _perform
 from . import plan as _plan
 from . import rules as _rules
 from ._audio import SR, Array, write_wav
 from .errors import LyricError, NotAVoice, ScoreError, UnsupportedControl, VoiceNotFound
-from .options import SingOptions
+from .options import OFF, SingOptions
 from .plan import PhrasePlan, Plan
 from .score import LANES, Note, Score
 
@@ -107,6 +107,7 @@ def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
         "ovs",
         "drop",
         "drop_ms",
+        "scoop_ms",
         "lvib",
         "on",
         "rough_len",
@@ -127,6 +128,8 @@ def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
         "press",
         "asp",
         "sib",
+        "keep",
+        "rev",
     }
     if flags.get("use_key_shift_embed"):
         have |= {"gen", "gender"}
@@ -276,7 +279,7 @@ class Voice:
         score = done.score
         beat_tempo, notes = score._for_engine(tempo)
         _rules.apply(notes, 60 / beat_tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
-        opts = (options or SingOptions()).resolve(self.info.defaults, _experimental)
+        opts = (done.sing_options(options) or SingOptions()).resolve(self.info.defaults, _experimental)
         use = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
         seeds = [use, *score.phrase_seeds.values()]
         if any(not isinstance(x, int) or isinstance(x, bool) or x < 0 for x in seeds):
@@ -297,17 +300,21 @@ class Voice:
         tempo: float | None = None,
         seed: int | None = None,
         options: SingOptions | None = None,
+        _openutau: bool = False,
     ) -> _perform.Performance:
         """The score as this voice will sing it (``.score``) and what the performance engine decided
         (:mod:`hinase_toki.perform`): what :meth:`sing` does first. feel: as :meth:`sing` takes it. options: as
         :meth:`sing` takes them (where the voice breathes decides which breaths the performance shapes)."""
-        breaths = (options or SingOptions()).resolve(self.info.defaults).breaths
+        opts = (options or SingOptions()).resolve(self.info.defaults)
         if tempo and score.tempo != float(tempo):  # sung at this tempo: its seconds are counted at it
             score = score._with(list(score))
             score.tempo = float(tempo)
         use = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
         feel = feel if feel is not None else self.feel
-        return _perform.perform(score, feel, seed=use, controls=self.info.controls, breaths=breaths)
+        singer = styles.Singer(self.info.name, opts.vowel_share, _openutau)
+        return _perform.perform(
+            score, feel, seed=use, controls=self.info.controls, breaths=opts.breaths, singer=singer
+        )  # fmt: skip
 
     def replan(
         self, plan: Plan, *, keep: str | None = "pitch", seed: int | None = None, phrases: Sequence[int] | None = None
@@ -376,7 +383,10 @@ class Voice:
             if feel is None and was is not None:  # the same choices again, on the score as changed
                 feel = "plain" if was.plain else was.feel
             sung_at = None if isinstance(score.tempo, list) else song.plan.tempo
-            as_sung = SingOptions(breaths=song.plan.options.breaths)  # the breaths the song was performed for
+            sung = song.plan.options  # what the song was performed for: its breaths, the vowels' least share
+            as_sung = SingOptions(
+                breaths=sung.breaths, vowel_share=OFF if sung.vowel_share is None else sung.vowel_share
+            )
             score = self.perform(score, feel, tempo=sung_at, seed=song.seed, options=as_sung).score
             notes = score._for_engine()[1] if isinstance(score.tempo, list) else score._engine_notes()
             beat = 60 / song.plan.tempo

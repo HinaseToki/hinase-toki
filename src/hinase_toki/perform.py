@@ -19,6 +19,10 @@ Three levels, each over the one under it, none needed:
   1  a manner (`MANNERS`) and a strength 0..1: "lead", "husky:0.5".
   2  the elements (`ELEMENTS`, each 0..1), the song's sections, single notes: a `Feel`, or the file `save` writes.
 
+Revision 2 ("shout@2", "husky:0.6@2", `rev: 2` in a feel file) sings a manner as a style (hinase_toki.styles): what
+the model is told, the tone, the level's range and the gestures come from the style's entry. Without it everything
+is as in revision 1.
+
 The elements:
   timing    notes that follow a note start a little off the grid: strong beats late, a line's last note early,
             every note by its own few ms (never more than 35 ms, nor than an eighth of the shorter note)
@@ -47,15 +51,18 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from . import _rough
+from . import _limits, _rough, styles
 from .errors import ScoreError
 from .score import Curve, Note, Score
+
+if TYPE_CHECKING:
+    from .options import SingOptions
 
 __all__ = [
     "AUTO_STRENGTH",
@@ -73,6 +80,7 @@ ELEMENTS = ("timing", "entry", "release", "vibrato", "dynamics", "breath", "roug
 AUTO_STRENGTH = 0.7  # how strongly a manner the engine chose by itself is sung
 SCALED = ("entry", "vibrato", "dynamics", "rough")  # what a section's `scale` holds back or lets out
 NOTE_KEYS = ("late", "scoop", "fall", "fade", "vib", "dyn", "rough", "rough_type")  # a note's line in a feel file
+STYLE_KEYS = ("scoop_ms", "on", "ovs", "drop", "drop_ms", "cents", "center", "rough_len")  # at revision 2 also these
 # a section's share of the manner: verses held back, choruses sung out, the last one most
 SCALE = {"soft": 0.75, "mid": 0.9, "out": 1.0, "last": 1.15}
 # dB at dynamics 1, under the manner's own level: the song's loudest part is where the voice is, the rest under it
@@ -162,7 +170,9 @@ class Feel:
     on in the score, `[{"beat": 12, "scoop": 0.4, "rough": 0.5, "rough_type": "growl"}, ...]` (late ms, scoop,
     fall, fade dB, vib, dyn dB, rough, or any note expression). seed: what the performance's small differences
     are drawn from (None: the song's). follow: a recording of the song sung by a person, whose scoops and levels
-    are copied ([song] extra)."""
+    are copied ([song] extra). rev: the engine's revision, 1 or 2; at 2 the manner is sung as a style
+    (hinase_toki.styles). style: at revision 2, blocks of a style laid over the named one's (`{"tone": {"pres":
+    2}}`)."""
 
     manner: str | None = None
     strength: float | None = None
@@ -173,12 +183,23 @@ class Feel:
     seed: int | None = None
     follow: str | None = None
     base: dict[str, Any] | None = None  # a file's `engine:` line: what its lines were made from (see `load`)
+    rev: int = 1
+    style: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if self.manner == "auto":
             self.manner = None
-        if self.manner is not None and self.manner not in MANNERS:
-            raise ScoreError(f"feel: one of {', '.join(MANNERS)} (or a .feel.yaml file), not {self.manner!r}")
+        if self.manner is not None and self.manner not in _known():
+            raise ScoreError(f"feel: one of {', '.join(_known())} (or a .feel.yaml file), not {self.manner!r}")
+        if isinstance(self.rev, bool) or self.rev not in REVISIONS:
+            raise ScoreError(f"feel: rev is 1 or 2 (shout@2), not {self.rev!r}")
+        self.rev = int(self.rev)
+        if self.manner is not None and self.manner not in MANNERS:  # a style with no manner under it
+            self.rev = styles.REV
+        if self.style is not None:
+            styles.validate(self.style, whole=False)
+            if self.rev < styles.REV or self.manner == "plain":
+                raise ScoreError("feel: style: is read at revision 2 of a manner only (feel: shout, rev: 2)")
         if self.strength is not None and not 0 <= float(self.strength) <= 1:
             raise ScoreError(f"feel: a strength is 0..1, not {self.strength!r}")
         for name, value in self.elements.items():
@@ -188,8 +209,9 @@ class Feel:
 
     @classmethod
     def parse(cls, text: str | Feel | Mapping[str, Any] | Path | None) -> Feel:
-        """A feel from what a person gives: None or "auto", a name ("lead"), a name and a strength ("lead:0.5"), a
-        .feel.yaml file, a mapping with a feel file's keys, or a Feel."""
+        """A feel from what a person gives: None or "auto", a name ("lead"), a name and a strength ("lead:0.5"),
+        either at revision 2 ("lead@2", "lead:0.5@2"), a .feel.yaml file, a mapping with a feel file's keys, or a
+        Feel."""
         if text is None:
             return cls()
         if isinstance(text, Feel):
@@ -199,12 +221,8 @@ class Feel:
         raw = str(text)
         if isinstance(text, Path) or raw.lower().endswith((".yaml", ".yml")):
             return cls.load(raw)
-        name, _, amount = raw.partition(":")
-        try:
-            strength = float(amount) if amount else None
-        except ValueError:
-            raise ScoreError(f"feel: NAME or NAME:STRENGTH (lead:0.5), not {raw!r}") from None
-        return cls(name.strip() or None, strength)
+        name, strength, rev = _named(raw)
+        return cls(name, strength, rev=rev or 1)
 
     @classmethod
     def load(cls, path: str | Path) -> Feel:
@@ -241,16 +259,19 @@ class Feel:
             "seed",
             "follow",
             "engine",
+            "rev",
+            "style",
         }
         if unknown:
             raise ScoreError(
                 f"unknown feel settings {sorted(unknown)} (feel, strength, elements, rough_type, sections, notes, "
-                "seed, follow)"
+                "seed, follow, rev, style)"
             )
         feel = raw.get("feel")
-        if isinstance(feel, str) and ":" in feel:
-            name, _, amount = feel.partition(":")
-            feel, raw = name, {"strength": float(amount), **raw}
+        if isinstance(feel, str) and (":" in feel or "@" in feel):
+            feel, strength, rev = _named(feel)
+            said = {"strength": strength, "rev": rev}
+            raw = {**{k: v for k, v in said.items() if v is not None}, **raw}
         rows = raw.get("sections")
         for s in rows or []:
             if not isinstance(s, Mapping) or "from" not in s or "to" not in s:
@@ -277,6 +298,8 @@ class Feel:
             seed=raw.get("seed"),
             follow=raw.get("follow"),
             base=dict(raw["engine"]) if isinstance(raw.get("engine"), Mapping) else None,
+            rev=1 if raw.get("rev") is None else raw["rev"],
+            style=raw.get("style"),
         )
 
     def with_set(self, items: Iterable[str]) -> Feel:
@@ -296,9 +319,26 @@ class Feel:
             except ValueError:
                 raise ScoreError(f"--set {name}: a number 0..1, not {value!r}") from None
             elements[name] = _element(name, number)
-        return Feel(
-            self.manner, self.strength, elements, kind, self.sections, self.notes, self.seed, self.follow, self.base
-        )
+        return replace(self, elements=elements, rough_type=kind)
+
+
+REVISIONS = (1, styles.REV)
+
+
+def _known() -> list[str]:
+    """Every name a feel may have: the manners, and the styles that are no manner."""
+    return [*MANNERS, *(k for k in styles.STYLES if k not in MANNERS)]
+
+
+def _named(text: str) -> tuple[str | None, float | None, int | None]:
+    """NAME, NAME:STRENGTH, NAME@2 or NAME:STRENGTH@2 taken apart (what is not said: None)."""
+    said, at, rev = text.partition("@")
+    name, _, amount = said.partition(":")
+    try:
+        strength, number = float(amount) if amount else None, int(rev) if at else None
+    except ValueError:
+        raise ScoreError(f"feel: NAME or NAME:STRENGTH (lead:0.5), at revision 2 NAME@2, not {text!r}") from None
+    return name.strip() or None, strength, number
 
 
 def _element(name: str, value: Any) -> float:
@@ -334,13 +374,30 @@ class Performance:
     plain: bool = True  # nothing was added: the score is sung as it came
     feel: Feel | None = None  # the manner and strength it was sung in, with only what a person decided
     followed: str = ""  # the recording that was followed, and how well it lined up
+    options: dict[str, float] = field(default_factory=dict)  # the voice's options a style asks for (`sing_options`)
+    made_for: dict[str, Any] = field(default_factory=dict)  # at revision 2: the voice it was decided for
+
+    @property
+    def rev(self) -> int:
+        """The engine's revision that made it."""
+        return self.feel.rev if self.feel is not None else 1
+
+    def sing_options(self, options: SingOptions | None = None) -> SingOptions | None:
+        """These options with the ones the style asks for where they leave the voice's own (at revision 1, and for a
+        style that asks for none: these options). For singing the performed score with `feel="plain"`; `Voice.sing`
+        and `Voice.plan` do it themselves when they perform."""
+        from .options import SingOptions
+
+        opts = options or SingOptions()
+        ask = {k: v for k, v in self.options.items() if getattr(opts, k) is None}
+        return opts.replace(**ask) if ask else options
 
     @property
     def line(self) -> str:
         """One line for the person singing: what was chosen and how to change it."""
         if self.chosen and self.manner == "plain":
             return f"feel: plain ({self.chosen}); --feel NAME sings it in a manner"
-        said = f"{self.manner} at {self.strength:g}"
+        said = f"{self.manner}{f'@{self.rev}' if self.rev > 1 else ''} at {self.strength:g}"
         parts = len(self.sections)
         out = sum(s["kind"] == "out" for s in self.sections)
         shape = f"{parts} sections, {out} sung out" if parts > 1 else "one section"
@@ -353,15 +410,19 @@ class Performance:
 
     def as_mapping(self) -> dict[str, Any]:
         """What a feel file holds."""
+        said: dict[str, Any] = {} if self.rev == 1 else {"rev": self.rev}
+        if self.feel is not None and self.feel.style:
+            said["style"] = self.feel.style
         return {
             "feel": self.manner,
             "strength": self.strength,
+            **said,
             "seed": self.seed,
             "elements": dict(self.elements),
             "rough_type": self.rough_type,
             "sections": [dict(s) for s in self.sections],
             "notes": [dict(n) for n in self.notes],
-            "engine": {"feel": self.manner, "strength": self.strength, "seed": self.seed},
+            "engine": {"feel": self.manner, "strength": self.strength, "seed": self.seed, **said, **self.made_for},
         }
 
     def explain(self) -> str:
@@ -380,6 +441,8 @@ class Performance:
             "# the top. A line you take out is decided by the engine again. Manners: " + ", ".join(MANNERS) + ".",
             f"feel: {self.manner}{why}",
             f"strength: {self.strength:g}   # 0..1 over every element",
+            *([f"rev: {self.rev}   # the engine's revision: at 2 the manner is a style"] if "rev" in m else []),
+            *([f"style: {flow(m['style'])}   # laid over the named style"] if "style" in m else []),
             f"seed: {self.seed}",
             "elements:   # each 0..1 (breath: 0 none, 0.5 as the voice breathes by itself)",
             *(f"  {k}: {self.elements[k]:g}" for k in ELEMENTS),
@@ -389,6 +452,7 @@ class Performance:
             *(f"  - {flow(s)}" for s in m["sections"]),
             "notes:   # the notes that were shaped (beat: where the note starts in the score): late ms, scoop and",
             "         # fall in semitones, fade and dyn in dB, vib depth in semitones, rough 0..1",
+            *(["         # (drop, ovs and cents in cents, scoop_ms, drop_ms and on in ms)"] if "rev" in m else []),
             *(f"  - {flow(n)}" for n in m["notes"]),
             f"engine: {flow(m['engine'])}   # what the lines above were made from: leave it",
         ]
@@ -402,6 +466,12 @@ class Performance:
 
 
 def _text(v: Any) -> str:
+    if isinstance(v, Mapping):
+        return "{" + ", ".join(f"{k}: {_text(x)}" for k, x in v.items()) + "}"
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_text(x) for x in v) + "]"
+    if v is None:
+        return "null"
     if isinstance(v, float):
         return f"{v:g}"
     if isinstance(v, str) and (not v or v[0] in "-?:,[]{}#&*!|>'\"%@`" or ": " in v or v.strip() != v):
@@ -566,6 +636,7 @@ def perform(
     seed: int | None = None,
     controls: Collection[str] | None = None,
     breaths: str = "auto",
+    singer: styles.Singer | None = None,
 ) -> Performance:
     """The score performed (a new Score; the one given is not changed) and what was decided.
 
@@ -573,22 +644,36 @@ def perform(
     `Feel`. seed: what the small differences are drawn from when the feel names none (default 1). controls: what
     the voice takes (`voice.info.controls`); without it only what every voice takes is written. breaths: where the
     voice will breathe (`SingOptions.breaths`): with "score" the breath element shapes the breaths the score
-    writes, over their whole length, not the engine's own."""
+    writes, over their whole length, not the engine's own. singer: at revision 2, the voice a style is sung by."""
     want = Feel.parse(feel)
     use = want.seed if want.seed is not None else seed if seed is not None else 1
     if want.base is not None:  # a file: the lines that still say what the engine chose are the engine's
-        base = _run(
-            score,
-            Feel(want.base.get("feel"), want.base.get("strength"), seed=want.base.get("seed", use)),
-            int(want.base.get("seed", use)),
-            controls,
-            breaths,
-        )
+        was, sung_by = _made_from(want.base, use, controls)
+        base = _run(score, was, int(want.base.get("seed", use)), sung_by, breaths, _singer_of(want.base))
         want = _pins(want, base)
-    done = _run(score, want, int(use), controls, breaths)
+    done = _run(score, want, int(use), controls, breaths, singer)
     if want.follow:
         done = _follow(done, want.follow)
     return done
+
+
+def _made_from(
+    base: Mapping[str, Any], seed: int, controls: Collection[str] | None
+) -> tuple[Feel, Collection[str] | None]:
+    """What a feel file's `engine:` line says its lines were made from: the feel, and the controls of the voice it
+    was for (at revision 2 some lines depend on whether it takes tension)."""
+    was = Feel(
+        base.get("feel"), base.get("strength"), seed=base.get("seed", seed), rev=base.get("rev", 1),
+        style=base.get("style"),
+    )  # fmt: skip
+    if was.rev > 1 and "ten" in base:
+        others = {c for c in controls or () if c not in ("ten", "tension")}
+        controls = {*others, "ten", "tension"} if base["ten"] else others
+    return was, controls
+
+
+def _singer_of(base: Mapping[str, Any]) -> styles.Singer:
+    return styles.Singer(name=str(base.get("voice", "")), openutau=bool(base.get("openutau", False)))
 
 
 def _pins(want: Feel, base: Performance) -> Feel:
@@ -615,20 +700,35 @@ def _pins(want: Feel, base: Performance) -> Feel:
         kept = {k: v for k, v in n.items() if k not in ("beat", "lyric") and was.get(k) != v}
         if kept:
             notes.append({"beat": n["beat"], **kept})
-    return Feel(want.manner, want.strength, elements, kind, rows, notes, want.seed, want.follow)
+    return Feel(
+        want.manner, want.strength, elements, kind, rows, notes, want.seed, want.follow, rev=want.rev, style=want.style
+    )
 
 
-def _run(score: Score, want: Feel, seed: int, controls: Collection[str] | None, breaths: str = "auto") -> Performance:
+def _run(
+    score: Score,
+    want: Feel,
+    seed: int,
+    controls: Collection[str] | None,
+    breaths: str = "auto",
+    singer: styles.Singer | None = None,
+) -> Performance:
     if score.tempo is None:  # nothing can be timed: left as it came (singing it says that it has no tempo)
         return Performance(score._with(list(score)), "plain", 0.0, "the score has no tempo", {}, "hoarse", [], [], seed)
-    return _Engine(score, want, seed, controls, breaths).run()
+    return _Engine(score, want, seed, controls, breaths, singer).run()
 
 
 class _Engine:
     """One performance being decided: the score's rows and their times, the manner, the parts, the lines."""
 
     def __init__(
-        self, score: Score, want: Feel, seed: int, controls: Collection[str] | None, breaths: str = "auto"
+        self,
+        score: Score,
+        want: Feel,
+        seed: int,
+        controls: Collection[str] | None,
+        breaths: str = "auto",
+        singer: styles.Singer | None = None,
     ) -> None:
         self.score, self.want, self.seed, self.controls, self.breaths = score, want, seed, controls, breaths
         self.rows = list(score)
@@ -639,7 +739,12 @@ class _Engine:
         self.manner, self.chosen = (want.manner, "") if want.manner is not None else choose(score)
         named = 1.0 if want.manner is not None else AUTO_STRENGTH
         self.strength = float(want.strength if want.strength is not None else named)
-        self.m = MANNERS[self.manner]
+        self.singer = singer or styles.Singer()
+        self.style: dict[str, Any] | None = None  # at revision 2: the style as this voice sings it
+        if want.rev >= styles.REV and self.manner in styles.STYLES:
+            self.style = styles.resolved(self.manner, want.style, self.singer)
+        self.tense = controls is not None and "ten" in controls and not self.singer.openutau  # it takes `ten`
+        self.m = MANNERS[self.manner] if self.style is None else _manner_of(self.style)
         self.elements = {k: round(float(self.m[k]) * (1.0 if k == "breath" else self.strength), 3) for k in ELEMENTS}
         self.elements.update({k: round(float(v), 3) for k, v in want.elements.items()})
         self.kind = want.rough_type or str(self.m["rough_type"])
@@ -647,10 +752,12 @@ class _Engine:
         self.lines: list[list[int]] = []
         self.pins: dict[float, dict[str, Any]] = {}
         self.middle = 0.0
+        self.gets: list[float] = []  # how much of a style's model and tone each part gets
 
     # ---- the song's parts
     def find_parts(self) -> None:
         want, m = self.want, self.m
+        wide = float(self.style.get("level", {}).get("range", 1.0)) if self.style is not None else 1.0
         if want.sections is not None:
             parts = [dict(s) for s in sorted(want.sections, key=lambda s: float(s["from"]))]
             for s in parts:
@@ -663,12 +770,15 @@ class _Engine:
             rank = "last" if s["kind"] == "out" and len(outs) > 1 and i == outs[-1] else s["kind"]
             s.setdefault("scale", 1.0 if alone else SCALE[rank])
             dyn = float(s.get("dynamics", self.elements["dynamics"]))
-            level = float(m.get("level", 0.0)) * self.strength + (0.0 if alone else LEVEL[rank] * min(dyn, PLAN_MOST))
+            level = float(m.get("level", 0.0)) * self.strength + (
+                0.0 if alone else LEVEL[rank] * wide * min(dyn, PLAN_MOST)
+            )
             s.setdefault("level", round(level, 1))
+            self.gets.append(self.share_of(rank, alone, float(s["scale"])))
         self.parts = parts
         # the level a note's tone is told from: brighter over it, darker under it
         self.middle = float(m.get("level", 0.0)) * self.strength + (
-            0.0 if alone else LEVEL["mid"] * min(self.elements["dynamics"], PLAN_MOST)
+            0.0 if alone else LEVEL["mid"] * wide * min(self.elements["dynamics"], PLAN_MOST)
         )
 
     def part(self, beat: float) -> dict[str, Any]:
@@ -709,7 +819,7 @@ class _Engine:
         high = pitches[int(0.75 * (len(pitches) - 1))]
         auto: dict[int, dict[str, Any]] = {}
         for ln in self.lines:
-            line = _Line(self, ln, high)
+            line = _Line(self, ln, high) if self.style is None else _StyledLine(self, ln, high)
             for k, i in enumerate(ln):
                 got = {
                     **line.late(k),
@@ -748,7 +858,12 @@ class _Engine:
                 "vib_out": round(0.1 * length, 3),
             }
             new.update({k: v for k, v in shape.items() if k not in own})
-        if "dyn" not in own:
+        if self.style is not None:
+            if "drop" in own | set(asked) and "fall" not in asked:  # it lets go as the person wrote
+                new.pop("fall", None)
+            new.update(self.gestures(i, got, own, asked, new))
+            new.update(self.styled(i, float(got.get("dyn", 0.0)), own))
+        elif "dyn" not in own:
             new.update(self.level(i, float(got.get("dyn", 0.0)), own))
         new.update({k: v for k, v in self.words(i, own).items() if k not in asked})
         for key, value in asked.items():  # any other note expression a person wrote in the file
@@ -796,19 +911,130 @@ class _Engine:
             new["gen"] = gen
         return new
 
+    # ---- at revision 2: the style
+    def share_of(self, rank: str, alone: bool, scale: float) -> float:
+        """How much of the style's model and tone a part gets: the style's `parts` (a song of one part: all of it),
+        more or less as the part's own `scale` is over or under what such a part has by itself."""
+        if self.style is None or alone:
+            return scale
+        return float(self.style.get("parts", {}).get(rank, SCALE[rank])) * scale / SCALE[rank]
+
+    def gotten(self, beat: float) -> float:
+        """How much of the style's model and tone a note at this beat gets: the strength times its part's share."""
+        s = self.part(beat)
+        return self.strength * next((g for g, p in zip(self.gets, self.parts) if p is s), 1.0)
+
+    def of_style(self, name: str, beat: float) -> float:
+        """An element at a beat as a share of what the style has of it at strength 1 (1: the style's numbers as they
+        are). An element the style has none of: the element itself."""
+        full = float(self.m[name])
+        return self.amount(name, beat) / full if full else self.amount(name, beat)
+
+    def block(self, name: str, inner: str | None = None) -> dict[str, Any]:
+        """A block of the style (pitch's: `inner`), {} where it has none."""
+        got = (self.style or {}).get(name, {})
+        if inner is not None:
+            got = got.get(inner, {})
+        return dict(got)
+
+    def gestures(
+        self, i: int, got: Mapping[str, Any], own: set[str], asked: Mapping[str, Any], new: Mapping[str, float]
+    ) -> dict[str, float]:
+        """The style's own note keys (`STYLE_KEYS`) as chosen, but for what goes with a gesture the person wrote: a
+        note with a scoop, a fall or a drop of its own gets none of the style's; and the vibrato's shape."""
+        gone = own | set(asked)
+        out = {k: float(got[k]) for k in STYLE_KEYS if k in got and k not in own}
+        for theirs, ours in (("scoop", ("scoop_ms", "ovs")), ("fall", ("drop", "drop_ms"))):
+            if theirs in gone:
+                out = {k: v for k, v in out.items() if k not in ours or k in asked}
+        if "drop" in gone and "drop" not in asked:
+            out.pop("drop_ms", None)
+        shape, dur = self.block("pitch", "vib"), self.when[i + 1] - self.when[i]
+        if not new.get("vib") or not shape or "vib" in own:
+            return out
+        vib: dict[str, float] = {}
+        if "rate" in shape:
+            vib["vib_rate"] = round(float(shape["rate"]) + 0.35 * _draw(self.seed, i, "rate"), 2)
+        if "delay" in shape:
+            late = float(shape["delay"]) * (1.0 + 0.2 * _draw(self.seed, i, "share"))
+            vib["vib_delay"] = round(min(late, 0.8 * dur), 3)
+        for key, name in (("at", "vib_at"), ("grow", "vib_grow"), ("ramp", "vib_ramp"), ("lvib", "lvib")):
+            if key in shape and shape[key] != {"grow": 1.0, "ramp": 1.0, "lvib": 0.0}.get(key):
+                vib[name] = float(shape[key])
+        start = vib["vib_at"] * dur if "vib_at" in vib else vib.get("vib_delay", 0.35 * dur)
+        vib.update(vib_in=round(0.4 * (dur - start), 3), vib_out=round(0.1 * (dur - start), 3))
+        return {**out, **{k: v for k, v in vib.items() if k not in own}}
+
+    def styled(self, i: int, arc: float, own: set[str]) -> dict[str, float]:
+        """`level` at revision 2: the note's level and how far the sung one is brought to it, what the model is told
+        and the tone, each `amount x the style's value + slope x how far the note is over the song's middle level`,
+        inside the style's limits. A level the person wrote on the note is the level."""
+        beat, dur = self.starts[i], self.when[i + 1] - self.when[i]
+        s, d, many = self.part(beat), self.amount("dynamics", beat), len(self.parts) > 1
+        new: dict[str, float] = {"rev": float(styles.REV)}
+        if "dyn" in own:
+            level = float(self.rows[i].expr["dyn"])
+        else:
+            rise = RISE * d * (beat - s["from"]) / max(s["to"] - s["from"], 1e-9) if many else 0.0
+            level = float(s["level"]) + rise + arc
+            if round(level, 1):
+                new["dyn"] = round(level, 1)
+        over = level - self.middle
+        fit = round(float(self.block("level").get("fit", FIT_MOST)) * self.strength, 2)
+        if d and fit:
+            new["fit"] = fit
+        amount = self.gotten(beat)
+        tone, slope = self.block("tone"), self.block("slope")
+        said = {k: amount * float(tone.get(k, 0.0)) for k in styles.TONE}
+        most = styles.SLOPE_MOST
+        for k, per in slope.items():
+            said[k] += float(np.clip(float(per) * over, -most, most))
+        said.update(self.told(amount, dur))
+        if "ten" in said and not self.tense:
+            said["press"] -= styles.TEN_TO_PRESS * abs(said.pop("ten"))
+        # each key inside its own limit; what two of them do to one harmonic is held to 6 dB where it is made (_tone)
+        new.update({k: round(v, 3 if k in ("gen", "vel") else 2) for k, v in _limits.clamp(said, total=None).items()})
+        if "vel" in new and new["vel"] == 1.0:
+            del new["vel"]
+        if "pres_hz" in tone and new.get("pres"):
+            new["pres_hz"] = float(tone["pres_hz"])
+        keep = float((self.style or {}).get("keep", 0.0))
+        if keep and any(new.get(k) for k in ("pres", "press", "asp")):
+            new["keep"] = keep
+        return {k: v for k, v in new.items() if k not in own and (v or k == "dyn")}
+
+    def told(self, amount: float, dur: float) -> dict[str, float]:
+        """What the model is told on a note of this length, as far as the voice takes it. A note of a quarter second
+        or less keeps its breathiness, voicing, gender and tension (the devoice rule's to whisper)."""
+        model, takes = self.block("model"), self.controls or ()
+        out: dict[str, float] = {}
+        if "vel" in takes and "vel" in model:
+            out["vel"] = 1.0 + amount * (float(model["vel"]) - 1.0)
+        if dur <= 0.25:
+            return out
+        for key in ("br", "voi", "gen", "ten"):
+            if key in model and (key in ("br", "voi", "ten") or key in takes):
+                out[key] = amount * float(model[key])
+        return out
+
     def words(self, i: int, own: set[str]) -> dict[str, float]:
         """diction on a note: how much its first consonant is articulated (short notes most), and on a short note
         the share of it the vowel keeps."""
         beat, dur = self.starts[i], self.when[i + 1] - self.when[i]
         q = self.amount("diction", beat)
-        if not q:
+        more = self.gotten(beat) * float(self.block("model").get("vs", 0.0))  # a style's: added to the vowel's share
+        if not q and not more:
             return {}
         new: dict[str, float] = {}
         art = round(q * (0.6 + 0.4 * float(np.clip((SLOW - dur) / (SLOW - FAST), 0.0, 1.0))), 2)
+        if q and self.style is not None:
+            art = max(art, round(self.of_style("diction", beat) * float(self.block("level").get("art", 0.0)), 2))
         if art >= 0.05 and "art" not in own:
-            new["art"] = art
-        if dur <= 0.25 and "vs" not in own:
-            new["vs"] = round(0.5 + 0.2 * q, 2)
+            new["art"] = min(art, 1.0) if self.style is not None else art
+        if dur <= 0.25 and "vs" not in own and (q or self.singer.vowel_share is not None):
+            new["vs"] = round((0.5 + 0.2 * q if q else float(self.singer.vowel_share or 0.0)) + more, 2)
+        elif more and self.singer.vowel_share is not None and "vs" not in own:
+            new["vs"] = round(self.singer.vowel_share + more, 2)
         return new
 
     def swell(self, i: int, last: bool) -> list[tuple[float, float]]:
@@ -851,11 +1077,12 @@ class _Engine:
                     touched[i] = dict(new)
             except (ScoreError, TypeError, ValueError) as e:
                 raise ScoreError(f"feel notes, beat {starts[i]:g}: {e}") from None
-            if got.get("late") and i and _sung(rows[i - 1]) and dur > 0:
+            follows = i and (_sung(rows[i - 1]) or self.style is not None)  # a style's line may start late as well
+            if got.get("late") and follows and dur > 0:
                 shift[i] = round(float(got["late"]) / 1000.0 * n.beats / dur, 6)
                 touched.setdefault(i, {})["late"] = float(got["late"])
             if got.get("fade"):
-                span, end = min(0.3, 0.4 * dur), when[i + 1]
+                span, end = min(float(self.block("level").get("fade_s", 0.3)), 0.4 * dur), when[i + 1]
                 fades += [
                     (round(end - span, 4), 0.0),
                     (round(end - 0.01, 4), -float(got["fade"])),
@@ -875,10 +1102,11 @@ class _Engine:
         _add(out, "dynamics", _sum([s for s in swells if s]))
         _add(out, "dynamics", sorted(dict(fades).items()))
         _add(out, "dynamics", sorted(dict(points).items()))
+        keys = NOTE_KEYS if self.style is None else (*NOTE_KEYS, *STYLE_KEYS)
         listed = [
-            {"beat": round(starts[i], 4), "lyric": rows[i].lyric, **{k: got[k] for k in NOTE_KEYS if k in got}}
+            {"beat": round(starts[i], 4), "lyric": rows[i].lyric, **{k: got[k] for k in keys if k in got}}
             for i, got in sorted(auto.items())
-            if any(k in got for k in NOTE_KEYS)
+            if any(k in got for k in keys)
         ]
         shown = [
             {
@@ -890,13 +1118,24 @@ class _Engine:
         ]
         said = Feel(
             self.manner, self.strength, dict(want.elements), want.rough_type, want.sections, want.notes, self.seed,
-            want.follow,
+            want.follow, rev=want.rev, style=want.style,
         )  # fmt: skip
         plain = not touched and not points and not fades and not any(swells)
         return Performance(
             out, self.manner, self.strength, self.chosen, self.elements, self.kind, shown, listed, self.seed, pinned,
-            touched, plain, said,
+            touched, plain, said, options=self.options(), made_for=self.made_for(),
         )  # fmt: skip
+
+    def options(self) -> dict[str, float]:
+        """The voice's options the style asks for."""
+        return {k: float(v) for k, v in self.block("options").items()} if self.strength else {}
+
+    def made_for(self) -> dict[str, Any]:
+        """What a feel file's `engine:` line says of the voice, at revision 2."""
+        if self.want.rev < styles.REV:
+            return {}
+        who = {"voice": self.singer.name} if self.singer.name else {}
+        return {**who, "ten": self.tense, **({"openutau": True} if self.singer.openutau else {})}
 
 
 class _Line:
@@ -1038,6 +1277,125 @@ class _Line:
         if rough < 0.02:
             return {}
         return {"rough": rough, **({"rough_type": mine} if mine != eng.kind else {})}
+
+
+def _manner_of(style: Mapping[str, Any]) -> dict[str, Any]:
+    """The manner a style is sung in: its base with the style's own elements, rough voice, level and vibrato."""
+    m = {**MANNERS[style["base"]], **style.get("elements", {})}
+    rough, vib = style.get("rough", {}), style.get("pitch", {}).get("vib", {})
+    return {
+        **m,
+        "level": style.get("level", {}).get("offset", 0.0),
+        "rough": rough.get("amount", 0.0),
+        "rough_type": rough.get("kind", m["rough_type"]),
+        "spread": rough.get("spread", 0.0),
+        "rate": vib.get("rate", m["rate"]),
+        "held": vib.get("min_dur", m["held"]),
+    }
+
+
+class _StyledLine(_Line):
+    """A line at revision 2: the same places as at revision 1, how often and how much from the style. A gesture's
+    share grows and shrinks with its element (strength, section, `--set`), its size stays the style's: a scoop at
+    half strength is as deep, and on half as many notes."""
+
+    def __init__(self, eng: _Engine, ln: list[int], high: int) -> None:
+        super().__init__(eng, ln, high)
+        self.time = eng.block("time")
+        self.scooped = self._scoops()
+
+    def _scoops(self) -> set[int]:
+        """The notes of the line that are scooped into: as many as the style's share of them says (a line's part of
+        a note is drawn), line starts first, then notes after a leap up, then the line's top, then any."""
+        scoop = self.eng.block("pitch", "scoop")
+        if "share" not in scoop:
+            return set()
+        n = len(self.ln)
+        share = float(np.mean([self.eng.of_style("entry", self.eng.starts[i]) for i in self.ln]))
+        count = int(min(1.0, float(scoop["share"]) * share) * n + 0.5 + 0.5 * self.u(0, "scoops"))
+
+        def place(k: int) -> tuple[int, float]:
+            i, _, _, leap = self.at(k)
+            first = k == 0 and self.before >= 0.2
+            return (0 if first else 1 if leap >= 3 else 2 if i == self.top else 3), self.u(k, "scoop at")
+
+        room = sorted((k for k in range(n) if self.at(k)[2] >= 0.18), key=place)
+        return set(room[:count])
+
+    def late(self, k: int) -> dict[str, Any]:
+        """timing: inside a line `late_mid` of it; and the line itself `late` ms late, unless the longer rest before
+        it would be breathed in or end the phrase where the written one does not."""
+        if k:
+            mid = self.time.get("late_mid", styles.LATE_MID_TENSE if self.eng.tense else 1.0)
+            by = round(super().late(k).get("late", 0) * float(mid))
+            return {"late": by} if abs(by) >= 3 else {}
+        i, beat, dur, _ = self.at(0)
+        by = round(float(self.time.get("late", 0.0)) * self.eng.of_style("timing", beat))
+        by = min(by, int(1000 * 0.12 * dur))
+        if by < 3 or not i or dur <= 0:
+            return {}
+        rest, more = self.before, by / 1000
+        beats = self.eng.starts[i] - self.eng.starts[i - 1]  # the rest before the line (its last row, which grows)
+        each = beats * more / max(self.eng.when[i] - self.eng.when[i - 1], 1e-9)
+        if any(rest < edge <= rest + more for edge in (0.25, 0.6)) or beats < 1.0 <= beats + each:
+            return {}
+        return {"late": by}
+
+    def entry(self, k: int) -> dict[str, Any]:
+        eng, (_, beat, dur, leap) = self.eng, self.at(k)
+        scoop, ovs, center = (eng.block("pitch", name) for name in ("scoop", "ovs", "center"))
+        out: dict[str, Any] = {}
+        if not scoop:
+            out = super().entry(k)
+        elif k in self.scooped:
+            size = float(scoop.get("cents", 100.0)) * (1.0 + 0.15 * self.u(k, "scoop"))
+            out = {"scoop": round(size / 100.0, 2)}
+            if "ms" in scoop:
+                out["scoop_ms"] = float(scoop["ms"])
+        if ovs and "scoop" not in out and dur >= 0.18:
+            way, least = ovs.get("way", "both"), float(ovs.get("leap", 4.0))
+            asked = (leap >= least and way != "down") or (leap <= -least and way != "up")
+            if asked and self.u(k, "ovs") < 2.0 * eng.of_style("entry", beat) - 1.0:
+                out["ovs"] = float(ovs.get("cents", 0.0))
+        on = min(60.0, float(self.time.get("on", 0.0)) * eng.strength)
+        if k == 0 and self.before > 0 and on >= 5:
+            out["on"] = round(on)
+        if center and dur >= float(center.get("min_dur", 0.0)) and eng.strength:
+            out["center"] = float(center.get("limit", 0.35))
+        sharp = round(float(eng.block("pitch").get("sharp", 0.0)) * eng.strength)
+        if sharp and self.ln[k] == self.top and self.hi > self.lo:
+            out["cents"] = sharp
+        return out
+
+    def release(self, k: int) -> dict[str, Any]:
+        eng, beat = self.eng, self.at(k)[1]
+        out = super().release(k)
+        if not out:
+            return {}
+        share, drop = eng.of_style("release", beat), eng.block("pitch", "drop")
+        if "fade" in eng.block("level"):
+            out["fade"] = round(float(eng.block("level")["fade"]) * share, 1)
+        if drop:  # in place of the small fall of revision 1
+            out.pop("fall", None)
+            if self.u(k, "drop") < 2.0 * float(drop.get("share", 1.0)) * share - 1.0:
+                out["drop"] = float(drop.get("cents", 200.0))
+                out["drop_ms"] = float(drop.get("ms", 130.0))
+        return out
+
+    def vib(self, k: int) -> dict[str, Any]:
+        depth, (_, beat, _, _) = self.eng.block("pitch", "vib").get("depth"), self.at(k)
+        out = super().vib(k)
+        if depth is None or not out or not out["vib"]:
+            return out
+        size = float(depth) * self.eng.of_style("vibrato", beat) * (1.0 + 0.15 * self.u(k, "depth"))
+        return {"vib": round(size, 2)} if size >= 0.03 else {}
+
+    def arc(self, k: int) -> float:
+        return super().arc(k) * float(self.eng.block("level").get("range", 1.0))
+
+    def rough(self, k: int) -> dict[str, Any]:
+        out, span = super().rough(k), float(self.eng.block("rough").get("span", 0.0))
+        return {**out, "rough_len": span} if out and span else out
 
 
 def _rest_after(rows: list[Note], when: list[float], i: int) -> float:

@@ -38,6 +38,9 @@ def _perform(s: sp.Spec, score: Path) -> Path:
         if done.chosen:
             print(done.line, flush=True)
         return score
+    for k, v in done.options.items():  # what a style asks of the voice, where the song left its setting alone
+        if s.voice.get(k) == sp.VOICE.get(k):
+            s.voice[k] = v
     notes = list(done.score)
     if s.style.get("follow") and (s.reference or s.reference_vocal):  # a person's scoops are copied in the next
         for i, got in done.touched.items():  # step: the engine's guesses make room for them

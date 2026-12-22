@@ -21,6 +21,7 @@ TRAINED: dict[str, tuple[float, float]] = {
     "tension": (-4.0, 2.5),
 }
 UNITS = {"breathiness": "dB", "voicing": "dB", "tension": "logit"}
+VELOCITY = (0.5, 2.0)  # x: what the consonants' speed stays in where a style moves it
 KEYS = {"breathiness": "br", "voicing": "voi", "tension": "ten"}  # the note expression added to each curve
 # what a style may write on a note at most (a person's own score is not held to these)
 STYLE: dict[str, tuple[float, float]] = {
@@ -48,16 +49,28 @@ HIGH_FAILS: dict[str, int] = {"toki-1.5": 84}
 _NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
 
-def clamp(values: Mapping[str, float]) -> dict[str, float]:
-    """A style's values for one note, each inside `STYLE` and the harmonic gains together inside `HARMONIC_SUM`
-    (scaled down as one, so their balance stays). Keys without a limit pass as they are. A value that is no
-    number (NaN) is no value: its key is left out, so the style writes nothing there."""
+def clamp(values: Mapping[str, float], total: float | None = HARMONIC_SUM) -> dict[str, float]:
+    """A style's values for one note, each inside `STYLE` and the harmonic gains together inside `total`
+    (scaled down as one, so their balance stays; None: not summed here. `pres` and `press` lie on different
+    harmonics, and hinase_toki._tone holds what a harmonic really gets to the same 6 dB). Keys without a limit pass
+    as they are. A value that is no number (NaN) is no value: its key is left out, so the style writes nothing
+    there."""
     out = {k: float(np.clip(v, *STYLE[k])) if k in STYLE else v for k, v in values.items() if v == v}
-    total = sum(out.get(k, 0.0) for k in HARMONIC)
-    if abs(total) > HARMONIC_SUM:
+    added = sum(out.get(k, 0.0) for k in HARMONIC)
+    if total is not None and abs(added) > total:
         for k in HARMONIC:
             if k in out:
-                out[k] *= HARMONIC_SUM / abs(total)
+                out[k] *= total / abs(added)
+    return out
+
+
+def held(own: Array, more: Array, span: tuple[float, float]) -> Array:
+    """A curve with what a style adds to it, cut where that takes it out of span (low, high): it never leaves the
+    span because of the style, and where it lies outside by itself the style does not take it further. The curve
+    without the style is never changed."""
+    lo, hi = span
+    fed = own + more
+    out: Array = np.where(more < 0, np.maximum(fed, np.minimum(own, lo)), np.minimum(fed, np.maximum(own, hi)))
     return out
 
 

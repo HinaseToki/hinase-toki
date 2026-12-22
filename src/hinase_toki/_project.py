@@ -38,6 +38,12 @@ META = ("voice", "seed", "feel", "options", "rules", "lyrics", "time_signatures"
 # warning of a score that leaves the trained range reads, so a performance saved and sung again is as quiet as it
 # was from memory. A value changed by hand in the file is a person's once its key is taken out of the list.
 AUTO = tuple(_limits.KEYS.values())
+STYLED = ("vel",)  # a style's note (rev: 2) keeps the mark of these too: what a style wrote is held to a range
+
+
+def _marked(note: Note) -> tuple[str, ...]:
+    """The expression whose mark is kept with this note."""
+    return (*AUTO, *STYLED) if note.expr.get("rev", 1) >= 2 else AUTO
 
 
 def _note(row: Any, i: int) -> Note:
@@ -58,7 +64,7 @@ def _note(row: Any, i: int) -> Note:
         if not isinstance(auto, list) or not all(isinstance(k, str) for k in auto):
             raise ScoreError(f"auto: {auto!r} (the keys the performance wrote: [ten, voi])")
         note = Note(lyric, pitch, beats, phonemes=phonemes, ph_len=ph_len, **{k: float(v) for k, v in extra.items()})
-        return note._by_engine(k for k in auto if k in AUTO)
+        return note._by_engine(k for k in auto if k in _marked(note))
     except (TypeError, ValueError) as e:  # a ScoreError is a ValueError: the note's own is named by its row too
         raise ScoreError(f"notes[{i}]: {e}") from None
 
@@ -139,7 +145,7 @@ def save(score: Score, path: Path) -> None:
             extra["phonemes"] = list(n.phonemes)
         if n.ph_len:
             extra["ph_len"] = list(n.ph_len)
-        auto = sorted(n._auto & set(AUTO))
+        auto = sorted(n._auto & set(_marked(n)))
         if auto:
             extra["auto"] = auto
         row: list[Any] = [n.lyric, midi_to_note(n.midi) if n.midi is not None else 0, n.beats]
