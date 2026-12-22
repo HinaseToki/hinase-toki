@@ -50,6 +50,30 @@ the slice lost them.)
 - A `.toki.yaml` keeps `feel` (`toki render` and `toki sing` perform it so; `toki sing --feel` wins; a
   `.feel.yaml` it names is beside the project) and what an OpenUtau project it came from says (`openutau_track`,
   `openutau_offsets`).
+- `SingOptions(tail=True)` (`tail:` in a `.toki.yaml`'s options or `toki.json` defaults): each phrase fades out over
+  30 ms from its last sung frame and is silent after, so a voice that hums on into the rest is not heard there
+  (`toki check`'s "sound in rests" after a phrase). Off by default: a take with the defaults is the same sample for
+  sample; with it on, only the samples after each phrase's last sung frame change. Checked on the stand-in voice of
+  the test suite, which hums through every rest (2 leaks without, 0 with); not yet on a real take, not by ear.
+- One warning per render when a score takes breathiness, voicing or tension out of the range the voices were
+  trained on (-96..-20 dB, -96..-12 dB, -4..2.5 logit) further than the voice's own prediction goes. Nothing is
+  clamped: a score is sung as written. `hinase_toki._limits` holds those ranges, the limits a style may write
+  within and their clamp (used by the styles to come; nothing calls it on a score).
+- A warning for notes at C6 or above when the voice is Toki 1.5, which loses its pitch there: from `Voice.plan`
+  (so `toki sing` and `toki render`), from `toki song` / `toki cover` for a song whose voice is Toki 1.5, and from
+  `toki bake` with any voice, because Toki 1.5's voicebank sings the baked project (the report's `too_high`).
+- `toki bake --feel NAME[:STRENGTH]` and `--set ELEMENT=VALUE`: a performance baked (the default stays `plain`,
+  byte for byte as before). `toki bake`'s report gains `dropped`: every key the score asks for that OpenUtau's
+  renderer has no place for (`tilt`, `fit`, `art`, `rough`, `ten`, the tone keys of the styles to come, a voicing
+  the engine raised, a roughness or tension curve), with the notes it is on, its median, its largest size and its
+  unit, and says them in one line on stderr (`--quiet`: not). In Python: `openutau.bake(..., dropped=True)` and
+  `bake_part(...).dropped`; without `dropped=True` the report of `bake` has the keys it had.
+- `audit.guards(audio, score)`: the faults no take may have and its level as one row (sound in rests, clicks,
+  breaths sung as notes, squeaks, faulted notes, the noise in the rests, peak, what the ceiling turned it down by,
+  LUFS); `tools/perform_report.py` prints it for every take.
+- `tools/bench_speed.py`: the time of the engine's own steps after the vocoder against the model's graphs, on the
+  test suite's stand-in voice or a real one; a test holds the stand-in number under a limit, so a step that grows
+  slow fails the suite.
 
 ### Changed
 - A `.ustx` is read from the first track that has notes (before: always track 0, so a project whose first track

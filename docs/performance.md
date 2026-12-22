@@ -302,6 +302,27 @@ Deciding the performance takes milliseconds. The rough voice is made per phrase,
 in phrases that have a rough note; it adds a few percent to the render. The measured numbers are in the
 CHANGELOG entry for 17.0.
 
+## Guards: phrase ends, ranges, speed
+
+**Phrase ends.** A voice may hum on for a moment after a phrase's last note, into the rest (`toki check` lists it
+under sound in rests). `SingOptions(tail=True)` (`options: {tail: true}` in a `.toki.yaml`, `"tail": true` in a
+voice's `toki.json` defaults) fades each phrase out over 30 ms from its last sung frame and keeps it silent after.
+It is off by default: with it on, the release after every phrase is shorter, which is a change of sound. Everything
+before a phrase's last sung frame is the same samples either way.
+
+**Ranges.** The voices were trained on breathiness from -96 to -20 dB, voicing from -96 to -12 dB and tension
+from -4 to 2.5 logit. A score is sung as written, but when a note's `br`, `voi` or `ten` or a curve over the song
+takes one of them out of that range (further than the voice's own prediction goes), one warning per render names
+the curve, how far it went and the first phrase where it did: out there the tone is a guess. The values a style
+may write on a note are narrower and are clamped (`hinase_toki._limits`: `br` within 6 dB, `voi` and `ten` never
+raised, the gains on the harmonics within 6 dB together); nothing a person writes is clamped.
+
+**Speed.** `python tools/bench_speed.py` times the engine's own steps after the vocoder (a note's level, tone and
+consonants; the dynamics; the rough voice; the gate; placing the phrase) against the model's graphs. Without a
+voice it sings with the test suite's stand-in graphs, and the test suite holds the result under a limit counted in
+a fixed piece of numpy work timed beside it, so a step that grows several times slower fails a test; `--voice` and
+`--max-post-share` measure a real voice.
+
 ## Measuring without ears
 
 `hinase_toki.song.human` measures a take: jitter, shimmer, harmonics-to-noise ratio, the level's modulation and
@@ -315,4 +336,5 @@ of the notes' levels, the sung-out parts against the soft ones, and for a perfor
 follows the level asked of each note and how much brighter a louder note is. `toki check vocal.wav score --chain`
 measures the take again after the mix's voice chain and says what is left.
 `python tools/perform_report.py` sings a short score in every manner and every kind of rough voice and prints
-those numbers with `toki check`'s findings. Nothing in it hears whether a take is beautiful.
+those numbers with `toki check`'s findings and the guards no take may fail (`audit.guards`: sound in rests, clicks,
+breaths sung as notes, the noise in the rests, the peak, what the ceiling turned the take down by, LUFS). Nothing in it hears whether a take is beautiful.
