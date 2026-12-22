@@ -361,7 +361,7 @@ The loudest part of the song is sung where the voice is and everything else unde
 2 dB under full scale, so there is no room over it: a whole take with `dyn=+6` on every note came out 1.8 dB
 louder, the rest was the ceiling turning the song down). If a stressed note still passes the ceiling the whole
 take is turned down by that much, as ever; nothing is clipped. At revision 2 a level over its part's own (over 0
-where the part lies under it) is eased toward 1.5 dB over it, and the tone goes on brightening past that: a last
+where the part lies under it) is eased toward 1 dB over it, and the tone goes on brightening past that: a last
 line's top asked 4 dB over the voice had the whole song turned down by up to 3 dB for that one note. There the
 ceiling also holds what lies between the samples (the true peak), and after a phrase's last vowel the level only
 falls: the breath the voice sometimes lets out a tenth of a second later, as loud after a soft line as after a

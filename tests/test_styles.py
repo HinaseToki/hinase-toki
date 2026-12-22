@@ -1027,7 +1027,7 @@ def test_no_note_is_asked_further_over_the_voice_than_there_is_room(style):
 def test_a_level_is_eased_over_the_knee_and_left_under_it():
     assert [perform.eased(x, 0.0) for x in (-9.0, -0.1, 0.0)] == [-9.0, -0.1, 0.0]
     up = [perform.eased(x, 0.0) for x in np.arange(0, 6.1, 0.5)]
-    assert np.all(np.diff(up) > 0) and up[-1] < perform.ROOM and up[1] == pytest.approx(0.5, abs=0.03)
+    assert np.all(np.diff(up) > 0) and up[-1] < perform.ROOM and up[1] == pytest.approx(0.46, abs=0.03)
     assert perform.eased(5.0, 3.0) == pytest.approx(3.0 + perform.eased(2.0, 0.0))  # over a part's own level
 
 

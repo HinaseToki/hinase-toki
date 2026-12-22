@@ -18,7 +18,7 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   The phrase is then finished in the order tone, consonants, level, the level measured again after it is moved.
   A performed score saved as a `.toki.yaml` keeps the voice's options its style asked for (`style_options`), and
   `retake(score=, feel="shout@2")` sings its phrase with them.
-  A note is asked at most 1.5 dB over its part's level (over 0 where the part lies under it), so that one high
+  A note is asked at most 1 dB over its part's level (over 0 where the part lies under it), so that one high
   note no longer has the ceiling turn the whole song down (by up to 3 dB on the meter's bench); a styled song is
   held under the ceiling between its samples too; and after a phrase's last vowel the level only falls
   (`_curves.let_go`: a breath let out into the rest is sound where nothing is sung).

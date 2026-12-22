@@ -103,9 +103,9 @@ SCALE = {"soft": 0.75, "mid": 0.9, "out": 1.0, "last": 1.15}
 # (the voice's own peaks lie 2 dB under full scale: there is no room over it, see `Voice.render`'s ceiling)
 LEVEL = {"soft": -16.0, "mid": -9.0, "out": -2.0, "last": 0.0}
 # dB at revision 2: how far over its part's level (over 0, where that lies under it) a note is asked at most, eased
-# toward it from 0 on. The voice's own peaks lie about 2 dB under full scale and a pressed, forward tone's 1 dB
-# nearer: a line's top asked 4 dB over the voice made the ceiling turn the whole song down by up to 3 dB
-ROOM = 1.5
+# toward it from 0 on. The voice's own peaks lie 2 dB under full scale; a pressed, forward tone brings them 1 dB
+# nearer, a growl 0.7 dB more. A line's top asked 4 dB over the voice had the ceiling turn a whole song down by 3 dB
+ROOM = 1.0
 PLAN_MOST = 0.7  # the song's plan grows with dynamics up to here: past it only the lines' own shapes grow
 RISE = 2.0  # dB a part of the song grows by from its start to its end, at dynamics 1
 ARC_MOST = 6.0  # dB a note is asked over or under its line at most (eased toward it, not cut)
