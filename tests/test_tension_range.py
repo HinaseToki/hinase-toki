@@ -147,3 +147,14 @@ def test_a_file_s_auto_is_a_list_of_keys(tmp_path):
     f.write_text("tempo: 120\nnotes:\n  - [か, A4, 1, {ten: -1, auto: ten}]\n", encoding="utf-8")
     with pytest.raises(toki.ScoreError, match=r"notes\[0\]: auto: 'ten'"):
         toki.Score.load(f)
+
+
+def test_a_note_keeps_who_wrote_it_and_how_long_it_was_written():
+    """The engine's mark and the written length are kept through each other's changes."""
+    n = toki.Note("か", "A4", 1.0, ten=-1.0)._by_engine(["ten"])
+    late = n.replace(beats=0.9)._as_written(1.0)
+    for m in (late, toki.Note._from_engine(late._engine()), late.replace(dyn=1.0)):
+        assert m._auto == {"ten"} and m._written == 1.0
+    assert late._as_written(1.5)._auto == {"ten"} and late._as_written(1.5)._written == 1.5
+    assert late.replace(ten=2.0)._auto == frozenset() and late.replace(ten=2.0)._written == 1.0
+    assert late._engine().auto == {"ten"} and late._engine().written == 1.0

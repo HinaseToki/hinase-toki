@@ -48,7 +48,7 @@ class Note:
     True
     """
 
-    __slots__ = ("_auto", "_expr", "beats", "lyric", "midi", "ph_len", "phonemes")
+    __slots__ = ("_auto", "_expr", "_written", "beats", "lyric", "midi", "ph_len", "phonemes")
     lyric: str
     midi: int | None
     beats: float
@@ -56,6 +56,7 @@ class Note:
     ph_len: tuple[float | None, ...] | None
     _expr: Mapping[str, float]
     _auto: frozenset[str]  # the expression the engine wrote (the performance, a score rule), not a person
+    _written: float | None  # the beats the score gave it, where a performance has moved its start (None: beats)
 
     def __init__(
         self,
@@ -86,6 +87,7 @@ class Note:
         object.__setattr__(self, "lyric", lyric)
         object.__setattr__(self, "midi", pitch)
         object.__setattr__(self, "beats", float(beats))
+        object.__setattr__(self, "_written", None)
         if ph_len is not None and phonemes is None and not lyric:
             raise ScoreError(f"note {lyric!r}: ph_len on a rest")
         if "rough_type" in expr:  # a kind of rough voice: its name ("growl") or its number
@@ -135,7 +137,8 @@ class Note:
         ph_len = changes.pop("ph_len", self.ph_len)
         if changes:
             raise TypeError(f"unknown fields {sorted(changes)}")
-        return Note(lyric, pitch, beats, phonemes=phonemes, ph_len=ph_len, **expr)._by_engine(mine)
+        new = Note(lyric, pitch, beats, phonemes=phonemes, ph_len=ph_len, **expr)._by_engine(mine)
+        return new._as_written(self._written) if new.beats == self.beats else new
 
     def _by_engine(self, keys: Iterable[str]) -> Note:
         """The note with these keys of its expression also marked as written by the engine (the performance, a
@@ -144,6 +147,16 @@ class Note:
         keeps the mark of br, voi and ten (`auto`, hinase_toki._project); no other file does."""
         object.__setattr__(self, "_auto", frozenset(k for k in {*self._auto, *keys} if k in self._expr))
         return self
+
+    def _as_written(self, beats: float | None) -> Note:
+        """This note, known to be written `beats` long (a performance has moved its start; None: as long as it
+        is). Not part of what the note is: two notes that differ in this alone are equal."""
+        if beats == self._written:
+            return self
+        new = Note(self.lyric, self.midi, self.beats, phonemes=self.phonemes, ph_len=self.ph_len, **self._expr)
+        object.__setattr__(new, "_auto", self._auto)
+        object.__setattr__(new, "_written", None if beats is None else float(beats))
+        return new
 
     def __setattr__(self, name: str, value: object) -> None:
         raise AttributeError("Note is immutable; use .replace()")
@@ -181,11 +194,13 @@ class Note:
             list(self.phonemes) if self.phonemes else None,
             list(self.ph_len) if self.ph_len else None,
             self._auto,
+            self._written,
         )
 
     @classmethod
     def _from_engine(cls, n: _score.Note) -> Note:
-        return cls(n.lyric, n.midi, n.beats, phonemes=n.phonemes, ph_len=n.ph_len, **n.expr)._by_engine(n.auto)
+        note = cls(n.lyric, n.midi, n.beats, phonemes=n.phonemes, ph_len=n.ph_len, **n.expr)
+        return note._by_engine(n.auto)._as_written(n.written)
 
 
 class Curve:
@@ -413,6 +428,8 @@ class Score(Sequence[Note]):
             e = n._engine()
             secs = self.time_at(pos + n.beats) - self.time_at(pos)
             pos += n.beats
+            if e.written is not None and n.beats > 0:  # measured in the same beats
+                e.written *= secs * bpm0 / 60 / n.beats
             e.beats = secs * bpm0 / 60
             notes.append(e)
         return bpm0, notes

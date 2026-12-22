@@ -180,6 +180,39 @@ to the song rather than to one take:
 `rough=` alone uses the song's kind (`hoarse` in most manners). A curve does the same over a stretch of time:
 the `roughness` lane, 0..1, applies on the vowels it covers (`.toki.yaml`, `Score.curves["roughness"]`).
 
+#### Pitch gestures, the vibrato's shape, the level's shape
+
+More of a singer's manner can be written on a note. Nothing writes these keys for you yet (the manners do not
+use them), and a score without them sings exactly as before:
+
+    あ A4 2 on=40 kobushi=80 kobushi_n=2
+    い C5 1 ovs=40 flip=150
+    う A4 4 vib=0.3 vib_at=0.4 vib_grow=1.5 vib_ramp=1.12 lvib=1.5 drop=200 drop_ms=160
+    え A4 2 rough=0.6 rough_len=0.25
+
+| Key | Unit | What is sung |
+|---|---|---|
+| `kobushi`, `kobushi_n` | cents, 1..3 | `kobushi_n` quick turns (one where it is left out) of 90 ms each, 30 ms apart, upward (below 0: downward), the first from 35 % of the note, earlier where they would not fit. Not on a note under 0.45 s (the length written in the score: notes written alike are treated alike, whichever way their frames were rounded and wherever the performance's timing has moved their starts; a performed score that is saved to a file and read again holds the lengths as performed). The turns are sung before the next note's consonant where they fit there. A note written that long that a feel file's `late` makes shorter gets the turns there is room for, each of them whole |
+| `flip` | cents | above 0: the voice breaks upward over the last 40 ms of the note's own sound (its vowel: the next note's consonant, which is sung before that note starts, comes after the break). Below 0: the note is entered from that far above, over its first 30 ms |
+| `ovs` | cents | after a leap from the note just before it, the pitch goes past the note in the leap's direction (at its most after 60 ms) and is back on it 120 ms later. Nothing after a rest or the same pitch |
+| `drop`, `drop_ms` | cents, ms | the pitch falls that far over the last `drop_ms` (130; at most half of that stretch) of the note's own sound, before the next note's consonant, a cosine's shape |
+| `vib_grow` | x | the vibrato's depth grows (or shrinks) in a straight line from 1 x where it starts to this at the note's end |
+| `vib_ramp` | x | its rate does: 1.10 to 1.15 is the speed-up at the end that singers' vibratos have |
+| `vib_at` | 0..1 | the vibrato starts at this share of the note (and `vib_delay` is not read) |
+| `lvib` | dB | the level moves with the note's own vibrato (`vib`): louder as the pitch rises, by this much where the vibrato is fully grown, with its start, growth and rate. On the vowels; nothing on a note without `vib`. The plan keeps the vibrato that is in its pitch, so the level stays with it when phoneme lengths are changed by hand (`replan`) |
+| `on` | ms, at most 60 | a soft onset: the first vowel of a line's first note (or of a note after a rest or breath) rises from -6 dB over this long. Not read inside a line; the consonants before it are not touched. A vowel shorter than this does not cut the rise short: it goes on through what is sung next and ends only at a rest or a breath |
+| `rough_len` | s | the note is rough over its first `rough_len` seconds only (from its vowel's start), eased out over the last 40 ms of that |
+
+The pitch gestures and the vibrato's shape are part of the pitch line, `lvib` and `on` of the dynamics, so
+`toki bake` writes them into PITD and DYN and OpenUtau sings them; a `.toki.yaml` and a `.txt` score keep the keys,
+a `.ust` and a `.ustx` written by `Score.save` do not (the `.ust` writer's warning names them; a `.ustx` is
+written without them and without a warning, as with the other note expression it has no place for). In a
+`.toki.yaml`, a feel file's note line and a `song.yaml` the key can be written bare (`on: 40`): YAML reads a bare
+`on` as true, and these three files take a key written exactly so as the word. A gesture's size is the size
+asked on the frame it peaks on; its timing is within a frame (11.6 ms). Under the `natural` option a long note's
+vibrato takes `vib_at`, `vib_grow` and `vib_ramp` too. The sizes and times above are first settings: none of
+this has been tuned by ear on the real voices yet.
+
 ### Following a recording
 
     toki sing song.ust -o vocal.wav --follow original_vocal.wav
