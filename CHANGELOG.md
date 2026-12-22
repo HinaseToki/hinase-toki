@@ -88,6 +88,12 @@ the slice lost them.)
 - A score with a tempo map can be hashed (in a set, as a dict key); it raised `TypeError`.
 - `Score.transpose` moves a pitch curve that replaces the pitch (MIDI) with the notes. It was left where it was, so
   the transposed score sang the old pitch wherever the curve ran, and a `.ustx` saved from it undid the move.
+- A note's pitch is checked where the note is made: a MIDI number from 0 to 127 (`G#15`, 200, -5, `true` raise a
+  `ScoreError`). A pitch above 127 reached the models and failed there with onnxruntime's error, a traceback in
+  the command; a negative one was sung.
+- A tempo or a note length of NaN or infinity raises a `ScoreError` (`Score(tempo=nan)`, a `tempo: nan` line,
+  `Note(beats=inf)`). They passed the checks, were saved as `tempo: nan` and `bpm: .nan`, and failed later with
+  other errors. An error in a `.txt`'s tempo lines names the file.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
