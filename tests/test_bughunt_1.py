@@ -629,3 +629,134 @@ def test_a_toki_yaml_as_it_is_written_still_loads(tmp_path):
     back = Score.load(tmp_path / "ok.toki.yaml")
     assert [n.midi for n in back] == [69, None, None, 62] and back.phrase_seeds == {0: 7}
     assert back.meta == {"voice": "toki-1.5", "seed": 3, "rules": {"devoice": False}, "lyrics": "かき"}
+
+
+# ---------------------------------------------------------------- the command
+def _stand_in(monkeypatch):
+    from fakes import StandIn
+    from hinase_toki.voice import Voice
+
+    real = Voice.__init__
+
+    def init(self, folder, **kw):
+        kw["_session"] = StandIn
+        real(self, folder, **kw)
+
+    monkeypatch.setattr(Voice, "__init__", init)
+    StandIn.calls = []
+    return StandIn
+
+
+def _two_tracks(path):
+    doc = yaml.safe_load(_ustx(path, [(0, [(0, 480, 60, "か", {})], [])]).read_text(encoding="utf-8"))
+    doc["tracks"] = [{}, {}]
+    notes = [
+        {"position": 0, "duration": 480, "tone": 72, "lyric": "ら"},
+        {"position": 480, "duration": 480, "tone": 74, "lyric": "か"},
+    ]
+    doc["voice_parts"].append({"position": 0, "track_no": 1, "duration": 960, "notes": notes, "curves": []})
+    path.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def test_the_command_sings_the_track_of_a_ustx_it_is_asked_for(tmp_path, voice_dir, monkeypatch, capsys):
+    from hinase_toki import cli
+
+    _stand_in(monkeypatch)
+    multi = _two_tracks(tmp_path / "multi.ustx")
+    out = tmp_path / "baked.ustx"
+    assert cli.main(["bake", str(multi), "--track", "1", "-o", str(out), "--voice", str(voice_dir)]) == 0
+    assert [n["tone"] for n in _part(out)["notes"] if n["lyric"] != "AP"] == [72, 74]
+    seen = []
+    monkeypatch.setattr(cli, "_perform", lambda a, voice, score: seen.append([n.midi for n in score]) or 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        cli.main(["sing", str(multi), "--track", "1", "-o", str(tmp_path / "o.wav"), "--voice", str(voice_dir)])
+    assert seen == [[72, 74]]
+    (tmp_path / "two.txt").write_text("tempo: 120\nか A4 1\n", encoding="utf-8")
+    capsys.readouterr()
+    for cmd in ("sing", "bake"):  # a file with no tracks: said, not sung without a word
+        args = [
+            cmd,
+            str(tmp_path / "two.txt"),
+            "--track",
+            "3",
+            "-o",
+            str(tmp_path / f"x{cmd}.ustx"),
+            "--voice",
+            str(voice_dir),
+        ]
+        assert cli.main(args) == 3 and "--track" in capsys.readouterr().err
+    with pytest.raises(ScoreError, match="track"):
+        Score.load(tmp_path / "two.txt", track=0)
+
+
+def test_an_output_that_cannot_be_written_is_said_before_anything_is_sung(tmp_path, voice_dir, monkeypatch, capsys):
+    from hinase_toki import cli
+
+    calls = _stand_in(monkeypatch).calls
+    one = tmp_path / "one.txt"
+    one.write_text("tempo: 120\nか A4 1\n", encoding="utf-8")
+    (tmp_path / "adir").mkdir()
+    voice = ["--voice", str(voice_dir)]
+    for args in (
+        ["sing", str(one), "-o", str(tmp_path / "adir"), *voice],
+        ["sing", str(one), "-o", str(one / "v.wav"), *voice],
+        [
+            "render",
+            str(_ustx(tmp_path / "p.ustx", [(0, [(0, 480, 60, "か", {})], [])])),
+            "-o",
+            str(tmp_path / "adir"),
+            *voice,
+        ],
+        ["bake", str(one), "-o", str(tmp_path / "adir"), *voice],
+        ["bake", str(one), "-o", str(one / "b.ustx"), *voice],
+        ["sing", str(tmp_path / "adir"), "-o", str(tmp_path / "x.wav"), *voice],
+        ["bake", str(tmp_path / "adir"), "-o", str(tmp_path / "x.ustx"), *voice],
+    ):
+        assert cli.main(args) == 3, args
+        err = capsys.readouterr().err
+        assert err.startswith("toki: ") and "Traceback" not in err and not calls, args
+
+
+def test_a_tempo_of_zero_is_refused_and_keep_score_needs_refine(tmp_path, voice_dir, monkeypatch, capsys):
+    from hinase_toki import cli
+
+    _stand_in(monkeypatch)
+    one = tmp_path / "one.txt"
+    one.write_text("tempo: 120\nか A4 1\n", encoding="utf-8")
+    base = ["sing", str(one), "-o", str(tmp_path / "v.wav"), "--voice", str(voice_dir)]
+    for tempo in ("0", "-60", "nan", "inf"):
+        assert cli.main([*base, "--tempo", tempo]) == 3
+        assert "tempo must be positive" in capsys.readouterr().err and not (tmp_path / "v.wav").exists()
+    with pytest.raises(SystemExit) as stop:
+        cli.main([*base, "--keep-score", str(tmp_path / "kept.txt")])
+    assert stop.value.code == 2 and "--keep-score" in capsys.readouterr().err
+
+
+def test_song_commands_say_what_is_wrong_without_a_traceback(tmp_path, capsys):
+    from hinase_toki import cli
+
+    (tmp_path / "broken.yaml").write_text("a: [1", encoding="utf-8")
+    (tmp_path / "list.yaml").write_text("- 1", encoding="utf-8")
+    (tmp_path / "two.txt").write_text("tempo: 120\nか A4 1\n", encoding="utf-8")
+    (tmp_path / "adir").mkdir()
+    for args in (
+        ["song", str(tmp_path / "broken.yaml")],
+        ["song", str(tmp_path / "list.yaml")],
+        ["song", str(tmp_path / "adir")],
+        ["check", str(tmp_path / "two.txt"), str(tmp_path / "two.txt")],
+    ):
+        assert cli.main(args) == 3, args
+        assert capsys.readouterr().err.startswith("toki: "), args
+    (tmp_path / "v.wav").write_bytes(b"")  # the tempo is checked before the vocal is read
+    assert cli.main(["check", str(tmp_path / "v.wav"), str(tmp_path / "two.txt"), "--tempo", "0"]) == 3
+    assert "tempo must be positive" in capsys.readouterr().err
+
+
+def test_sing_exact_help_lists_every_option(capsys):
+    from hinase_toki import cli
+
+    assert cli.main(["sing-exact", "--help"]) == 0
+    out = capsys.readouterr().out
+    for option in ("--preset", "--breaths", "--seed", "--vowel-share", "--steps", "--jobs"):
+        assert option in out, option

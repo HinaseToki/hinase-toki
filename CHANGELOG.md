@@ -156,6 +156,20 @@ the slice lost them.)
   that are not pairs, a pitch that is `true` or a list, `voice: 5`, `lyrics: 5`, keys of mixed types. They raised
   `TypeError` or `AttributeError` (a traceback and exit 1 from `toki render` and `toki bake`), or loaded as a
   note that failed later.
+- `toki sing`, `toki bake` and `toki check` take `--track` for a `.ustx` too (`Score.load(path, track=n)`). It was
+  dropped for anything but a `.mid`, and the first track with notes was sung without a word. Asked of a file that
+  has no tracks (`Score.load("score.txt", track=3)`), it is refused.
+- The command says what is wrong and exits 3, where it ended in a traceback and exit 1: an output that is a
+  folder or lies under a file, or no permission to write it (checked before anything is sung: `toki sing` only
+  opened its output after the whole render), a folder given as the score, a `song.yaml` that is not valid YAML or
+  is a list, a vocal given to `toki check` that is not a WAV file.
+- `toki sing --tempo 0` and `toki check --tempo 0` are refused (`tempo must be positive`); they were sung and
+  measured at the score's own tempo. `--tempo nan` is refused by name. `toki sing --keep-score` without
+  `--refine`, which wrote no file and said nothing, is a usage error.
+- `toki sing-exact --help` lists every option (`--breaths`, `--seed`, ...); it listed `--preset`, `--fast` and
+  `--jobs` only.
+- `toki sing --cut`: the help says what it does (a breath the score writes shorter than S is a rest). It promised
+  silent rests, which the engine's own breaths (`--breaths auto`, `few`) do not leave; the flag itself is as it was.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`

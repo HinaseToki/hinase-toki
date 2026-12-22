@@ -254,6 +254,8 @@ class Score(Sequence[Note]):
         :meth:`from_midi` for ``lyrics`` and ``track``)."""
         p = Path(path)
         name = p.name.lower()
+        if track is not None and not name.endswith((".ustx", ".mid", ".midi")):  # not sung from another track
+            raise ScoreError(f"{p}: track {track} asked for, but only a .mid and a .ustx have tracks (--track)")
         if name.endswith(".toki.yaml") or name.endswith(".toki.yml"):
             from . import _project
 

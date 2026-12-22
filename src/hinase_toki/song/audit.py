@@ -562,10 +562,11 @@ def main() -> None:
     a = ap.parse_args()
     words = a.lyrics.read_text(encoding="utf-8-sig") if a.lyrics else None
     is_midi = a.score.suffix.lower() in (".mid", ".midi")
-    score = Score.load(a.score, lyrics=words, track=a.track) if is_midi else Score.load(a.score)
-    if a.tempo:  # sung at this tempo: measured at it
+    score = Score.load(a.score, lyrics=words if is_midi else None, track=a.track)  # a .mid's or a .ustx's track
+    if a.tempo is not None:  # sung at this tempo: measured at it (0 or less is refused, not passed over)
+        tempo = Score([], a.tempo).tempo
         score = score._with(list(score))
-        score.tempo = a.tempo
+        score.tempo = tempo
     audio, sr = read_wav(a.vocal)
     rep = audit(audio, score, sr, devoice=not a.no_devoice, devoice_top=a.devoice_top)
     if a.chain:
