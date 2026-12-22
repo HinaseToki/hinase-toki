@@ -54,6 +54,70 @@ A manner the engine chose is sung at strength 0.7.
 The strength (0..1) scales every element of the manner at once (all but `breath`, see below). `lead:0` is nearly
 `plain`; a name alone is strength 1.
 
+### Revision 2: a manner as a full style
+
+    toki sing song.ust -o vocal.wav --feel shout@2
+    toki sing song.ust -o vocal.wav --feel husky:0.5@2
+
+`@2` after a manner's name (and strength) sings it as a *style*. Without it, everything is as described above and
+as it was: revision 1 stays the default, and `shout` and `shout@1` are the same take. `plain@2` is `plain`;
+`auto@2` lets the engine pick the manner and sings that one as a style.
+
+**The numbers in the styles are untuned starting values.** They come from published measures of singing and from
+estimates. No take has been rendered with them yet, measured or listened to, so nothing is claimed about how they
+sound, and they will change.
+
+A manner is eight strengths. A style (`hinase_toki.styles`) starts from them and adds, for each note:
+
+| block | what it is |
+| --- | --- |
+| `model` | what the voice is told: breathiness and voicing (`br`, `voi`, dB), gender (`gen`), tension (`ten`, only on a voice that takes it), consonant speed (`vel`), the vowel's share (`vs`). A note of a quarter second or less keeps its `br`, `voi`, `gen` and `ten` |
+| `tone`, `keep` | the tone keys below (`pres`, `press`, `asp`, `sib`, `pres_hz`), and how much of the loudness they change stays |
+| `slope` | how much more `pres`, `press` and `asp` a note gets for every dB it is asked over the song's middle level, 2 dB at most |
+| `level` | `range` (how wide the song's plan and the lines' arcs are), `fit` (how far a note's sung level is brought to the one asked), `offset` (dB), a line end's `fade` and `fade_s`, the least `art` |
+| `pitch` | the vibrato (`vib`), how many notes are scooped into and how (`scoop`), `ovs`, `drop` on line ends, `sharp` on a line's top note, `center` |
+| `time` | `late` (a line starts late, out of the rest before it), `late_mid` (how much of `timing` is kept inside a line; 0.3 where it is not said and the voice takes tension), `on` |
+| `rough` | how much, which kind, on how many notes, for how long |
+| `parts` | how much of `model` and `tone` the soft, middle, sung-out and last parts of the song get |
+| `options` | the voice's `attack`, where you left it alone |
+
+The strength scales what the voice is told, the tone and how *many* notes get a gesture; a scoop at half strength
+is as deep as at full. What a style writes on a note stays inside `styles.limits()`, and what it adds to the
+breathiness, voicing and tension curves never takes them out of the range the voices were trained on (nor
+further out than they are). **What you wrote in the score always wins** and is not held to either: a note with its
+own `pres` keeps it, one with its own `scoop`, `fall` or `drop` gets none of the style's.
+
+At revision 2 the phrase is finished in another order: the tone, then the consonants, then the level. The
+level is measured again after it was moved, so that a note is as loud as asked when everything is done.
+
+To lay your own values over a style, write them in a feel file:
+
+```yaml
+feel: shout
+rev: 2
+style: {tone: {pres: 2}, pitch: {drop: {share: 0.5}}}
+```
+
+`python -c "from hinase_toki import styles; print(styles.get('shout'))"` prints a style; a block or key that does
+not exist is an error that names the ones that do. `mix` and `targets` are kept with a style but do not change a
+take. A file written by `--explain` holds `rev: 2`, the `style:` you gave, and on its note lines also `scoop_ms`,
+`ovs`, `drop`, `drop_ms`, `cents`, `on`, `center` and `rough_len`.
+
+**Is it measurably that style on my song?**
+
+    toki style check song.ust --feel shout@2
+
+sings the song twice with the same seed (plain, then the style) and prints the style's targets with what was
+measured: met, missed (and which control moves it), or not measured. It is one seed on one song: a sign, not a
+proof. It does not measure the words, how natural a take is, or how closely a scoop or a drop came out. It needs
+the meter (`hinase_toki._measure`) and says so in a version that lacks it.
+
+What does not reach everywhere: `toki bake` writes a style as far as OpenUtau's voicebank carries it (no tension;
+the report's `dropped` names the rest); a text score (`.txt`, and so `toki cover`) keeps what a style wrote but
+not that it was the engine that wrote it, so there only the note limits hold, not the curves' range.
+`toki cover` performs before it knows the voice, so its styles carry no `gen`, `vel`, `ten` or `vs` on long notes, and
+a style's `attack` is used where the song's `voice: attack` is at its default.
+
 ## Level 2: the details
 
 ### The eight elements
@@ -151,7 +215,7 @@ taken as written, line for line. The file belongs to its score: note lines are f
 
 What can be written:
 
-- at the top: `feel`, `strength`, `seed`, `elements` (any of the eight), `rough_type`, `follow` (see below);
+- at the top: `feel`, `strength`, `rev` (1 or 2), `style` (at revision 2), `seed`, `elements` (any of the eight), `rough_type`, `follow` (see below);
 - in a section: `from`, `to` (beats), `kind` (`soft`, `mid`, `out`), `level` (dB), `scale` (how much of the manner
   the part gets), and any element or `rough_type` for that part alone, e.g.
   `- {from: 64, to: 96, kind: out, rough: 0.4, rough_type: growl, vibrato: 0.6}`. Move a boundary by changing
@@ -182,8 +246,8 @@ the `roughness` lane, 0..1, applies on the vowels it covers (`.toki.yaml`, `Scor
 
 #### Pitch gestures, the vibrato's shape, the level's shape
 
-More of a singer's manner can be written on a note. Nothing writes these keys for you yet (the manners do not
-use them), and a score without them sings exactly as before:
+More of a singer's manner can be written on a note. The manners do not write these keys (the styles of
+[revision 2](#revision-2-a-manner-as-a-full-style) write some), and a score without them sings exactly as before:
 
     あ A4 2 on=40 kobushi=80 kobushi_n=2
     い C5 1 ovs=40 flip=150
@@ -196,6 +260,7 @@ use them), and a score without them sings exactly as before:
 | `flip` | cents | above 0: the voice breaks upward over the last 40 ms of the note's own sound (its vowel: the next note's consonant, which is sung before that note starts, comes after the break). Below 0: the note is entered from that far above, over its first 30 ms |
 | `ovs` | cents | after a leap from the note just before it, the pitch goes past the note in the leap's direction (at its most after 60 ms) and is back on it 120 ms later. Nothing after a rest or the same pitch |
 | `drop`, `drop_ms` | cents, ms | the pitch falls that far over the last `drop_ms` (130; at most half of that stretch) of the note's own sound, before the next note's consonant, a cosine's shape |
+| `scoop_ms` | ms | how long a `scoop` takes to come up to the note (160; at most half the note) |
 | `vib_grow` | x | the vibrato's depth grows (or shrinks) in a straight line from 1 x where it starts to this at the note's end |
 | `vib_ramp` | x | its rate does: 1.10 to 1.15 is the speed-up at the end that singers' vibratos have |
 | `vib_at` | 0..1 | the vibrato starts at this share of the note (and `vib_delay` is not read) |

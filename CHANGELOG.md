@@ -5,6 +5,19 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 ## [Unreleased]
 
 ### Added
+- Revision 2 of the performance: a manner sung as a full style, only when asked for with `@2` (`--feel shout@2`,
+  `--feel husky:0.5@2`, `rev: 2` in a feel file, `Feel(rev=2)`), for lead, sweet, bright, rock, shout, close, clear
+  and husky. A style (`hinase_toki.styles`) says what the voice is told on each note, the tone, how it follows the
+  level, the level's range, the gestures, their share of the notes, the timing and the rough voice; `style:` in a
+  feel file lays your own values over it. What it writes stays inside `styles.limits()` and the curves' trained
+  range; what a score holds wins. **Its numbers are untuned starting values: nothing has been rendered,
+  measured or heard with them.** Without `@2` nothing changes: the default is revision 1, value for value.
+  The phrase is then finished in the order tone, consonants, level, the level measured again after it is moved.
+- `toki style check SCORE --feel NAME@2`: the score sung plain and in the style, and the style's targets on the
+  difference (met, missed, not measured). It needs the meter `hinase_toki._measure`, which is not in this
+  version yet, and says so.
+- Note expression `scoop_ms` (how long a scoop takes, 160 ms where it is left out), and `keep` and `rev`, which the
+  styles write (how much of the loudness the tone changes stays; the order the phrase is finished in).
 - `SingOptions(tail=True)` (`tail:` in a `.toki.yaml`'s options or `toki.json` defaults): each phrase fades out over
   30 ms from its last sung frame and is silent after, so a voice that hums on into the rest is not heard there
   (`toki check`'s "sound in rests" after a phrase). Off by default: a take with the defaults is the same sample for

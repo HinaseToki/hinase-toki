@@ -99,7 +99,8 @@ def fit_curve(wav: Array, ph: list[str], durs: list[int], ph_note: list[int], no
 def fit_closed(wav: Array, ph: list[str], durs: list[int], ph_note: list[int], notes: list[Note]) -> Array:
     """`fit_curve` with the result measured: each note's level is asked at its phrase's usual level by its `fit`
     share, the curve is laid on the audio, the notes are measured again and what is still missing (a short note's
-    gain runs into its neighbours') is added, `CLOSED` times in all, `FIT_MOST` dB at most a note."""
+    gain runs into its neighbours') is added, `CLOSED` times in all, `FIT_MOST` dB at most a
+    note. The curve that came nearest is the one returned."""
     n = int(sum(durs))
     level = _levels(wav, ph, durs, ph_note, notes)
     curve = np.zeros(n)
@@ -111,14 +112,20 @@ def fit_closed(wav: Array, ph: list[str], durs: list[int], ph_note: list[int], n
         share = float(np.clip(np.nan_to_num(notes[k].expr.get("fit", 0.0), nan=0.0), 0.0, 1.0))
         if share and now > usual - 20.0:
             asked[k] = now + share * (usual - now)
-    move = dict.fromkeys(asked, 0.0)
-    for turn in range(CLOSED if asked else 0):
+    if not asked:
+        return curve.astype(np.float32)
+    move, best, least = dict.fromkeys(asked, 0.0), curve, np.inf
+    for turn in range(CLOSED + 1):
         if turn:
             level = _levels(wav[: n * HOP] * _per_sample(curve, len(wav[: n * HOP])), ph, durs, ph_note, notes)
-        for k, want in asked.items():
-            move[k] = float(np.clip(move[k] + want - level[k], -FIT_MOST, FIT_MOST))
+        off = {k: want - level[k] for k, want in asked.items()}
+        missing = float(np.mean(np.square(list(off.values()))))
+        if missing < least:  # notes shorter than the easing between them can pull each other away again
+            best, least = curve, missing
+        for k, by in off.items():
+            move[k] = float(np.clip(move[k] + by, -FIT_MOST, FIT_MOST))
         curve = _smooth(np.concatenate([np.full(d, move.get(k, 0.0)) for d, k in zip(durs, ph_note)]))
-    return curve.astype(np.float32)
+    return best.astype(np.float32)
 
 
 def note_curve(ph_note: list[int], durs: list[int], notes: list[Note], key: str, most: float) -> Array:
