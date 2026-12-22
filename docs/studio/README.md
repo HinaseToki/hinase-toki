@@ -14,7 +14,8 @@ an expression panel) and sings with the `hinase-toki` engine. It shares no code 
 ## For whoever sings
 
 - A first visit opens the simple view (draw, lyrics, play, manners, sliders) with a one-line guide. The full view
-  adds the snap grid, the knife, the pitch pen, phoneme lengths and eight expression curves.
+  adds the snap grid, the knife, the pitch pen, phoneme lengths and six expression curves. Gender and consonant speed, which this voice does not follow, are
+  shown only where a file brings them.
 - Lyrics are kana, Hangul or romaji. Several syllables typed on one note go to the notes after it. A song can also
   start from its lyrics.
 - The panel on the right holds the manner of the song, or, with notes picked, what those notes do differently.

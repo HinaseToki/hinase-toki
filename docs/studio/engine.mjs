@@ -406,8 +406,9 @@ def sung_lyric(lyric):
     if t in HOLD: return "ー"
     if t in ("R", "r", "SP"): return None
     if t == "AP": return "AP"
-    if t.isascii() and t.isalpha():   # la, as many MIDI files have it, is ra; a word that is no romaji stays as it is written
-        kana = romaji_to_kana(re.sub("[lL]", "r", t)); return t if kana.isascii() else kana
+    m = re.fullmatch("([A-Za-z]+)([っッー]*)", t)
+    if m:   # la, as many MIDI files have it, is ra; the editor writes kitto as kiっ, to; a word that is no romaji stays as it is written
+        kana = romaji_to_kana(re.sub("[lL]", "r", m[1])); return t if kana.isascii() else kana + m[2]
     return t
 
 def to_score(project, lead=True, bare=False):
@@ -524,7 +525,16 @@ def sing(text):
     options = toki.SingOptions(steps=max(4, min(int(project.get("steps") or 40), 40)), vibrato=None if project.get("vibrato", True) else False)
     _job = Job([i for i in ids if i is not None], project.get("takes") or {}, score.curves.get("pitch"))
     try:
-        plan = v.plan(score, feel=feel, options=options, rules=True if project.get("whisper", True) else {"devoice": False})
+        rules = True if project.get("whisper", True) else {"devoice": False}
+        if not project.get("vibrato", True): feel = {**({"feel": feel} if feel else {}), "elements": {"vibrato": 0.0}}  # the manner's vibrato too, not only the voice's own
+        mine = [{k: n.expr[k] for k in ("dyn", "br", "tilt") if k in n.expr} for n in score]  # a note's own dB add to what the manner gives it; the package puts them in its place
+        done = None
+        if any(mine):
+            done = v.perform(score._with([n.replace(**dict.fromkeys(e)) if e else n for n, e in zip(score, mine)]), feel)
+            most = {"dyn": 12.0, "br": 24.0, "tilt": 12.0}
+            score, feel = done.score._with([n.replace(**{k: max(-24.0, min(n.expr.get(k, 0.0) + x, most[k])) for k, x in e.items()}) if e else n for n, e in zip(done.score, mine)]), "plain"
+        plan = v.plan(score, feel=feel, options=options, rules=rules)
+        if done is not None: plan.performance = done
         song = v.render(plan, cache=CACHE)
         done = _job
     except toki.errors.ScoreError as e:
@@ -543,12 +553,47 @@ from hinase_toki import _ust, _ustx, _score_io, _text
 class _Yaml12(yaml.SafeLoader):   # OpenUtau writes YAML 1.2: the lyrics no, on, yes and off are words there
     yaml_implicit_resolvers = {c: [r for r in v if c in "tTfF" or not r[0].endswith(":bool")] for c, v in yaml.SafeLoader.yaml_implicit_resolvers.items()}
 _syllable = _ust.syllable
-_ust.syllable = lambda raw: "ー" if raw.strip() in ("+", "+~", "+*") else _syllable(raw)
+def _ust_syllable(raw):
+    if raw.strip() in ("+", "+~", "+*"): return "ー"
+    out = _syllable(raw.strip().lstrip("-")); kana = re.match("[ぁ-ゖー]+(?=[^ぁ-ゖー\\u3099-\\u309c])", out)   # か↑, か_H: the marks of a bank's other recordings
+    return kana[0] if kana else out
+_ust.syllable = _ust_syllable
+
+def _sayable(text):
+    try: return text[:1] != "-" and bool(kana_phonemes(_ustx._dictionary(), sung_lyric(text) or ""))
+    except ValueError: return False
+
+def _alias(text):
+    """A lyric that is a voicebank's sample name (- か, a さ, か_F4) as the syllable it means, as a .ust is read."""
+    if text in HOLD or (" " not in text and _sayable(text)): return text
+    if any(p in SUNG for p in _ustx._as_phonemes(text) or []): return text
+    return _ust.syllable(text) or "R"
+
+def _spelled(ph):
+    """Phonemes as kana (r a N: らん), where kana say exactly these."""
+    back, out, i = {("cl",): "っ"}, "", 0
+    for k, v in _ustx._dictionary().items(): back.setdefault(tuple(v), k)
+    while i < len(ph):
+        n = next((n for n in (3, 2, 1) if tuple(ph[i:i + n]) in back), 0)
+        if not n: return None
+        out += back[tuple(ph[i:i + n])]; i += n
+    return out if kana_phonemes(_ustx._dictionary(), out) == list(ph) else None
 
 def _tidy_ustx(data):
-    """A .ustx as the package's loader reads it right; and how many notes had to go."""
+    """A .ustx as the package's loader reads it right; how many notes had to go; and what the editor cannot keep."""
     raw = yaml.load(data.decode("utf-8-sig"), _Yaml12) or {}
-    line, gone = [], 0
+    line, gone, lost, last, odd, known = [], 0, [], None, 0, _ustx._phoneme_set()
+    parts = [(int(p.get("track_no", 0)), p) for p in raw.get("voice_parts") or []]
+    sung = min((k for k, p in parts if p.get("notes")), default=0)   # the first track with notes: the one above it may hold only the backing
+    other = sum(len(p.get("notes") or []) for k, p in parts if k != sung)
+    if other: lost.append(f"다른 트랙의 음표 {other}개")
+    raw["voice_parts"] = parts = [{**p, "track_no": 0} for k, p in parts if k == sung]
+    if raw.get("wave_parts"): lost.append("오디오 트랙")
+    if not raw.get("time_signatures") and raw.get("beat_per_bar"): raw["time_signatures"] = [{"bar_position": 0, "beat_per_bar": raw["beat_per_bar"], "beat_unit": raw.get("beat_unit") or 4}]   # as an older OpenUtau writes it
+    curves = {str(c.get("abbr", "")).lower() for p in parts for c in p.get("curves") or [] if any(c.get("ys") or [])} - {*_ustx.LANES, "rpit"}
+    if curves: lost.append("곡선 " + ", ".join(sorted(curves)).upper())
+    if any(n.get("phoneme_expressions") for p in parts for n in p.get("notes") or []): lost.append("음소별 표현")
+    if any(o.get("offset") for p in parts for n in p.get("notes") or [] for o in n.get("phoneme_overrides") or []): lost.append("음소 위치")
     for part in raw.get("voice_parts") or []:
         if int(part.get("track_no", 0)) != 0: continue
         for n in part.get("notes") or []: line.append((int(part.get("position", 0)) + int(n["position"]), part, n))
@@ -558,14 +603,28 @@ def _tidy_ustx(data):
         if int(n["duration"]) <= 0: part["notes"] = [x for x in part["notes"] if x is not n]; gone += 1; continue
         text = str(n.get("lyric", "a")).strip(); m = re.fullmatch(r"([^\\[\\]]*)\\[([^\\]]*)\\]", text)
         hint = m[2].split() if m else []
-        n["lyric"] = lyric = (m[1].strip() if m else text) or "a"
-        over = n.get("phoneme_overrides") or []; new = {int(o["index"]): str(o["phoneme"]) for o in over if o.get("phoneme")}
+        lyric = _alias((m[1].strip() if m else text) or "a")
+        over = n.get("phoneme_overrides") or []; new = {int(o["index"]): str(o["phoneme"]).split("/")[-1] for o in over if o.get("phoneme")}
+        odd += sum(p not in known for p in new.values()); new = {k: p for k, p in new.items() if p in known}   # another voicebank's sample names
+        n["phoneme_overrides"] = [o for o in ({"index": o["index"], "offset": o.get("offset")} for o in over) if o["offset"]]
+        if lyric in ("っ", "ッ") and not any(p in SUNG for p in [*hint, *new.values()]):   # a stop of its own belongs to the syllable before it, as in a .ust
+            part["notes"] = [x for x in part["notes"] if x is not n]
+            if last and last[0] + int(last[1]["duration"]) == at and last[1]["lyric"] not in ("AP", "R"):
+                p = last[1]; p["duration"] = int(p["duration"]) + int(n["duration"])
+                if any(o.get("phoneme") for o in p["phoneme_overrides"]): p["phoneme_overrides"].append({"index": 99, "phoneme": "cl"})
+                elif " " in p["lyric"]: p["lyric"] += " cl"
+                else: p["lyric"] = (sung_lyric(p["lyric"]) or "").rstrip("っッ") + "っ"
+            continue
+        spoken = None if hint else _ustx._as_phonemes(lyric)
+        if spoken: lyric = _spelled(spoken) or (lyric if any(p in SUNG for p in spoken) else sung_lyric(lyric) or "R")   # n is ん
+        n["lyric"] = lyric; last = (at, n)
         if not hint and not new: continue
         try: ph = hint or _ustx._as_phonemes(lyric) or kana_phonemes(_ustx._dictionary(), sung_lyric(lyric) or "")
         except ValueError: ph = []
         ph = [new.get(k, p) for k, p in enumerate(ph)] or [new[k] for k in sorted(new)]
-        n["phoneme_overrides"] = [{"index": o["index"], "offset": o["offset"]} for o in over if o.get("offset")] + [{"index": k, "phoneme": p} for k, p in enumerate(ph)]
-    return yaml.safe_dump(raw, allow_unicode=True, sort_keys=False).encode(), gone
+        n["phoneme_overrides"] += [{"index": k, "phoneme": p} for k, p in enumerate(ph)]
+    if odd: lost.append(f"다른 음원의 음소 {odd}개")
+    return yaml.safe_dump(raw, allow_unicode=True, sort_keys=False).encode(), gone, lost
 
 def _midi_sig(path, lost):
     """The time signature of a MIDI file, which the package does not read."""
@@ -584,16 +643,25 @@ def _midi_sig(path, lost):
     for a, b in zip(sigs, sigs[1:] + [(end,)]): long[a[1:]] = long.get(a[1:], 0) + b[0] - a[0]
     return list(max(long, key=long.get)) if long else None
 
+def _midi_lost(path):
+    """The tracks of a MIDI file left out, and which one was taken (the package takes the likeliest melody)."""
+    tracks = [t for t in _score_io.midi_tracks(path) if not t["drums"]]
+    if len(tracks) < 2: return []
+    best = max(tracks, key=lambda t: (t["score"], -t["index"]))
+    return [f"다른 트랙 {len(tracks) - 1}개(" + (f"'{best['name']}'" if best["name"] else f"{best['index'] + 1}번") + " 트랙만 열었습니다)"]
+
 def load(name, data):
-    data, low, gone = bytes(data.to_py()), name.lower(), 0
+    data, low, gone, lost = bytes(data.to_py()), name.lower(), 0, []
     path = "/work/in.toki.yaml" if low.endswith((".yaml", ".yml")) else "/work/" + re.sub(r"[^A-Za-z0-9._-]", "_", name)
-    if low.endswith(".ustx"): data, gone = _tidy_ustx(data)
+    if low.endswith(".ustx"): data, gone, lost = _tidy_ustx(data)
     elif low.endswith(".txt"):
         data = data.removeprefix(b"\\xef\\xbb\\xbf"); enc = _score_io.text_encoding([data.decode("latin-1")])
         if enc: data = data.decode(enc).encode()
     Path(path).write_bytes(data)
     out = from_score(toki.Score.load(path))
-    if low.endswith((".mid", ".midi")): out["sig"] = _midi_sig(path, out["lost"])
+    if low.endswith((".mid", ".midi")): out["sig"] = _midi_sig(path, out["lost"]); lost = _midi_lost(path)
+    if low.endswith(".ust") and re.search(rb"^(VBR|PBS|PBY|Piches|PitchBend)=[ \\t]*[^\\s]", data, re.M): lost = ["피치·비브라토 조정"]
+    out["lost"] += lost
     if gone: out["lost"].append(f"시작 위치가 겹친 음표 {gone}개 제외")
     return json.dumps(out)
 
@@ -621,11 +689,16 @@ def save(text, ext):
         at, whole = 0.0, []
         for n in score: a = round(at * 480); at += n.beats; whole.append(n.replace(beats=(round(at * 480) - a) / 480))
         score = score._with(whole)
+        if any("가" <= c <= "힣" for n in score for c in n.lyric): score = score._with([n.replace(lyric=_text.hangul_to_kana(n.lyric)) for n in score]); lost.append("한글 가사(가나로 저장)")   # OpenUtau's dictionary is kana
     score.save(path)
-    if ext == "ustx" and score.curves:
+    if ext == "ustx" and (score.curves or any({"vib_in", "vib_out"} & set(n.expr) for n in score)):
         raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
         for part in raw["voice_parts"]:
             for c in part["curves"]: c["ys"] = [round(y) for y in c["ys"]]
+            for out, n in zip(part["notes"], [n for n in score if n.midi is not None and n.lyric not in ("", "AP")]):   # the package writes every fade as 10 %
+                v = out["vibrato"]; long = out["duration"] / 480 * 60 / float(project["tempo"]) * v["length"] / 100
+                for k in ("in", "out"):
+                    if long and f"vib_{k}" in n.expr: v[k] = round(min(100, 100 * n.expr[f"vib_{k}"] / long), 1)
         Path(path).write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return json.dumps({"dropped": dropped, "lost": lost}), to_js(Path(path).read_bytes())
 
@@ -634,7 +707,17 @@ def align(notes_json, tempo, rec):
     from hinase_toki.song import band
     notes = [(float(a), float(d), int(p)) for a, d, p in json.loads(notes_json)]
     y = np.frombuffer(rec.to_py(), dtype=np.float32).copy()
-    return json.dumps(band.align_score(notes, y, float(tempo)))
+    got = band.align_score(notes * -(-30 // max(1, len(notes))), y, float(tempo))  # it wants 12 held notes: a short song's few are counted more than once
+    if got["confidence"]:  # its frames are 186 ms long and hear a note before it is struck: set to the attacks near by
+        win, last, rise = np.hanning(2048).astype(np.float32), None, []
+        for i in range(0, len(y) - 2048, 441):
+            mag = np.log1p(100 * np.abs(np.fft.rfft(y[i:i + 2048] * win)))
+            rise.append(0.0 if last is None else float(np.maximum(mag - last, 0).sum())); last = mag
+        t = np.arange(len(rise)) * 0.01 + 0.035  # an attack shows as it enters a frame
+        at = np.array([a for a, _, _ in notes]) + got["offset"]
+        near = np.arange(-0.1, 0.161, 0.005)
+        got["offset"] = round(got["offset"] + float(near[int(np.argmax([np.interp(at + d, t, rise, 0, 0).mean() for d in near]))]), 3)
+    return json.dumps(got)
 
 def info():
     v = voice()
