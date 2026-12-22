@@ -45,7 +45,7 @@ def _perform(s: sp.Spec, score: Path) -> Path:
     if s.style.get("follow") and (s.reference or s.reference_vocal):  # a person's scoops are copied in the next
         for i, got in done.touched.items():  # step: the engine's guesses make room for them
             if "scoop" in got and "scoop" not in done.pinned.get(i, set()):
-                notes[i] = notes[i].replace(scoop=None)
+                notes[i] = notes[i].replace(scoop=None, scoop_ms=None)
     out = s.work / "score_0f.txt"
     fl.bake(done.score._with(notes)).save(out)  # a .txt holds no curves: the fades as the notes' own level
     done.save(s.work / "feel.yaml")

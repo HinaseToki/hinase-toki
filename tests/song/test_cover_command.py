@@ -166,6 +166,21 @@ def test_feel_mix_and_no_harmony_are_written_into_the_song_folder(tmp_path):
     assert not (tmp_path / "bad").exists()
 
 
+def test_a_song_is_performed_in_a_style(tmp_path):
+    from hinase_toki.song import _run_prepare as rp
+
+    toki.Score([toki.Note("ら", 60 + i % 5, 1) for i in range(16)], 120).save(tmp_path / "lead.txt")
+    s = sp.load(cv.prepare(tmp_path / "lead.txt", tmp_path / "out", feel="shout@2"))
+    s.work.mkdir(exist_ok=True)
+    sung = toki.Score.load(rp._perform(s, s.score))
+    assert all(n.expr["rev"] == 2 and n.expr["pres"] > 0 for n in sung if n.midi is not None)
+    assert s.voice["attack"] == 0.05  # left alone in the song: the style's
+    assert "rev: 2" in (s.work / "feel.yaml").read_text(encoding="utf-8")
+    s.voice["attack"] = 0.2
+    rp._perform(s, s.score)
+    assert s.voice["attack"] == 0.2
+
+
 def test_a_recording_that_starts_after_the_score_is_placed_by_a_negative_offset(tmp_path):
     from types import SimpleNamespace
 

@@ -334,6 +334,15 @@ def test_a_bake_takes_a_style(tmp_path):
     assert (tmp_path / "x.ustx").stat().st_size > 1000
 
 
+def test_a_style_sung_and_mended(tmp_path):
+    from hinase_toki.song import audit
+
+    v = voice_16(tmp_path / "voice")
+    audio, mended, report = audit.refine(v, short(), rounds=1, seeds=(), feel="shout@2", seed=2)
+    assert np.isfinite(audio).all() and "shout@2" in str(report)
+    assert all(n.expr["rev"] == 2 for n in mended if n.midi is not None)
+
+
 # ---------------------------------------------------------------- toki style check
 class Meter(types.ModuleType):
     """Stands in for hinase_toki._measure: numbers by whether the take was asked for something."""

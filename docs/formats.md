@@ -56,7 +56,7 @@ A note's expression:
 | `dyn` (dB) | `Intensity` | 100 x 10^(dyn / 20), 1..200 (so -40 to +6 dB) |
 | `vel` | `Velocity` | 100 + 100 x log2(vel), 0..200 (OpenUtau's VELC) |
 | `vib`, `vib_rate`, `vib_delay`, `vib_in`, `vib_out` | `VBR` | length: the share of the note from `vib_delay` on (%); cycle: 1000 / `vib_rate` ms; depth: `vib` x 100 cents; fade in and out: `vib_in`, `vib_out` as % of the vibrato. Toki's own defaults (0.35 s in, 0.12 s out, 5.3 Hz) where a note leaves them out |
-| `scoop` (semitones) | `PBS`, `PBW`, `PBY` | the first pitch point at -scoop x 10 (tenths of a semitone), back to the note over 160 ms (or half the note) |
+| `scoop` (semitones) | `PBS`, `PBW`, `PBY` | the first pitch point at -scoop x 10 (tenths of a semitone), back to the note over 160 ms, or its `scoop_ms` (at most half the note) |
 | `fall` (semitones) | `PBW`, `PBY` | the last pitch point, -fall x 10, over the note's last 200 ms (or half the note) |
 | `port` (s) | `PBS`, `PBW` | a first point with no height (`PBS=0`: it starts on the note before), reached after port x 1000 ms |
 | `gen` | `Flags` g | -gen x 100 x 5 / 12, -100..100 (OpenUtau's GENC) |
