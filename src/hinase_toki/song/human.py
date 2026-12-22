@@ -33,6 +33,8 @@ from typing import Any
 import numpy as np
 
 from .._audio import SR
+from .._measure import _band, cycles, hnr  # noqa: F401  (they moved; the names stay here)
+from .._measure import roughness as _roughness
 from ..score import Score
 from . import judge as jd
 
@@ -47,88 +49,15 @@ HUMAN = {
 ROUGH = {"jitter_clean": 1.04, "shimmer_clean": 3.81, "hnr_clean": 20.0, "hnr_hoarse": 7.0}
 
 
-def _band(x: np.ndarray, sr: int, lo: float, hi: float) -> np.ndarray:
-    """x with only lo..hi Hz left (a brick wall in the spectrum: for a stretch, not a stream)."""
-    spec = np.fft.rfft(x)
-    f = np.fft.rfftfreq(len(x), 1 / sr)
-    spec[(f < lo) | (f > hi)] = 0
-    return np.fft.irfft(spec, len(x))
-
-
-def cycles(x: np.ndarray, sr: int, f0: float) -> tuple[np.ndarray, np.ndarray]:
-    """(period s, peak-to-peak level) of each cycle of a voiced stretch whose pitch is near f0: the cycles are cut at
-    the rising zero crossings of its fundamental (0.6-1.6 f0)."""
-    x = np.asarray(x, float)
-    low = _band(x, sr, 0.6 * f0, 1.6 * f0)
-    up = np.flatnonzero((low[:-1] < 0) & (low[1:] >= 0))
-    if len(up) < 4:
-        return np.zeros(0), np.zeros(0)
-    at = up + low[up] / (low[up] - low[up + 1])  # where the line between the two samples crosses 0
-    periods = np.diff(at) / sr
-    body = _band(x, sr, 0.6 * f0, 5000.0)
-    level = np.array([np.ptp(body[int(a) : int(b) + 1]) for a, b in zip(at, at[1:])])
-    ok = (periods > 0.6 / f0) & (periods < 1.6 / f0)  # a crossing lost or doubled is not a cycle
-    return periods[ok], level[ok]
-
-
-def hnr(x: np.ndarray, sr: int, f0: float) -> float:
-    """Harmonics-to-noise ratio (dB) of a voiced stretch: from the autocorrelation at one period, the window's own
-    taken out (Boersma 1993), the median over windows of about six periods."""
-    x = np.asarray(x, float)
-    period = sr / f0
-    win = int(6 * period)
-    if len(x) < win + 2 or win < 16:
-        return float("nan")
-    w = np.hanning(win)
-    ww = np.correlate(w, w, "full")[win - 1 :]
-    out = []
-    for a in range(0, len(x) - win, max(1, win // 2)):
-        seg = x[a : a + win]
-        seg = (seg - seg.mean()) * w
-        r = np.correlate(seg, seg, "full")[win - 1 :]
-        if r[0] <= 1e-12:
-            continue
-        r = r[: win // 2] / r[0] / (ww[: win // 2] / ww[0])  # the half where the window still overlaps itself
-        lo, hi = int(0.85 * period), min(int(1.15 * period) + 2, win // 2)
-        peak = float(np.clip(r[lo:hi].max(), 1e-6, 1 - 1e-6))
-        out.append(10 * np.log10(peak / (1 - peak)))
-    return float(np.median(out)) if out else float("nan")
-
-
 def roughness(audio: np.ndarray, start: float, end: float, sr: int = SR, f0: float | None = None) -> dict[str, float]:
     """A voiced stretch (start..end s) measured: jitter (%, local: the mean change of the period from one cycle to
     the next against the mean period), shimmer (%, the same of the cycles' level), hnr (dB), modulation (the
     level's movement at 30-80 Hz against its mean, 0..1) and sub (dB: the energy halfway between the harmonics
-    against the harmonics). f0: its pitch in Hz (default: found)."""
-    x = np.asarray(audio, float)[int(start * sr) : int(end * sr)]
+    against the harmonics). f0: its pitch in Hz (default: found). The measuring is hinase_toki._measure's."""
     if f0 is None:
-        got = jd.yin(x, sr)[0]
+        got = jd.yin(np.asarray(audio, float)[int(start * sr) : int(end * sr)], sr)[0]
         f0 = float(np.nanmedian(got)) if np.isfinite(got).any() else float("nan")
-    if not np.isfinite(f0) or len(x) < int(8 * sr / f0):
-        return {k: float("nan") for k in ("f0", "jitter", "shimmer", "hnr", "modulation", "sub")}
-    periods, level = cycles(x, sr, f0)
-    jitter = 100 * float(np.abs(np.diff(periods)).mean() / periods.mean()) if len(periods) > 3 else float("nan")
-    shimmer = 100 * float(np.abs(np.diff(level)).mean() / level.mean()) if len(level) > 3 else float("nan")
-    env = np.abs(x)
-    k = max(1, int(sr / 400))
-    env = np.convolve(env, np.ones(k) / k, "same")
-    spec = np.abs(np.fft.rfft((env - env.mean()) * np.hanning(len(env))))
-    f = np.fft.rfftfreq(len(env), 1 / sr)
-    band = (f >= 30) & (f <= min(80.0, 0.45 * f0))
-    modulation = float(2 * np.sqrt((spec[band] ** 2).sum()) / (np.hanning(len(env)).sum() * env.mean() + 1e-12))
-    full = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
-    ff = np.fft.rfftfreq(len(x), 1 / sr)
-    k_max = int(min(4000.0, sr / 2 - f0) / f0)
-    on = sum(full[np.abs(ff - k * f0) < 0.08 * f0].sum() for k in range(1, k_max + 1))
-    half = sum(full[np.abs(ff - (k + 0.5) * f0) < 0.08 * f0].sum() for k in range(0, k_max))
-    return {
-        "f0": round(float(f0), 1),
-        "jitter": round(jitter, 2),
-        "shimmer": round(shimmer, 2),
-        "hnr": round(hnr(x, sr, f0), 1),
-        "modulation": round(modulation, 3),
-        "sub": round(float(10 * np.log10((half + 1e-20) / (on + 1e-20))), 1),
-    }
+    return _roughness(audio, start, end, sr, f0)
 
 
 def notes(score: Score) -> list[tuple[int, float, float, int]]:

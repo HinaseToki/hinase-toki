@@ -154,6 +154,20 @@ Changed); bakes with the defaults are byte for byte as before. (A slice of a sco
 as the whole score does; before, the slice lost them.)
 
 ### Added
+- A meter for ways of singing, with no change to how anything is sung (docs/style-meter.md). `hinase_toki._measure`
+  (numpy only, no model) measures a take note by note beside the pitch that was asked, and a styled take against the
+  plain take of the same score and seed: presence, harmonic and noise level by band, H1-H2, H1-A3,
+  harmonics-to-noise ratio, cepstral peak prominence, attack and release, the notes' level spread and how they
+  follow what was asked, loudness, vibrato (rate, extent, start, the level's swing), scoops, how much of an asked
+  gesture was sung, the formant shift, onsets, leaks, clicks and whether a note at A5 or above stands on its pitch.
+  Every measure reads back a value planted in a made-up signal (tests/test_measure.py).
+- `tools/style_bench.py`: sings a score plain and styled with the same seed and gives every target a status (met,
+  at_bound, guard, below_noise, missed); `--mix` measures after the mix's voice chain, `--identify` asks whether
+  styles can be told apart, `--calibrate` makes the calibration's renders one at a time, `--offline` and `--ablate`
+  check tilt and the shout kind. Two bench scores (tests/data/bench_a.toki.yaml, bench_b.toki.yaml).
+  The calibration has not been run: docs/data says "not yet measured" until it is.
+- `tools/style_listen.py`: a blind listening page a way of singing (plain and styled as A and B), and the verdict
+  from the saved answers.
 - Four note expressions for the tone of the sung audio (`hinase_toki/_tone.py`; docs/performance.md, "The tone of
   a note"): `pres` (dB: the harmonics around 3 kHz; `pres_hz` moves the bell's top), `press` (dB: the first
   harmonic against the second, a pressed or a slack voice), `asp` (dB: the noise between the harmonics of a
