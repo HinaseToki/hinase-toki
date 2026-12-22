@@ -4,6 +4,15 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [17.2] - 2026-12-22
+
+17.1 was not published on its own: coming from 17.0, this release also brings what 17.1 lists below, above all
+**the new default voice, Toki 1.6** (`--voice toki-1.5` keeps the old one).
+
+**OpenUtau and UTAU files are read and written as OpenUtau means them.** Projects of several tracks, a UST writer,
+and a round of fixes to every score format (see Fixed). A `.ustx` or `.ust` that was read wrongly before can sing
+differently now (see Sound changes).
+
 **One breath policy.** Where the voice breathes is one setting, `breaths`: `auto` (before each phrase and in its
 rests of 0.25 s or more: what the engine always did, and the default of `toki sing`, `toki render` and `toki bake`),
 `few` (only in rests of 0.6 s or more), `none` (no breaths; a breath the score writes is a rest) or `score` (only
@@ -207,6 +216,8 @@ as the whole score does; before, the slice lost them.)
     now sings that curve as OpenUtau does; add a last point at the end to hold it.
 
 ## [17.1] - 2026-12-21
+
+(Published as part of 17.2.)
 
 **A new default voice: `latest` is Toki 1.6** (`toki-1.6`, internal `jaten1x`, Hugging Face tag `v16.0`; workshop
 v16.0). **A take of the same score differs from 17.0**, with the same feel and seed, because the voice differs.
