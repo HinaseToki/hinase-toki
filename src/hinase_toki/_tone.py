@@ -4,7 +4,10 @@ The voice sings one tone at any `dyn`: its harmonics have the same balance wheth
 out. Four note expressions change that balance on the sung audio, split into its harmonics and the noise between
 them with the pitch it was sung at (hinase_toki._hn). Each bin is shared between the two: what `_hn.noise_mask`
 calls noise is noise, the rest is a harmonic's own lobe. A frame whose pitch moves (a vibrato's flank) is read so
-that its pitch stands still (`_hn._stft_following`), or its harmonics would lie smeared over the bins between them:
+that its pitch stands still (`_hn._stft_following`), or its harmonics would lie smeared over the bins between them.
+Where the pitch moves faster than is followed (a semitone a frame: the step to the next note) they do lie so, and
+there a harmonic's lobe is as wide as it lies (`_hn.Follow.spread`): `pres` and `press` reach all of it, and the
+noise is only what is left between such lobes, from a few harmonics up nothing:
 
   pres    dB: presence. The harmonics around 3 kHz up (+) or down (-): a bell from 1.8 kHz over 3.2 kHz to
           5.5 kHz (a raised cosine in log frequency). `pres_hz` moves its top within 2.6-3.8 kHz.
@@ -13,7 +16,7 @@ that its pitch stands still (`_hn._stft_following`), or its harmonics would lie 
           the second. Over 600 Hz the amount fades (none from 900 Hz): there the first harmonic carries most of
           the level, and the change would only be a change of volume.
           (`pres` and `press` leave the noise between the harmonics where it was, so `asp` beside them moves it
-          by what `asp` says.)
+          by what `asp` says. Not in the few frames of a note change too fast to follow: see above.)
   asp     dB: the breath in the vowels: the noise between the harmonics (the bins clear of every harmonic's
           lobe, `_hn.noise_mask`; the noise under a harmonic cannot be told from it and stays). Under 0: down, by
           12 dB at most. Over 0: the voice's own noise up from 2 to 8 kHz, by 6 dB at most; no noise is added
@@ -257,8 +260,8 @@ def apply(
     out = y.copy()
     if w_vowel.any():
         g_h, g_n = _vowel_gains(rows, hz)
-        noise = noise_mask(hz)
         spec, follow = _stft_following(y, hz, frames)
+        noise = noise_mask(hz, follow.spread)  # a frame that is not followed has its harmonics as wide as they lie
         toned = y + w_vowel * _istft_following(spec * ((1.0 - noise) * (g_h - 1.0) + noise * (g_n - 1.0)), n, follow)
         back = _level_back(y, toned, vowel, durs, ph_note, keep, n)
         out += w_vowel * (toned * back - y)

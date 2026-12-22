@@ -160,7 +160,7 @@ def stability(f0: Array) -> Array:
     return out
 
 
-def noise_mask(f0: Array) -> Array:
+def noise_mask(f0: Array, spread: Array | None = None) -> Array:
     """[frames, bins] 0..1: how much of each bin lies clear of every harmonic of f0 (Hz per frame; 0: all of it).
 
     `1 - harmonic_mask` is not that: the harmonic mask is wide on purpose (it must hold a harmonic that vibrato
@@ -174,7 +174,10 @@ def noise_mask(f0: Array) -> Array:
     The mask does not widen where the pitch moves: it is that of the frame's own pitch. In a plain spectrum
     (`_stft`) a high harmonic on the flank of a vibrato is smeared past its lobe, into what the mask calls noise;
     in one whose frames follow their pitch (`_stft_following`) it is not, and the mask holds. Past what is
-    followed (a glide) who uses the mask scales what is done by `stability`."""
+    followed (a glide) who uses the mask scales what is done by `stability`, or gives `spread`: the semitones
+    per frame that a frame's pitch moves through under its window while it is not followed (`Follow.spread`).
+    Each harmonic's lobe is then wider either side by its number times that, as far as it is smeared, and from
+    where the lobes meet no bin of the frame is noise."""
     hz = np.asarray(f0, float)
     step = SR / NFFT
     f = np.arange(NFFT // 2 + 1) * step
@@ -182,6 +185,10 @@ def noise_mask(f0: Array) -> Array:
     safe = np.maximum(hz, 1.0)[:, None]
     off = np.abs(f[None, :] - safe * np.maximum(1.0, np.round(f[None, :] / safe)))
     lobe = np.clip(0.35 * safe / step - 1.57, *LOBE)
+    if spread is not None:
+        number = np.maximum(1.0, np.round(f[None, :] / safe))
+        wide = np.asarray(spread, float)[: len(hz), None]
+        lobe = lobe + np.minimum(number * safe * (np.exp2(wide / 12.0) - 1.0), SR) / step
     out: Array = np.clip(off / step - lobe, 0.0, 1.0)
     out[~voiced] = 1.0
     return out
@@ -189,6 +196,7 @@ def noise_mask(f0: Array) -> Array:
 
 # ---------------------------------------------------------------- the spectrum of a pitch that moves
 FOLLOW = (0.02, 1.0)  # semitones a frame: a frame's pitch is followed from the first, and not from the second
+_SPREAD = 1.0  # of a frame's larger step: how far its pitch moves under its window, either side of its middle
 _TAPS, _FINE = 16, 1024  # reading between samples: a sinc of 16 samples under a hann window, at 1/1024 sample
 _KERNEL = (lambda x: np.sinc(x) * (0.5 + 0.5 * np.cos(np.pi * x / (_TAPS // 2))))(
     np.arange(1 - _TAPS // 2, _TAPS // 2 + 1)[None, :] - np.arange(_FINE + 1)[:, None] / _FINE
@@ -218,17 +226,21 @@ class Follow:
     def __init__(self, f0: Array, frames: int, n: int) -> None:
         hz = np.asarray(f0, float)[:frames]
         hz = np.where(np.isfinite(hz) & (hz > 0), hz, 0.0)
-        voiced = hz > 0
+        voiced = (hz > 0) & (hz < SR / 2)  # a pitch over all that can sound has no harmonic to follow
         self.frames: Array = np.zeros(0, int)
+        self.spread: Array = np.zeros(len(hz))  # semitones: how far a frame's harmonics are smeared, see below
         if frames < 2 or not voiced.any():
             return
         semis = 12.0 * np.log2(np.maximum(hz, 1e-6))
         step = np.where(voiced[1:] & voiced[:-1], np.abs(np.diff(semis)), 0.0)
+        self.spread = _SPREAD * np.maximum(np.r_[0.0, step], np.r_[step, 0.0])
         reach = NFFT // HOP // 2  # frames either side that a window sees
         seen = np.lib.stride_tricks.sliding_window_view(np.pad(step, (reach, reach)), 2 * reach)  # steps in a window
         whole = np.lib.stride_tricks.sliding_window_view(np.pad(voiced, (reach, reach)), 2 * reach + 1).all(axis=1)
         most = seen.max(axis=1)
         self.frames = np.flatnonzero(whole & (most >= FOLLOW[0]) & (most < FOLLOW[1]))
+        self.spread[most < FOLLOW[0]] = 0.0  # a held pitch, and one that is followed, is not smeared
+        self.spread[self.frames] = 0.0
         if not len(self.frames):
             return
         at = np.flatnonzero(voiced)

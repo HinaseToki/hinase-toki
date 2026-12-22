@@ -915,3 +915,62 @@ def test_a_plain_note_is_as_sung_from_two_and_a_half_frames_past_a_note_that_ask
         out = _tone.apply(wav, f0, ph, durs, ph_note, notes, keep=keep)
         changed = np.flatnonzero(out != wav)
         assert seam + 2 * HOP < changed.max() <= seam + 2.5 * HOP
+
+
+# ---------------------------------------------------------------- a pitch that moves faster than it is followed
+def _per_frame(out, wav, frames, lo, hi):
+    """dB per frame: what was done to the band from lo to hi Hz (the plain spectrum of each frame's window)."""
+    f = np.arange(1025) * STEP
+    band = (f >= lo) & (f < hi)
+    after, before = (np.abs(_tone._stft(np.asarray(x, np.float64), frames))[:, band] ** 2 for x in (out, wav))
+    return 10 * np.log10(after.sum(axis=1) / before.sum(axis=1))
+
+
+def _leap(semis, over, frames=160, at=80, pitch=220.0):
+    """A held vowel that moves to a note `semis` higher in `over` frames (a raised cosine): (tone, f0 per frame)."""
+    x = np.clip((np.arange(frames) - at) / over, 0.0, 1.0)
+    f0 = pitch * 2 ** (semis * (0.5 - 0.5 * np.cos(np.pi * x)) / 12)
+    hz = np.interp(np.arange(frames * HOP), np.arange(frames) * HOP + HOP / 2, f0)
+    phase = 2 * np.pi * np.cumsum(hz) / SR
+    tone = 0.05 * sum(np.where(k * hz < 17000, 1.0, 0.0) * np.sin(k * phase) / k**1.2 for k in range(1, 78))
+    return tone, f0
+
+
+@pytest.mark.parametrize(("semis", "over"), [(3.9, 6), (4.0, 6), (7.0, 8), (12.0, 8), (5.0, 4)])
+def test_pres_and_press_are_all_there_through_a_note_change_however_fast_the_pitch_moves(semis, over):
+    """From a semitone a frame a frame's pitch is not followed, and its harmonics lie smeared in the spectrum:
+    the harmonic part of such a frame is as wide as they lie, so what is asked of them does not dip there."""
+    tone, f0 = _leap(semis, over)
+    assert (np.abs(np.diff(12 * np.log2(f0))).max() >= 1.0) == (semis >= 4.0)
+    args = (f0, ["a"], [len(f0)], [0])
+    around = slice(70, 100)
+    for expr, lo, hi, most in (({"pres": 4.0}, 2500, 4500, 0.3), ({"pres": -4.0}, 2500, 4500, 0.3)):
+        out = _tone.apply(tone, *args, [Note("ら", 57, 1.0, expr)], keep=1.0)
+        got = _per_frame(out, tone, len(f0), lo, hi)
+        assert got[around] == pytest.approx(got[40], abs=most), (expr, np.round(got[around], 2))
+    out = _tone.apply(tone, *args, [Note("ら", 57, 1.0, {"press": 4.0})], keep=1.0)
+    got = _per_frame(out, tone, len(f0), 1200, 3500)  # the harmonics over the first: +0.4 x press
+    assert got[around] == pytest.approx(1.6, abs=0.3), np.round(got[around], 2)
+
+
+def test_on_a_real_voice_pres_does_not_dip_where_the_pitch_steps_to_the_next_note():
+    wav, f0, ph, durs, ph_note, notes = _clip_notes({"pres": 4.0})
+    step = np.r_[0.0, np.abs(np.diff(12 * np.log2(np.maximum(f0, 1.0))))] * (f0 > 0) * np.r_[False, f0[:-1] > 0]
+    vowel = _tone._flags(ph, durs, _tone.SUNG)[: len(f0)] * (f0 > 0)
+    fast = [t for t in np.flatnonzero(step >= 1.0) if vowel[t - 3 : t + 4].all()]
+    assert len(fast) >= 2  # the clip's own note changes: vowel to vowel at a semitone a frame and more
+    got = _per_frame(_tone.apply(wav, f0, ph, durs, ph_note, notes, keep=1.0), wav, len(f0), 2500, 4500)
+    for t in fast:
+        held = np.median(got[t - 12 : t - 4])
+        assert got[t - 2 : t + 3].min() >= held - 0.6, (t, np.round(got[t - 3 : t + 4], 2), held)
+
+
+def test_a_pitch_too_high_to_count_raises_nothing():
+    """A pitch whose periods cannot be summed (1e304 Hz) is over all that can sound: it is not followed."""
+    frames = 80
+    wav = (0.05 * np.random.default_rng(0).standard_normal(frames * HOP)).astype(np.float32)
+    for top in (30000.0, 1e30, 1e300, 1e304, 1.7e308):
+        f0 = top * np.where(np.arange(frames) % 2 == 0, 1.0, 0.99)
+        with np.errstate(all="raise"):
+            out = _tone.apply(wav, f0, ["a"], [frames], [0], [Note("ら", 57, 1.0, {"pres": 4.0, "asp": 3.0})])
+        assert out.dtype == wav.dtype and len(out) == len(wav) and np.isfinite(out).all(), top

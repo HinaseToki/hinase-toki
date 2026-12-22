@@ -292,3 +292,47 @@ def test_reading_between_samples():
     assert np.abs(_hn._read(rows, t[None, :] * np.ones((2, 1))) - rows).max() < 1e-12  # at the samples: the samples
     out = _hn._read(rows, np.array([[-50.0, -8.0, 407.0, 1e9], [-1e9, -9.0, 408.0, 500.0]]))
     assert np.array_equal(out, np.zeros((2, 4)))  # outside a row: nothing
+
+
+def test_a_frame_that_is_not_followed_says_how_far_its_harmonics_are_smeared():
+    """`Follow.spread`: the larger of a frame's two steps (semitones) where its window sees a step that asks to be
+    followed and the frame is not; nothing on a held pitch, on a followed frame and on an unvoiced one."""
+    semis = np.r_[np.zeros(10), 0.1 * np.arange(1, 11), np.full(10, 1.0), 1.0 + 1.5 * np.arange(1, 6), np.full(15, 8.5)]
+    semis[36:] += 0.1 * np.arange(1, 15)
+    f0 = 220.0 * 2 ** (semis / 12)
+    f0[45:] = 0.0
+    follow = _hn.Follow(f0, len(f0), len(f0) * HOP)
+    assert not follow.spread[follow.frames].any() and not follow.spread[:8].any() and not follow.spread[45:].any()
+    assert follow.spread[28] == 0.0  # sees the glide two frames on, and its own pitch is held
+    assert follow.spread[29] == pytest.approx(1.5) and follow.spread[31] == pytest.approx(1.5)
+    assert follow.spread[34] == pytest.approx(1.5) and follow.spread[35] == pytest.approx(0.1)
+    assert follow.spread[43] == pytest.approx(0.1) and follow.spread[44] == pytest.approx(0.1)  # beside unvoiced
+    assert len(_hn.Follow(np.zeros(0), 0, 0).spread) == 0 and not _hn.Follow(np.zeros(9), 9, 9 * HOP).spread.any()
+
+
+def test_the_noise_mask_gives_a_smeared_harmonic_a_lobe_as_wide_as_it_lies():
+    f0 = np.full(3, 220.0)
+    plain = _hn.noise_mask(f0)
+    wide = _hn.noise_mask(f0, np.array([0.0, 0.5, 1.5]))
+    assert np.array_equal(wide[0], plain[0]) and (wide <= plain).all()
+    step = SR / 2048
+    for t, semis in ((1, 0.5), (2, 1.5)):
+        for number in (1, 2, 5):  # wider either side by the harmonic's number times what the pitch moves by
+            more = number * 220.0 * (2 ** (semis / 12) - 1) / step
+            off = np.abs(np.arange(1025) - number * 220.0 / step)
+            near = off < 4.0
+            assert np.allclose(wide[t, near], np.clip(off[near] - 2.0 - more, 0.0, 1.0), atol=1e-3), (t, number)
+        meet = 0.5 * 220.0 / (220.0 * (2 ** (semis / 12) - 1))  # the harmonic whose lobe reaches half way to the next
+        assert not wide[t, int(np.ceil(meet + 1) * 220.0 / step) :].any()  # from there no bin is noise
+    assert np.array_equal(_hn.noise_mask(np.r_[0.0, 220.0], np.r_[3.0, 0.0])[0], np.ones(1025))  # unvoiced: all
+
+
+def test_a_pitch_over_all_that_can_sound_is_not_followed():
+    frames = 40
+    for top in (SR / 2, 1e30, 1e304, 1.7e308):
+        f0 = top * np.where(np.arange(frames) % 2 == 0, 1.0, 0.99)
+        with np.errstate(all="raise"):
+            follow = _hn.Follow(f0, frames, frames * HOP)
+        assert len(follow.frames) == 0 and not follow.spread.any()
+    f0 = 220.0 * 2 ** (0.3 * np.arange(frames) / 12)  # a pitch that can: followed as before
+    assert len(_hn.Follow(f0, frames, frames * HOP).frames) == frames - 4
