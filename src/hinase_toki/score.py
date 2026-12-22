@@ -385,8 +385,14 @@ class Score(Sequence[Note]):
         return bpm0, notes
 
     def transpose(self, semitones: int) -> Score:
-        """Every sung note moved by this many semitones."""
-        return self._with([n.replace(pitch=n.midi + semitones) if n.midi is not None else n for n in self._notes])
+        """Every sung note moved by this many semitones, and with them a pitch curve that replaces the pitch (MIDI
+        note numbers); a curve added to the pitch (cents) bends the moved notes as it bent these."""
+        out = self._with([n.replace(pitch=n.midi + semitones) if n.midi is not None else n for n in self._notes])
+        c = out.curves.get("pitch")
+        if c is not None and c.mode == "replace":
+            moved = [(t, v + semitones) for t, v in c.points]
+            out.curves["pitch"] = Curve(moved, unit=c.unit, mode=c.mode, interp=c.interp)
+        return out
 
     def _with(self, notes: Iterable[Note]) -> Score:
         """These notes with this score's tempo, curves and phrase seeds."""

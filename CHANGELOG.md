@@ -86,6 +86,8 @@ the slice lost them.)
 - `Score.load` and `Score.from_ust`: a UST lyric `+` or `+~` (OpenUtau's extenders) holds the note before it; it
   was sung as a note with the lyric `+`.
 - A score with a tempo map can be hashed (in a set, as a dict key); it raised `TypeError`.
+- `Score.transpose` moves a pitch curve that replaces the pitch (MIDI) with the notes. It was left where it was, so
+  the transposed score sang the old pitch wherever the curve ran, and a `.ustx` saved from it undid the move.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
