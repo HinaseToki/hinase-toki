@@ -119,9 +119,6 @@ def test_ustx_round_trip_keeps_a_vibratos_fade_in_and_out(tmp_path):
     assert (e["vib_in"], e["vib_out"]) == pytest.approx((0.4, 0.2), abs=0.01)
 
 
-@pytest.mark.xfail(
-    strict=True, reason="known loss: every curve is written as an add curve in PITD's cents (_ustx.save)"
-)
 def test_ustx_round_trip_sings_a_replace_pitch_curve_in_midi_as_it_was(tmp_path):
     from hinase_toki._lanes import apply
 

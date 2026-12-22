@@ -29,6 +29,14 @@ score that has curves now sings them, as the whole score does; before, the slice
   (`tests/golden/hub/`), checked with `TOKI_HUB_GOLDEN=1`. Toki 1.5 and Toki 1.6 are pinned for Linux x86-64 with
   onnxruntime 1.32.0.
 - CONTRIBUTING.md: the checks, the snapshots, and the rule for sound changes.
+- `Score.save("song.ust")` writes a UTAU score: cp932 (UTF-8 with `Charset=UTF-8` when a lyric needs it), 480
+  ticks a beat, tempo changes, and a note's dyn, vel, vibrato, scoop/fall/port and gen/br as Intensity, Velocity,
+  VBR, PBS/PBW/PBY and the g and B flags. It warns of what a UST has no place for.
+  `Score.from_ust(path, expression=True)` reads those fields back (off by default: a voicebank's UST keeps
+  singing as before). docs/formats.md says what every score file keeps.
+- A `.toki.yaml` keeps `feel` (`toki render` and `toki sing` perform it so; `toki sing --feel` wins; a
+  `.feel.yaml` it names is beside the project) and what an OpenUtau project it came from says (`openutau_track`,
+  `openutau_offsets`).
 
 ### Changed
 - `toki sing --breaths` sets where the engine breathes. Before, `none` and `few` only edited the score's AP notes,
@@ -43,6 +51,17 @@ score that has curves now sings them, as the whole score does; before, the slice
   baked slice keeps each on its note. A slice from the first note also keeps the phrase seeds; a slice with a step
   keeps the meta only, without what is placed in time. The meta is copied all the way down: changing a slice's
   `meta["options"]` leaves the score's alone.
+- `Score.save` raises on `.mid`, `.midi`, `.wav`, `.flac`, `.mp3` and `.ogg` instead of writing a text score
+  into them.
+- `.ustx`: a pitch curve that replaces the pitch (MIDI) is written as cents from the notes; it came back as
+  +60 cents for a C4. A curve in a mode its OpenUtau curve has no place for raises instead of being written as
+  if it were one.
+- `toki score ust` and `toki song piano-band` read a UST through `Score.from_ust`: a UTF-8 UST's lyrics were
+  read as Shift-JIS mojibake, and VCV aliases and romaji are now read as their kana. As `Score.from_ust` reads
+  it, a stop (`k`, `っ`) is now part of the note before it (`き` + `k` is one `きっ`), a breath is `br`, every
+  rest is MIDI 60, rests after the last sung note are left out, and a UST of only rests is an error.
+- `Score.load` and `Score.from_ust`: a UST lyric `+` or `+~` (OpenUtau's extenders) holds the note before it; it
+  was sung as a note with the lyric `+`.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
@@ -53,8 +72,8 @@ score that has curves now sings them, as the whole score does; before, the slice
   gives the sound of before; a `song.yaml` already written is not changed. Not judged by ear.
 
 ### Known losses
-- A `.ustx` round trip loses a vibrato's fade in and out, and sings a `replace` pitch curve in `midi` as cents
-  added: both are tests marked as expected to fail until they are fixed.
+- A `.ustx` round trip loses a vibrato's fade in and out: a test marked as expected to fail until it is fixed.
+  (A `replace` pitch curve in `midi`, the other loss found with the snapshots, is fixed above: its test now passes.)
 
 ## [17.1] - 2026-12-21
 
