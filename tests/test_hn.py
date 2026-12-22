@@ -124,16 +124,69 @@ def test_the_noise_mask_is_the_bins_clear_of_every_harmonics_lobe():
     assert row[(f > 6000) & (f < 12000)].max() == 1.0
 
 
-def test_the_noise_mask_gives_a_moving_harmonic_the_room_it_moves_in():
+def test_the_noise_mask_is_that_of_the_frames_own_pitch_however_the_pitch_moves():
+    """What a moving pitch does to the split is the caller's to weigh (`stability`): the mask of a frame on the
+    flank of a vibrato is the mask of a held note at that pitch, so the breath between the harmonics is all
+    there."""
     step = SR / _hn.NFFT
     f = np.arange(_hn.NFFT // 2 + 1) * step
     hz = 300.0 + 6.0 * np.arange(10)  # 6 Hz a frame
     row = _hn.noise_mask(hz)[5]
-    for number in (2, 10, 20):
-        at = number * hz[5]
-        near = np.abs(f - at) <= 2 * step + number * 6.0
-        assert not row[near].any()
-    assert row[np.abs(f - hz[5]) > 3 * step + 6.0][: int(1.4 * hz[5] / step)].max() == 1.0  # around the first: clear
-    assert not row[f > 30 * hz[5]].any()  # where the lobes meet (from the 23rd harmonic here) nothing is noise
-    assert np.array_equal(_hn.noise_mask(np.full(4, 300.0))[0], _hn.noise_mask(np.full(4, 300.0))[2])
+    assert np.array_equal(row, _hn.noise_mask(np.full(10, hz[5]))[5])
+    off = np.abs(f - hz[5] * np.maximum(1, np.round(f / hz[5])))
+    assert not row[off <= 2 * step].any() and row[off >= 3 * step].all()
+    assert row[(f > 2000) & (f < 8000)].mean() > 0.6  # most of what lies from 2 to 8 kHz at this pitch
     assert _hn.noise_mask(np.zeros(0)).shape == (0, _hn.NFFT // 2 + 1)
+
+
+@pytest.mark.parametrize("f0", [110.0, 150.0, 165.0, 175.0, 196.0, 220.0, 300.0, 600.0])
+def test_the_noise_mask_takes_a_narrower_lobe_where_the_harmonics_stand_close(f0):
+    step = SR / _hn.NFFT
+    f = np.arange(_hn.NFFT // 2 + 1) * step
+    row = _hn.noise_mask(np.full(3, f0))[1]
+    off = np.abs(f - f0 * np.maximum(1, np.round(f / f0)))
+    lobe = min(2.0, max(1.0, 0.35 * f0 / step - 1.57))  # bins either side that are the harmonic
+    assert not row[off <= lobe * step].any() and row[off >= (lobe + 1.0) * step].all()
+    assert not row[off <= step].any()  # the bin a harmonic is in and the one beside it: never noise
+    if f0 >= 150.0:  # what a measure of the noise between the harmonics takes is noise in full
+        assert row[off > 0.35 * f0].all() and row[off > 0.35 * f0].size > 100
+    if f0 >= 220.0:
+        assert lobe == 2.0
+    assert _hn.noise_mask(np.full(3, 110.0))[1].max() == 1.0 and _hn.LOBE == (1.0, 2.0)
+
+
+def _vowel_with_vibrato(f0, cents, rate=5.5, seconds=0.7):
+    """As `_vowel`, its pitch moving `cents` either way: (wav, f0 per frame, read at each frame's middle)."""
+    n = int(seconds * SR)
+    hz = f0 * 2 ** (cents / 1200 * np.sin(2 * np.pi * rate * np.arange(n) / SR))
+    phase = 2 * np.pi * np.cumsum(hz) / SR
+    y = sum(_formants(k * hz) * np.sin(k * phase + k * k) for k in range(1, int(15000 / (1.07 * f0)) + 1))
+    return 0.05 * y, hz[HOP // 2 :: HOP][: n // HOP]
+
+
+@pytest.mark.parametrize("f0", [180.0, 233.1, 330.0, 520.0, 700.0])
+@pytest.mark.parametrize(("cents", "within"), [(0.0, 0.5), (50.0, 1.0), (100.0, 1.5)])
+def test_the_envelope_of_a_note_with_vibrato_is_not_read_low(f0, cents, within):
+    """A harmonic that moves inside the window has a lower top and the same energy. Every harmonic under 5 kHz
+    is read at its own level in every frame, on the flanks as on the crests."""
+    y, hz = _vowel_with_vibrato(f0, cents)
+    frames = len(hz)
+    env = _hn.harmonic_envelope(np.abs(_hn._stft(y, frames)), hz)
+    step = SR / _hn.NFFT
+    top = 0.05 * _hn.NFFT / 4  # the top of a steady sine of level 1 under the window
+    worst = 0.0
+    for t in range(8, frames - 8):
+        at = np.arange(1, int(5000 / hz[t]) + 1) * hz[t]
+        got = 20 * np.log10(np.interp(at / step, np.arange(env.shape[1]), env[t]) / top)
+        worst = max(worst, float(np.abs(got - 20 * np.log10(_formants(at))).max()))
+    assert worst < within
+
+
+def test_the_envelope_reads_a_pitch_that_is_no_pitch_without_harm():
+    rng = np.random.default_rng(3)
+    mag = np.abs(_hn._stft(rng.standard_normal(8 * HOP), 8))
+    odd = np.array([1e-7, 1e-3, 0.5, np.nan, np.inf, -5.0, 220.0, 220.0])
+    env = _hn.harmonic_envelope(mag, odd)
+    assert env.shape == mag.shape and np.isfinite(env).all() and (env > 0).all()
+    assert np.array_equal(env[3:6], _hn._smooth(mag, 15)[3:6])  # not a pitch: as unvoiced
+    assert np.array_equal(env[0], _hn.harmonic_envelope(mag, np.where(odd == 1e-7, 1.0, odd))[0])  # under 1 Hz: 1 Hz

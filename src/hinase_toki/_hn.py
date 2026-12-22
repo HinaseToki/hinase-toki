@@ -16,6 +16,8 @@ _WIN = np.hanning(NFFT + 1)[:-1]
 _NORM = 1.5  # sum of hann^2 at a quarter-window hop
 ENVELOPE_TOP = 16000.0  # Hz: harmonic_envelope reads no harmonic at or over this
 STEADY, MOVING = 0.3, 1.0  # semitones per frame: stability is 1 under the first, 0 from the second
+LOBE = (1.0, 2.0)  # bins either side of a harmonic that are the harmonic (noise_mask): at the least, as a rule
+_LOBE = 1.5  # the energy of a steady harmonic's lobe over the square of its top (a hann window)
 
 
 def _stft(y: Array, frames: int) -> Array:
@@ -92,36 +94,51 @@ def _frame_power(y: Array, frames: int) -> Array:
     return out
 
 
+def _moves(hz: Array) -> Array:
+    """[frames] Hz: the most a pitch moves from a frame to one beside it (a step to an unvoiced frame: none)."""
+    if len(hz) < 2:
+        return np.zeros(len(hz))
+    voiced = hz > 0
+    step = np.where(voiced[1:] & voiced[:-1], np.abs(np.diff(hz)), 0.0)
+    out: Array = np.maximum(np.r_[0.0, step], np.r_[step, 0.0])
+    return out
+
+
 def harmonic_envelope(spec_abs: Array, f0: Array) -> Array:
     """[frames, bins]: the voice's envelope (its formants) read at the harmonics of f0 alone.
 
     spec_abs: [frames, bins], the magnitude of the short-time spectrum (`np.abs(_stft(...))`). f0: Hz per frame
-    (0: unvoiced). A voiced frame is the magnitude at each harmonic k * f0 under `ENVELOPE_TOP`: the largest of
-    its bin and the two beside it, read at the top of the parabola through that bin and its neighbours, so that
-    a harmonic between two bins is not read low. The harmonics are joined by straight lines in log magnitude,
-    held flat under the first and over the last. An unvoiced frame is the spectrum smoothed over 15 bins, as the
-    rough voices take it.
+    (0: unvoiced). A voiced frame is the level of each harmonic k * f0 under `ENVELOPE_TOP`, joined by straight
+    lines in log magnitude and held flat under the first and over the last. A harmonic's level is all the energy
+    of its lobe (two bins either side of its own, and as many more as its pitch moves by from this frame to its
+    neighbours, up to half way to the next harmonic), given as the magnitude a steady harmonic of that energy
+    has at its top. So a harmonic between two bins is not read low, and neither is one that vibrato smears over
+    several bins: its top falls, its energy does not. An unvoiced frame is the spectrum smoothed over 15 bins,
+    as the rough voices take it.
 
     Why not the smoothed spectrum everywhere: a mean over 15 bins (320 Hz) follows the single harmonics once f0
     passes about 350 Hz, so what it gives a high note is the harmonics again, not the formants."""
     mag = np.asarray(spec_abs, float)
     hz = np.asarray(f0, float)[: len(mag)]
+    hz = np.where(np.isfinite(hz), hz, 0.0)
     out: Array = _smooth(mag, 15)
     bins = mag.shape[1]
     step = SR / NFFT
     x = np.arange(bins)
-    log = np.log(mag + 1e-12)
+    energy = np.cumsum(np.pad(mag**2, ((0, 0), (1, 0))), axis=1)
+    moves = _moves(hz)
     for t in np.flatnonzero(hz > 0):
-        count = int(min(ENVELOPE_TOP, SR / 2 - step) / hz[t] - 1e-9)
-        at = np.rint(np.arange(1, count + 1) * hz[t] / step).astype(int)
-        at = np.unique(at[(at >= 1) & (at < bins - 1)])
+        pitch = max(float(hz[t]), 1.0)  # as the masks: a pitch under 1 Hz is read as 1 Hz
+        number = np.arange(1, int(min(ENVELOPE_TOP, SR / 2 - step) / pitch - 1e-9) + 1)
+        at, first = np.unique(np.rint(number * pitch / step).astype(int), return_index=True)
+        inside = (at >= 1) & (at < bins - 1)
+        at, number = at[inside], number[first][inside]
         if not len(at):
             continue
-        top = np.clip(at + np.argmax(np.stack([log[t, at - 1], log[t, at], log[t, at + 1]]), axis=0) - 1, 1, bins - 2)
-        a, b, c = log[t, top - 1], log[t, top], log[t, top + 1]
-        bend = a - 2.0 * b + c  # under 0 at a peak: the top of the parabola through the three (no scalloping loss)
-        peak = np.where(bend < -1e-9, b - 0.125 * (a - c) ** 2 / np.minimum(bend, -1e-9), b)
-        out[t] = np.exp(np.interp(x, at, np.minimum(peak, b + 0.5)))
+        room = max(1, int((pitch / step - 1.0) // 2))  # bins either side that no other harmonic's lobe takes
+        half = np.clip(np.ceil(2.0 + number * moves[t] / step), 1, room).astype(int)
+        lobe = energy[t, np.minimum(at + half, bins - 1) + 1] - energy[t, np.maximum(at - half, 0)]
+        out[t] = np.exp(np.interp(x, at, 0.5 * np.log(np.maximum(lobe, 0.0) / _LOBE + 1e-24)))
     return out
 
 
@@ -147,17 +164,22 @@ def noise_mask(f0: Array) -> Array:
 
     `1 - harmonic_mask` is not that: the harmonic mask is wide on purpose (it must hold a harmonic that vibrato
     smears), so from about six times f0 up it leaves no bin that is noise alone. Here a harmonic takes the
-    window's own lobe (two bins either side) and what its pitch moves by from this frame to its neighbours, times
-    its number; a bin is noise from one bin past that. Where the lobes of two harmonics meet, nothing is."""
+    window's own lobe, `LOBE[1]` bins either side, and a bin is noise from one bin past that. Where the harmonics
+    stand closer than ten bins (under about 220 Hz) the lobe is taken narrower, down to `LOBE[0]` bins, so that
+    the bins further than 0.35 f0 from every harmonic are noise in full down to about 150 Hz. (The narrowest
+    lobe leaves a fiftieth of a steady harmonic's energy in the mask at most: 6 dB on the noise moves such a
+    harmonic by under 0.2 dB.)
+
+    The mask does not widen where the pitch moves. On the flank of a vibrato a high harmonic is smeared past its
+    lobe, and what is done to the noise there is done to that part of it as well; who uses the mask scales what
+    is done by `stability`, which is how far the pitch may move before nothing should be done."""
     hz = np.asarray(f0, float)
     step = SR / NFFT
     f = np.arange(NFFT // 2 + 1) * step
     voiced = hz > 0
     safe = np.maximum(hz, 1.0)[:, None]
-    number = np.maximum(1.0, np.round(f[None, :] / safe))
-    off = np.abs(f[None, :] - safe * number)
-    move = np.where(voiced[1:] & voiced[:-1], np.abs(np.diff(hz)), 0.0) if len(hz) > 1 else np.zeros(0)
-    most = np.maximum(np.r_[0.0, move], np.r_[move, 0.0])[: len(hz), None] if len(hz) else np.zeros((0, 1))
-    out: Array = np.clip((off - 2.0 * step - number * most) / step, 0.0, 1.0)
+    off = np.abs(f[None, :] - safe * np.maximum(1.0, np.round(f[None, :] / safe)))
+    lobe = np.clip(0.35 * safe / step - 1.57, *LOBE)
+    out: Array = np.clip(off / step - lobe, 0.0, 1.0)
     out[~voiced] = 1.0
     return out

@@ -268,7 +268,7 @@ them.
 | --- | --- |
 | `pres=dB` | presence: the harmonics around 3 kHz up (+) or down (-), a bell from 1.8 kHz over 3.2 kHz to 5.5 kHz. `pres_hz=Hz` moves its top (2600 to 3800) |
 | `press=dB` | a pressed (+) or a slack (-) voice: the first harmonic falls `press` dB against the second (-0.6 x on the first, +0.4 x on the ones over it, fading out from 4 to 7 kHz). On notes over 600 Hz the amount fades, to nothing at 900 Hz, where it would only be a change of volume |
-| `asp=dB` | the breath in the vowel: the noise between the harmonics down (to -12 dB; less where the pitch glides) or the voice's own noise from 2 to 8 kHz up (to +6 dB). No noise is added; more air than that is sung with `br` and `voi` |
+| `asp=dB` | the breath in the vowel: the noise between the harmonics down (to -12 dB) or the voice's own noise from 2 to 8 kHz up (to +6 dB); less of either where the pitch glides (a vibrato is not a glide). No noise is added; more air than that is sung with `br` and `voi` |
 | `sib=dB` | the hiss of s, sh, ts, ch, z, j, f and h: 5 to 10 kHz on those consonants, up or down (within 6 dB) |
 
 `pres`, `press` and `asp` act on voiced vowels only, coming in over 8 ms inside the vowel: every consonant,

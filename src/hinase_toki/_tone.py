@@ -12,17 +12,19 @@ them with the pitch it was sung at (hinase_toki._hn):
           the level, and the change would only be a change of volume.
   asp     dB: the breath in the vowels: the noise between the harmonics (the bins clear of every harmonic's
           lobe, `_hn.noise_mask`; the noise under a harmonic cannot be told from it and stays). Under 0: down, by
-          12 dB at most, less where the pitch moves (a glide or a wide vibrato smears the harmonics into it).
-          Over 0: the voice's own noise up from 2 to 8 kHz, by 6 dB at most; no noise is added here (more air
-          than that is sung: `br`, `voi`).
+          12 dB at most. Over 0: the voice's own noise up from 2 to 8 kHz, by 6 dB at most; no noise is added
+          here (more air than that is sung: `br`, `voi`). Either way times the steadiness of the pitch
+          (`_hn.stability`): all of it under 0.3 semitones a frame, which every vibrato but the widest is, and
+          nothing from 1 (a glide smears the harmonics over the bins between them, and what is done to the noise
+          there would be done to them).
   sib     dB: the hiss of s, sh, ts, ch, z, j, f and h up or down, by 6 dB at most: everything from 5 to 10 kHz
-          on their frames.
+          on their frames. A consonant has its note's value from its first frame.
 
 `pres`, `press` and `asp` act on voiced vowels only (not on a note whispered on purpose, `voi` of -10 or under),
 eased over 8 ms inside the vowel, so consonants, breaths and rests are the samples that came in; `sib` acts on
 the hissing consonants only, eased over 5 ms. The harmonics move by 6 dB at most in any bin. A note stays as loud
 as it was sung: the level of its vowel's middle is measured before and after, and the difference is taken back
-(all of it at `keep` 0, none at 1).
+(all of it at `keep` 0, none at 1). A key that is not a number asks nothing (nan) or the most that is made (inf).
 
 A phrase none of whose notes has one of the four is not touched (`wanted` is false and nothing here runs).
 `KEYS_B` names the second stage's keys; nothing is made of them yet.
@@ -47,6 +49,7 @@ PRESS = (-0.6, 0.4)  # of `press`: on the first harmonic, on the harmonics over 
 PRESS_FADE = (4000.0, 7000.0)  # Hz: the upper harmonics' share of `press` falls to nothing between these
 PRESS_HIGH = (600.0, 900.0)  # Hz of f0: `press` fades out between these
 HARMONIC_MOST = 6.0  # dB the harmonics move at most in a bin, all keys together
+ASKED = (-1e6, 1e6)  # what a key is read within, so that one written as inf stays a number
 ASP_BAND = (1500.0, 2000.0, 8000.0, 10000.0)  # Hz: the band `asp` over 0 raises (in, full, full, out)
 ASP_MOST = (-12.0, 6.0)  # dB
 SIB_BAND = (4000.0, 5000.0, 10000.0, 12000.0)  # Hz: the band `sib` moves (in, full, full, out)
@@ -72,12 +75,12 @@ def _ease(v: Array, ramp: int = RAMP) -> Array:
     return out
 
 
-def _row(durs: list[int], ph_note: list[int], notes: list[Note], key: str) -> Array:
-    """A note expression at every frame of all the note's phonemes."""
+def _row(durs: list[int], ph_note: list[int], notes: list[Note], key: str, most: tuple[float, float] = ASKED) -> Array:
+    """A note expression at every frame of all the note's phonemes, within `most` (not a number: nothing asked)."""
     if not durs:
         return np.zeros(0)
     out: Array = np.concatenate([np.full(d, float(notes[k].expr.get(key, 0.0))) for d, k in zip(durs, ph_note)])
-    return out
+    return np.clip(np.nan_to_num(out, nan=0.0), *most)
 
 
 def _flags(ph: list[str], durs: list[int], names: frozenset[str] | set[str] | tuple[str, ...]) -> Array:
@@ -89,31 +92,50 @@ def _flags(ph: list[str], durs: list[int], names: frozenset[str] | set[str] | tu
 
 
 def _asked(durs: list[int], ph_note: list[int], notes: list[Note]) -> dict[str, Array]:
-    """Each key at every frame as its note asks, eased between notes, within what is made (not yet kept to the
-    vowels or the sibilants)."""
+    """Each vowel key at every frame as its note asks, eased between notes, within what is made (not yet kept
+    to the vowels)."""
     centre = _row(durs, ph_note, notes, "pres_hz")
     centre = np.clip(np.where(centre > 0, centre, PRES[1]), *PRES_HZ)
     return {
         "pres": _ease(_row(durs, ph_note, notes, "pres")),
         "press": _ease(_row(durs, ph_note, notes, "press")),
-        "asp": _ease(np.clip(_row(durs, ph_note, notes, "asp"), *ASP_MOST)),
-        "sib": _ease(np.clip(_row(durs, ph_note, notes, "sib"), -SIB_MOST, SIB_MOST)),
+        "asp": _ease(_row(durs, ph_note, notes, "asp", ASP_MOST)),
         "pres_hz": _ease(centre - PRES[1]) + PRES[1],
     }
+
+
+def _hiss(ph: list[str], durs: list[int], ph_note: list[int], notes: list[Note]) -> tuple[Array, Array]:
+    """Per frame: 1 on the hissing consonants, and `sib` as the nearest of them asks.
+
+    A consonant belongs to the note it leads, so its first frame is the first of a note: eased between notes as
+    the vowel keys are, a sibilant after a rest or a plain note would begin with a part of its value. Its own
+    value at the frames around it as well gives every window that reaches into it the same gain; `apply` keeps
+    the change to the consonant's own samples."""
+    flag = _flags(ph, durs, SIBILANTS)
+    at = np.flatnonzero(flag)
+    if not len(at):
+        return flag, np.zeros(len(flag))
+    asked = _row(durs, ph_note, notes, "sib", (-SIB_MOST, SIB_MOST))
+    t = np.arange(len(flag))
+    after = at[np.minimum(np.searchsorted(at, t), len(at) - 1)]
+    before = at[np.maximum(np.searchsorted(at, t, side="right") - 1, 0)]
+    out: Array = asked[np.where(np.abs(t - before) <= np.abs(after - t), before, after)]
+    return flag, out
 
 
 def curves(ph: list[str], durs: list[int], ph_note: list[int], notes: list[Note]) -> dict[str, Array]:
     """What is asked of every frame of a phrase: `pres`, `press` and `asp` (dB) on the sung vowels and 0 off them,
     `sib` (dB) on the hissing consonants and 0 off them, and `pres_hz` (the top of the presence bell, Hz). A
-    value moves over 4 frames between two notes. (`apply` also leaves unvoiced frames alone, which only the
-    sung pitch tells.)"""
+    vowel's value moves over 4 frames between two notes; a consonant has its note's `sib` from its first frame.
+    (`apply` also leaves unvoiced frames alone, which only the sung pitch tells.)"""
     rows = _asked(durs, ph_note, notes)
-    vowel, hiss = _flags(ph, durs, SUNG), _flags(ph, durs, SIBILANTS)
+    vowel = _flags(ph, durs, SUNG)
+    hiss, sib = _hiss(ph, durs, ph_note, notes)
     return {
         "pres": rows["pres"] * vowel,
         "press": rows["press"] * vowel,
         "asp": rows["asp"] * vowel,
-        "sib": rows["sib"] * hiss,
+        "sib": sib * hiss,
         "pres_hz": rows["pres_hz"],
     }
 
@@ -168,8 +190,8 @@ def _on(amount: Array, n: int) -> Array:
 def _vowel_gains(rows: dict[str, Array], hz: Array) -> tuple[Array, Array]:
     """[frames, bins] each: the gain on the harmonic part and the gain on the noise part."""
     harm = rows["pres"][:, None] * presence_bell(rows["pres_hz"]) + rows["press"][:, None] * press_shape(hz)
-    asp = rows["asp"]
-    noise = (np.minimum(asp, 0.0) * stability(hz))[:, None] + np.maximum(asp, 0.0)[:, None] * _band(*ASP_BAND)[None, :]
+    asp = rows["asp"] * stability(hz)  # less where the pitch moves: there the harmonics are smeared into the noise
+    noise = np.minimum(asp, 0.0)[:, None] + np.maximum(asp, 0.0)[:, None] * _band(*ASP_BAND)[None, :]
     return _gain(np.clip(harm, -HARMONIC_MOST, HARMONIC_MOST)), _gain(noise)
 
 
@@ -215,6 +237,8 @@ def apply(
     if frames < 4 or not wanted(notes):
         return wav
     rows = {k: v[:frames] for k, v in _asked(durs, ph_note, notes).items()}
+    hiss, sib = (v[:frames] for v in _hiss(ph, durs, ph_note, notes))
+    keep = float(np.clip(np.nan_to_num(keep, nan=0.0), 0.0, 1.0))
     hz = np.where(np.isfinite(np.asarray(f0, float)[:frames]), np.asarray(f0, float)[:frames], 0.0)
     y = np.asarray(wav, np.float64)
     n = len(y)
@@ -222,7 +246,7 @@ def apply(
     vowel = _flags(ph, durs, SUNG)[:frames] * (hz > 0) * sung
     some = np.max(np.abs(np.stack([rows["pres"], rows["press"], rows["asp"]])), axis=0)
     w_vowel = _weight(vowel, EASE_VOWEL, n) * _on(some, n)
-    w_sib = _weight(_flags(ph, durs, SIBILANTS)[:frames], EASE_SIB, n) * _on(np.abs(rows["sib"]), n)
+    w_sib = _weight(hiss, EASE_SIB, n) * _on(np.abs(sib), n)
     if not (w_vowel.any() or w_sib.any()):
         return wav
     spec = _stft(y, frames)
@@ -233,10 +257,10 @@ def apply(
         if (g_n != 1.0).any():
             change = change + noise_mask(hz) * (g_n - 1.0)
         toned = y + w_vowel * _istft(spec * change, n)
-        back = _level_back(y, toned, vowel, durs, ph_note, float(np.clip(keep, 0.0, 1.0)), n)
+        back = _level_back(y, toned, vowel, durs, ph_note, keep, n)
         out += w_vowel * (toned * back - y)
     if w_sib.any():
-        band = _gain(rows["sib"][:, None] * _band(*SIB_BAND)[None, :]) - 1.0
+        band = _gain(sib[:, None] * _band(*SIB_BAND)[None, :]) - 1.0
         out += w_sib * _istft(spec * band, n)
     done: Array = np.where(np.maximum(w_vowel, w_sib) > 0, out, y).astype(wav.dtype)
     return done
