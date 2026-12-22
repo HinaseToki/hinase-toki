@@ -25,6 +25,13 @@ def test_a_style_s_values_are_clamped_key_by_key():
     assert _limits.clamp({"dyn": -40.0, "vib": 3.0}) == {"dyn": -40.0, "vib": 3.0}  # no limit: not a style's to clamp
 
 
+def test_a_style_s_value_that_is_no_number_is_not_written():
+    nan = float("nan")
+    assert _limits.clamp({"br": nan, "pres": nan, "body": 1.0, "dyn": nan}) == {"body": 1.0}
+    assert _limits.clamp({"pres": nan, "press": 4.0, "body": 4.0}) == {"press": 3.0, "body": 3.0}  # the sum still holds
+    assert _limits.clamp({"br": float("inf"), "pres": float("-inf")}) == {"br": 6.0, "pres": -4.0}
+
+
 def test_tension_and_voicing_are_never_raised_by_a_style():
     assert _limits.STYLE["ten"][1] == 0.0 and _limits.STYLE["voi"][1] == 0.0
     assert all(_limits.clamp({"ten": x})["ten"] <= 0.0 for x in (0.1, 1.0, 6.0))
@@ -105,6 +112,47 @@ def test_a_score_that_leaves_the_trained_range_is_sung_as_written_with_one_warni
     with caplog.at_level(logging.WARNING, logger="hinase_toki"):
         voice.sing(score)
     assert len(_warned(caplog)) == 1  # the next render says it again, once
+
+
+def test_a_phrase_taken_from_the_phrase_cache_is_warned_of_like_one_sung(tmp_path, caplog):
+    from test_seeds import NoisySession
+
+    folder = make_voice_dir(tmp_path / "v")
+    meta = json.loads((folder / "toki.json").read_text(encoding="utf-8"))
+    (folder / "toki.json").write_text(json.dumps({**meta, "noise_inputs": True}), encoding="utf-8")
+    noisy = Voice(folder, feel="plain", _session=NoisySession)
+    notes = [N("か", 69, 2, br=30), N("ら", 71, 2), N.rest(3), N("と", 67, 1, voi=40), N("あ", 69, 3), N.rest(2)]
+    plan = noisy.plan(toki.Score(notes, 120))
+    for reused in (0, 2, 2):  # the default of `toki sing`: the second run of a score sings nothing again
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+            song = noisy.render(plan, cache=tmp_path / "cache")
+        assert song.reused == reused
+        assert sorted(m.split()[0] for m in _warned(caplog)) == ["breathiness", "voicing"]
+    inside = noisy.plan(toki.Score([N("か", 69, 2, br=3), N.rest(1)], 120))
+    for _ in range(2):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+            noisy.render(inside, cache=tmp_path / "cache")
+        assert _warned(caplog) == []
+
+
+def test_every_retake_says_what_its_own_phrase_leaves_the_range_with(voice, caplog):
+    def score(first=0.0, second=0.0):
+        notes = [N("か", 69, 2, br=first), N("ら", 71, 2), N.rest(3), N("と", 67, 1, br=second), N("あ", 69, 3)]
+        return toki.Score([*notes, N.rest(2)], 120)
+
+    with caplog.at_level(logging.WARNING, logger="hinase_toki"):
+        song = voice.sing(score())
+        assert _warned(caplog) == []
+        song = voice.retake(song, phrase=0, score=score(30.0))
+        assert len(_warned(caplog)) == 1
+        caplog.clear()
+        song = voice.retake(song, phrase=1, score=score(30.0, 40.0))  # another phrase, the same curve
+        assert len(_warned(caplog)) == 1 and _warned(caplog)[0].startswith("breathiness reaches")
+        caplog.clear()
+        voice.retake(song, phrase=0, score=score(3.0, 40.0))  # this phrase is inside now
+        assert _warned(caplog) == []
 
 
 def test_a_score_inside_the_range_and_the_engine_s_own_shaping_say_nothing(voice, caplog):

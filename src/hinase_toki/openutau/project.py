@@ -55,7 +55,7 @@ class VoicePart:
     """What bake_part wrote and had to cut short (the report of :func:`hinase_toki.openutau.bake`)."""
     dropped: dict[str, dict[str, Any]] = field(default_factory=dict, compare=False, repr=False)
     """What the baked score asks for that OpenUtau's renderer has no place for, by key (bake_part sets it): the
-    notes it is on, its median, its largest size and its unit."""
+    notes it is on, its median size, its largest size (signed) and its unit."""
 
 
 @dataclass

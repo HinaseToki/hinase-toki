@@ -274,6 +274,7 @@ def sing(
             if wav is not None:
                 os.utime(f)
                 reused[0] += 1
+                _voice_for(engine, p, plan).ranges(p._plan, plan.options)  # the same take: the same warning
                 return _voice.Phrase(p.start, wav, p._plan.ph, p._plan.durs, p._plan.pitch[0])
         ph = _voice_for(engine, p, plan).voice_phrase(p._plan, plan.options)
         ph.start = p.start
@@ -334,6 +335,7 @@ def retake(
         if not 0 <= phrase < len(plan.phrases):
             raise ScoreError(f"retake: phrase {phrase} (0..{len(plan.phrases) - 1})")
         target = plan.phrases[phrase]
+    engine._ranged.clear()  # a curve outside the trained range is said once per retake, as per render
     q = PhrasePlan(target.index, target.start, target.next_start, seed, target._plan)
     v = _voice_for(engine, q, plan)
     if at is None:

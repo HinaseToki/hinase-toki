@@ -50,8 +50,9 @@ _NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
 def clamp(values: Mapping[str, float]) -> dict[str, float]:
     """A style's values for one note, each inside `STYLE` and the harmonic gains together inside `HARMONIC_SUM`
-    (scaled down as one, so their balance stays). Keys without a limit pass as they are."""
-    out = {k: float(np.clip(v, *STYLE[k])) if k in STYLE else v for k, v in values.items()}
+    (scaled down as one, so their balance stays). Keys without a limit pass as they are. A value that is no
+    number (NaN) is no value: its key is left out, so the style writes nothing there."""
+    out = {k: float(np.clip(v, *STYLE[k])) if k in STYLE else v for k, v in values.items() if v == v}
     total = sum(out.get(k, 0.0) for k in HARMONIC)
     if abs(total) > HARMONIC_SUM:
         for k in HARMONIC:

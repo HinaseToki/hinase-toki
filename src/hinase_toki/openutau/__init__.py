@@ -154,14 +154,16 @@ def _not_carried(pl: _voice.Plan, voic: np.ndarray, sung: np.ndarray, sizes: dic
 
 
 def _dropped(sizes: dict[str, list[float]], plan: Plan) -> dict[str, dict[str, Any]]:
-    """The report's `dropped`: per key the notes it was on, its median and its largest size (signed), its unit;
+    """The report's `dropped`: per key the notes it was on, its median size (how much a note loses, whichever
+    way it was written: a key written up on some notes and down on others does not cancel to nothing), its
+    largest size (signed: which way the largest went), its unit;
     and the song's curves that OpenUtau's renderer does not take."""
     dropped: dict[str, dict[str, Any]] = {}
     for key, got in sizes.items():
         most: float = max(got, key=abs)
         dropped[key] = {
             "notes": len(got),
-            "median": round(float(np.median(got)), 2),
+            "median": round(float(np.median(np.abs(got))), 2),
             "most": round(most, 2),
             "unit": "dB" if key == "voicing_raise" else DROPPED[key],
         }

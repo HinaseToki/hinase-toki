@@ -348,11 +348,22 @@ def test_the_report_names_everything_a_performance_asks_for_that_openutau_cannot
         values = [n.expr[key] for n in done.score if n.expr.get(key)]
         row = dropped[key]
         assert row["notes"] == len(values) and row["unit"] == openutau.DROPPED[key]
-        assert row["median"] == pytest.approx(float(np.median(values)), abs=0.006)
+        assert row["median"] == pytest.approx(float(np.median(np.abs(values))), abs=0.006)
         assert row["most"] == pytest.approx(max(values, key=abs), abs=0.006)
     assert dropped["tilt"]["unit"] == "dB" and dropped["rough"]["unit"] == "amount"
     plain = yaml.safe_load((tmp_path / "b.ustx").read_text(encoding="utf-8"))
     assert {c["abbr"] for c in plain["voice_parts"][0]["curves"]} <= {"pitd", "dyn", "brec", "voic", "genc", "velc"}
+
+
+def test_a_key_written_up_and_down_is_reported_by_its_size(voice, tmp_path):
+    notes = [
+        toki.Note(k, 67 + i % 3, 1, tilt=4.0 if i % 2 else -4.0, fit=-3.0 if i < 5 else 1.0)
+        for i, k in enumerate("からとあからとあ")
+    ]
+    score = toki.Score([*notes, toki.Note.rest(1)], 120)
+    dropped = openutau.bake(voice, score, tmp_path / "b.ustx", dropped=True)["dropped"]
+    assert dropped["tilt"] == {"notes": 8, "median": 4.0, "most": -4.0, "unit": "dB"}  # not 0: every note loses 4
+    assert dropped["fit"]["median"] == 3.0 and dropped["fit"]["most"] == -3.0  # five notes at 3, three at 1
 
 
 def test_the_tone_keys_of_the_styles_are_dropped_keys_before_the_engine_writes_them():

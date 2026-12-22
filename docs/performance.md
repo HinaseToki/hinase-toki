@@ -319,7 +319,8 @@ person wrote counts. A voice predicts outside these ranges by itself (Toki 1.6: 
 phrase's silent margins, voicing above -12 dB on its loudest vowels), and the performance, the score rules and the
 options write `br`, `voi` and `ten` of their own: none of that is reported, and none of it hides what a note asks,
 because each frame is compared with the same frame without the score's own values. A value that is no number is
-warned of too. Who wrote a value is known while a score is in memory; a performed score saved to a file and read
+warned of too. A render whose phrases come from the phrase cache says it like the render that sang them, and a
+retake says what its own phrase does. Who wrote a value is known while a score is in memory; a performed score saved to a file and read
 again is a score like any other, and what it holds then counts as written. The values a style
 may write on a note are narrower and are clamped (`hinase_toki._limits`: `br` within 6 dB, `voi` and `ten` never
 raised, the gains on the harmonics within 6 dB together); nothing a person writes is clamped.

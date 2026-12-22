@@ -76,6 +76,21 @@ def test_a_take_with_no_samples_is_refused_by_name():
             au.guards(nothing, _score())
 
 
+@pytest.mark.parametrize("samples", [1, 2, 3, 10, 15, 16, 43, 44, 100, 883, 884, 1000, 2048])
+def test_a_take_of_a_few_samples_is_measured_like_any_other(samples):
+    got = au.guards(_clean()[100 : 100 + samples], _score(), gain=1.0)
+    json.dumps(got, allow_nan=False)
+    assert got["clicks"] == 0 and got["leaks"] == 0 and got["bad_notes"] == 3  # no note is in it
+    assert got["peak_db"] is not None and got["peak_db"] < -8 and got["rest_noise_db"] is None
+
+
+def test_a_short_take_in_two_channels_and_three_channels():
+    assert au.guards(np.zeros((2, 2), np.float32), _score())["peak_db"] is None  # two samples of silence
+    with pytest.raises(ValueError, match="guards: a take is samples in one or two channels"):
+        au.guards(np.stack([_clean()] * 3, 1), _score())
+    assert au.guards(_clean(), _score(), gain="0.5")["ceiling_gain_db"] is None  # no number: no gain
+
+
 @pytest.mark.parametrize("what", [np.nan, np.inf, -np.inf])
 def test_a_sample_that_is_no_number_is_counted_and_the_row_stays_numbers(what):
     y = _clean()

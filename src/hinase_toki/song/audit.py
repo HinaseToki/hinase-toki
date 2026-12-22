@@ -307,7 +307,7 @@ def _take(audio: Any) -> tuple[np.ndarray, int]:
     no number (NaN, infinite: counted, then read as silence). Whole-number samples are a wav's own (int16: 32768
     is full scale); two channels, in either layout, are averaged."""
     a = np.asarray(audio)
-    if a.ndim not in (1, 2) or not a.size:
+    if a.ndim not in (1, 2) or not a.size or (a.ndim == 2 and min(a.shape) > 2):
         raise ValueError(f"guards: a take is samples in one or two channels, not an array of shape {a.shape}")
     y = a.astype(np.float64)
     if a.dtype.kind in "iu":
@@ -339,8 +339,8 @@ def guards(
     the sung notes (None: no rest long enough to measure); `peak_db` (dBFS), `ceiling_gain_db` (what the
     render's ceiling turned the take down by; None when `gain`, `Song.gain`, is not given or is no gain) and
     `lufs`. Every value is a whole number, a finite number or None. audio: one channel or two, float (full scale
-    1) or a wav's whole numbers; a take with no samples is a ValueError. report: what `audit` said of this take
-    (measured here when not given)."""
+    1) or a wav's whole numbers; a take with no samples or more channels is a ValueError, one of a few samples is
+    measured like any other. report: what `audit` said of this take (measured here when not given)."""
     from . import master as ms
 
     y, bad = _take(audio)
@@ -357,7 +357,7 @@ def guards(
         noise = 10 * np.log10(max(float(np.mean(y[rest] ** 2)), 1e-12) / float(np.mean(y[sung] ** 2)))
     peak = float(np.abs(y).max())
     loud = ms.lufs(y) if sr == SR else None  # the meter's filters are made for the library's rate
-    turned = gain is not None and bool(np.isfinite(gain)) and gain > 0
+    turned = isinstance(gain, (int, float, np.number)) and bool(np.isfinite(gain)) and gain > 0
     return {
         "leaks": len(rep["leaks"]),
         "clicks": jd.clicks(np.asarray(y, np.float32), sr),

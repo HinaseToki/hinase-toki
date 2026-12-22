@@ -63,11 +63,14 @@ the slice lost them.)
   consonant neither hides a note nor is reported, and what the performance, a score rule or the options wrote is
   never the score's: a score with none of those keys says nothing, however it is performed. The line gives the
   values on the vowels the score wrote on; a value that is no number (NaN) is said as that. Nothing is clamped: a
-  score is sung as written. Who wrote a value is known while a score is in memory (`Voice.sing`, `toki sing`,
+  score is sung as written. A phrase taken from the phrase cache (`cache=`, the default of `toki sing`) is the
+  same take and is warned of like one sung, and every `retake` says what its own phrase does (the phrase cache
+  of the takes of `toki cover` is another: a phrase it serves is not looked at again). Who wrote a value is known while a score is in memory (`Voice.sing`, `toki sing`,
   `toki bake`); a performed score saved to a file is a score like any other when it is read again, so what it
   holds then counts as written (the takes of `toki cover` sing such a file: their logs may name the engine's own
   values). `hinase_toki._limits` holds those ranges, the limits a style may write within and their
-  clamp (used by the styles to come; nothing calls it on a score). The three ranges are the design's first
+  clamp (used by the styles to come; nothing calls it on a score; a style's value that is no number is left
+  out, not written). The three ranges are the design's first
   values, not yet checked against a voice's training data.
 - A warning for notes at C6 or above when the voice is Toki 1.5, which loses its pitch there: from `Voice.plan`
   (so `toki sing` and `toki render`), from `toki song` / `toki cover` for a song whose voice is Toki 1.5, and from
@@ -76,14 +79,14 @@ the slice lost them.)
 - `toki bake --feel NAME[:STRENGTH]` and `--set ELEMENT=VALUE`: a performance baked (the default stays `plain`,
   byte for byte as before). `toki bake`'s report gains `dropped`: every key the score asks for that OpenUtau's
   renderer has no place for (`tilt`, `fit`, `art`, `rough`, `ten`, the tone keys of the styles to come, a voicing
-  the engine raised, a roughness or tension curve), with the notes it is on, its median, its largest size and its
-  unit, and says them in one line on stderr (`--quiet`: not). In Python: `openutau.bake(..., dropped=True)` and
+  the engine raised, a roughness or tension curve), with the notes it is on, its median and its largest size (the median of the
+  sizes: a key written up on some notes and down on others does not cancel) and its unit, and says them in one line on stderr (`--quiet`: not). In Python: `openutau.bake(..., dropped=True)` and
   `bake_part(...).dropped`; without `dropped=True` the report of `bake` has the keys it had.
 - `audit.guards(audio, score)`: the faults no take may have and its level as one row (sound in rests, clicks,
   breaths sung as notes, squeaks, faulted notes, samples that are no number, the noise in the rests, peak, what the
   ceiling turned it down by, LUFS); `tools/perform_report.py` prints it for every take. It reads one channel or
-  two and float or whole-number samples, refuses a take with no samples by name, and every value of the row is a
-  finite number or None.
+  two and float or whole-number samples, refuses a take with no samples or more than two channels by name, measures a take of any
+  length from one sample on, and every value of the row is a finite number or None.
 - `tools/bench_speed.py`: the time of everything the engine does itself in a render (all of it outside the model's
   graphs, with the steps after the vocoder also one by one), on the test suite's stand-in voice or a real one. A
   test holds the stand-in numbers under two limits (all of the engine's own time; the part outside the named

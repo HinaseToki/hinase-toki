@@ -102,6 +102,8 @@ def _env(y: np.ndarray, sr: int, ms: float = 5.0) -> tuple[np.ndarray, int]:
     """The level (dB) of `y` every millisecond, over windows of `ms`; and the samples in a millisecond."""
     step = max(1, sr // 1000)
     n = len(y) // step
+    if not n:  # a take shorter than a millisecond: the one level it has
+        return np.full(1, _db(y)), step
     p = np.square(np.asarray(y[: n * step], np.float64)).reshape(n, step).mean(1)
     w = max(1, int(round(ms)))
     p = np.convolve(p, np.ones(w) / w, "same")
@@ -113,9 +115,12 @@ def _bands(y: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray]:
     from scipy.signal import butter, sosfiltfilt
 
     y = np.asarray(y, np.float64)
+    n = len(y)
+    if n < 16:  # shorter than the filters' own padding: filtered with silence after it
+        y = np.pad(y, (0, 16 - n))
     return (
-        sosfiltfilt(butter(4, 2000, "high", fs=sr, output="sos"), y),
-        sosfiltfilt(butter(4, 4000, "high", fs=sr, output="sos"), y),
+        sosfiltfilt(butter(4, 2000, "high", fs=sr, output="sos"), y)[:n],
+        sosfiltfilt(butter(4, 4000, "high", fs=sr, output="sos"), y)[:n],
     )
 
 

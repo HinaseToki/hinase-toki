@@ -454,21 +454,29 @@ class Voice:
             out["tension"] = apply_lane(curves["tension"] + ten, lanes.get("tension"), times).astype(np.float32)
         return out
 
-    def _ranges(self, plan: Plan, o: Options, feeds: dict[str, Array]) -> None:
+    def ranges(self, plan: Plan, o: Options) -> None:
+        """The warning of :meth:`conditions` for a plan that is not sung again (a phrase taken from the phrase
+        cache is the same take, so it is said of it too). Nothing is run."""
+        self._ranges(plan, o, None)
+
+    def _ranges(self, plan: Plan, o: Options, feeds: dict[str, Array] | None) -> None:
         """One warning per curve and render where what a person wrote (a note's br, voi or ten, a curve over the
         song) takes breathiness, voicing or tension on the sung vowels out of the range the voices were trained on
         (hinase_toki._limits.TRAINED), further than it would be without. What the voice predicts by itself and
         what the engine wrote (the performance, a score rule, the options) is not the score's and is never
-        reported. Nothing is changed: a score is sung as written."""
+        reported. Nothing is changed: a score is sung as written. feeds: what the graph is given (None: worked
+        out here, and only when a person wrote on one of these curves)."""
         names = [
             name
             for name, key in _limits.KEYS.items()
-            if name in feeds
+            if (name != "tension" or self.flags.get("use_tension_embed"))
             and name not in self._ranged
             and (self.lanes.get(name) is not None or any(n.expr.get(key) and key not in n.auto for n in plan.notes))
         ]
         if not names:
             return
+        if feeds is None:
+            feeds = self._shaped(plan, o, plan.notes, self.lanes)
         keys = {_limits.KEYS[name] for name in names}  # the same curves again, without what a person wrote
         notes = [n.copy(expr={k: v for k, v in n.expr.items() if k not in keys or k in n.auto}) for n in plan.notes]
         base = self._shaped(plan, o, notes, {k: v for k, v in self.lanes.items() if k not in names})
