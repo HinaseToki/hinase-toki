@@ -225,6 +225,40 @@ def test_sing_exact_in_parts_sings_every_phrase_of_its_breaths(tmp_path, monkeyp
     assert sorted(sung) == [1, 2] and out.exists()  # with auto's count, phrase 2 was never sung
 
 
+@pytest.mark.parametrize("rev", [1, 2])
+def test_sing_exact_in_parts_holds_a_style_under_the_ceiling_between_the_samples(tmp_path, monkeypatch, rev):
+    """The parts added up are turned down as one render is: a style by its true peak, anything else by its samples."""
+    import subprocess
+
+    from hinase_toki._audio import read_wav, true_peak
+    from hinase_toki.song import _en as en
+    from hinase_toki.song import sing_exact
+
+    x = np.where(np.arange(SR) % 4 < 2, 0.97, -0.97) * np.interp(np.arange(SR), [0, 9000, SR - 9000, SR], [0, 1, 1, 0])
+
+    class Part:
+        def __init__(self, cmd, env=None):
+            part = next(Path(c) for c in cmd if Path(c).name.startswith("part"))
+            write_wav(part, (x if part.name == "part0.wav" else 0 * x).astype(np.float32), SR)
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", Part)
+    real = en.read_score
+    styled = lambda path: [n.copy(expr={**n.expr, "rev": rev}) if n.midi else n for n in real(path)]  # noqa: E731
+    monkeypatch.setattr(en, "read_score", styled)
+    score, out = _long_breath_score(tmp_path / "s.txt"), tmp_path / "o.wav"
+    argv = ["sing_exact", str(tmp_path / "v"), str(score), "120", str(out), "--jobs", "2", "--breaths", "score"]
+    monkeypatch.setattr(sys, "argv", argv)
+    sing_exact.main()
+    y = read_wav(out)[0]
+    if rev == 1:
+        assert np.abs(y).max() == pytest.approx(0.97, abs=1e-3) and true_peak(y) > 1.3  # as it always was
+    else:
+        assert true_peak(y) == pytest.approx(0.98, abs=2e-3)
+
+
 def test_high_phrases_are_numbered_as_the_breaths_make_them():
     from hinase_toki.song import _en as en
 

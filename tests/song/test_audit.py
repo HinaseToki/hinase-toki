@@ -290,3 +290,37 @@ def test_a_leap_the_plan_starts_early_is_no_squeak_and_what_the_plan_does_not_sa
     _put(inside, 0.5, _tone(70, 0.05))  # far from the seam, though the plan says so too
     middle = np.where((at >= 0.495) & (at < 0.555), 70.0, straight)
     assert len(au.audit(inside, score, plan=plan(middle))["squeaks"]) == 1
+
+
+def test_refine_counts_squeaks_by_the_same_rule_before_and_after(tmp_path, monkeypatch):
+    """A take is measured with its own plan both times: two rules for one count would keep or drop a change wrongly."""
+    voice, seen, plans = _sharp_voice(tmp_path), [], []
+    measure, sing, again = au._measure, voice.sing, voice.retake
+    monkeypatch.setattr(
+        au, "_measure", lambda *a, **k: seen.append((a[0], k.get("plan", (*a, None)[4]))) or measure(*a, **k)
+    )
+
+    def noted(sung):
+        plans.append((sung.audio, sung.plan))
+        return sung
+
+    voice.sing = lambda *a, **k: noted(sing(*a, **k))
+    voice.retake = lambda *a, **k: noted(again(*a, **k))
+    au.refine(voice, _two_lines(), rounds=2, seeds=(), seed=3)
+    assert len(seen) >= 3  # the first take and a retake a phrase
+    for audio, plan in seen:
+        assert plan is not None and any(audio is y and plan is p for y, p in plans)
+
+
+def test_a_drop_is_looked_for_where_the_plan_ends_the_note(tmp_path):
+    """The next note's consonant is sung at the end of a note's length: the fall the engine makes lies before it."""
+    voice = _sharp_voice(tmp_path, 0.0)
+    N = toki.Note
+    score = toki.Score([N("あ", 69, 2, drop=300, drop_ms=200), N("か", 69, 2)], 120)
+    plan = voice.plan(score)
+    durs = plan.phrases[0].durations
+    tail = durs[plan.phrases[0].phonemes.index("k")]
+    assert tail >= 3
+    without, given = au.asked_moves(score)[0][0], au.asked_moves(score, plan)[0][0]
+    first = lambda low: int(np.argmax(low < -1.5))  # noqa: E731
+    assert first(without) - first(given) == pytest.approx(tail, abs=1)

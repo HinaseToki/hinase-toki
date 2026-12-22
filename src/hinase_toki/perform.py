@@ -37,7 +37,7 @@ The elements:
   breath    how much of the breath before a line is heard: 0 none, 0.5 as the voice breathes by itself, 1 more;
             longer before a long line.  The one element the strength does not scale.
   rough     a rough voice (hinase_toki._rough) on a line's top notes and on high notes reached by a leap; in the
-            manners husky and shout on every note
+            manners husky and shout on every note (a style says by its `spread` how far)
   diction   the words: a nasal, a flap, a voiced stop and a vowel sung again on the next note get the dip in
             level they have when spoken clearly (hinase_toki._finish), short notes most; on notes of a quarter
             second or less the vowel keeps more of the note against a long consonant after it
@@ -49,6 +49,7 @@ and seed give the same performance, and a change in one place leaves the others 
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import math
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -443,6 +444,15 @@ class Performance:
             "--explain writes every choice to edit"
         )
 
+    def set_by_hand(self) -> dict[str, Any]:
+        """At revision 2, what a person set for the whole song or a part of it: the note lines of a feel file were
+        chosen with it, so they are read back as the engine's own (`_pins`)."""
+        if self.rev == 1 or self.feel is None:
+            return {}
+        said = {"elements": self.feel.elements, "rough_type": self.feel.rough_type}
+        parts = {} if self.feel.sections is None else {"sections": self.feel.sections}
+        return copy.deepcopy({**{k: v for k, v in said.items() if v}, **parts})
+
     def as_mapping(self) -> dict[str, Any]:
         """What a feel file holds."""
         said: dict[str, Any] = {} if self.rev == 1 else {"rev": self.rev}
@@ -457,7 +467,10 @@ class Performance:
             "rough_type": self.rough_type,
             "sections": [dict(s) for s in self.sections],
             "notes": [dict(n) for n in self.notes],
-            "engine": {"feel": self.manner, "strength": self.strength, "seed": self.seed, **said, **self.made_for},
+            "engine": {
+                **{"feel": self.manner, "strength": self.strength, "seed": self.seed, **said, **self.made_for},
+                **self.set_by_hand(),
+            },
         }
 
     def explain(self) -> str:
@@ -716,7 +729,7 @@ def perform(
     if want.base is not None:  # a file: the lines that still say what the engine chose are the engine's
         was, sung_by = _made_from(want.base, use, controls)
         base = _run(score, was, int(want.base.get("seed", use)), sung_by, tension, breaths, _singer_of(want.base))
-        want = _pins(want, base)
+        want = _pins(want, base, was)
     done = _run(score, want, int(use), controls, tension, breaths, singer)
     if want.follow:
         done = _follow(done, want.follow)
@@ -732,6 +745,10 @@ def _made_from(
         base.get("feel"), base.get("strength"), seed=base.get("seed", seed), rev=base.get("rev", 1),
         style=base.get("style"),
     )  # fmt: skip
+    if was.rev > 1:  # (revision 1 writes no more than that)
+        parts = base.get("sections")
+        was.elements, was.rough_type = dict(base.get("elements") or {}), base.get("rough_type")
+        was.sections = None if parts is None else [dict(s) for s in parts]
     if was.rev > 1 and "ten" in base:
         others = {c for c in controls or () if c not in ("ten", "tension")}
         controls = {*others, "ten", "tension"} if base["ten"] else others
@@ -742,28 +759,33 @@ def _singer_of(base: Mapping[str, Any]) -> styles.Singer:
     return styles.Singer(name=str(base.get("voice", "")), openutau=bool(base.get("openutau", False)))
 
 
-def _pins(want: Feel, base: Performance) -> Feel:
-    """The feel with only what differs from the engine's own choices (base) left in it."""
-    elements = {k: v for k, v in want.elements.items() if abs(v - base.elements.get(k, -1.0)) > 1e-9}
-    kind = want.rough_type if want.rough_type != base.rough_type else None
+def _pins(want: Feel, base: Performance, was: Feel) -> Feel:
+    """The feel with only what differs from the engine's own choices (base) left in it, and what a person had set
+    before those were made (was)."""
+    elements = {
+        k: v for k, v in want.elements.items() if k in was.elements or abs(v - base.elements.get(k, -1.0)) > 1e-9
+    }
+    kind = want.rough_type if was.rough_type or want.rough_type != base.rough_type else None
     rows: list[dict[str, Any]] | None = None
     if want.sections is not None:
         same = [(s["from"], s["to"], s.get("kind", "mid")) for s in want.sections] == [
             (s["from"], s["to"], s["kind"]) for s in base.sections
         ]
         by_start = {round(float(s["from"]), 4): s for s in base.sections}
+        by_hand = {round(float(s["from"]), 4): s for s in was.sections or []}
         rows = []
         for s in want.sections:
-            was = by_start.get(round(float(s["from"]), 4), {})
-            kept = {k: v for k, v in s.items() if k in ("from", "to", "kind") or was.get(k) != v}
+            at = round(float(s["from"]), 4)
+            own, chosen = {"from", "to", "kind", *by_hand.get(at, {})}, by_start.get(at, {})
+            kept = {k: v for k, v in s.items() if k in own or chosen.get(k) != v}
             rows.append(kept)
-        if same and all(set(r) <= {"from", "to", "kind"} for r in rows):
+        if was.sections is None and same and all(set(r) <= {"from", "to", "kind"} for r in rows):
             rows = None
     by_beat = {round(float(n["beat"]), 4): n for n in base.notes}
     notes = []
     for n in want.notes:
-        was = by_beat.get(round(float(n["beat"]), 4), {})
-        kept = {k: v for k, v in n.items() if k not in ("beat", "lyric") and was.get(k) != v}
+        line = by_beat.get(round(float(n["beat"]), 4), {})
+        kept = {k: v for k, v in n.items() if k not in ("beat", "lyric") and line.get(k) != v}
         for gesture, length in LENGTH_OF.items() if want.rev >= styles.REV else ():
             if gesture in kept and length in n:  # a gesture changed: the length on its line is the person's as well
                 kept[length] = n[length]
@@ -834,6 +856,10 @@ class _Engine:
         self.m = MANNERS[self.manner] if self.style is None else _manner_of(self.style)
         # what the named style has of each element by itself: what an element laid over it is a share of
         self.full = self.m if self.style is None else _manner_of(styles.get(self.manner))
+        self.spreads: str | None = None  # the only kind of rough voice its `spread` is for (None: any)
+        if self.style is not None and not MANNERS[str(self.style["base"])].get("spread"):
+            if "spread" not in styles.laid(want.style, self.singer).get("rough", {}):
+                self.spreads = str(_manner_of(styles.resolved(self.manner, None, self.singer))["rough_type"])
         self.elements = {k: round(float(self.m[k]) * (1.0 if k == "breath" else self.strength), 3) for k in ELEMENTS}
         self.elements.update({k: round(float(v), 3) for k, v in want.elements.items()})
         self.kind = want.rough_type or str(self.m["rough_type"])
@@ -858,7 +884,9 @@ class _Engine:
             for s in parts:
                 s["from"], s["to"], s["kind"] = float(s["from"]), float(s["to"]), s.get("kind", "mid")
         else:
-            parts = [{"from": a, "to": e, "kind": k} for a, e, k in sections(self.score)]
+            # (revision 2: a rest just as long as the least one between two lines is one, wherever it stands)
+            found = sections(self.score, gap=0.25 if self.style is None else 0.25 - 1e-6)
+            parts = [{"from": a, "to": e, "kind": k} for a, e, k in found]
         outs = [i for i, s in enumerate(parts) if s["kind"] == "out"]
         alone = len(parts) == 1  # one part: nothing held back, nothing let out
         for i, s in enumerate(parts):
@@ -1118,8 +1146,9 @@ class _Engine:
     def styled(self, i: int, arc: float, own: set[str], asked: Collection[str] = ()) -> dict[str, float]:
         """`level` at revision 2: the note's level and how far the sung one is brought to it, what the model is told
         and the tone, each `amount x the style's value + slope x how far the note is over the song's middle level`,
-        inside the style's limits. The level is held to the room there is over the voice (`eased`); the tone goes on
-        from there. A level the person wrote on the note is the level. What goes with a tone key
+        inside the style's limits. The level the engine chose is held to the room there is over the voice (`eased`);
+        the tone goes on from there. A level the person wrote on the note is the level, and the dB they wrote on its
+        line of a feel file are all added to its part's. What goes with a tone key
         (pres_hz with pres, keep with any of them) is written only where the style wrote that key (asked: what a
         feel file's line says of the note)."""
         beat, dur = self.starts[i], self.length(i)
@@ -1130,7 +1159,8 @@ class _Engine:
         else:
             rise = RISE * d * (beat - s["from"]) / max(s["to"] - s["from"], 1e-9) if many else 0.0
             level = float(s["level"]) + rise + arc  # the tone follows this; the level itself, what there is room for
-            held = round(eased(level, max(0.0, float(s["level"]))), 1)
+            full = arc if "dyn" in asked else 0.0  # a person's dB are asked in full, whatever they lie over
+            held = round(eased(level - full, max(0.0, float(s["level"]))) + full, 1)
             if held:
                 new["dyn"] = held
         over = level - self.middle
@@ -1391,7 +1421,7 @@ class _Line:
         on, strong = self.beat(k)
         ahead = 16.0 if i == self.ln[-1] else 0.0  # a line's last note comes early
         late = t * ((30.0 if strong else 12.0 if on else 0.0) + 30.0 * self.u(k, "late") - ahead)
-        room = min(35.0, 1000 * 0.12 * min(dur, self.eng.when[i] - self.eng.when[i - 1]))
+        room = min(35.0, 1000 * 0.12 * min(dur, self.eng.length(i - 1)))
         late = float(np.clip(late, -room, room))
         return {"late": int(late)} if abs(late) >= 3 else {}  # whole ms, never past the room
 
@@ -1470,6 +1500,10 @@ class _Line:
         dyn = self.shares[k]
         return {"dyn": dyn} if abs(dyn) >= 0.1 else {}
 
+    def spread(self, kind: str) -> float:
+        """How much of the rough voice the notes get where singers would not put it."""
+        return float(self.eng.m.get("spread", 0.0))
+
     def rough(self, k: int) -> dict[str, Any]:
         """rough: where singers put it (a line's top note, a high note reached by a leap; fry at a line's ends)."""
         i, beat, dur, leap = self.at(k)
@@ -1478,7 +1512,7 @@ class _Line:
         mine = str(part.get("rough_type", eng.kind))
         if not g or dur < 0.12:
             return {}
-        spread = 1.0 if "rough" in part else float(eng.m.get("spread", 0.0))
+        spread = 1.0 if "rough" in part else self.spread(mine)
         if mine == "fry":
             placed = i in (self.ln[0], self.ln[-1]) and dur >= 0.25
         else:
@@ -1551,15 +1585,16 @@ class _StyledLine(_Line):
             return {}
         # the rest before the line, in the beats the phrases are counted in (the first tempo's), by exactly what its
         # last row will grow by: that row alone and all the rests side by side (one silence, unless the score's own
-        # breaths are sung). One that comes out on an edge is over it
+        # breaths are sung). One that comes out on an edge is over it, and so is one written on it: the times are
+        # sums, and a rest of a beat must not be under a beat or over it by where in the song it stands
         eng, eps, j = self.eng, 1e-5, i - 1
         while j and not _sung(eng.rows[j - 1]):
             j -= 1
         end, per = eng.score.time_at(eng.starts[i] + eng.moved(i, by)), eng.score.tempo_map[0][1] / 60
         rest, more = self.rest, by / 1000
-        if any(rest < edge <= rest + more + eps for edge in (0.25, CUT_PAUSE, 0.6)):
+        if any(rest + eps < edge <= rest + more + eps for edge in (0.25, CUT_PAUSE, 0.6)):
             return {}
-        if any((eng.when[i] - a) * per < 1.0 <= (end - a) * per + eps for a in (eng.when[i - 1], eng.when[j])):
+        if any((eng.when[i] - a) * per + eps < 1.0 <= (end - a) * per + eps for a in (eng.when[i - 1], eng.when[j])):
             return {}
         return {"late": by}
 
@@ -1621,6 +1656,12 @@ class _StyledLine(_Line):
 
     def arc(self, k: int) -> float:
         return super().arc(k) * float(self.eng.block("level").get("range", 1.0))
+
+    def spread(self, kind: str) -> float:
+        """The style's own, for the kind of rough voice it is written for (the air of `sweet` and `close` lies on
+        every note). Another kind, chosen by a person, goes where singers put it, unless they said how far it
+        spreads or the style's manner is rough all through (husky)."""
+        return super().spread(kind) if self.eng.spreads is None or kind == self.eng.spreads else 0.0
 
     def rough(self, k: int) -> dict[str, Any]:
         out, span = super().rough(k), float(self.eng.block("rough").get("span", 0.0))

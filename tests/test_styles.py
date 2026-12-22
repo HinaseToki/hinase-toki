@@ -1087,6 +1087,137 @@ def test_a_styled_song_is_sung_under_the_ceiling_between_its_samples_too(perform
     assert song_.gain < 1.0 and true_peak(song_.audio) <= _score.CEILING * 1.001
 
 
+CREST = np.where(np.arange(SR) % 4 < 2, 1, -1) * 0.97  # samples 0.97, 1.37 between them: over the ceiling only there
+
+
+@pytest.mark.parametrize("feel, styled", [("bright", False), ("bright@2", True)])
+def test_every_way_to_a_song_reads_between_the_samples_for_a_style_and_only_for_one(
+    performer, monkeypatch, feel, styled
+):
+    """Voice.sing (plan.sing) and the engine's own render (toki song, toki cover): the same phrases, one ceiling."""
+    from hinase_toki import _render
+
+    real = _render.place
+
+    def loud(mix, wav, start, next_start, **more):
+        t = np.arange(len(wav))
+        x = CREST[t % 4] * np.interp(t, [0, 30000, 40000, 50000], [0, 0, 1, 0])  # inside the phrase, faded in and out
+        real(mix, x.astype(np.float32), start, next_start, **more)
+
+    monkeypatch.setattr(_render, "place", loud)
+    score = toki.Score([N("か", 69, 2), N("ら", 71, 2)], 120)
+    want = pytest.approx(_score.CEILING / (0.97 * np.sqrt(2)), rel=0.02) if styled else 1.0
+    song_ = performer.sing(score, feel=feel)
+    assert song_.gain == want and (not styled or true_peak(song_.audio) <= _score.CEILING * 1.001)
+    bpm, rows = performer.perform(score, feel).score._for_engine()
+    assert _render.render(performer._engine, rows, bpm).gain == want
+
+
+# ---------------------------------------------------------------- what a person wrote is asked in full
+@pytest.mark.parametrize("name", list(styles.STYLES))
+def test_the_level_on_a_persons_line_is_not_held_to_the_room(name):
+    """dB over the part's level, as the manual says, also where the part lies at the voice's own level."""
+    one = [
+        notes(sung({"feel": f"{name}@2", "notes": [{"beat": 0, "dyn": x}]}, equal(100, 1)))[0] for x in range(-3, 11)
+    ]
+    level = sung(f"{name}@2", equal(100, 1)).sections[0]["level"]
+    assert [n.expr.get("dyn", 0.0) for n in one] == pytest.approx([level + x for x in range(-3, 11)], abs=0.051)
+    # in a song of parts: the engine's own growth of the part is held, the person's dB are not
+    done = {
+        x: notes(sung({"feel": f"{name}@2", "notes": [{"beat": 25.5, "dyn": x}]}))[-1].expr["dyn"] for x in (0.5, 5, 9)
+    }
+    assert done[5] - done[0.5] == pytest.approx(4.5, abs=0.11) and done[9] - done[5] == pytest.approx(4, abs=0.11)
+
+
+SET = [
+    {"elements": {"dynamics": 0.95, "rough": 0.5}, "rough_type": "growl"},
+    {"elements": {"vibrato": 0.6}, "sections": [{"from": 0, "to": 17, "kind": "out", "dynamics": 1.0, "level": 0}]},
+    {
+        "sections": [{"from": 0, "to": 17, "kind": "mid", "rough": 0.4, "rough_type": "fry"}],
+        "notes": [{"beat": 1, "dyn": 4}],
+    },
+]
+
+
+@pytest.mark.parametrize("said", SET)
+@pytest.mark.parametrize("name", ["lead", "sweet", "shout"])
+def test_a_file_with_settings_of_ones_own_keeps_the_engines_lines_the_engines(tmp_path, name, said):
+    feel = {"feel": f"{name}@2", **said}
+    if "sections" in said:
+        feel["sections"] = [*said["sections"], {"from": 17, "to": 34, "kind": "mid"}]
+    done = sung(feel)
+    path = done.save(tmp_path / "take.feel.yaml")
+    again = sung(path)
+    assert [(n.expr, n.beats) for n in again.score] == [(n.expr, n.beats) for n in done.score]
+    assert again.explain() == done.explain()
+    assert again.feel.notes == [{"beat": 1, "dyn": 4}] * ("notes" in said)  # only what a person wrote
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("strength: 1 ", "strength: 0.5 "), encoding="utf-8")  # and the rest follows the top
+    assert [n.expr for n in sung(path).score] == [n.expr for n in sung({**feel, "strength": 0.5}).score]
+
+
+def test_an_element_changed_in_a_file_that_set_it_is_followed(tmp_path):
+    path = sung({"feel": "lead@2", "elements": {"dynamics": 0.95}}).save(tmp_path / "take.feel.yaml")
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("  dynamics: 0.95\n", "  dynamics: 0.4\n"), encoding="utf-8")
+    want = sung({"feel": "lead@2", "elements": {"dynamics": 0.4}})
+    assert [n.expr for n in sung(path).score] == [n.expr for n in want.score]
+
+
+# ---------------------------------------------------------------- how far a rough voice spreads
+def rough_of(feel):
+    return [n.expr.get("rough", 0.0) for n in notes(sung(feel))]
+
+
+@pytest.mark.parametrize("kind", ["growl", "fry", "scream", "hoarse"])
+@pytest.mark.parametrize("name", ["sweet", "close"])
+def test_a_rough_voice_a_person_chose_goes_where_singers_put_it(name, kind, tmp_path):
+    """The style's own light air lies on every note; a growl asked in its place does not."""
+    feel = {"feel": f"{name}@2", "elements": {"rough": 0.5}, "rough_type": kind}
+    placed = [x > 0 for x in rough_of(feel)]
+    assert placed == [x > 0 for x in rough_of({**feel, "feel": name})] and 0 < sum(placed) < 10  # as at revision 1
+    laid = {"feel": f"{name}@2", "style": {"rough": {"kind": kind, "amount": 0.5}}}
+    assert [x > 0 for x in rough_of(laid)] == placed
+    part = [{"from": 0, "to": 34, "rough_type": kind}]
+    assert [x > 0 for x in rough_of({"feel": f"{name}@2", "sections": part})] == placed
+    assert all(rough_of(f"{name}@2")) and all(rough_of({"feel": f"{name}@2", "elements": {"rough": 0.5}}))
+    laid["style"]["rough"]["spread"] = 1.0  # said: then on every note
+    assert all(rough_of(laid))
+
+
+def test_husky_is_rough_all_through_in_every_kind():
+    assert all(rough_of({"feel": "husky@2", "rough_type": "growl"}))
+
+
+# ---------------------------------------------------------------- equal lines are treated alike
+@pytest.mark.parametrize("rest", [0.25, 0.5, 0.75, 1, 1.5, 2])
+def test_equal_lines_after_equal_rests_start_equally_late(rest):
+    """The times are sums: a written rest of a beat came out a hair under a beat on some lines, not on others."""
+    late = {}
+    for bpm in (60, 72, 84, 90, 96, 100, 110, 120, 128, 140, 144, 150, 180, 200):
+        line = [N("か", 60, 1), N("ら", 62, 1), N("と", 64, 1), N.rest(rest)]
+        done = sung("close@2", toki.Score(line * 12, bpm))
+        late[bpm] = {round((n.beats - rest) * 60 / bpm * 1000) for n in list(done.score)[3:-1:4]}
+    assert all(len(ms) == 1 for ms in late.values()), late
+    if rest == 1:
+        assert set().union(*late.values()) == {20}  # on the edge as written: nothing for the lateness to cross
+    half = toki.Score([N("か", 60, 1), N.rest(rest / 2), N.rest(rest / 2)] * 12, 110)  # the same silence in two rests
+    assert len({round(n.beats - rest / 2, 5) for n in list(sung("close@2", half).score)[2:-1:3]}) == 1
+
+
+@pytest.mark.parametrize("bpm, up", [(72, 3), (72, 6), (84, 3)])
+def test_a_song_whose_lines_lie_a_quarter_second_apart_has_the_parts_of_one_a_hair_wider(bpm, up):
+    """Lines are told apart by a rest of 0.25 s: some of these joined the line before them, others did not."""
+
+    def parts(more):
+        low = [[N("か", m, 1), N("ら", m + 2, 3), N.rest(0.25 * bpm / 60 + more)] for m in (60, 65)]
+        return sung("lead@2", toki.Score([n for k in range(16) for n in low[k // up % 2]], bpm)).sections
+
+    exact, wider = parts(0.0), parts(1e-4)
+    assert [s["kind"] for s in exact] == [s["kind"] for s in wider]
+    assert [s["from"] for s in exact] == pytest.approx([s["from"] for s in wider], abs=0.01)
+
+
 # ---------------------------------------------------------------- the last release
 def _release(levels):
     """A phrase of a vowel (20 frames) and a rest (26 frames) of noise at `levels` (dB; (s after the vowel, dB))."""

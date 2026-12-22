@@ -263,7 +263,7 @@ STYLES: dict[str, dict[str, Any]] = {
         mix=dict(ratio=2.5, follow=0.6),
         targets=[
             _t("presence", 3.0, must=True, control="pres"),
-            # its own spread, not a share of plain's: on a score without dynamics plain has none (1.7 dB)
+            # its own spread, not a share of plain's: on a score without dynamics plain has next to none (1.6 to 2.4 dB)
             _t("level_range", most=6.0, must=True, abs=True, control="range"),
             _t("h1h2", most=-2.5, control="press"),
             # its own: plain's is at 13 to 17 ms, there is no 10 ms to take off. No control tried moves it on both
@@ -485,17 +485,31 @@ def kept_options(value: Any) -> dict[str, float]:
 def resolved(name: str, over: Mapping[str, Any] | None = None, singer: Singer | None = None) -> dict[str, Any]:
     """The style as it is sung: the named one, what it says for this voice and for a bake, and `over` (what a feel
     file's `style:` says, which has the last word)."""
-    style, over = get(name), over or {}
-    singer = singer or Singer()
-    # a bake is sung by Toki 1.5's voicebank, whatever voice plans it
-    voice = "toki-1.5" if singer.openutau else singer.name
-    for said in (style, over):
-        style = _laid(style, {k: v for k, v in said.items() if k not in ("per_voice", "openutau")})
-        style = _laid(style, (said.get("per_voice") or {}).get(voice, {}))
-        if singer.openutau:
-            style = _laid(style, said.get("openutau") or {})
+    style: dict[str, Any] = {}
+    for said in (get(name), over or {}):
+        for blocks in _said(said, singer or Singer()):
+            style = _laid(style, blocks)
     out: dict[str, Any] = copy.deepcopy(style)
     return out
+
+
+def laid(over: Mapping[str, Any] | None, singer: Singer | None = None) -> dict[str, Any]:
+    """What a feel file's `style:` says for this voice and for a bake, by itself."""
+    out: dict[str, Any] = {}
+    for blocks in _said(over or {}, singer or Singer()):
+        out = _laid(out, blocks)
+    return out
+
+
+def _said(style: Mapping[str, Any], singer: Singer) -> list[Mapping[str, Any]]:
+    """The blocks of a style that hold for this singer, the last over the ones before it."""
+    # a bake is sung by Toki 1.5's voicebank, whatever voice plans it
+    voice = "toki-1.5" if singer.openutau else singer.name
+    return [
+        {k: v for k, v in style.items() if k not in ("per_voice", "openutau")},
+        (style.get("per_voice") or {}).get(voice, {}),
+        (style.get("openutau") or {}) if singer.openutau else {},
+    ]
 
 
 for _name, _style in STYLES.items():  # a wrong number here fails on import, not in somebody's song

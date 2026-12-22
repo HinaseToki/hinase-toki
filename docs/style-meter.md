@@ -5,7 +5,8 @@ be measured. The meter measures a take; the bench sings the same score plain and
 says what moved; the listening page asks a person. None of the three changes how anything is sung.
 
 The noise bands every threshold leans on come from the calibration below, measured on Toki 1.5 and 1.6
-([docs/data](data/README.md)). No way of singing has been measured against its targets yet.
+([docs/data](data/README.md)). The eight styles have been measured against their targets on Toki 1.5 and Toki 1.6
+([what they read](#what-the-styles-read)); nobody has listened to them.
 
 ## The meter (`hinase_toki._measure`)
 
@@ -63,7 +64,8 @@ What to know when reading the numbers:
 - **A note whispered on purpose** (the devoice rule's す in かすと; `voi` of -10 dB or under) has no harmonics and
   lies about 17 dB under the notes beside it. Nothing that reads the voice (pitch, tone, harmonics-to-noise, a
   vibrato) is read on it, and it is no part of the notes' level spread. Three of bench A's 54 notes are such: with
-  them the plain voice's `level_sd` read 4.0 dB (0.8 without), and the pitch the comb found in their hiss read
+  them the plain voice's `level_sd` read 4.0 dB (without them 0.8 to 0.9 on Toki 1.5 and 0.9 to 1.0 on Toki 1.6,
+  seeds 1 to 3), and the pitch the comb found in their hiss read
   as notes up to an octave off.
 - **`attack`** is not read off where 90 % is first touched. A sung vowel often comes up at once to about where
   it settles, dips by a dB or two and comes up again; whether that first swell touches 90 % turns on a few tenths of a
@@ -142,8 +144,9 @@ The two scores:
 
 The styles' own targets (`hinase_toki.styles`) are read the same way by the bench and by `toki style check`: both hand
 the meter what `asked_of` reads off the two plans, and both read `crest_mix` after the same chain. Bench A has no
-dynamics written on it, and the plain voice sings it as flat as it is written (its notes lie within 1.7 dB). What
-is meant as the style's own spread is therefore held against a number of its own (`abs`) and not against plain's:
+dynamics written on it, and the plain voice sings it as flat as it is written (80 % of its notes lie within
+1.6 to 2.2 dB on Toki 1.5 and 1.8 to 2.4 dB on Toki 1.6, seeds 1 to 3). What is meant as the style's own spread
+is therefore held against a number of its own (`abs`) and not against plain's:
 `level_range` and `level_sd`, `crest_mix`, and `attack` where plain is as fast as a voice gets.
 
 A targets file is a list. A target is a change, styled less plain (`late`, `vib_share`, `scoop_share` and
@@ -255,9 +258,12 @@ On bench A every must target is met on both voices, on every seed, and no guard 
   29 ms (`sweet` as well: 15 to 37 ms, met by its median).
 - **Bench B** has no dynamics, three line starts and no sibilant. There `clear` misses a must target: `vib_share`, 2 or
   3 of 15 notes. It is the voice's own single turn of 40 cents at the end of a note before the next vowel, on the same
-  notes in plain, and read as a vibrato. `lead`'s `level_range`, `rock`'s `crest_mix`, `husky`'s `cpp` and what is read
-  on the line starts miss there too, and `husky` on Toki 1.5 has one bad note more than plain at seed 1 (A5: the pitch
-  tracker loses it in the noise, the comb finds it 3 cents off).
+  notes in plain, and read as a vibrato. These miss there too: `lead`'s `level_range`, `rock`'s `crest_mix`, on
+  Toki 1.5 `rock`'s `h1h2` (-2.91, wanted -3 or less) and the `attack` of `sweet`, `shout` and `close` (three line
+  starts; on Toki 1.6 at seed 2 only), on Toki 1.6 `clear`'s `scoop_share` (0.17, wanted 0.05 or less: at seed 1 one
+  note more than plain, of the three it is read on), and `husky`'s `cpp` at seed 2 on both voices, though not in the
+  middle of the two seeds. `husky` on Toki 1.5 has one bad note more than plain at seed 1 (A5: the pitch tracker
+  loses it in the noise, the comb finds it 3 cents off).
 - **After the mix's voice chain** (bench A, seed 1) every must target is still met; the compressor takes back most of
   `on` (`attack` of `sweet` and `close`), of `lead`'s level range and of `close`'s lower level.
 

@@ -144,7 +144,7 @@ Each is a number from 0 to 1. `--set` sets one for the whole song:
 | `vibrato` | on held notes: late, growing, each note's depth and rate its own | about a third of a semitone each way |
 | `dynamics` | the song's plan (the sung-out parts where the voice is, the last one most, the soft parts well under them, each part growing), each line toward its top and over its middle, its end falling away, the beat stressed, a held note swelling and decaying; a louder note is brighter, less breathy and more voiced, and every note's level is brought to what was decided | 11 dB between a soft part and the last chorus (reached at 0.7 and held from there), up to 6 dB either way inside a line |
 | `breath` | how much of the breath before a line is heard: 0 none, 0.5 as the voice breathes by itself, 1 more; longer before a long line | |
-| `rough` | a rough voice on a line's top note and on high notes reached by a leap (in `husky` and `shout`: on every note) | see the kinds below |
+| `rough` | a rough voice on a line's top note and on high notes reached by a leap (in `husky` and `shout`: on every note). At `@2`: in `husky` on every note, in `shout` only on those; the light `breathy` voice of `sweet` and `close` lies on every note, another `rough_type` you choose there only on those | see the kinds below |
 | `diction` | the words: a nasal (n, m), a flap (r), a voiced stop (b, d, g, z, j) and a vowel sung again on the next note get the dip in level they have when spoken clearly, short notes most; on notes of a quarter second or less the vowel keeps more of the note against a long consonant after it | each brought to the dip of clear speech (4 to 9 dB under the vowel), by 6 dB at most; the vowel keeps 0.7 of a short note |
 
 `breath` is the one element the strength does not scale: every manner but `plain` keeps the breaths quiet (0 to
@@ -219,7 +219,8 @@ Three rules, and they are the whole of it:
    touch becomes what the engine would choose at 0.4.
 3. **A line you take out is decided by the engine again.**
 
-(The `engine:` line is how the file knows which lines are still the engine's. Leave it. A file without it is
+(The `engine:` line is how the file knows which lines are still the engine's; at revision 2 it also holds the
+elements, sections and rough voice you had set when the file was written. Leave it. A file without it is
 taken as written, line for line. The file belongs to its score: note lines are found by the beat they start on.)
 
 What can be written:
@@ -230,7 +231,8 @@ What can be written:
   `- {from: 64, to: 96, kind: out, rough: 0.4, rough_type: growl, vibrato: 0.6}`. Move a boundary by changing
   `from` and `to`; add or remove sections freely;
 - in a note line: `late` (ms; negative: early), `scoop`, `fall` (semitones), `fade` (dB at the note's end), `vib`
-  (depth in semitones; 0: none), `dyn` (dB over its section's level), `rough` (0..1), `rough_type`, and any other
+  (depth in semitones; 0: none), `dyn` (dB over its section's level; at revision 2 the engine's
+  own are held to 1 dB over the voice, yours are asked as written), `rough` (0..1), `rough_type`, and any other
   note expression (`cents`, `br`, and the three of "What is made after singing": `art`, `tilt`, `fit`).
 
 A feel file written before `diction` existed still sings: the element is the engine's choice. Its `dyn` values
@@ -373,8 +375,8 @@ loud one, is not left standing in the rest.
 
 Four more note expressions change the balance of the sung audio itself (`hinase_toki/_tone.py`, numpy only). The
 phrase is split into its harmonics and the noise between them with the pitch it was sung at, and each key moves
-one part. No manner writes them yet: they are for a score or a feel file, and the styles to come are built on
-them.
+one part. A manner without `@2` writes none of them; the styles (`@2`) write them on most notes, inside
+`styles.limits()`, and a score or a feel file may write them anywhere.
 
 | on a note | what it does |
 | --- | --- |

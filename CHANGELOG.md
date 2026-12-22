@@ -16,9 +16,12 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   range; what a score holds wins. **Its numbers were set by measurement on Toki 1.5 and Toki 1.6, not by ear:
   nobody has listened to them yet** (docs/style-meter.md, "What the styles read", with what is not met). Without `@2` nothing changes: the default is revision 1, value for value.
   The phrase is then finished in the order tone, consonants, level, the level measured again after it is moved.
+  A feel file's `engine:` line also holds the elements, sections and rough voice you had set, so a file written
+  with them is read back with the engine's lines still the engine's.
   A performed score saved as a `.toki.yaml` keeps the voice's options its style asked for (`style_options`), and
   `retake(score=, feel="shout@2")` sings its phrase with them.
-  A note is asked at most 1 dB over its part's level (over 0 where the part lies under it), so that one high
+  The engine asks no note for more than 1 dB over its part's level (over 0 where the part lies under it; the `dyn`
+  you write on a note is asked as written), so that one high
   note no longer has the ceiling turn the whole song down (by up to 3 dB on the meter's bench); a styled song is
   held under the ceiling between its samples too; and after a phrase's last vowel the level only falls
   (`_curves.let_go`: a breath let out into the rest is sound where nothing is sung), and a long, high last note that
@@ -31,8 +34,9 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   a note"): `pres` (dB: the harmonics around 3 kHz; `pres_hz` moves the bell's top), `press` (dB: the first
   harmonic against the second, a pressed or a slack voice), `asp` (dB: the noise between the harmonics of a
   vowel) and `sib` (dB: the hiss of s, sh, ts, ch, z, j, f, h). Vowel keys leave every consonant as sung, a note
-  stays as loud as it was sung, and a phrase that asks for none is the same samples. No manner writes them:
-  nothing sings differently unless a score or a feel file asks. `voice.info.controls` lists them; a UST names
+  stays as loud as it was sung, and a phrase that asks for none is the same samples. No manner of
+  revision 1 writes them: without `@2` nothing sings differently unless a score or a feel file asks.
+  `voice.info.controls` lists them; a UST names
   them as left out.
 - `hinase_toki/_hn.py`: the split of a sung phrase into its harmonics and the noise between them, shared by the
   rough voices (moved from `_rough.py`, which sings the same samples) and the tone keys, with the voice's
@@ -54,7 +58,8 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   PITD and DYN. `on` can be written bare (`on: 40`) in a `.toki.yaml`, a feel file's note line and a `song.yaml`:
   a mapping key written exactly so is the word there, not YAML's true (`yes:`, `true:` and `1:` are refused as
   before). The sizes and times are first settings, measured on synthetic curves and the test suite's
-  stand-in voice only: not yet rendered with a real voice or heard. The manners do not write these keys yet.
+  stand-in voice only: not yet rendered with a real voice or heard. The manners of
+  revision 1 do not write these keys; the styles (`@2`) write some of them.
   docs/performance.md lists them.
 - A meter for ways of singing, with no change to how anything is sung (docs/style-meter.md). `hinase_toki._measure`
   (numpy only, no model) measures a take note by note beside the pitch that was asked, and a styled take against the
@@ -109,7 +114,7 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   score read back from a `.txt`, `.ust` or `.ustx` is a score like any other, and what it holds counts as
   written. Sung side by side (`workers=`), the line is still one per curve and names the same first phrase: it
   is then said when all phrases are sung. `hinase_toki._limits` holds those ranges, the limits a style may write within and their
-  clamp (used by the styles to come; nothing calls it on a score; a style's value that is no number is left
+  clamp (used on every note a style writes, never on what a score holds; a style's value that is no number is left
   out, not written). The three ranges are the design's first
   values, not yet checked against a voice's training data.
 - A warning for notes at C6 or above when the voice is Toki 1.5, which loses its pitch there: from `Voice.plan`
@@ -118,7 +123,7 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   counts the sung notes, not the breaths written beside them).
 - `toki bake --feel NAME[:STRENGTH]` and `--set ELEMENT=VALUE`: a performance baked (the default stays `plain`,
   byte for byte as before). `toki bake`'s report gains `dropped`: every key the score asks for that OpenUtau's
-  renderer has no place for (`tilt`, `fit`, `art`, `rough`, `ten`, the tone keys of the styles to come, a voicing
+  renderer has no place for (`tilt`, `fit`, `art`, `rough`, `ten`, the tone keys (`pres`, `press`, `asp`, `sib`), a voicing
   the engine raised, a roughness or tension curve), with the notes it is on, its median and its largest size (the median of the
   sizes: a key written up on some notes and down on others does not cancel) and its unit, and says them in one line on stderr (`--quiet`: not). In Python: `openutau.bake(..., dropped=True)` and
   `bake_part(...).dropped`; without `dropped=True` the report of `bake` has the keys it had.
