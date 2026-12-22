@@ -19,6 +19,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.signal import resample_poly
 
+from .._measure import clicks  # noqa: F401  (it moved; the name stays here)
 from . import _en as en
 
 HOP = 220
@@ -299,13 +300,6 @@ def breaths(y: np.ndarray, sr: int, notes: list[Sung], tr=None) -> dict:
         "median_db": round(float(np.median(out)), 1) if out else None,
         "loudest_db": round(float(np.max(out)), 1) if out else None,
     }
-
-
-def clicks(y: np.ndarray, sr: int) -> int:
-    d2 = np.abs(np.diff(y, 2))
-    w = int(0.02 * sr)
-    loc = np.sqrt(np.convolve(d2**2, np.ones(w) / w, "same")) + 1e-5
-    return int(((d2 > 10 * loc) & (d2 > 0.03)).sum())
 
 
 # ---------------------------------------------------------------- the voice inside a mix
