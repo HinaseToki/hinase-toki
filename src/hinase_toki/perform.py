@@ -1034,6 +1034,11 @@ class _Engine:
         s = self.part(beat)
         return self.strength * next((g for g, p in zip(self.gets, self.parts) if p is s), 1.0)
 
+    def asks(self, name: str, beat: float) -> bool:
+        """Whether a person set this element, in the whole song (also laid over the style) or in this part of it."""
+        laid = (self.want.style or {}).get("elements", {})
+        return name in self.want.elements or name in laid or name in self.part(beat)
+
     def of_style(self, name: str, beat: float) -> float:
         """An element at a beat as a share of what the named style has of it at strength 1 (1: the style's numbers as
         they are; an element set by a person, with `--set` or laid over the style, more or less than that). An
@@ -1601,8 +1606,11 @@ class _StyledLine(_Line):
 
     def vib(self, k: int) -> dict[str, Any]:
         """The style's vibrato on the notes it holds long enough; every other long note is sung straight (0), not
-        with the voice's own late vibrato. At no strength the voice is left alone."""
+        with the voice's own late vibrato. At no strength the voice is left alone. Where a style has none (`depth` 0)
+        and a person asks for the element, it is the manner's."""
         depth, (_, beat, dur, _) = self.eng.block("pitch", "vib").get("depth"), self.at(k)
+        if not depth and self.eng.asks("vibrato", beat):
+            depth = None
         if depth is None or not self.eng.amount("vibrato", beat):
             out = super().vib(k)
         else:  # whether there is one is asked of the style's own depth, not of a note's drawn share of it

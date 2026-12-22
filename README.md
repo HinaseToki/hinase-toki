@@ -51,7 +51,7 @@ toki sing song.ust -o vocal.wav
 # feel: lead at 0.7 (chosen from the song: 128 bpm, notes of 0.31 s, A3-D5; 5 sections, 2 sung out, ...)
 toki sing song.ust -o vocal.wav --feel husky          # a manner: close lead rock bright sweet clear husky shout
 toki sing song.ust -o vocal.wav --feel shout:0.5      # and how strongly, 0..1
-toki sing song.ust -o vocal.wav --feel shout@2        # the fuller style of revision 2 (its numbers are untuned yet)
+toki sing song.ust -o vocal.wav --feel shout@2        # the fuller style of revision 2 (set by measurement, not yet by ear)
 toki sing song.ust -o vocal.wav --feel plain          # the voice alone: the sound before 17.0
 ```
 

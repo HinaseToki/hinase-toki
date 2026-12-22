@@ -63,19 +63,20 @@ The strength (0..1) scales every element of the manner at once (all but `breath`
 as it was: revision 1 stays the default, and `shout` and `shout@1` are the same take. `plain@2` is `plain`;
 `auto@2` lets the engine pick the manner and sings that one as a style.
 
-**The numbers in the styles are untuned starting values.** They come from published measures of singing and from
-estimates. No take has been rendered with them yet, measured or listened to, so nothing is claimed about how they
-sound, and they will change.
+**The numbers in the styles are measured, not judged by ear.** They started from published measures of singing and
+from estimates and were set on takes of Toki 1.5 and Toki 1.6 so that each style meets its own targets there
+([what each reads, and what it does not meet](style-meter.md#what-the-styles-read)). Nobody has listened to them yet,
+so nothing is claimed about how they sound, and they may still change. On another voice they are a starting point.
 
 A manner is eight strengths. A style (`hinase_toki.styles`) starts from them and adds, for each note:
 
 | block | what it is |
 | --- | --- |
-| `model` | what the voice is told: breathiness and voicing (`br`, `voi`, dB), gender (`gen`), tension (`ten`, only on a voice that takes it), consonant speed (`vel`), the vowel's share (`vs`). A note of a quarter second or less keeps its `br`, `voi` and `gen`; tension is made even over a line, as at revision 1 |
+| `model` | what the voice is told: breathiness and voicing (`br`, `voi`, dB), gender (`gen`; no style writes it: neither voice answers to it), tension (`ten`, only on a voice that takes it), consonant speed (`vel`), the vowel's share (`vs`). A note of a quarter second or less keeps its `br`, `voi` and `gen`; tension is made even over a line, as at revision 1 |
 | `tone`, `keep` | the tone keys below (`pres`, `press`, `asp`, `sib`, `pres_hz`), and how much of the loudness they change stays |
 | `slope` | how much more `pres`, `press` and `asp` a note gets for every dB it is asked over the song's middle level, 2 dB at most |
 | `level` | `range` (how wide the song's plan and the lines' arcs are), `fit` (how far a note's sung level is brought to the one asked), `offset` (dB), a line end's `fade` and `fade_s`, the least `art` |
-| `pitch` | the vibrato (`vib`; a long note the style gives none is sung straight, without the voice's own late vibrato), how many notes are scooped into and how (`scoop`), `ovs`, `drop` on line ends, `sharp` on a line's top note, `center` |
+| `pitch` | the vibrato (`vib`; a long note the style gives none is sung straight, without the voice's own late vibrato; `close` has none at all until you ask for one with `--set vibrato=0.4`), how many notes are scooped into and how (`scoop`), `ovs`, `drop` on line ends, `sharp` on a line's top note, `center` |
 | `time` | `late` (a line starts late, out of the rest before it), `late_mid` (how much of `timing` is kept inside a line; 0.3 where it is not said and the voice takes tension), `on` |
 | `rough` | how much, which kind, on how many notes, for how long |
 | `parts` | how much of `model` and `tone` the soft, middle, sung-out and last parts of the song get |

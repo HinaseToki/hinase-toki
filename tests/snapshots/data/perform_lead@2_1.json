@@ -22,14 +22,14 @@
     "to": 22.5,
     "kind": "mid",
     "scale": 0.9,
-    "level": -6.3
+    "level": -3.1
    },
    {
     "from": 22.5,
     "to": 29.5,
     "kind": "out",
     "scale": 1.0,
-    "level": -1.4
+    "level": -0.7
    }
   ],
   "notes": [
@@ -37,95 +37,95 @@
     "beat": 0.0,
     "lyric": "か",
     "scoop": 0.98,
-    "vib": 0.34,
-    "dyn": -1.5,
+    "vib": 0.29,
+    "dyn": -0.8,
     "scoop_ms": 110.0
    },
    {
     "beat": 1.0,
     "lyric": "ら",
     "late": 4,
-    "vib": 0.33,
-    "dyn": -0.7
+    "vib": 0.28,
+    "dyn": -0.4
    },
    {
     "beat": 2.0,
     "lyric": "と",
     "late": 4,
-    "dyn": 3.0
+    "dyn": 1.6
    },
    {
     "beat": 2.5,
     "lyric": "あ",
-    "dyn": -2.0
+    "dyn": -1.0
    },
    {
     "beat": 3.0,
     "lyric": "わ",
     "fall": 0.22,
     "fade": 2.4,
-    "vib": 0.37,
-    "dyn": 0.9,
+    "vib": 0.31,
+    "dyn": 0.4,
     "rough": 0.05
    },
    {
     "beat": 6.0,
     "lyric": "て",
     "scoop": 0.98,
-    "vib": 0.35,
-    "dyn": 5.0,
+    "vib": 0.29,
+    "dyn": 3.2,
     "rough": 0.05,
     "scoop_ms": 110.0
    },
    {
     "beat": 7.0,
     "lyric": "な",
-    "dyn": 3.6
+    "dyn": 2.0
    },
    {
     "beat": 7.5,
     "lyric": "す",
     "late": 3,
-    "dyn": 1.4
+    "dyn": 0.7
    },
    {
     "beat": 8.0,
     "lyric": "ぼ",
-    "vib": 0.34,
-    "dyn": 2.8
+    "vib": 0.29,
+    "dyn": 1.5
    },
    {
     "beat": 9.0,
     "lyric": "く",
     "fall": 0.1,
     "fade": 2.4,
-    "vib": 0.34,
-    "dyn": -3.7
+    "vib": 0.29,
+    "dyn": -2.1
    },
    {
     "beat": 17.0,
     "lyric": "な",
     "scoop": 1.05,
-    "dyn": -4.5,
+    "dyn": -2.7,
     "scoop_ms": 110.0
    },
    {
     "beat": 17.5,
     "lyric": "く",
-    "dyn": -4.1
+    "dyn": -2.4
    },
    {
     "beat": 18.0,
     "lyric": "て",
     "late": 6,
-    "vib": 0.37,
-    "dyn": 1.7
+    "vib": 0.31,
+    "dyn": 0.9
    },
    {
     "beat": 19.0,
     "lyric": "か",
-    "vib": 0.37,
-    "dyn": 0.9
+    "vib": 0.32,
+    "dyn": 0.4
    },
    {
     "beat": 20.0,
@@ -133,35 +133,35 @@
     "late": 5,
     "fall": 0.16,
     "fade": 2.4,
-    "vib": 0.33,
-    "dyn": 1.4,
+    "vib": 0.28,
+    "dyn": 0.7,
     "rough": 0.05
    },
    {
     "beat": 22.5,
     "lyric": "あ",
     "scoop": 0.93,
-    "vib": 0.36,
-    "dyn": 4.6,
+    "vib": 0.31,
+    "dyn": 2.8,
     "rough": 0.05,
     "scoop_ms": 110.0
    },
    {
     "beat": 23.5,
     "lyric": "ら",
-    "dyn": 4.1
+    "dyn": 2.4
    },
    {
     "beat": 24.0,
     "lyric": "わ",
     "late": 4,
-    "dyn": 5.5
+    "dyn": 4.0
    },
    {
     "beat": 24.5,
     "lyric": "と",
-    "vib": 0.42,
-    "dyn": 1.4
+    "vib": 0.36,
+    "dyn": 0.7
    },
    {
     "beat": 25.5,
@@ -169,8 +169,8 @@
     "late": -5,
     "fall": 0.2,
     "fade": 2.4,
-    "vib": 0.35,
-    "dyn": -3.3
+    "vib": 0.3,
+    "dyn": -1.8
    }
   ],
   "engine": {
@@ -191,23 +191,23 @@
     1.008,
     {
      "art": 0.42,
-     "asp": -0.4,
+     "asp": -0.62,
      "br": -0.42,
-     "dyn": -7.8,
+     "dyn": -3.9,
      "fit": 0.7,
-     "pres": 0.17,
-     "press": -0.02,
+     "pres": -0.34,
+     "press": 0.2,
      "rev": 2.0,
      "scoop": 0.98,
      "scoop_ms": 110.0,
      "sib": -0.85,
-     "vib": 0.34,
+     "vib": 0.29,
      "vib_delay": 0.4,
      "vib_grow": 1.3,
      "vib_in": 0.04,
      "vib_out": 0.01,
      "vib_ramp": 1.1,
-     "vib_rate": 5.21
+     "vib_rate": 5.01
     },
     null,
     null
@@ -218,21 +218,21 @@
     1.0,
     {
      "art": 0.42,
-     "asp": -0.66,
+     "asp": -0.76,
      "br": -0.42,
-     "dyn": -6.9,
+     "dyn": -3.4,
      "fit": 0.7,
-     "pres": 0.56,
-     "press": 0.23,
+     "pres": -0.13,
+     "press": 0.34,
      "rev": 2.0,
      "sib": -0.85,
-     "vib": 0.33,
+     "vib": 0.28,
      "vib_delay": 0.315,
      "vib_grow": 1.3,
      "vib_in": 0.074,
      "vib_out": 0.018,
      "vib_ramp": 1.1,
-     "vib_rate": 5.52
+     "vib_rate": 5.32
     },
     null,
     null
@@ -243,11 +243,11 @@
     0.492,
     {
      "art": 0.65,
-     "asp": -1.79,
-     "dyn": -3.2,
+     "asp": -1.38,
+     "dyn": -1.4,
      "fit": 0.7,
-     "pres": 2.26,
-     "press": 1.36,
+     "pres": 0.8,
+     "press": 0.96,
      "rev": 2.0,
      "sib": -0.85,
      "vs": 0.64
@@ -261,11 +261,11 @@
     0.5,
     {
      "art": 0.65,
-     "asp": -0.3,
-     "dyn": -8.1,
+     "asp": -0.61,
+     "dyn": -3.9,
      "fit": 0.7,
-     "pres": 0.02,
-     "press": -0.13,
+     "pres": -0.36,
+     "press": 0.19,
      "rev": 2.0,
      "sib": -0.85,
      "vs": 0.64
@@ -279,24 +279,24 @@
     2.0,
     {
      "art": 0.42,
-     "asp": -1.18,
+     "asp": -1.04,
      "br": -0.42,
-     "dyn": -5.2,
+     "dyn": -2.5,
      "fall": 0.22,
      "fit": 0.7,
-     "pres": 1.34,
-     "press": 0.75,
+     "pres": 0.29,
+     "press": 0.62,
      "rev": 2.0,
      "rough": 0.05,
      "rough_type": 2.0,
      "sib": -0.85,
-     "vib": 0.37,
+     "vib": 0.31,
      "vib_delay": 0.401,
      "vib_grow": 1.3,
      "vib_in": 0.24,
      "vib_out": 0.06,
      "vib_ramp": 1.1,
-     "vib_rate": 5.05
+     "vib_rate": 4.85
     },
     null,
     null
@@ -315,25 +315,25 @@
     1.0,
     {
      "art": 0.42,
-     "asp": -2.47,
+     "asp": -1.94,
      "br": -0.42,
-     "dyn": -0.9,
+     "dyn": 0.4,
      "fit": 0.7,
-     "pres": 2.85,
-     "press": 2.04,
+     "pres": 1.64,
+     "press": 1.52,
      "rev": 2.0,
      "rough": 0.05,
      "rough_type": 2.0,
      "scoop": 0.98,
      "scoop_ms": 110.0,
      "sib": -0.85,
-     "vib": 0.35,
+     "vib": 0.29,
      "vib_delay": 0.285,
      "vib_grow": 1.3,
      "vib_in": 0.086,
      "vib_out": 0.022,
      "vib_ramp": 1.1,
-     "vib_rate": 4.91
+     "vib_rate": 4.71
     },
     null,
     null
@@ -344,11 +344,11 @@
     0.506,
     {
      "art": 0.65,
-     "asp": -2.06,
-     "dyn": -2.3,
+     "asp": -1.6,
+     "dyn": -0.7,
      "fit": 0.7,
-     "pres": 2.67,
-     "press": 1.64,
+     "pres": 1.12,
+     "press": 1.17,
      "rev": 2.0,
      "sib": -0.85,
      "vs": 0.64
@@ -362,11 +362,11 @@
     0.494,
     {
      "art": 0.65,
-     "asp": -1.41,
-     "dyn": -4.4,
+     "asp": -1.22,
+     "dyn": -1.9,
      "fit": 0.7,
-     "pres": 1.7,
-     "press": 0.99,
+     "pres": 0.55,
+     "press": 0.79,
      "rev": 2.0,
      "sib": -0.85,
      "vs": 0.64
@@ -380,21 +380,21 @@
     1.0,
     {
      "art": 0.42,
-     "asp": -1.84,
+     "asp": -1.47,
      "br": -0.42,
-     "dyn": -3.0,
+     "dyn": -1.1,
      "fit": 0.7,
-     "pres": 2.34,
-     "press": 1.42,
+     "pres": 0.93,
+     "press": 1.04,
      "rev": 2.0,
      "sib": -0.85,
-     "vib": 0.34,
+     "vib": 0.29,
      "vib_delay": 0.342,
      "vib_grow": 1.3,
      "vib_in": 0.063,
      "vib_out": 0.016,
      "vib_ramp": 1.1,
-     "vib_rate": 5.33
+     "vib_rate": 5.13
     },
     null,
     null
@@ -405,22 +405,22 @@
     3.0,
     {
      "art": 0.42,
-     "asp": 0.09,
+     "asp": -0.41,
      "br": -0.42,
-     "dyn": -9.4,
+     "dyn": -4.6,
      "fall": 0.1,
      "fit": 0.7,
-     "pres": -0.56,
-     "press": -0.51,
+     "pres": -0.66,
+     "press": -0.02,
      "rev": 2.0,
      "sib": -0.85,
-     "vib": 0.34,
+     "vib": 0.29,
      "vib_delay": 0.296,
      "vib_grow": 1.3,
      "vib_in": 0.482,
      "vib_out": 0.12,
      "vib_ramp": 1.1,
-     "vib_rate": 4.98
+     "vib_rate": 4.78
     },
     null,
     null
@@ -447,11 +447,11 @@
     0.5,
     {
      "art": 0.65,
-     "asp": 0.17,
-     "dyn": -9.7,
+     "asp": -0.38,
+     "dyn": -4.7,
      "fit": 0.7,
-     "pres": -0.69,
-     "press": -0.6,
+     "pres": -0.7,
+     "press": -0.04,
      "rev": 2.0,
      "scoop": 1.05,
      "scoop_ms": 110.0,
@@ -467,11 +467,11 @@
     0.512,
     {
      "art": 0.65,
-     "asp": 0.04,
-     "dyn": -9.3,
+     "asp": -0.48,
+     "dyn": -4.4,
      "fit": 0.7,
-     "pres": -0.49,
-     "press": -0.47,
+     "pres": -0.55,
+     "press": 0.06,
      "rev": 2.0,
      "sib": -0.85,
      "vs": 0.64
@@ -485,21 +485,21 @@
     0.988,
     {
      "art": 0.42,
-     "asp": -1.71,
+     "asp": -1.48,
      "br": -0.42,
-     "dyn": -3.4,
+     "dyn": -1.0,
      "fit": 0.7,
-     "pres": 2.13,
-     "press": 1.28,
+     "pres": 0.95,
+     "press": 1.06,
      "rev": 2.0,
      "sib": -0.85,
-     "vib": 0.37,
+     "vib": 0.31,
      "vib_delay": 0.315,
      "vib_grow": 1.3,
      "vib_in": 0.074,
      "vib_out": 0.018,
      "vib_ramp": 1.1,
-     "vib_rate": 5.14
+     "vib_rate": 4.94
     },
     null,
     null
@@ -510,21 +510,21 @@
     1.01,
     {
      "art": 0.42,
-     "asp": -1.48,
+     "asp": -1.35,
      "br": -0.42,
-     "dyn": -4.2,
+     "dyn": -1.5,
      "fit": 0.7,
-     "pres": 1.8,
-     "press": 1.06,
+     "pres": 0.75,
+     "press": 0.92,
      "rev": 2.0,
      "sib": -0.85,
-     "vib": 0.37,
+     "vib": 0.32,
      "vib_delay": 0.292,
      "vib_grow": 1.3,
      "vib_in": 0.083,
      "vib_out": 0.021,
      "vib_ramp": 1.1,
-     "vib_rate": 5.01
+     "vib_rate": 4.81
     },
     null,
     null
@@ -535,24 +535,24 @@
     1.99,
     {
      "art": 0.42,
-     "asp": -1.65,
+     "asp": -1.46,
      "br": -0.42,
-     "dyn": -3.6,
+     "dyn": -1.1,
      "fall": 0.16,
      "fit": 0.7,
-     "pres": 2.06,
-     "press": 1.23,
+     "pres": 0.91,
+     "press": 1.03,
      "rev": 2.0,
      "rough": 0.05,
      "rough_type": 2.0,
      "sib": -0.85,
-     "vib": 0.33,
+     "vib": 0.28,
      "vib_delay": 0.389,
      "vib_grow": 1.3,
      "vib_in": 0.244,
      "vib_out": 0.061,
      "vib_ramp": 1.1,
-     "vib_rate": 4.95
+     "vib_rate": 4.75
     },
     null,
     null
@@ -571,25 +571,25 @@
     1.0,
     {
      "art": 0.42,
-     "asp": -3.0,
+     "asp": -2.58,
      "br": -0.5,
      "dyn": 1.0,
      "fit": 0.7,
-     "pres": 3.0,
-     "press": 2.5,
+     "pres": 2.0,
+     "press": 2.08,
      "rev": 2.0,
      "rough": 0.05,
      "rough_type": 2.0,
      "scoop": 0.93,
      "scoop_ms": 110.0,
      "sib": -1.0,
-     "vib": 0.36,
+     "vib": 0.31,
      "vib_delay": 0.4,
      "vib_grow": 1.3,
      "vib_in": 0.04,
      "vib_out": 0.01,
      "vib_ramp": 1.1,
-     "vib_rate": 5.21
+     "vib_rate": 5.01
     },
     null,
     null
@@ -600,11 +600,11 @@
     0.508,
     {
      "art": 0.65,
-     "asp": -3.0,
+     "asp": -2.52,
      "dyn": 1.0,
      "fit": 0.7,
-     "pres": 3.0,
-     "press": 2.5,
+     "pres": 2.0,
+     "press": 2.02,
      "rev": 2.0,
      "sib": -1.0,
      "vs": 0.64
@@ -621,7 +621,7 @@
      "asp": -3.0,
      "dyn": 1.0,
      "fit": 0.7,
-     "pres": 3.0,
+     "pres": 2.0,
      "press": 2.5,
      "rev": 2.0,
      "sib": -1.0,
@@ -636,21 +636,21 @@
     0.99,
     {
      "art": 0.42,
-     "asp": -3.0,
+     "asp": -2.08,
      "br": -0.5,
      "dyn": 0.4,
      "fit": 0.7,
-     "pres": 3.0,
-     "press": 2.5,
+     "pres": 1.62,
+     "press": 1.58,
      "rev": 2.0,
      "sib": -1.0,
-     "vib": 0.42,
+     "vib": 0.36,
      "vib_delay": 0.299,
      "vib_grow": 1.3,
      "vib_in": 0.08,
      "vib_out": 0.02,
      "vib_ramp": 1.1,
-     "vib_rate": 4.97
+     "vib_rate": 4.77
     },
     null,
     null
@@ -661,22 +661,22 @@
     4.01,
     {
      "art": 0.42,
-     "asp": -1.69,
+     "asp": -1.4,
      "br": -0.5,
-     "dyn": -4.0,
+     "dyn": -1.8,
      "fall": 0.2,
      "fit": 0.7,
-     "pres": 2.03,
-     "press": 1.19,
+     "pres": 0.6,
+     "press": 0.9,
      "rev": 2.0,
      "sib": -1.0,
-     "vib": 0.35,
+     "vib": 0.3,
      "vib_delay": 0.391,
      "vib_grow": 1.3,
      "vib_in": 0.644,
      "vib_out": 0.161,
      "vib_ramp": 1.1,
-     "vib_rate": 5.36
+     "vib_rate": 5.16
     },
     null,
     null

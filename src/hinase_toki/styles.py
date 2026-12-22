@@ -10,8 +10,14 @@ what is told to the model on every note (breathiness, tension, ...), how the sun
 pressed voice, ...), how wide the levels spread and which gestures are sung. It is used only when revision 2 is
 asked for (`--feel shout@2`, `rev: 2` in a feel file).
 
-Every number here is an untuned starting value: chosen from published measures and estimates, not yet tried on a
-render, measured or heard. They will change.
+The numbers started from published measures and estimates and were then set by the style bench (tools/style_bench.py)
+on takes of two voices, Toki 1.5 and Toki 1.6: each the smallest move that meets the style's targets there with room
+to spare (docs/style-meter.md, "What the styles read"). That is measured, not judged by ear: nobody has listened to
+them yet, so nothing is said of how they sound, and they may still change.
+
+No style writes `gen`: neither voice answers to it (0.2 moves no formant; docs/data/README.md). A style may still say
+it, for a voice that does. Breathiness (`br`) past 4 dB added nothing either: the curve is then at the end of what the
+voices were trained on, so a style that needs more air than that takes a little of the `breathy` rough voice.
 
 One entry (every block may be left out; the numbers are those at strength 1):
 
@@ -28,7 +34,7 @@ One entry (every block may be left out; the numbers are those at strength 1):
   level     range: x on the song's plan and on the lines' arcs; fit: how far a note's level is brought to what was
             asked (0..1); offset: dB; fade, fade_s: a line end's fade (dB) and its length (s); art: the least a
             consonant is articulated (0..1)
-  pitch     vib: depth (semitones each way), rate (Hz), delay (s), min_dur (s), at (0..1), grow, ramp (x),
+  pitch     vib: depth (semitones each way; 0: none), rate (Hz), delay (s), min_dur (s), at (0..1), grow, ramp (x),
             lvib (dB); scoop: share of the notes, cents, ms; ovs: cents past the note after a leap of `leap`
             semitones `way` (down, up, both); drop: share of the line ends, cents, ms; center: limit (semitones),
             min_dur (s); sharp: cents on a line's top note
@@ -117,6 +123,7 @@ _TARGET = ("measure", "min", "max", "must", "abs", "control", "guard")
 
 _SLOPE = dict(pres=0.45, press=0.30, asp=-0.30)
 _PARTS = dict(soft=0.6, mid=0.85, out=1.0, last=1.1)
+_WHOLE = dict(soft=1.0, mid=1.0, out=1.0, last=1.0)  # a voice that is no less breathy in a verse
 _GUARDS = dict(cer=0.09, pitch_cents=50, mos=None)  # mos None: the band of the calibration
 
 
@@ -134,12 +141,12 @@ STYLES: dict[str, dict[str, Any]] = {
     "lead": dict(
         base="lead",
         about="carrying the song: a little forward, a full vibrato on the held notes",
-        model=dict(br=-0.5, voi=0.0, gen=0.0, ten=0.0, vel=1.0, vs=0.0),
-        tone=dict(pres=1.0, press=0.5, asp=-1.0, sib=-1.0),
+        model=dict(br=-0.5, voi=0.0, ten=0.0, vel=1.0, vs=0.0),
+        tone=dict(pres=0.0, press=0.5, asp=-1.0, sib=-1.0),
         slope=_SLOPE,
-        level=dict(range=1.0, fit=0.7, offset=0.0),
+        level=dict(range=0.5, fit=0.7, offset=0.0),
         pitch=dict(
-            vib=dict(depth=0.40, rate=5.2, delay=0.35, min_dur=0.5, grow=1.3, ramp=1.1),
+            vib=dict(depth=0.34, rate=5.0, delay=0.35, min_dur=0.5, grow=1.3, ramp=1.1),
             scoop=dict(share=0.22, cents=100, ms=110),
             ovs=dict(cents=30, leap=4, way="down"),
         ),
@@ -160,15 +167,16 @@ STYLES: dict[str, dict[str, Any]] = {
     "sweet": dict(
         base="sweet",
         about="soft-edged: a slack, airy voice, scoops and fades",
-        model=dict(br=2.5, voi=-1.0, gen=0.03, ten=-2.0, vel=1.0, vs=0.0),
-        tone=dict(pres=-2.0, press=-3.0, asp=3.0, sib=-2.0),
+        model=dict(br=3.0, voi=-1.0, ten=-2.0, vel=1.0, vs=0.0),
+        tone=dict(pres=-1.5, press=-3.5, asp=3.0, sib=-2.0),
         slope=_SLOPE,
-        level=dict(range=0.75, fit=0.7, offset=0.0, fade=6.0, fade_s=0.2),
+        level=dict(range=0.4, fit=0.7, offset=0.0, fade=6.0, fade_s=0.2),
         pitch=dict(
             vib=dict(depth=0.32, rate=4.9, delay=0.42),
             scoop=dict(share=0.35, cents=80, ms=160),
         ),
-        time=dict(on=45),
+        time=dict(on=60),
+        rough=dict(amount=0.2, kind="breathy", spread=1.0),
         parts=_PARTS,
         mix=dict(ratio=2.0, follow=0.6),
         targets=[
@@ -180,15 +188,17 @@ STYLES: dict[str, dict[str, Any]] = {
             _t("release_fade", 3.0, control="fade"),
         ],
         guards=_GUARDS,
+        # its tension does part of the tone
+        per_voice={"toki-1.6": dict(tone=dict(pres=-1.2, press=-2.0))},
     ),
     "bright": dict(
         base="bright",
         about="open and forward: little air, a quick shallow vibrato",
-        model=dict(br=-2.0, voi=0.0, gen=0.08, ten=0.0, vel=1.1, vs=0.0),
-        tone=dict(pres=4.0, press=3.0, asp=-2.0, sib=-3.0),
+        model=dict(br=-0.5, voi=0.0, ten=0.0, vel=1.0, vs=0.0),
+        tone=dict(pres=4.0, press=3.5, asp=-3.0, sib=-3.0),
         slope=_SLOPE,
-        level=dict(range=0.9, fit=0.7, offset=0.0),
-        pitch=dict(vib=dict(depth=0.28, rate=5.7), scoop=dict(share=0.15, cents=80, ms=90)),
+        level=dict(range=0.4, fit=0.7, offset=0.0),
+        pitch=dict(vib=dict(depth=0.28, rate=5.6), scoop=dict(share=0.15, cents=80, ms=90)),
         rough=dict(amount=0.0),
         parts=_PARTS,
         mix=dict(ratio=2.0, follow=0.6),
@@ -204,16 +214,17 @@ STYLES: dict[str, dict[str, Any]] = {
     "rock": dict(
         base="rock",
         about="over a loud band: pressed and forward, a growl on the top notes, dropped line ends",
-        model=dict(br=-1.5, voi=0.0, gen=0.0, ten=0.0, vel=1.15, vs=0.0),
+        elements=dict(dynamics=0.6),
+        model=dict(br=-1.5, voi=0.0, ten=0.0, vel=1.15, vs=0.0),
         tone=dict(pres=4.0, press=4.0, asp=-1.0, sib=-2.0),
         slope=_SLOPE,
-        level=dict(range=0.7, fit=0.85, offset=0.0),
+        level=dict(range=0.25, fit=0.85, offset=0.0),
         pitch=dict(
             vib=dict(depth=0.50, delay=0.45, min_dur=0.6),
             scoop=dict(share=0.25, cents=150, ms=110),
             drop=dict(share=1.0, cents=300, ms=200),
         ),
-        rough=dict(amount=0.5, kind="growl", spread=0.0),
+        rough=dict(amount=0.45, kind="growl", spread=0.0),
         parts=_PARTS,
         mix=dict(ratio=2.5, follow=0.6),
         targets=[
@@ -233,13 +244,13 @@ STYLES: dict[str, dict[str, Any]] = {
     "shout": dict(
         base="shout",
         about="sung out hard: bright and forward, near one level",
-        elements=dict(vibrato=0.25, dynamics=0.6),
-        model=dict(br=-3.0, voi=0.0, gen=0.08, ten=0.0, vel=1.2, vs=0.05),
+        elements=dict(vibrato=0.25, dynamics=0.4),
+        model=dict(br=0.0, voi=0.0, ten=0.0, vel=1.0, vs=0.05),
         options=dict(attack=0.05),
         tone=dict(pres=4.0, press=4.0, asp=-3.0, sib=-3.0),
         slope=_SLOPE,
         keep=0.5,
-        level=dict(range=0.55, fit=0.9, offset=0.0),
+        level=dict(range=0.35, fit=0.9, offset=0.0),
         pitch=dict(
             vib=dict(depth=0.15, rate=5.4, delay=0.7, min_dur=0.8, grow=1.0, ramp=1.1, lvib=0.0),
             scoop=dict(share=0.20, cents=120, ms=90),
@@ -248,15 +259,16 @@ STYLES: dict[str, dict[str, Any]] = {
         ),
         time=dict(late=0, late_mid=0.0, on=0),
         rough=dict(amount=0.25, kind="hoarse", spread=0.0, span=0.0),
-        parts=_PARTS,
+        parts=dict(soft=0.8, mid=0.95, out=1.0, last=1.1),
         mix=dict(ratio=2.5, follow=0.6),
         targets=[
             _t("presence", 3.0, must=True, control="pres"),
             # its own spread, not a share of plain's: on a score without dynamics plain has none (1.7 dB)
             _t("level_range", most=6.0, must=True, abs=True, control="range"),
             _t("h1h2", most=-2.5, control="press"),
-            # its own: plain's is at 14 ms, there is no 10 ms to take off
-            _t("attack", most=15, abs=True, control="attack"),
+            # its own: plain's is at 14 to 17 ms, there is no 10 ms to take off. Nothing the engine has moves it (the
+            # `attack` option is the pitch's): that is `atk`'s to do, which is not made yet (`STAGE_B`)
+            _t("attack", most=15, abs=True, control="atk"),
             _t("hnr", 15.0, abs=True, control="rough"),
             _t("noise_rel", most=-2.0, control="asp"),
         ],
@@ -265,13 +277,14 @@ STYLES: dict[str, dict[str, Any]] = {
     "close": dict(
         base="close",
         about="at the ear: slack and airy, soft onsets, lines a little late",
-        model=dict(br=3.0, voi=-2.0, gen=0.0, ten=-3.0, vel=1.0, vs=0.0),
+        model=dict(br=4.0, voi=-1.0, ten=-3.0, vel=1.0, vs=0.0),
         tone=dict(pres=-4.0, press=-4.0, asp=5.0, sib=-3.0),
         slope=_SLOPE,
-        level=dict(range=0.6, fit=0.7, offset=-2.0),
-        pitch=dict(vib=dict(depth=0.12)),
+        level=dict(range=0.45, fit=0.7, offset=0.0),
+        pitch=dict(vib=dict(depth=0.0)),  # straight: the voice's own late vibrato is left out too
         time=dict(late=20, on=60),
-        parts=_PARTS,
+        rough=dict(amount=0.25, kind="breathy", spread=1.0),
+        parts=_WHOLE,
         mix=dict(ratio=2.0, follow=0.6),
         targets=[
             _t("presence", most=-2.5, must=True, control="pres"),
@@ -282,15 +295,17 @@ STYLES: dict[str, dict[str, Any]] = {
             _t("loudness", -3.0, -1.0, control="offset"),
         ],
         guards=_GUARDS,
+        # its tension does part of the tone
+        per_voice={"toki-1.6": dict(tone=dict(pres=-2.5, press=-2.0), rough=dict(amount=0.2))},
     ),
     "clear": dict(
         base="clear",
         about="every word plain: hardly any air, straight notes on the grid",
         elements=dict(timing=0.1),
-        model=dict(br=-2.5, voi=0.0, gen=0.0, ten=0.0, vel=1.0, vs=-0.04),
+        model=dict(br=-2.5, voi=0.0, ten=0.0, vel=1.0, vs=-0.04),
         tone=dict(pres=1.5, press=1.0, asp=-4.0, sib=0.0),
         slope=_SLOPE,
-        level=dict(range=0.8, fit=0.7, offset=0.0, art=1.0),
+        level=dict(range=0.5, fit=0.7, offset=0.0, art=1.0),
         pitch=dict(scoop=dict(share=0.03), center=dict(limit=0.35, min_dur=0.25)),
         time=dict(late_mid=0.0),
         parts=_PARTS,
@@ -308,14 +323,14 @@ STYLES: dict[str, dict[str, Any]] = {
     "husky": dict(
         base="husky",
         about="a breathy, hoarse voice on every note",
-        model=dict(br=5.0, voi=-3.0, gen=0.0, ten=-2.0, vel=1.0, vs=0.0),
+        model=dict(br=4.0, voi=-3.0, ten=-2.0, vel=1.0, vs=0.0),
         tone=dict(pres=-4.0, press=-4.0, asp=6.0, sib=-1.0),
-        slope=_SLOPE,
-        level=dict(range=0.8, fit=0.7, offset=-3.0),
+        slope={**_SLOPE, "press": 0.0},
+        level=dict(range=0.5, fit=0.7, offset=-0.5),
         pitch=dict(vib=dict(depth=0.35)),
         time=dict(on=45),
-        rough=dict(amount=0.35, kind="hoarse", spread=1.0),
-        parts=_PARTS,
+        rough=dict(amount=0.45, kind="hoarse", spread=1.0),
+        parts=_WHOLE,
         mix=dict(ratio=2.0, follow=0.6),
         targets=[
             _t("hnr", most=-6.0, must=True, control="br"),

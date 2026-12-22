@@ -13,15 +13,16 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   and husky. A style (`hinase_toki.styles`) says what the voice is told on each note, the tone, how it follows the
   level, the level's range, the gestures, their share of the notes, the timing and the rough voice; `style:` in a
   feel file lays your own values over it. What it writes stays inside `styles.limits()` and the curves' trained
-  range; what a score holds wins. **Its numbers are untuned starting values: nothing has been rendered,
-  measured or heard with them.** Without `@2` nothing changes: the default is revision 1, value for value.
+  range; what a score holds wins. **Its numbers were set by measurement on Toki 1.5 and Toki 1.6, not by ear:
+  nobody has listened to them yet** (docs/style-meter.md, "What the styles read", with what is not met). Without `@2` nothing changes: the default is revision 1, value for value.
   The phrase is then finished in the order tone, consonants, level, the level measured again after it is moved.
   A performed score saved as a `.toki.yaml` keeps the voice's options its style asked for (`style_options`), and
   `retake(score=, feel="shout@2")` sings its phrase with them.
   A note is asked at most 1 dB over its part's level (over 0 where the part lies under it), so that one high
   note no longer has the ceiling turn the whole song down (by up to 3 dB on the meter's bench); a styled song is
   held under the ceiling between its samples too; and after a phrase's last vowel the level only falls
-  (`_curves.let_go`: a breath let out into the rest is sound where nothing is sung).
+  (`_curves.let_go`: a breath let out into the rest is sound where nothing is sung), and a long, high last note that
+  the voice sings on for a quarter second into the rest ends where it is written to.
 - `toki style check SCORE --feel NAME@2`: the score sung plain and in the style, and the style's targets on the
   difference (met, missed, not measured).
 - Note expression `scoop_ms` (how long a scoop takes, 160 ms where it is left out), and `keep` and `rev`, which the
@@ -136,6 +137,8 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   `scoop`, `kobushi`, `flip`, `ovs`, `port`): a line's end dropped by 300 cents read as one every time. What goes
   2.5 semitones past the pitch asked still is one. `--mend` and `--refine` count squeaks the same way, so they may
   keep a phrase that they used to sing again for such a fall.
+- With the song's plan at hand, neither is a leap that is on its way within 60 ms of the seam of two notes sung on
+  without a rest, where the voice does what the plan says and is between the two notes.
 
 ### Sound changes
 - **`toki song` and `toki cover` mix around what the performed score asks.** The voice's levelling and compression

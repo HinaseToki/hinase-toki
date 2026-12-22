@@ -281,7 +281,7 @@ def test_an_edited_line_of_a_saved_file_is_used(tmp_path):
     path = tmp_path / "take.feel.yaml"
     text = sung("shout@2").explain()
     path.write_text(
-        text.replace("scoop: 1.18, vib: 0, dyn: -0.6, scoop_ms: 90", "scoop: 0.5, vib: 0, dyn: -0.6, scoop_ms: 60"),
+        text.replace("scoop: 1.18, vib: 0, dyn: -0.3, scoop_ms: 90", "scoop: 0.5, vib: 0, dyn: -0.3, scoop_ms: 60"),
         encoding="utf-8",
     )
     n = sung(path).score[0]
@@ -614,7 +614,8 @@ def test_who_wrote_a_value_is_in_the_phrases_name(tmp_path):
     from hinase_toki.plan import phrase_key
 
     v = voice_16(tmp_path / "voice")
-    s = v.perform(toki.Score([N("か", 60, 1), N("ら", 62, 1), N("あ", 65, 2)], 120), "bright@2", seed=1).score
+    feel = {"feel": "rock@2", "style": {"model": {"gen": 0.08}}}
+    s = v.perform(toki.Score([N("か", 60, 1), N("ら", 62, 1), N("あ", 65, 2)], 120), feel, seed=1).score
     keys = {}
     for free in (None, "br", "vel", "gen"):
         rows = [n.replace(**{free: n.expr[free]}) if free in n.expr else n for n in s]
@@ -826,8 +827,8 @@ HELD = toki.Score([N("か", 60, 2), N("ら", 64, 2), N("と", 67, 2), N("あ", 6
 @pytest.mark.parametrize(
     "feel, deep",
     [
-        ("close:0.5@2", 0.06),
-        ("close:0.3@2", 0.036),
+        ("sweet:0.5@2", 0.16),
+        ("sweet:0.3@2", 0.096),
         ({"feel": "close:0.5@2", "style": {"pitch": {"vib": {"depth": 1.0}}}}, 0.5),
         ({"feel": "shout:0.3@2", "style": {"pitch": {"vib": {"depth": 1.0}}}}, 0.3),
     ],
@@ -846,10 +847,24 @@ def equal(bpm, beats):
 
 @pytest.mark.parametrize(
     "name, bpm, beats",
-    [("rock", 100, 1), ("sweet", 100, 1), ("close", 100, 1), ("shout", 75, 1), ("shout", 150, 2), ("lead", 180, 1.5)],
+    [("rock", 100, 1), ("sweet", 100, 1), ("husky", 100, 1), ("shout", 75, 1), ("shout", 150, 2), ("lead", 180, 1.5)],
 )
 def test_a_note_just_as_long_as_the_style_holds_one_from_gets_the_vibrato(name, bpm, beats):
     assert min(n.expr["vib"] for n in notes(sung(f"{name}@2", equal(bpm, beats)))) > 0
+
+
+def test_a_style_sung_straight_has_a_vibrato_when_a_person_asks_for_one():
+    """close has none of its own (`depth` 0): `--set vibrato` gives the manner's, more of it for more."""
+    s = equal(100, 2)
+    deep = [
+        np.mean([n.expr["vib"] for n in notes(sung({"feel": "close@2", "elements": {"vibrato": v}}, s))])
+        for v in (0.0, 0.3, 0.9)
+    ]
+    assert deep[0] == 0.0 < deep[1] < deep[2]
+    assert not any(n.expr["vib"] for n in notes(sung("close@2", s)))
+    last = {"from": 12, "to": 24, "kind": "mid", "vibrato": 0.5}
+    part = sung({"feel": "close@2", "sections": [{"from": 0, "to": 12, "kind": "mid"}, last]}, equal(100, 1))
+    assert {bool(n.expr["vib"]) for n in notes(part)} == {True, False}
 
 
 @pytest.mark.parametrize("bpm, beats", [(80, 1 / 3), (180, 0.75), (120, 0.5)])
@@ -881,11 +896,11 @@ def test_a_styles_consonant_speed_reaches_the_first_consonant_and_is_eased(tmp_p
 
     v = voice_15(tmp_path / "voice")
     rows = [N("か", 60, 1), N("ら", 64, 1), N("と", 67, 1), N.rest(1), N("か", 67, 1), N("か", 62, 1), N("ら", 62, 2)]
-    plan = v.plan(toki.Score(rows, 120), feel="shout@2", seed=2)
+    plan = v.plan(toki.Score(rows, 120), feel="rock@2", seed=2)
     for p in plan.phrases:
         feeds, _ = _voice_for(v._engine, p, plan).conditions(p._plan, plan.options)
         vel, at, pl = feeds["velocity"][0], 0, p._plan
-        assert np.abs(np.diff(vel)).max() < 0.03  # 0.2 over nine frames
+        assert np.abs(np.diff(vel)).max() < 0.03  # 0.15 over nine frames
         for ph, n, k in zip(pl.ph, pl.durs, pl.ph_note):
             if pl.notes[k].midi is not None and n > 10:
                 assert vel[at : at + n].max() == pytest.approx(pl.notes[k].expr["vel"], abs=1e-3), (ph, k)
@@ -898,12 +913,12 @@ def test_a_consonant_speed_a_person_wrote_is_not_held_and_not_added_to(tmp_path)
     v = voice_15(tmp_path / "voice")
     s = toki.Score([N("か", 60, 1), N("ら", 62, 1, vel=2.4), N("と", 64, 1), N("あ", 65, 1)], 120)
     peak = {}
-    for feel in ("shout@2", "plain"):
+    for feel in ("rock@2", "plain"):
         plan = v.plan(s, feel=feel, seed=2)
         p = plan.phrases[0]
         feeds, _ = _voice_for(v._engine, p, plan).conditions(p._plan, plan.options)
         peak[feel] = float(feeds["velocity"].max())
-    assert peak["shout@2"] == pytest.approx(peak["plain"]) == pytest.approx(2.4)
+    assert peak["rock@2"] == pytest.approx(peak["plain"]) == pytest.approx(2.4)
 
 
 # ---------------------------------------------------------------- the format, once more
@@ -1096,6 +1111,16 @@ def test_a_breath_the_voice_lets_out_after_its_last_vowel_is_not_heard_and_a_rel
     falls, ph, durs = _release([(-0.2, 0.0), (0.0, 0.0), (0.2, -40.0), (0.3, -60.0)])
     assert np.array_equal(let_go(falls, ph, durs), falls)
     assert let_go(y, ["a", "a"], durs) is y  # no rest at its end
+
+
+def test_a_last_note_the_voice_sings_on_into_the_rest_ends_where_it_is_written_to():
+    """A long C5 at a line's end, both voices: a quarter second at full level after the note was over."""
+    y, ph, durs = _release([(-0.2, 0.0), (0.24, 0.0), (0.3, -60.0)])
+    out = let_go(y, ph, durs)
+    assert _at(y, 0.15) > -2.0 and _at(out, 0.14) < -34.0 and _at(out, 0.04) > -16.0  # down, and not cut off
+    assert np.array_equal(out[: 20 * HOP - 441], y[: 20 * HOP - 441])
+    quiet = (y * 1e-5).astype(np.float32)  # nothing that can be heard
+    assert np.array_equal(let_go(quiet, ph, durs), quiet)
 
 
 def test_only_a_styled_phrase_lets_go(performer, monkeypatch):
