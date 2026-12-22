@@ -1,0 +1,156 @@
+# The style meter: what a way of singing changes, in numbers
+
+A way of singing (a manner, `--feel shout`) is only worth having when it can be heard, and what can be heard can
+be measured. The meter measures a take; the bench sings the same score plain and styled with the same seed and
+says what moved; the listening page asks a person. None of the three changes how anything is sung.
+
+Nothing here has been measured on the real voices yet. The noise bands every threshold leans on are filled by
+the calibration below ([docs/data](data/README.md) says so until then).
+
+## The meter (`hinase_toki._measure`)
+
+numpy only, no model. It reads the audio, the pitch that was asked (the plan's f0) and the plan's phoneme times.
+
+```python
+from hinase_toki import _measure as ms
+
+song = voice.sing(score, feel="plain", seed=1)
+plain = ms.measure(song.audio, song.plan, None, score)  # {"notes": [...], "take": {...}}
+styled = ms.measure(other.audio, other.plan, None, other.plan.performance.score)
+ms.paired(styled, plain)  # the per-note differences' medians
+```
+
+A note's measures are taken on its vowel, over 30 to 90 % of the note. Levels are dB of the mean square.
+
+| measure | what it is |
+| --- | --- |
+| `presence` | harmonic level at 2-5 kHz minus harmonic level under 1 kHz |
+| `harm`, `noise` | harmonic and noise level in 0.1-1, 1-2, 2-4, 4-8 and 8-12 kHz |
+| `low` | level under 250 Hz minus level at 250 Hz-1 kHz |
+| `air` | level at 6-12 kHz minus level under 1 kHz |
+| `sibilance` | level at 5-10 kHz on s, sh, ts, ch |
+| `h1h2`, `h1a3` | the first harmonic minus the second; minus the strongest harmonic at 2.5-3.5 kHz |
+| `hnr`, `cpp` | harmonics-to-noise ratio and cepstral peak prominence, on a note's steady stretch (the pitch moving under 1 semitone a second, 60 ms or more) |
+| `noise_hi` | noise level at 2-8 kHz |
+| `jitter`, `shimmer`, `sub`, `am` | cycle-to-cycle change of period and level (%), energy between the harmonics (dB), the level's movement at 30-80 Hz |
+| `attack`, `release` | ms from 10 to 90 % of the level at a line's start, from 90 to 10 % at its end (one value a millisecond) |
+| `level`, `level_sd`, `level_range` | a note's level; the notes' spread: sd, and 10th to 90th percentile |
+| `follows_res` | the median absolute rest of sung against asked note level |
+| `loudness`, `crest` | K-weighted loudness of the sung notes (LUFS without the gates); peak over level |
+| `vib_recall`, `vib_share` | the share of the notes a vibrato was asked of (of all notes of 0.5 s or more) on which one was found |
+| `vib_rate`, `vib_cents`, `vib_delay`, `lvib` | its rate (Hz), extent (cents each way), start (s into the note) and the level's swing at that rate (dB each way) |
+| `scoop`, `scoop_share` | cents a note comes in under where it settles; the share of notes that do by 40 cents or more |
+| `gesture_gain`, `gesture_r` | the styled take's pitch less the plain take's, against the gesture asked: the share of it that was sung, and the correlation |
+| `formant` | how far up the frequency axis the styled take's harmonic envelope lies from the plain take's, % |
+| `late`, `onset_sd` | ms a vowel starts after its note (the plan's phoneme times); the spread over the notes |
+| `leaks`, `clicks`, `rest_noise` | sound in the rests, samples that jump, the rests' level under the voice |
+| `high_ok` | a note at A5 or above: the harmonics stand at the pitch asked (a comb, not a pitch tracker) |
+| `off` | cents the steady part of a note sits from the note |
+
+Every measure reads back a value planted in a made-up signal before it may gate anything
+(`tests/test_measure.py`): levels within 0.5 dB, pitch within 5 cents, rates within 0.2 Hz, the formant shift
+within 0.7 %, rise times within 3 ms, and every planted vibrato of 20 cents or more each way is found.
+
+What to know when reading the numbers:
+
+- **Noise** is not what the harmonic mask leaves. Between close harmonics the mask never closes, and a 46 ms
+  window's side lobes lie only 30 to 50 dB under a harmonic, so a clean voice would read as noisy. The noise is
+  read from a second, longer spectrum (93 ms, a window whose side lobes lie 92 dB down) as the level of the bins
+  away from every harmonic. `hnr` built on it reads planted ratios from 5 to 40 dB within 0.2 dB. On a note with
+  a wide vibrato the upper harmonics smear into those bins: there `noise` at 4 kHz and up reads high in both
+  takes.
+- **`formant`** needs each vowel on several pitches. One note knows its envelope only at its harmonics, and a
+  shift of 3 % read from one pitch comes out anywhere from 2 to 4 %. The notes of one vowel are laid into one
+  envelope, alike for both takes; `formant_pitches` in the result says how many pitches a vowel had. Bench B is
+  built for it (every vowel on three pitches); with eight pitches a planted shift is read within 0.2 %.
+- **`scoop`** counts a way in from the note before that reaches into the vowel as well as a scoop that was
+  asked. Compare it with the plain take's.
+- **A vibrato** has to hold a cycle and a half in the late part of the note, be mostly one sine, and reach 10
+  cents each way. The plain voice gives a long note a gentle vibrato by itself (the `vibrato` option), which
+  the meter finds: `vib_share` of a plain take is not 0.
+- **`gesture_gain`** is read where neither take's pitch runs from one note to the next.
+
+The rough-voice measures (`cycles`, `hnr`, `roughness`) moved here from `hinase_toki.song.human`, and `clicks`
+from `hinase_toki.song.judge`; both modules keep the names.
+
+## The bench (`tools/style_bench.py`)
+
+    python tools/style_bench.py shout --voice VOICE                        # bench A, seeds 1,2,3
+    python tools/style_bench.py shout --voice VOICE --score my.toki.yaml   # your own song
+    python tools/style_bench.py shout --voice VOICE --mix                  # after the mix's voice chain
+    python tools/style_bench.py shout --voice VOICE --targets shout.yaml   # each target with a status
+
+The two scores:
+
+- `tests/data/bench_a.toki.yaml`: 24 s, A3-D5. One line three times (the bench has the first sung soft, the
+  second mid, the third out), with four held notes of 1 s, two leaps of a sixth, a run of eight 0.2 s notes,
+  every class of consonant and three line starts after rests.
+- `tests/data/bench_b.toki.yaml`: 24 s, G3-A5. The five vowels held for 1.25 s each in three registers.
+
+A targets file is a list; `abs` takes the styled take's own number in place of the change:
+
+```yaml
+- {measure: presence, min: 2.5, must: true, control: pres}
+- {measure: h1h2, max: -2.0, guard: cer}
+- {measure: hnr, min: 15, abs: true}
+- {measure: harm.2, min: 1.5}
+```
+
+The pass rule: a target passes when every seed moved the same way and the median is past the threshold. The
+threshold is the largest of the target's own value, the smallest audible step (band levels 1.5 dB, H1-H2 and HNR
+2 dB, formants 3 %, onsets 10 ms, vibrato extent 10 cents, level range 2 dB) and 3 times the paired noise of the
+calibration. A target whose range holds zero ("within 1.5 dB") and an absolute one are taken as written.
+
+| status | meaning |
+| --- | --- |
+| `met` | passed |
+| `at_bound(control)` | missed, and the control that moves it stands at its limit (`--at-limit pres,press`) |
+| `guard(name)` | missed, and what would meet it trips a guard (`--tripped cer`, or a guard this run found tripped) |
+| `below_noise` | missed: the change is under 3 times the paired noise, or under the audible step |
+| `missed` | missed, and nothing above explains it |
+
+The guards the bench checks by itself: every note within 50 cents of where the plain take has it, `high_ok`,
+no clicks, no leaks, no squeaks, no sung breaths, no more bad notes than plain, the render's ceiling gain no
+more than 1 dB under plain's, the true peak under -0.1 dBFS. Words (CER) and naturalness (SingMOS) need a
+recogniser and a judge; the bench names them as not measured.
+
+**Telling styles apart** (`--identify lead,sweet,shout`): each take is a point (its paired measures, each in
+units of its seed band). The centres are made from seeds 1 and 2 on bench A; seed 3 of bench A and seeds 1 and 2
+of bench B are then named by the nearest centre. Passed when every style is named on 80 % of its held-out takes.
+
+## The calibration
+
+About 47 short renders over the two voices, one at a time. They have **not** been made yet. To make them:
+
+    python tools/style_bench.py --calibrate --voice toki-1.6 --list        # what it would render
+    python tools/style_bench.py --calibrate --voice toki-1.6 --out docs/data/calibration_toki-1.6.json
+    python tools/style_bench.py --calibrate --voice toki-1.5 --out docs/data/calibration_toki-1.5.json
+
+The file is written after every render, so a run that is stopped goes on where it was (`--step plain_seed3` makes
+one). It holds each step's measures, `seed_band` (each measure's spread over five plain seeds), `paired_noise`
+(what timing alone changes at one seed: the null band of every paired measure) and `response` (what one step of
+one input changes: breathiness, voicing, gender, velocity, tension). The bench reads the file of the voice it
+sings with.
+
+Steps this engine cannot make yet are written into the file as skipped, with the reason: the tone shift (no
+`shift` on a note), tension on a voice that takes none, and the C6-D6 take (no `high_shift` option).
+
+Two more checks belong to the calibration and need takes that are not in this repository:
+
+    python tools/style_bench.py --offline take.wav --score take.toki.yaml  # no model: tilt +3 dB and the shout
+                                                                           # kind at 0.4 and 0.8 on a stored take
+    python tools/style_bench.py --ablate song.toki.yaml --voice VOICE --beats 32:64 --out ablation.json
+
+`--offline` settles what `tilt` and the `shout` kind do to presence, to the bands and to the spectral centroid of
+a real take; `--ablate` sings a manner's four factors (tilt, gender, vowel breathiness, the rough kind) one at a
+time against plain.
+
+## The listening page (`tools/style_listen.py`)
+
+    python tools/style_listen.py shout --voice VOICE --out listen/
+    python tools/style_listen.py --verdict answers_3fa2c1.json --key listen/listen_3fa2c1.key.json
+
+One page a way of singing, needing nothing from the network: for each of three takes the plain and the styled
+take as A and B in an order drawn for each, and three questions (which is the styled one, which way of singing
+is it among sixteen, does it sound processed). The file names say nothing; the key lies beside the page. A take
+counts when the way of singing was named right and "processed" was answered no; two of three have to count.

@@ -267,21 +267,28 @@ def spans(score: Any, plan: Any = None) -> list[Span]:
 
 
 def plan_f0(plan: Any, seconds: float) -> Array:
-    """Hz per frame (HOP samples) of a song's plan, 0 outside its phrases and on rests, breaths and closures."""
+    """Hz per frame (HOP samples; frame i is the samples from i * HOP on) of a song's plan, 0 outside its phrases
+    and on rests, breaths and closures. A phrase starts where it starts, not on a frame: its pitch is read at the
+    frames' middles."""
     from ._voice import PAD
 
     out = np.zeros(int(np.ceil(seconds * SR / HOP)) + 1)
+    middle = (np.arange(len(out)) + 0.5) * HOP / SR
     for p in getattr(plan, "phrases", None) or []:
         inner = getattr(p, "_plan", None)
         if inner is None:
             continue
-        hz = 440.0 * np.power(2.0, (np.asarray(inner.pitch[0], float) - 69.0) / 12.0)
-        on = np.repeat([ph not in ("AP", "SP", "cl") for ph in inner.ph], inner.durs)[: len(hz)]
-        hz = np.where(np.pad(on, (0, len(hz) - len(on))), hz, 0.0)
-        a = int(round((float(p.start) - PAD) * SR / HOP))
-        lo, hi = max(a, 0), min(a + len(hz), len(out))
-        if hi > lo:
-            out[lo:hi] = np.where(hz[lo - a : hi - a] > 0, hz[lo - a : hi - a], out[lo:hi])
+        pitch = np.asarray(inner.pitch[0], float)
+        on = np.repeat([ph not in ("AP", "SP", "cl") for ph in inner.ph], inner.durs)[: len(pitch)]
+        on = np.pad(on, (0, len(pitch) - len(on)))
+        at = (middle - (float(p.start) - PAD)) * SR / HOP - 0.5  # in the phrase's own frames
+        inside = (at > -0.5) & (at < len(pitch) - 0.5)
+        if not inside.any() or not len(pitch):
+            continue
+        near = np.clip(np.round(at[inside]).astype(int), 0, len(pitch) - 1)
+        midi = np.interp(at[inside], np.arange(len(pitch)), pitch)
+        hz = np.where(on[near], 440.0 * np.power(2.0, (midi - 69.0) / 12.0), 0.0)
+        out[inside] = np.where(hz > 0, hz, out[inside])
     return out
 
 
@@ -297,9 +304,11 @@ def score_f0(notes: Sequence[Span], seconds: float) -> Array:
 FINE = 4096  # the window the noise is read with: long, and one whose side lobes lie 92 dB down
 
 
-def _stft_power(y: Array, nfft: int, hop: int, pad_to: int | None = None, steep: bool = False) -> Array:
+def _stft_power(
+    y: Array, nfft: int, hop: int, pad_to: int | None = None, steep: bool = False, part: tuple[int, int] | None = None
+) -> Array:
     """[frames, bins] power, frame i centred at (i + 0.5) * hop, scaled so that a band's sum is its mean square.
-    steep: a Blackman-Harris window in place of the Hann one."""
+    steep: a Blackman-Harris window in place of the Hann one. part: only the frames from, to."""
     win = np.hanning(nfft + 1)[:-1]
     if steep:
         k = 2 * np.pi * np.arange(nfft) / nfft
@@ -308,6 +317,8 @@ def _stft_power(y: Array, nfft: int, hop: int, pad_to: int | None = None, steep:
     lead = nfft // 2 - hop // 2
     x = np.pad(np.asarray(y, float), (lead, max(0, (frames - 1) * hop + nfft - lead - len(y))))
     seg = np.lib.stride_tricks.sliding_window_view(x, nfft)[::hop][:frames]
+    if part is not None:
+        seg = seg[part[0] : part[1]]
     size = pad_to or nfft
     out: Array = np.abs(np.fft.rfft(seg * win, size, axis=1)) ** 2 * (2.0 / (nfft * float((win**2).sum())))
     if pad_to and pad_to > nfft:
@@ -480,11 +491,12 @@ def track(y: Array, guide: Array, sr: int = SR) -> tuple[Array, Array, Array]:
     hz, share, level = np.full(frames, np.nan), np.zeros(frames), np.full(frames, -120.0)
     size = 8192
     for nfft, pick in ((1024, want >= 200.0), (2048, (want > 0) & (want < 200.0))):
-        if not pick.any():
-            continue
-        power = _stft_power(y, nfft, THOP, size)[:frames]
-        got = _comb(power[pick], want[pick], sr)
-        hz[pick], share[pick], level[pick] = got
+        for lo in range(0, frames if pick.any() else 0, 2048):  # a part at a time: a long take stays in memory
+            some = np.flatnonzero(pick[lo : lo + 2048])
+            if not len(some):
+                continue
+            power = _stft_power(y, nfft, THOP, size, part=(lo, min(lo + 2048, frames)))
+            hz[lo + some], share[lo + some], level[lo + some] = _comb(power[some], want[lo + some], sr)
     hz[level < -70.0] = np.nan
     return hz, share, level
 
@@ -534,7 +546,7 @@ def vibrato(
     filter at the rate asked (searched within 1.5 Hz of it; 4 to 8 Hz without one). Returns `vib` (found: 10 cents
     or more each way, and the wobble mostly one sine), `vib_rate` (Hz), `vib_cents` (each way, where it has grown),
     `vib_delay` (s from the first value to where it reaches half of that) and `lvib` (dB each way the level moves
-    at that rate; `level`: dB at the same times)."""
+    at that rate; `level`: dB at the same times). The late part of the note has to hold a cycle and a half of it."""
     none = {"vib": False, "vib_rate": NAN, "vib_cents": 0.0, "vib_delay": NAN, "lvib": NAN}
     x = np.asarray(cents, float)
     ok = np.isfinite(x)
@@ -564,8 +576,10 @@ def vibrato(
     seg = (wob[tail] - wob[tail].mean()) * win  # the late part of the note: is it one sine at that rate?
     swing = 2 * abs(complex(np.exp(-2j * np.pi * found * t[tail]) @ seg)) / float(win.sum())
     pure = (swing**2 / 2) * float((win**2).sum()) / max(float(seg @ seg), 1e-9)
+    peaked = 0 < j < len(grid) - 1  # a rate at the edge of the search is a drift, not a vibrato
+    cycles_read = found * float(t[tail][-1] - t[tail][0])
     out: dict[str, Any] = {
-        "vib": bool(swing >= 0.5 * VIB_LEAST and pure >= 0.4),
+        "vib": bool(swing >= 0.5 * VIB_LEAST and pure >= 0.4 and peaked and cycles_read >= 1.5),
         "vib_rate": round(found, 2),
         "vib_cents": round(float(np.median(extent[grown])), 1),
         "vib_delay": round(float(t[first]), 3),

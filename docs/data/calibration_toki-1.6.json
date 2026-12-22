@@ -1,0 +1,10 @@
+{
+ "voice": "toki-1.6",
+ "status": "not measured",
+ "note": "No render has been made. Fill with: tools/style_bench.py --calibrate --voice VOICE --out THIS_FILE",
+ "bench": "tests/data/bench_a.toki.yaml",
+ "steps": {},
+ "seed_band": null,
+ "paired_noise": null,
+ "response": null
+}

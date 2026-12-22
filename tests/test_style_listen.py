@@ -1,0 +1,128 @@
+"""tools/style_listen.py: the blind listening page, its key and the verdict."""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from fakes import StandIn
+from hinase_toki._audio import SR, read_wav, write_wav
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("style_listen", ROOT / "tools" / "style_listen.py")
+sl = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sl)
+
+
+def _takes(folder, count=3):
+    folder.mkdir(parents=True, exist_ok=True)
+    out = []
+    for k in range(1, count + 1):
+        plain = write_wav(folder / f"{k}_plain.wav", np.full(SR // 10, 0.1, np.float32))
+        styled = write_wav(folder / f"{k}_styled.wav", np.full(SR // 10, 0.2, np.float32))
+        out.append((Path(plain), Path(styled)))
+    return out
+
+
+def test_the_page_plays_both_takes_blind_and_the_key_says_which_is_which(tmp_path):
+    takes = _takes(tmp_path / "takes")
+    path = sl.page("shout", takes, tmp_path / "listen", code="abc123", seed=5)
+    text = path.read_text(encoding="utf-8")
+    assert path.name == "listen_abc123.html" and "http" not in text  # nothing from the network
+    assert text.count("<fieldset>") == 3 and text.count("<audio ") == 6
+    for name in sl.NAMES:  # every way of singing is offered alike: the page does not say which one it is
+        assert text.count(f'value="{name}"') == 3
+    assert len(sl.NAMES) == 16 and "plain" not in text.lower().replace("plain voice", "") and "styled.wav" not in text
+    key = json.loads((tmp_path / "listen" / "listen_abc123.key.json").read_text(encoding="utf-8"))
+    assert key["style"] == "shout" and [t["take"] for t in key["takes"]] == [0, 1, 2]
+    for t in key["takes"]:  # the styled take (0.2) is where the key says, under a name that says nothing
+        letter = t["styled"].lower()
+        audio, _ = read_wav(tmp_path / "listen" / f"abc123_{t['take'] + 1}{letter}.wav")
+        assert np.abs(audio).max() == pytest.approx(0.2, abs=0.01)
+        other, _ = read_wav(tmp_path / "listen" / f"abc123_{t['take'] + 1}{'b' if letter == 'a' else 'a'}.wav")
+        assert np.abs(other).max() == pytest.approx(0.1, abs=0.01)
+
+
+def test_the_order_is_drawn_for_each_take_and_the_same_for_the_same_seed(tmp_path):
+    takes = _takes(tmp_path / "takes", 8)
+
+    def order(seed, folder):
+        sl.page("lead", takes, tmp_path / folder, code="c", seed=seed)
+        key = json.loads((tmp_path / folder / "listen_c.key.json").read_text(encoding="utf-8"))
+        return [t["styled"] for t in key["takes"]]
+
+    assert order(1, "a") == order(1, "b")
+    assert {*order(1, "a"), *order(2, "c")} == {"A", "B"}  # both orders occur
+    drawn = sl.page("lead", takes[:1], tmp_path / "d")  # no code, no seed: drawn
+    assert drawn.name.startswith("listen_") and len(drawn.stem) == len("listen_") + 6
+
+
+def test_a_style_outside_the_list_is_added_to_the_pick(tmp_path):
+    text = sl.page("mine", _takes(tmp_path / "t", 1), tmp_path / "o", code="x", seed=1).read_text(encoding="utf-8")
+    assert text.count('value="mine"') == 1 and text.count('value="lead"') == 1
+
+
+def test_the_verdict_needs_the_name_right_and_not_processed_on_two_of_three():
+    key = {"code": "k", "style": "shout", "takes": [{"take": i, "styled": "A"} for i in range(3)]}
+
+    def answers(*rows):
+        return {
+            "code": "k",
+            "answers": [{"take": i, "styled": s, "name": n, "processed": p} for i, (s, n, p) in enumerate(rows)],
+        }
+
+    good = sl.verdict(answers(("A", "shout", "no"), ("B", "shout", "no"), ("A", "rock", "no")), key)
+    assert good["passed"] and good["count"] == 2
+    assert [t["told"] for t in good["takes"]] == [True, False, True] and [t["named"] for t in good["takes"]] == [
+        True,
+        True,
+        False,
+    ]
+    processed = sl.verdict(answers(("A", "shout", "yes"), ("A", "shout", "yes"), ("A", "shout", "no")), key)
+    assert not processed["passed"] and processed["count"] == 1
+    assert not sl.verdict(answers(("A", "rock", "no"), ("A", "belt", "no"), ("A", "shout", "no")), key)["passed"]
+    assert not sl.verdict({"code": "k", "answers": []}, key)["passed"]  # nothing answered
+    with pytest.raises(ValueError, match="page"):
+        sl.verdict({"code": "other", "answers": []}, key)
+
+
+def test_the_command_sings_or_takes_stored_takes_and_gives_the_verdict(tmp_path, voice_dir, monkeypatch, capsys):
+    import hinase_toki as toki
+    from hinase_toki.voice import Voice
+
+    with pytest.raises(SystemExit, match="--out"):
+        sl.main(["shout"])
+    with pytest.raises(SystemExit, match="--voice VOICE"):
+        sl.main(["shout", "--out", str(tmp_path / "o")])
+    with pytest.raises(SystemExit, match="no <n>_plain.wav"):
+        sl.main(["shout", "--takes", str(tmp_path), "--out", str(tmp_path / "o")])
+    _takes(tmp_path / "takes")
+    assert sl.main(["shout:0.5", "--takes", str(tmp_path / "takes"), "--out", str(tmp_path / "o")]) == 0
+    written = Path(capsys.readouterr().out.strip())
+    key_path = written.with_name(written.stem + ".key.json")
+    key = json.loads(key_path.read_text(encoding="utf-8"))
+    assert key["style"] == "shout" and len(key["takes"]) == 3
+
+    N = toki.Note
+    score = tmp_path / "s.toki.yaml"
+    toki.Score([N("か", "A4", 1), N("ぜ", "C5", 2)], tempo=120).save(score)
+    monkeypatch.setattr(toki, "load", lambda name: Voice(name, _session=StandIn))
+    args = ["lead", "--voice", str(voice_dir), "--seeds", "1", "--score", str(score), "--out", str(tmp_path / "sung")]
+    assert sl.main(args) == 0
+    assert "listen_" in capsys.readouterr().out
+    assert (tmp_path / "sung" / "takes" / "1_plain.wav").exists() and (
+        tmp_path / "sung" / "takes" / "1_styled.wav"
+    ).exists()
+
+    answers = tmp_path / "answers.json"
+    rows = [{"take": i, "styled": "A", "name": "shout", "processed": "no"} for i in range(3)]
+    answers.write_text(json.dumps({"code": key["code"], "answers": rows}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="--key"):
+        sl.main(["--verdict", str(answers)])
+    assert sl.main(["--verdict", str(answers), "--key", str(key_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["passed"] is True
+    rows[0]["processed"] = rows[1]["processed"] = "yes"
+    answers.write_text(json.dumps({"code": key["code"], "answers": rows}), encoding="utf-8")
+    assert sl.main(["--verdict", str(answers), "--key", str(key_path)]) == 1
