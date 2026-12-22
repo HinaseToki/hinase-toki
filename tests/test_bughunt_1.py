@@ -581,3 +581,51 @@ def test_a_wave_part_named_as_windows_names_it_is_found_on_another_system(tmp_pa
     assert [p["relative_path"] for p in again] == ["../audio/inst.wav", "D:\\music\\g.wav"]
     inst2, far2 = openutau.Project.load(tmp_path / "sub" / "again.ustx").tracks[0].parts
     assert inst2.path == inst.path and far2.named == far.named
+
+
+# ---------------------------------------------------------------- .toki.yaml
+ROW = "notes: [[か, A4, 1]]"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"tempo: [120, 90]\n{ROW}",
+        f"tempo: fast\n{ROW}",
+        f"tempo: [[0, 120], [4]]\n{ROW}",
+        "tempo: 120\nnotes: [[か, A4, null]]",
+        "tempo: 120\nnotes: [[か, A4, long]]",
+        "tempo: 120\nnotes: 5",
+        "tempo: 120\nnotes: [[か, true, 1]]",
+        "tempo: 120\nnotes: [[か, [1], 1]]",
+        "tempo: 120\nnotes: [[か, A4, 1, [vib]]]",
+        "tempo: 120\nnotes: [[か, A4, 1, {vib: deep}]]",
+        "tempo: 120\nnotes: [[か, A4, 1, {phonemes: 5}]]",
+        f"tempo: 120\n{ROW}\ncurves: [1]",
+        f"tempo: 120\n{ROW}\ncurves: {{pitch: {{points: [1, 2]}}}}",
+        f"tempo: 120\n{ROW}\ncurves: {{pitch: {{points: 5}}}}",
+        f"tempo: 120\n{ROW}\ncurves: {{pitch: {{points: [[0, x]]}}}}",
+        f"tempo: 120\n{ROW}\nphrase_seeds: [3]",
+        f"tempo: 120\n{ROW}\nphrase_seeds: {{a: b}}",
+        f"tempo: 120\n1: 1\nx: 2\n{ROW}",
+        f"tempo: 120\nvoice: 5\n{ROW}",
+        f"tempo: 120\nlyrics: 5\n{ROW}",
+        f"tempo: 120\nseed: one\n{ROW}",
+        f"tempo: 120\noptions: [1]\n{ROW}",
+        "- 1",
+    ],
+)
+def test_a_toki_yaml_with_a_wrongly_shaped_value_is_refused_by_name(tmp_path, text):
+    (tmp_path / "bad.toki.yaml").write_text(text, encoding="utf-8")
+    with pytest.raises(ScoreError, match=r"bad\.toki\.yaml: "):
+        Score.load(tmp_path / "bad.toki.yaml")
+
+
+def test_a_toki_yaml_as_it_is_written_still_loads(tmp_path):
+    text = "tempo: [[0, 120], [4, 90]]\nvoice: toki-1.5\nseed: 3\nlyrics: かき\nrules: {devoice: false}\n"
+    text += "notes:\n- [か, A4, 1, {vib: 0.3, phonemes: [k, a], ph_len: [0.04, null]}]\n- [-, 0, 1]\n- [AP, 0, 0.5]\n"
+    text += "- [き, 62, 1]\ncurves:\n  pitch: {points: [[0, 0], [1, 50]], unit: cents}\nphrase_seeds: {0: 7}\n"
+    (tmp_path / "ok.toki.yaml").write_text(text, encoding="utf-8")
+    back = Score.load(tmp_path / "ok.toki.yaml")
+    assert [n.midi for n in back] == [69, None, None, 62] and back.phrase_seeds == {0: 7}
+    assert back.meta == {"voice": "toki-1.5", "seed": 3, "rules": {"devoice": False}, "lyrics": "かき"}

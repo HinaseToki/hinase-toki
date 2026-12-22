@@ -151,6 +151,11 @@ the slice lost them.)
 - `openutau.Project.load` on Linux and macOS reads the wave part paths OpenUtau writes on Windows: `audio\inst.wav`
   is the file in `audio/` (it was one file name with a backslash in it), and a path on another drive (`D:\...`)
   is kept as written (`WavePart.named`) and written back so, where it was joined under the project's folder.
+- A `.toki.yaml` with a wrongly shaped value raises a `ScoreError` that names the file and the value: a tempo
+  that is a flat list, a length that is `null`, `notes`, `curves` or `phrase_seeds` of the wrong kind, curve points
+  that are not pairs, a pitch that is `true` or a list, `voice: 5`, `lyrics: 5`, keys of mixed types. They raised
+  `TypeError` or `AttributeError` (a traceback and exit 1 from `toki render` and `toki bake`), or loaded as a
+  note that failed later.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`

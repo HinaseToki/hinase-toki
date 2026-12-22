@@ -36,18 +36,62 @@ META = ("voice", "seed", "feel", "options", "rules", "lyrics", "time_signatures"
 def _note(row: Any, i: int) -> Note:
     if not isinstance(row, list) or len(row) < 3:
         raise ScoreError(f"notes[{i}]: [lyric, NOTE, beats, {{expression}}]")
-    lyric, pitch, beats = str(row[0]), row[1], float(row[2])
+    if len(row) > 3 and row[3] and not isinstance(row[3], dict):
+        raise ScoreError(f"notes[{i}]: its expression is {row[3]!r} (a mapping: {{vib: 0.3}})")
     extra = dict(row[3]) if len(row) > 3 and row[3] else {}
-    if lyric in ("-", "R"):
-        return Note.rest(beats)
-    if lyric == "AP":
-        return Note.breath(beats)
-    phonemes = extra.pop("phonemes", None)
-    ph_len = extra.pop("ph_len", None)
     try:
+        lyric, pitch, beats = str(row[0]), row[1], float(row[2])
+        if lyric in ("-", "R"):
+            return Note.rest(beats)
+        if lyric == "AP":
+            return Note.breath(beats)
+        phonemes = extra.pop("phonemes", None)
+        ph_len = extra.pop("ph_len", None)
         return Note(lyric, pitch, beats, phonemes=phonemes, ph_len=ph_len, **{k: float(v) for k, v in extra.items()})
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError) as e:  # a ScoreError is a ValueError: the note's own is named by its row too
         raise ScoreError(f"notes[{i}]: {e}") from None
+
+
+# what each key that says how to sing it holds (a wrong one is said where the file is read, not where it is used)
+_KINDS: dict[str, tuple[type, ...]] = {"voice": (str,), "lyrics": (str,), "seed": (int,), "options": (dict,)}
+_KINDS.update(rules=(bool, dict), time_signatures=(list,), openutau_track=(dict,), openutau_offsets=(dict,))
+
+
+def _checked(raw: Any) -> dict[str, Any]:
+    """The file's mapping with its values shaped as this module's doc says, or a ScoreError that says which is
+    not."""
+    if not isinstance(raw, dict):
+        raise ScoreError("not a project (a mapping: tempo, notes, ...)")
+    unknown = {str(k) for k in raw} - {"tempo", "notes", "curves", "phrase_seeds", *META}
+    if unknown:
+        raise ScoreError(f"unknown keys {sorted(unknown)}")
+    for key, kinds in _KINDS.items():
+        value = raw.get(key)
+        if value is not None and (not isinstance(value, kinds) or (isinstance(value, bool) and bool not in kinds)):
+            raise ScoreError(f"{key}: {value!r} (expected {' or '.join(k.__name__ for k in kinds)})")
+    for key, kind, what in (("notes", list, "a list of [lyric, NOTE, beats]"), ("curves", dict, "{lane: {points}}")):
+        if raw.get(key) is not None and not isinstance(raw[key], kind):
+            raise ScoreError(f"{key}: {raw[key]!r} ({what})")
+    return raw
+
+
+def _tempo(tempo: Any) -> Any:
+    if tempo is None or (isinstance(tempo, (int, float)) and not isinstance(tempo, bool)):
+        return tempo
+    try:
+        return [(float(b), float(bpm)) for b, bpm in tempo]
+    except (TypeError, ValueError):
+        raise ScoreError(f"tempo: {tempo!r} (beats per minute, or [[beat, bpm], ...])") from None
+
+
+def _curve(lane: Any, c: Any) -> Curve:
+    if not isinstance(c, dict) or "points" not in c:
+        raise ScoreError(f"curve {lane!r} needs points: [[seconds, value], ...]")
+    try:
+        points = [(float(t), float(v)) for t, v in c["points"]]
+    except (TypeError, ValueError):
+        raise ScoreError(f"curve {lane!r}: points {c['points']!r} ([[seconds, value], ...])") from None
+    return Curve(points, unit=c.get("unit", ""), mode=c.get("mode", "add"), interp=c.get("interp", "linear"))
 
 
 def load(path: Path) -> Score:
@@ -55,23 +99,17 @@ def load(path: Path) -> Score:
         raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as e:
         raise ScoreError(f"{path}: {e}") from None
-    unknown = set(raw) - {"tempo", "notes", "curves", "phrase_seeds", *META}
-    if unknown:
-        raise ScoreError(f"{path}: unknown keys {sorted(unknown)}")
-    tempo = raw.get("tempo")
-    if isinstance(tempo, list):
-        tempo = [(float(b), float(bpm)) for b, bpm in tempo]
-    score = Score([_note(r, i) for i, r in enumerate(raw.get("notes") or [])], tempo)
-    for lane, c in (raw.get("curves") or {}).items():
-        if not isinstance(c, dict) or "points" not in c:
-            raise ScoreError(f"{path}: curve {lane!r} needs points: [[seconds, value], ...]")
-        score.curves[str(lane)] = Curve(
-            [tuple(p) for p in c["points"]],
-            unit=c.get("unit", ""),
-            mode=c.get("mode", "add"),
-            interp=c.get("interp", "linear"),
-        )
-    score.phrase_seeds = {int(k): int(v) for k, v in (raw.get("phrase_seeds") or {}).items()}
+    try:
+        raw = _checked(raw)
+        score = Score([_note(r, i) for i, r in enumerate(raw.get("notes") or [])], _tempo(raw.get("tempo")))
+        for lane, c in (raw.get("curves") or {}).items():
+            score.curves[str(lane)] = _curve(lane, c)
+        try:
+            score.phrase_seeds = {int(k): int(v) for k, v in (raw.get("phrase_seeds") or {}).items()}
+        except (AttributeError, TypeError, ValueError):
+            raise ScoreError(f"phrase_seeds: {raw['phrase_seeds']!r} ({{phrase: seed}})") from None
+    except ScoreError as e:
+        raise ScoreError(f"{path}: {e}") from None
     score.meta = {k: raw[k] for k in META if k in raw}
     return score
 
