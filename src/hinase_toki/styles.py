@@ -38,9 +38,8 @@ One entry (every block may be left out; the numbers are those at strength 1):
             from a note's start; 0: all of it)
   parts     how much of model and tone the song's parts get: soft, mid, out, last
   mix       for the mix: ratio, follow. Kept with the style; nothing reads it yet
-  targets   what a take is held against (toki style check; a list as tools/style_bench.py reads them). Two are not
-            measured by anything yet and are said to be so: release_fade (dB a line's end falls by more than
-            plain's) and crest_mix (dB, the crest factor after the mix less plain's)
+  targets   what a take is held against (toki style check and tools/style_bench.py, by the same numbers:
+            docs/style-meter.md, "What the targets are read on"). crest_mix needs the [song] extra
   guards    what no take may lose for it: cer, pitch_cents, mos
   per_voice, openutau   blocks laid over these for one voice (by its name), and for `toki bake`
 
@@ -196,7 +195,7 @@ STYLES: dict[str, dict[str, Any]] = {
         targets=[
             _t("presence", 2.5, must=True, control="pres"),
             _t("h1h2", most=-2.0, control="press"),
-            _t("noise_hi", most=-1.5, control="asp"),
+            _t("noise_rel", most=-1.5, control="asp"),
             _t("sibilance", most=0.5, control="sib"),
             _t("vib_rate", 5.4, 6.0, abs=True, control="vib"),
         ],
@@ -225,7 +224,9 @@ STYLES: dict[str, dict[str, Any]] = {
             _t("level_sd", most=3.0, abs=True, control="range"),
             _t("gesture.drop.gain", 0.6, 1.2),
             _t("hnr", -2.0, 2.0),
-            _t("crest_mix", -3.0, -2.0, control="mix"),
+            # 2 dB under what rock at revision 1 reads after the mix (15.6). Not held against plain's: that sings a
+            # flat score flat (12.3), and 2 dB under it is about the crest of a single note
+            _t("crest_mix", most=13.5, abs=True, control="mix"),
         ],
         guards=_GUARDS,
     ),
@@ -251,11 +252,13 @@ STYLES: dict[str, dict[str, Any]] = {
         mix=dict(ratio=2.5, follow=0.6),
         targets=[
             _t("presence", 3.0, must=True, control="pres"),
-            _t("level_range_x", most=0.7, must=True, control="range"),
+            # its own spread, not a share of plain's: on a score without dynamics plain has none (1.7 dB)
+            _t("level_range", most=6.0, must=True, abs=True, control="range"),
             _t("h1h2", most=-2.5, control="press"),
-            _t("attack", most=-10, control="attack"),
+            # its own: plain's is at 14 ms, there is no 10 ms to take off
+            _t("attack", most=15, abs=True, control="attack"),
             _t("hnr", 15.0, abs=True, control="rough"),
-            _t("noise_hi", most=-2.0, control="asp"),
+            _t("noise_rel", most=-2.0, control="asp"),
         ],
         guards=_GUARDS,
     ),
@@ -295,9 +298,10 @@ STYLES: dict[str, dict[str, Any]] = {
         targets=[
             _t("vib_share", most=0.1, must=True, abs=True, control="vib"),
             _t("onset_sd", most=10, abs=True, control="timing"),
-            _t("noise_hi", most=-2.0, control="asp"),
+            _t("noise_rel", most=-2.0, control="asp"),
             _t("hnr", 2.0, control="asp"),
-            _t("scoop_share", -0.05, 0.05, control="scoop"),
+            # no more of them than plain has by itself; fewer is what it is for
+            _t("scoop_share", most=0.05, control="scoop"),
         ],
         guards={**_GUARDS, "cer": 0.0},
     ),
@@ -317,7 +321,7 @@ STYLES: dict[str, dict[str, Any]] = {
             _t("hnr", most=-6.0, must=True, control="br"),
             _t("h1h2", 3.0, control="press"),
             _t("cpp", most=-3.0, control="rough"),
-            _t("noise_hi", 5.0, control="asp"),
+            _t("noise_rel", 5.0, control="asp"),
             _t("jitter", 0.8, 2.0, abs=True, control="rough"),
         ],
         guards=_GUARDS,

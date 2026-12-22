@@ -26,7 +26,8 @@ Per note (`notes`; nan where a measure has nothing to read):
   low          level under 250 Hz minus level at 250 Hz-1 kHz
   air          level at 6-12 kHz minus level under 1 kHz
   h1h2, h1a3   the first harmonic minus the second; minus the strongest harmonic at 2.5-3.5 kHz
-  noise_hi     noise level at 2-8 kHz
+  noise_hi     noise level at 2-8 kHz; `noise_rel`: that less the note's level (a take sung quieter holds as much
+               less noise and is no less noisy: how noisy a way of singing is, is `noise_rel`)
   hnr, cpp     harmonics-to-noise ratio (the level less the noise, against the noise; read true from 5 to 40 dB)
                and cepstral peak prominence, on the note's longest steady stretch (the pitch moving under
                `STEADY`, 4 semitones a second) of 60 ms or more. Under 1 semitone a second, as first planned,
@@ -35,9 +36,11 @@ Per note (`notes`; nan where a measure has nothing to read):
   jitter, shimmer, sub, am    `roughness` of the note (moved here from hinase_toki.song.human); `sub` is read
                along the note's own pitch, so that a vibrato is no subharmonic
   level        the note's level; `asked`: the level the score asks of it (`dyn`)
-  attack       a line's first note: ms the vowel takes from 10 % to 90 % of its level (one value a millisecond),
-               counted from the level its own consonant leaves before it
+  attack       a line's first note: ms the vowel takes from 10 % to 90 % of its level, counted from the level its
+               own consonant leaves before it. Read from the area the rise leaves open under the level the vowel
+               settles at (`onset`), not from where 90 % is first touched
   release      a line's last note: ms from 90 % down to 10 %
+  release_fade a line's last note: dB its vowel's last 60 ms lie under its middle (30-60 % of it)
   scoop        cents the note comes in under where it settles; `glide`: it comes up from the note before it in
                the same line (then that way in is the way between the notes, and no scoop for `scoop_share`)
   vib          whether a vibrato was found; `vib_rate` Hz, `vib_cents` each way, `vib_delay` s into the note,
@@ -51,6 +54,10 @@ Per note (`notes`; nan where a measure has nothing to read):
                tracker), and not an octave off; False when nothing was sung there
   off          cents the steady part sits from the note; an octave over or under reads +-1200 (`octaves`)
   placed       what the caller asked of this note (`asked`): "vib", "rough", a gesture's kind
+  whispered    the note is whispered on purpose (`voi` of -10 dB or under: the devoice rule's す, or a person's). It
+               has no harmonics, so nothing that reads the voice is read on it (`VOICED`), and its level is no part
+               of the take's `level_sd`, `level_range` and `follows_res`: at 17 dB under the rest, three such notes
+               of 54 made the plain voice's sd 4.0 dB where the sung notes' is 0.9
 
 Of the take (`take`): the medians of the above, and `sibilance` (level at 5-10 kHz on s, sh, ts, ch), `level_sd`
 and `level_range` (the notes' levels: sd and 10th to 90th percentile), `follows_res` (the median absolute rest of
@@ -64,8 +71,9 @@ Of two takes (`paired`): every number is a change, styled less plain, but `vib_r
 take's own). Each numeric note measure's median difference (a measure a style places on some notes, `vib_cents`,
 `scoop`, `sub`, `am`, on the notes it was asked of; `late` on the line starts), the takes' own numbers as
 differences, `formant` (how far the styled take's harmonic envelope lies up the frequency axis from the plain
-one's, %; three pitches a vowel are enough) and, for the notes a gesture was asked of, `gesture_gain` and
-`gesture_r` (the sung pitch difference against the gesture asked).
+one's, %; three pitches a vowel are enough), for the notes a gesture was asked of `gesture_gain` and `gesture_r`
+(the sung pitch difference against the gesture asked; `asked_of` reads what was asked off the two plans) and, for
+the notes made rough, `am_x` (how many times as much the level swings at 30-80 Hz as on the same notes plain).
 
 The function `hnr` is the autocorrelation one `roughness` uses (it reads low past 25 dB); a note's `hnr` is the
 spectral one above. While a take is measured it costs about 7 MB a second of audio over about 60 MB (a 25 s
@@ -81,20 +89,25 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from ._audio import HOP, SR, Array
+from ._finish import WHISPER
 from ._hn import NFFT, harmonic_mask
 from ._text import SUNG
 
 __all__ = [
     "BANDS",
     "Span",
+    "asked_of",
     "breaths",
     "clicks",
+    "crest",
     "cycles",
     "formant_lag",
     "gesture",
+    "gestures",
     "hnr",
     "lufs",
     "measure",
+    "onset",
     "paired",
     "phones",
     "plan_f0",
@@ -114,6 +127,8 @@ SCOOP = 40.0  # cents under itself a note comes in to count as scooped
 VIB_LEAST = 10.0  # cents each way: under it a wobble is not a vibrato
 HIGH = 81  # A5: from here a pitch tracker is not trusted, the comb is
 EDGE = 0.03  # s kept between what is read of a vowel and the consonants beside it (the noise is read over 93 ms)
+STILL = 0.02  # a note whose level swings by less than this (a share) is still: what `am_x` is read against
+RUNNING = 40.0  # cents between two values of the pitch (5.8 ms): faster is a way between notes, not a gesture
 STEADY = 4.0  # semitones a second: a pitch that moves less is steady enough to read `hnr` and `cpp` on
 NAN = float("nan")
 
@@ -248,7 +263,8 @@ class Span:
     start without a plan). first, last: it starts, ends a line. asked: the level its `dyn` asks, dB.
     vowel_end: where the vowel ends, when the plan says (the next note's consonant lies inside the end of this
     note); None: not known, the note's end is taken. grid: where the note starts as it was written, when the
-    score is a performed one (`late` is read against it); None: its own start."""
+    score is a performed one (`late` is read against it); None: its own start. whispered: it is whispered on
+    purpose (`voi` of `WHISPER` or under, the plan's when there is one: the devoice rule's are only in it)."""
 
     index: int  # its place in the score
     start: float
@@ -262,6 +278,13 @@ class Span:
     sound: str = ""  # its vowel (the plan's phoneme; the lyric without a plan)
     vowel_end: float | None = None
     grid: float | None = None
+    whispered: bool = False
+
+
+def _whispers(plan: Any) -> list[bool]:
+    """Of each sung note of a song's plan, in order: whether it is whispered on purpose."""
+    inner = [getattr(p, "_plan", None) for p in getattr(plan, "phrases", None) or []]
+    return [float(n.expr.get("voi", 0.0)) <= WHISPER for p in inner if p is not None for n in p.notes if n.sung]
 
 
 def phones(plan: Any) -> list[tuple[str, float, float, int]]:
@@ -312,6 +335,7 @@ def spans(score: Any, plan: Any = None, grid: Any = None) -> list[Span]:
     written = [n.start for n in spans(grid)] if grid is not None else []
     if len(written) != count:  # the written score holds other notes: nothing to read against
         written = []
+    whispers = _whispers(plan) if vowel else []
     out = []
     k = 0
     for j, (i, a, e, n, sung) in enumerate(rows):
@@ -332,6 +356,7 @@ def spans(score: Any, plan: Any = None, grid: Any = None) -> list[Span]:
                 sound=sound.get(k, n.lyric) if vowel else n.lyric,
                 vowel_end=max(until[k], starts + 0.01) if vowel and k in until else None,
                 grid=written[k] if written else None,
+                whispered=whispers[k] if k < len(whispers) else float(n.expr.get("voi", 0.0)) <= WHISPER,
             )
         )
         k += 1
@@ -380,6 +405,63 @@ def score_f0(notes: Sequence[Span], seconds: float) -> Array:
     for n in notes:
         out[int(n.start * SR / HOP) : int(np.ceil(n.end * SR / HOP))] = 440.0 * 2.0 ** ((n.midi - 69) / 12)
     return out
+
+
+def asked_of(score: Any, plan: Any, plain_plan: Any, seconds: float) -> dict[int, dict[str, Any]]:
+    """What a performed score asks that the meter reads against (`measure`'s `asked`), by a note's place: its
+    vibrato (`vib`, the rate), that it was made rough (`rough`) and its gestures (`gesture`: a scoop at its start, a
+    drop at its end, or both), each as the pitch asked of the styled take less the plain take's, over the 0.3 s the
+    gesture lies in, where neither pitch runs from one note to the next (there the two takes differ by when they
+    change notes, and a pitch read over 23 ms says little). A drop is what either revision of the engine writes at a
+    line's end: `fall` (semitones) or `drop` (cents). plan, plain_plan: the two takes' plans; seconds: the longer
+    take's length."""
+    styled, plain = plan_f0(plan, seconds), plan_f0(plain_plan, seconds)
+    theirs = spans(score, plain_plan)
+    out: dict[int, dict[str, Any]] = {}
+    for k, n in enumerate(spans(score, plan)):
+        expr = score[n.index].expr
+        want: dict[str, Any] = {}
+        if expr.get("vib", 0) > 0:
+            want["vib"] = {"rate": float(expr["vib_rate"]) if expr.get("vib_rate") else None}
+        if expr.get("rough", 0) > 0:
+            want["rough"] = True
+        kinds = ["scoop"] if expr.get("scoop", 0) > 0 else []
+        if expr.get("fall", 0) > 0 or expr.get("drop", 0) > 0:
+            kinds.append("drop")
+        if kinds and k < len(theirs):
+            count = int((n.end - n.start) * SR / THOP) + 1
+            at = (int(n.start * SR / THOP) + np.arange(count) + 0.5) * THOP / SR  # where the trace is read
+            mine = np.interp(at * SR / HOP - 0.5, np.arange(len(styled)), styled)
+            base = np.interp(at - n.start + theirs[k].start, (np.arange(len(plain)) + 0.5) * HOP / SR, plain)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                cents = np.where((mine > 0) & (base > 0), 1200 * np.log2(mine / np.maximum(base, 1e-9)), 0.0)
+            still = np.ones(count, bool)
+            for hz in (mine, base):  # not where either pitch runs (the way in from the note before)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    line = np.where(hz > 0, 1200 * np.log2(np.maximum(hz, 1e-9)), np.nan)
+                step = np.abs(np.diff(line, prepend=line[:1]))
+                still &= np.maximum(step, np.r_[step[1:], step[-1:]]) <= RUNNING
+            middle = 0.5 * (n.start + n.end)
+            asked: list[dict[str, Any]] = []
+            for kind in kinds:
+                inside = at - n.start <= 0.3 if kind == "scoop" else n.end - at <= 0.3
+                if len(kinds) == 2:  # each its own half of a short note
+                    inside = inside & ((at < middle) if kind == "scoop" else (at >= middle))
+                asked.append({"kind": kind, "cents": np.where(still & inside, cents, 0.0)})
+                if kind == "drop":
+                    asked[-1]["anchor"] = "end"
+            want["gesture"] = asked[0] if len(asked) == 1 else asked
+        if want:
+            out[n.index] = want
+    return out
+
+
+def gestures(note: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The gestures asked of a note (`gesture`: none, one mapping or several), as a list."""
+    want = note.get("gesture")
+    if isinstance(want, Mapping):
+        return [want]
+    return [g for g in want if isinstance(g, Mapping)] if isinstance(want, (list, tuple)) else []
 
 
 # ---------------------------------------------------------------- spectra
@@ -576,6 +658,20 @@ def lufs(y: Array, sr: int = SR, on: Array | None = None) -> float:
     return float(-0.691 + 10 * np.log10(np.mean(weighted**2) + 1e-20))
 
 
+def crest(y: Array, notes: Sequence[Span]) -> float:
+    """The peak over the level (dB) of what is sung: the samples inside the notes."""
+    sung = np.asarray(y, float)[_inside(notes, len(y))]
+    return _db(np.max(np.abs(sung)) ** 2) - _db(np.mean(sung**2)) if len(sung) and np.any(sung) else NAN
+
+
+def _inside(notes: Sequence[Span], count: int) -> Array:
+    """Of `count` samples: which lie in a note."""
+    on = np.zeros(count, bool)
+    for n in notes:
+        on[max(int(n.start * SR), 0) : max(int(n.end * SR), 0)] = True
+    return on
+
+
 # ---------------------------------------------------------------- the level's rise and fall
 def _envelope(y: Array, sr: int, f0: float) -> Array:
     """The level (amplitude) once a millisecond: the root mean square over one pitch period, which the harmonics
@@ -588,16 +684,16 @@ def _envelope(y: Array, sr: int, f0: float) -> Array:
     return out
 
 
-def rise(
-    y: Array, sr: int, f0: float, start: float, end: float, falling: bool = False, since: float | None = None
-) -> float:
-    """ms the level takes from 10 % to 90 % of what it reaches between start and end (s); falling: from 90 % down
-    to 10 %, read from the end. The level is read once a millisecond over one period of f0.
+def _crossing(env: Array, i: int, level: float) -> float:
+    """Where between values i and i + 1 of env the level is crossed."""
+    if i + 1 >= len(env) or env[i + 1] == env[i]:
+        return float(i)
+    return i + float(np.clip((level - env[i]) / (env[i + 1] - env[i]), 0.0, 1.0))
 
-    since (s): the rise of what starts there (a vowel) and not of what sounds before it (its consonant): the
-    level's lowest point from there on, before it has risen, is the floor the 10 % and the 90 % are counted
-    from, and the top is what the level reaches after it. Where the level falls steadily to before `since` (the
-    sound began early), the floor is followed back down."""
+
+def rise(y: Array, sr: int, f0: float, start: float, end: float, falling: bool = False) -> float:
+    """ms the level takes from 10 % to 90 % of what it reaches between start and end (s); falling: from 90 % down
+    to 10 %, read from the end. The level is read once a millisecond over one period of f0."""
     a, b = max(0, int(start * sr)), min(len(y), int(end * sr))
     if b - a < int(0.02 * sr) or not f0 > 0:
         return NAN
@@ -606,35 +702,64 @@ def rise(
         env = env[::-1]
     if not len(env) or env.max() <= 1e-7:
         return NAN
-    first = 0 if since is None or falling else int(np.clip(round((since - a / sr) * 1000), 0, len(env) - 1))
-    top = float(np.percentile(env[first:], 95))
-    floor, low = 0.0, 0
-    if first:
-        over = np.flatnonzero(env[first:] >= 0.9 * top)
-        if not len(over):
-            return NAN
-        low = first + int(np.argmin(env[first : first + int(over[0]) + 1]))
-        while low > 0 and env[low - 1] < env[low]:
-            low -= 1
-        floor = float(env[low])
-        if floor >= 0.5 * top:
-            return NAN  # the level stands there already: no rise to read
-    over = np.flatnonzero(env[low:] >= floor + 0.9 * (top - floor))
+    top = float(np.percentile(env, 95))
+    over = np.flatnonzero(env >= 0.9 * top)
     if not len(over):
         return NAN
-    hi = low + int(over[0])
-    under = np.flatnonzero(env[low : hi + 1] <= floor + 0.1 * (top - floor))
+    hi = int(over[0])
+    under = np.flatnonzero(env[: hi + 1] <= 0.1 * top)
     if not len(under):
         return NAN  # the stretch starts inside the sound: no rise to read
-    lo = low + int(under[-1])
+    lo = int(under[-1])
+    return _crossing(env, hi - 1, 0.9 * top) - _crossing(env, lo, 0.1 * top) if hi > lo else 0.0
 
-    def cross(i: int, level: float) -> float:
-        """Where between i and i + 1 the level is crossed."""
-        if i + 1 >= len(env) or env[i + 1] == env[i]:
-            return float(i)
-        return i + float(np.clip((level - env[i]) / (env[i + 1] - env[i]), 0.0, 1.0))
 
-    return cross(hi - 1, floor + 0.9 * (top - floor)) - cross(lo, floor + 0.1 * (top - floor)) if hi > lo else 0.0
+NEAR_TOP = 0.89  # of the level a vowel settles at (1 dB under it): what lies above counts as risen
+SETTLED = (0.08, 0.25)  # s after a vowel's start: where the level it settles at is read
+
+
+def onset(y: Array, sr: int, f0: float, start: float, end: float) -> float:
+    """ms the level of what starts at `start` (s; a vowel) and is over at `end` takes from 10 % to 90 % of the
+    level it settles at (the median over `SETTLED`), nan where it stands there already or never comes up.
+
+    What sounds before it (its consonant) is no part of it: the level's lowest point from there on, before it has
+    risen, is the floor the rise is counted from; where the level falls steadily to before `start` (the sound
+    began early), the floor is followed back down.
+
+    The time is not read off where 90 % is first touched. A sung vowel often starts with a short swell to about
+    where it settles, dips by a dB or two and comes up again: whether that first swell touches 90 % turns on a
+    few tenths of a dB and moves such a reading from 8 to 160 ms (the same syllable of one take, sung three
+    times). Read instead is the area the rise leaves open under `NEAR_TOP`, from the 10 % on, given as the time of
+    the straight ramp that leaves as much: a straight ramp reads 0.8 of its length, a dip of a dB nothing, and a
+    note that comes in 6 dB under itself for 60 ms the part of it that is missing."""
+    y = np.asarray(y, float)
+    a, b = max(0, int((start - 0.06) * sr)), min(len(y), int(end * sr))
+    if b - a < int(0.02 * sr) or not f0 > 0:
+        return NAN
+    env = _envelope(y[a:b], sr, f0)
+    zero = (start - a / sr) * 1000  # the start among the values, one a ms
+    till = min(len(env), int(zero + 1000 * SETTLED[1]))
+    since = min(int(zero + 1000 * SETTLED[0]), till - 30)  # of a short vowel: its last 30 ms
+    first = int(np.clip(round(zero) - 12, 0, max(len(env) - 1, 0)))
+    if since <= first:
+        return NAN
+    top = float(np.median(env[since:till]))
+    over = np.flatnonzero(env[first:till] >= NEAR_TOP * top)
+    if top <= 1e-7 or not len(over):
+        return NAN
+    up = first + int(over[0])
+    low = first + int(np.argmin(env[first : up + 1]))
+    while low > 0 and env[low - 1] < env[low]:
+        low -= 1
+    floor = float(env[low])
+    if floor >= 0.5 * top:
+        return NAN  # the level stands there already: no rise to read
+    share = (env[low:till] - floor) / (top - floor)
+    begun = int(np.flatnonzero(share[: up - low + 1] <= 0.1)[-1])
+    part = _crossing(share, begun, 0.1) - begun  # of the first ms: what lies before the 10 %
+    left = np.maximum(0.0, 1.0 - share[begun:] / NEAR_TOP)
+    area = float(left.sum()) - 0.5 * float(left[0]) - part * float(left[0])  # a trapezium a ms
+    return max(0.0, area) * 0.8 / ((NEAR_TOP - 0.1) ** 2 / (2 * NEAR_TOP))
 
 
 # ---------------------------------------------------------------- the sung pitch
@@ -995,7 +1120,8 @@ def measure(
     or None. f0: Hz per frame of 512 samples, the pitch asked (None: the plan's; without a plan each note flat).
     score: the score that was sung (the performed one when a performance was).
     asked: by a note's place in the score, what the caller asked of it and the meter cannot read from the score:
-    `{"vib": {"rate": Hz}}` (a vibrato, searched at that rate), `{"gesture": {...}}` (kept for `paired`) and
+    `{"vib": {"rate": Hz}}` (a vibrato, searched at that rate), `{"gesture": {...}}` (or a list of them, kept for
+    `paired`) and
     `{"rough": True}` (the note was made rough: `paired` reads `sub` and `am` on such notes).
     notes, sibilant: the notes and the (start, end) of the sibilants in place of the score's and the plan's (for
     signals made without either).
@@ -1071,6 +1197,11 @@ class _Context:
             return NAN
         return _db(part[rows][:, (f >= lo) & (f < hi)].sum(axis=1).mean())
 
+    def loud(self, start: float, end: float) -> float:
+        """The level (dB) between two times (s)."""
+        seg = self.y[max(int(start * SR), 0) : max(int(end * SR), 0)]
+        return _db(np.mean(seg**2)) if len(seg) else NAN
+
     def noise(self, rows: Array, lo: float, hi: float) -> float:
         """The noise level in lo..hi Hz: what lies between the harmonics, taken to lie under them as well."""
         f = np.arange(self.fine.shape[1]) * SR / FINE
@@ -1126,20 +1257,29 @@ def _note(ctx: _Context, n: Span, want: Mapping[str, Any], below: bool) -> dict[
     out.update(_spectral(ctx, rows))
     seg = ctx.y[max(int(a * SR), 0) : max(int(b * SR), 0)]
     out["level"] = _db(np.mean(seg**2)) if len(seg) else NAN
+    out["noise_rel"] = out["noise_hi"] - out["level"]
     pitch = float(np.median(ctx.hz[rows])) if len(rows) else NAN
     out.update(_voice_quality(ctx, rows, a, b, pitch))
     out["attack"] = NAN
+    over = n.end if n.vowel_end is None else min(n.end, n.vowel_end)
     if n.first:  # the vowel's own rise: what its consonant sounds before it is the floor, not a part of it
-        out["attack"] = rise(ctx.y, SR, pitch, n.vowel - 0.06, min(n.end, n.vowel + 0.4), since=n.vowel - 0.012)
+        out["attack"] = onset(ctx.y, SR, pitch, n.vowel, over)
     out["release"] = rise(ctx.y, SR, pitch, max(n.vowel, n.end - 0.6), n.end + 0.08, falling=True) if n.last else NAN
+    out["release_fade"] = NAN
+    if n.last and over - n.vowel >= 0.15:
+        middle, tail = n.vowel + 0.3 * (over - n.vowel), n.vowel + 0.6 * (over - n.vowel)
+        out["release_fade"] = ctx.loud(middle, tail) - ctx.loud(over - 0.06, over)
     out.update(_pitch(ctx, n, want, below))
     out["gesture"] = want.get("gesture")
     placed = {"vib"} if "vib" in want else set()
     if want.get("rough"):
         placed.add("rough")
-    if isinstance(want.get("gesture"), Mapping):
-        placed.add(str(want["gesture"].get("kind", "gesture")))
+    placed.update(str(g.get("kind", "gesture")) for g in gestures(want))
     out["placed"] = sorted(placed)
+    out["whispered"] = n.whispered
+    if n.whispered:  # no harmonics to read: what a comb, a period or a pitch finds there is the noise's
+        out.update(dict.fromkeys(VOICED, NAN), vib=False, high_ok=None)
+        out["trace"] = np.full(len(out["trace"]), np.nan)
     return out
 
 
@@ -1229,8 +1369,13 @@ def _median(values: Sequence[Any]) -> float:
 
 
 NOTE_MEDIANS = (
-    "presence", "low", "air", "noise_hi", "h1h2", "h1a3", "hnr", "cpp", "jitter", "shimmer", "sub", "am", "attack",
-    "release", "level", "off", "scoop",
+    "presence", "low", "air", "noise_hi", "noise_rel", "h1h2", "h1a3", "hnr", "cpp", "jitter", "shimmer", "sub",
+    "am", "attack", "release", "release_fade", "level", "off", "scoop",
+)  # fmt: skip
+# what is read of the voice and not of a whisper
+VOICED = (
+    "presence", "noise_rel", "h1h2", "h1a3", "hnr", "cpp", "jitter", "shimmer", "sub", "am", "off", "scoop",
+    "vib_rate", "vib_cents", "vib_delay", "lvib",
 )  # fmt: skip
 
 
@@ -1245,20 +1390,18 @@ def _take(
     for name in ("harm", "noise"):
         out[name] = [_median([n[name][k] for n in notes]) for k in range(len(BANDS))]
     out["notes"] = len(notes)
-    levels = np.array([n["level"] for n in notes if np.isfinite(n["level"])])
+    voiced = [n for n in notes if np.isfinite(n["level"]) and not n["whispered"]]
+    levels = np.array([n["level"] for n in voiced])
     out["level_sd"] = float(levels.std()) if len(levels) else NAN
     out["level_range"] = float(np.percentile(levels, 90) - np.percentile(levels, 10)) if len(levels) else NAN
-    pairs = np.array([(n["level"], n["asked"]) for n in notes if np.isfinite(n["level"])])
+    pairs = np.array([(n["level"], n["asked"]) for n in voiced])
     out["follows_res"] = NAN
     if len(pairs) and np.ptp(pairs[:, 1]) > 0:
         rest = (pairs[:, 0] - np.median(pairs[:, 0])) - (pairs[:, 1] - np.median(pairs[:, 1]))
         out["follows_res"] = float(np.median(np.abs(rest)))
-    on = np.zeros(len(ctx.y), bool)
-    for n in rows:
-        on[max(int(n.start * SR), 0) : max(int(n.end * SR), 0)] = True
+    on = _inside(rows, len(ctx.y))
     out["loudness"] = lufs(ctx.y, SR, on) if on.any() else NAN
-    sung = ctx.y[on]
-    out["crest"] = _db(np.max(np.abs(sung)) ** 2) - _db(np.mean(sung**2)) if len(sung) and np.any(sung) else NAN
+    out["crest"] = crest(ctx.y, rows)
     hiss = np.zeros(len(ctx.power), bool)
     for a, e in sibilant:
         hiss[max(int(np.ceil(a * SR / HOP - 0.5)), 0) : max(int(np.ceil(e * SR / HOP - 0.5)), 0)] = True
@@ -1271,7 +1414,7 @@ def _take(
 
 def _take_pitch(notes: Sequence[dict[str, Any]]) -> dict[str, Any]:
     asked = [n for n in notes if n["vib_asked"]]
-    held = [n for n in notes if n["dur"] >= HELD]
+    held = [n for n in notes if n["dur"] >= HELD and not n["whispered"]]
     with_vib = [n for n in notes if n["vib"]]
     # a note that comes up from the note before it arrives from under itself by the way between them: not a scoop
     scoops = [n["scoop"] for n in notes if np.isfinite(n["scoop"]) and not n["glide"]]
@@ -1444,7 +1587,8 @@ def paired(style: Mapping[str, Any], plain: Mapping[str, Any]) -> dict[str, Any]
     is read only where a vibrato was looked for in both takes (a note asked one that is too short for plain to
     have been looked at counts as holding none there); `late` on the line starts. Then the takes' own
     numbers as changes (`TAKE_CHANGES`: `level_sd`, `loudness`, `vib_share`, `scoop_share`, ...) and as a ratio
-    where a target is one (`level_range_x`); `formant`; and by the kind of gesture asked (`gesture`: {kind:
+    where a target is one (`level_range_x`; `am_x`, on the notes made rough); `formant`; and by the kind of
+    gesture asked (`gesture`: {kind:
     {"gain", "r", "notes"}}), with `gesture_gain` and `gesture_r` over all kinds. Notes are matched by their
     place in the score."""
     theirs = {n["index"]: n for n in plain["notes"]}
@@ -1466,6 +1610,9 @@ def paired(style: Mapping[str, Any], plain: Mapping[str, Any]) -> dict[str, Any]
     for key in OWN:
         out[key] = one[key]
     out["level_range_x"] = float(one["level_range"] / two["level_range"]) if two["level_range"] > 0 else NAN
+    out["am_x"] = _median(
+        [a["am"] / max(float(b["am"]), STILL) for a, b in both if "rough" in a.get("placed", ()) and b["am"] == b["am"]]
+    )
     out["formant"] = formant_lag(
         [a["partials"] for a, _ in both], [b["partials"] for _, b in both], [a["sound"] for a, _ in both]
     )
@@ -1473,9 +1620,8 @@ def paired(style: Mapping[str, Any], plain: Mapping[str, Any]) -> dict[str, Any]
         1, len({a["sound"] for a, _ in both})
     )
     kinds: dict[str, list[tuple[float, float]]] = {}
-    for a, b in both:
-        want = a.get("gesture")
-        if not isinstance(want, Mapping) or want.get("cents") is None:
+    for a, b, want in [(one, two, g) for one, two in both for g in gestures(one)]:
+        if want.get("cents") is None:
             continue
         k = min(len(a["trace"]), len(b["trace"]))
         if want.get("anchor") == "end":

@@ -43,6 +43,9 @@ A target has a `min`, a `max` or both. A target without `abs` is a change, style
 (`vib_cents`, `scoop`, `sub`, `am`) is read on the notes it was asked of; `late` on the line starts, against the
 score as it was written.
 
+`crest_mix` is the take's crest factor after the mix's voice chain whether `--mix` is given or not (nan without the
+[song] extra).
+
 The mix (`--mix`) is `song.mix.polish` and `song.mix.voice_chain`; the post pass's steps need several takes of a
 line and are not part of it. The voice chain ends at full scale whatever goes in, so the true-peak guard is read
 on the take before the mix (after it the peak is the chain's, the same for plain). Needs the [song] extra.
@@ -65,6 +68,7 @@ import hinase_toki as toki
 from hinase_toki import _finish, _rough
 from hinase_toki import _measure as ms
 from hinase_toki._audio import HOP, SR, read_wav
+from hinase_toki._style_check import after_mix, mixed
 
 ROOT = Path(__file__).resolve().parents[1]
 BENCH_A = ROOT / "tests" / "data" / "bench_a.toki.yaml"
@@ -78,9 +82,9 @@ SECTIONS_A = [
 ]
 # the smallest step that is heard, by measure (dB, %, ms, cents); a measure not named has none
 AUDIBLE = {
-    "presence": 1.5, "low": 1.5, "air": 1.5, "noise_hi": 1.5, "sibilance": 1.5, "harm": 1.5, "noise": 1.5,
-    "level": 1.5, "h1h2": 2.0, "h1a3": 2.0, "hnr": 2.0, "formant": 3.0, "attack": 10.0, "release": 10.0,
-    "late": 10.0, "onset_sd": 10.0, "vib_cents": 10.0, "level_range": 2.0,
+    "presence": 1.5, "low": 1.5, "air": 1.5, "noise_hi": 1.5, "noise_rel": 1.5, "sibilance": 1.5, "harm": 1.5,
+    "noise": 1.5, "level": 1.5, "release_fade": 1.5, "h1h2": 2.0, "h1a3": 2.0, "hnr": 2.0, "formant": 3.0,
+    "attack": 10.0, "release": 10.0, "late": 10.0, "onset_sd": 10.0, "vib_cents": 10.0, "level_range": 2.0,
 }  # fmt: skip
 # what a take is told apart by (section 4.5 of the plan): the paired measures, each in units of its seed band
 IDENTITY = (
@@ -90,7 +94,6 @@ IDENTITY = (
 )  # fmt: skip
 LEAST_BAND = 0.1  # the least seed band of a measure no audible step is known of (a share: one note in ten)
 ENOUGH = 0.8  # the share of held-out takes a style has to be named on
-RUNNING = 40.0  # cents between two values of the pitch (5.8 ms): faster is a way between notes, not a gesture
 STATUS = ("met", "at_bound", "guard", "below_noise", "missed")
 
 
@@ -218,8 +221,17 @@ def _number(value: Any) -> bool:
 def names(of_take: bool) -> list[str]:
     """The measures a target can name: of a take (`abs`), or of a styled take against the plain one."""
     if of_take:
-        return sorted({*ms.TAKE, "harm.N", "noise.N"})
-    more = ("level_range_x", "formant", "formant_pitches", "gesture_gain", "gesture_r", "gesture.KIND.gain")
+        return sorted({*ms.TAKE, "crest_mix", "harm.N", "noise.N"})
+    more = (
+        "level_range_x",
+        "am_x",
+        "crest_mix",
+        "formant",
+        "formant_pitches",
+        "gesture_gain",
+        "gesture_r",
+        "gesture.KIND.gain",
+    )
     return sorted({*ms.PAIRED, *ms.TAKE_CHANGES, *ms.OWN, *more, "gesture.KIND.r", "harm.N", "noise.N"})
 
 
@@ -283,14 +295,6 @@ def differs(one: Mapping[str, Any], two: Mapping[str, Any]) -> int:
 
 
 # ---------------------------------------------------------------- singing and measuring
-def mixed(audio: np.ndarray) -> np.ndarray:
-    """The take after the mix's voice chain (`song.mix.polish`, `song.mix.voice_chain`: it ends at full scale)."""
-    from hinase_toki.song import mix
-
-    out: np.ndarray = mix.voice_chain(mix.polish(np.asarray(audio, np.float32)))
-    return out
-
-
 def true_peak(y: np.ndarray) -> float:
     """The peak between the samples (four times oversampled), dB re full scale."""
     y = np.asarray(y, float)
@@ -305,44 +309,6 @@ def _performed(song: Any, score: Any) -> Any:
     """The score as it was sung: the performance's, when the take was performed."""
     done = getattr(song.plan, "performance", None)
     return getattr(done, "score", None) or score
-
-
-def asked_of(score: Any, plan: Any, plain_plan: Any, seconds: float) -> dict[int, dict[str, Any]]:
-    """What a performed score asks that the meter reads against: by a note's place, its vibrato (`vib`, the rate),
-    that it was made rough (`rough`) and its gesture (a scoop at its start, a drop at its end): the pitch asked of
-    the styled take less the plain take's, over the 0.3 s the gesture lies in, where neither pitch runs from one
-    note to the next (there the two takes differ by when they change notes, and a pitch read over 23 ms says
-    little)."""
-    styled, plain = ms.plan_f0(plan, seconds), ms.plan_f0(plain_plan, seconds)
-    theirs = ms.spans(score, plain_plan)
-    out: dict[int, dict[str, Any]] = {}
-    for k, n in enumerate(ms.spans(score, plan)):
-        expr = score[n.index].expr
-        want: dict[str, Any] = {}
-        if expr.get("vib", 0) > 0:
-            want["vib"] = {"rate": float(expr["vib_rate"]) if expr.get("vib_rate") else None}
-        if expr.get("rough", 0) > 0:
-            want["rough"] = True
-        kind = "scoop" if expr.get("scoop", 0) > 0 else "drop" if expr.get("fall", 0) > 0 else None
-        if kind and k < len(theirs):
-            count = int((n.end - n.start) * SR / ms.THOP) + 1
-            at = (int(n.start * SR / ms.THOP) + np.arange(count) + 0.5) * ms.THOP / SR  # where the trace is read
-            mine = np.interp(at * SR / HOP - 0.5, np.arange(len(styled)), styled)
-            base = np.interp(at - n.start + theirs[k].start, (np.arange(len(plain)) + 0.5) * HOP / SR, plain)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                cents = np.where((mine > 0) & (base > 0), 1200 * np.log2(mine / np.maximum(base, 1e-9)), 0.0)
-            inside = at - n.start <= 0.3 if kind == "scoop" else n.end - at <= 0.3
-            for hz in (mine, base):  # not where either pitch runs (the way in from the note before)
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    line = np.where(hz > 0, 1200 * np.log2(np.maximum(hz, 1e-9)), np.nan)
-                step = np.abs(np.diff(line, prepend=line[:1]))
-                inside &= np.maximum(step, np.r_[step[1:], step[-1:]]) <= RUNNING
-            want["gesture"] = {"kind": kind, "cents": np.where(inside, cents, 0.0)}
-            if kind == "drop":
-                want["gesture"]["anchor"] = "end"
-        if want:
-            out[n.index] = want
-    return out
 
 
 def take(voice: Any, score: Any, feel: Any, seed: int, *, mix: bool = False, options: Any = None) -> dict[str, Any]:
@@ -369,17 +335,18 @@ def pair(voice: Any, score: Any, feel: Any, seed: int, *, mix: bool = False, pla
     base = plain or take(voice, score, "plain", seed, mix=mix)
     mine = take(voice, score, feel, seed, mix=mix)
     seconds = max(len(mine["audio"]), len(base["audio"])) / SR
-    asked = asked_of(mine["score"], mine["song"].plan, base["song"].plan, seconds)
+    asked = ms.asked_of(mine["score"], mine["song"].plan, base["song"].plan, seconds)
     styled = measured(mine, asked)
     plainly = base.get("measured") or measured(base)
     base["measured"] = plainly
     if len(styled["notes"]) == len(plainly["notes"]):  # the same notes in the same order: matched one to one
         for a, b in zip(styled["notes"], plainly["notes"]):
             a["index"] = b["index"]
+    change = after_mix(styled, plainly, ms.paired(styled, plainly), mine, base, meter=ms)
     return {
         "styled": styled,
         "plain": plainly,
-        "paired": ms.paired(styled, plainly),
+        "paired": change,
         "guards": guards(mine, base, styled, plainly),
     }
 
@@ -389,16 +356,18 @@ def steady_off(note: Mapping[str, Any]) -> float:
     median over 30-90 % of the note of what was sung less the curve asked (a drop asked on a short line end lies
     inside that stretch, and is no pitch that is off)."""
     off = float(note["off"])
-    want = note.get("gesture")
-    if not np.isfinite(off) or not isinstance(want, Mapping) or want.get("cents") is None:
+    wanted = [g for g in ms.gestures(note) if g.get("cents") is not None]
+    if not np.isfinite(off) or not wanted:
         return off
-    trace, curve = np.asarray(note["trace"], float), np.asarray(want["cents"], float)
-    k = min(len(trace), len(curve))
+    trace = np.asarray(note["trace"], float)
     asked = np.zeros(len(trace))
-    if want.get("anchor") == "end":
-        asked[len(trace) - k :] = curve[len(curve) - k :]
-    else:
-        asked[:k] = curve[:k]
+    for want in wanted:
+        curve = np.asarray(want["cents"], float)
+        k = min(len(trace), len(curve))
+        if want.get("anchor") == "end":
+            asked[len(trace) - k :] += curve[len(curve) - k :]
+        else:
+            asked[:k] += curve[:k]
     t = (np.arange(len(trace)) + 0.5) * ms.THOP / SR
     body = (t >= 0.3 * note["dur"]) & (t <= 0.9 * note["dur"]) & np.isfinite(trace)
     if not body.any():

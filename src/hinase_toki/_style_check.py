@@ -41,21 +41,6 @@ def wanted(feel: Any) -> perform.Feel:
     return got
 
 
-def asked(score: Score) -> dict[int, dict[str, Any]]:
-    """What a performed score asks of its notes that the meter reads a note by: its vibrato and that it is rough.
-    (The pitch asked of a gesture is the bench's to work out: the targets on gestures are not measured here.)"""
-    out: dict[int, dict[str, Any]] = {}
-    for i, n in enumerate(score):
-        want: dict[str, Any] = {}
-        if n.expr.get("vib", 0) > 0:
-            want["vib"] = {"rate": n.expr.get("vib_rate")}
-        if n.expr.get("rough", 0) > 0:
-            want["rough"] = True
-        if want:
-            out[i] = want
-    return out
-
-
 def read(result: Mapping[str, Any], name: str) -> float:
     """A measure by its name (`presence`; `gesture.drop.gain`: inside a mapping; `harm.2`: a band), nan where the
     meter does not have it."""
@@ -72,20 +57,36 @@ def read(result: Mapping[str, Any], name: str) -> float:
     return float(at)
 
 
-STILL = 0.02  # a note whose level swings by less than this (a share) is still: what a ratio to it is read against
+def mixed(audio: Any) -> Any:
+    """A take after the mix's voice chain (`song.mix.polish`, `song.mix.voice_chain`: it ends at full scale). Needs
+    the [song] extra (ImportError without it)."""
+    from .song import mix
+
+    return mix.voice_chain(mix.polish(np.asarray(audio, np.float32)))
 
 
-def swing(styled: Mapping[str, Any], plain: Mapping[str, Any]) -> float:
-    """How many times as much the level swings on the notes made rough as on the same notes sung plain (`am_x`; the
-    median over them), nan where none was. The meter gives the two swings (`am`), and their difference."""
-    theirs = {n["index"]: n for n in plain["notes"]}
-    got = [
-        float(n["am"]) / max(float(theirs[n["index"]]["am"]), STILL)
-        for n in styled["notes"]
-        if "rough" in n.get("placed", ()) and n["index"] in theirs
-    ]
-    got = [x for x in got if x == x]
-    return float(np.median(got)) if got else float("nan")
+def after_mix(
+    styled: Mapping[str, Any],
+    plain: Mapping[str, Any],
+    change: Mapping[str, Any],
+    mine: Mapping[str, Any],
+    base: Mapping[str, Any],
+    *,
+    meter: Any,
+) -> dict[str, Any]:
+    """`crest_mix` (dB: the crest factor of a take after the mix's voice chain) put into both takes' numbers, and
+    the change with it. styled, plain: what the meter read of the takes; change: of the two against each other;
+    mine, base: the takes themselves ({"song", "score"}). nan without the [song] extra."""
+    for result, take in ((styled, mine), (plain, base)):
+        if "crest_mix" in result["take"]:  # one plain take serves many styled ones
+            continue
+        try:
+            audio = mixed(take["song"].audio)
+        except ImportError:
+            result["take"]["crest_mix"] = float("nan")
+        else:
+            result["take"]["crest_mix"] = meter.crest(audio, meter.spans(take["score"], take["song"].plan))
+    return {**change, "crest_mix": styled["take"]["crest_mix"] - plain["take"]["crest_mix"]}
 
 
 def rows(targets: Sequence[Mapping[str, Any]], styled: Any, change: Any) -> list[dict[str, Any]]:
@@ -137,9 +138,15 @@ def check(
     song = voice.sing(score, feel=feel, seed=seed, lyrics=lyrics)
     done = song.plan.performance
     say(done.line)
-    one = ms.measure(song.audio, song.plan, None, done.score, asked=asked(done.score), grid=score)
+    seconds = max(len(song.audio), len(plain.audio)) / SR
+    asked = ms.asked_of(done.score, song.plan, plain.plan, seconds)
+    one = ms.measure(song.audio, song.plan, None, done.score, asked=asked, grid=score)
     two = ms.measure(plain.audio, plain.plan, None, score, grid=score)
-    change = {"am_x": swing(one, two), **ms.paired(one, two)}
+    if len(one["notes"]) == len(two["notes"]):  # the same notes in the same order: matched one to one
+        for a, b in zip(one["notes"], two["notes"]):
+            a["index"] = b["index"]
+    mine, base = {"song": song, "score": done.score}, {"song": plain, "score": score}
+    change = after_mix(one, two, ms.paired(one, two), mine, base, meter=ms)
     guards = {k: read(one["take"], k) for k in ("clicks", "leaks", "high_ok")}
     return {
         "style": feel.manner,
