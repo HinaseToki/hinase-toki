@@ -235,7 +235,7 @@ def _sing(a: argparse.Namespace) -> int:
     from .options import SingOptions
     from .voice import DEFAULT_SEED, load
 
-    lyrics = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
+    lyrics = a.lyrics.read_text(encoding="utf-8-sig") if a.lyrics else None
     written = _load_score(a, lyrics)
     voice = load(a.voice)
     rules: Any = False if a.no_rules else True if a.devoice_top is None else {"devoice_top": a.devoice_top}
@@ -352,7 +352,7 @@ def _bake(a: argparse.Namespace) -> int:
     from .score import Score
     from .voice import load
 
-    lyrics = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
+    lyrics = a.lyrics.read_text(encoding="utf-8-sig") if a.lyrics else None
     is_midi = a.score.suffix.lower() in (".mid", ".midi")
     score = Score.load(a.score, lyrics=lyrics, track=a.track) if is_midi else Score.load(a.score)
     meta = score.meta

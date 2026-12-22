@@ -354,18 +354,22 @@ def tempo_map(changes: list[tuple[float, float]]) -> float | list[tuple[float, f
 
 
 def tempo_lines(text: str) -> float | list[tuple[float, float]] | None:
-    """`tempo: 120` and, for later changes, `tempo: 140 at 32` (beats)."""
+    """`tempo: 120` and, for later changes, `tempo: 140 at 32` (beats). A file whose only tempo line is a change
+    has no tempo at beat 0: the map is given as it is, for Score to refuse."""
+    from ._score import tempo_words
+
     out: list[tuple[float, float]] = []
     for line in text.splitlines():
-        if line.lower().startswith("tempo:"):
-            v = line.split(":", 1)[1].split()
-            try:
-                out.append((float(v[2]) if len(v) >= 3 and v[1] == "at" else 0.0, float(v[0])))
-            except (IndexError, ValueError):
-                raise ScoreError(f"bad tempo line {line!r}") from None
+        v = tempo_words(line)
+        if v is None or line.lstrip().startswith("#"):
+            continue
+        try:
+            out.append((float(v[2]) if len(v) >= 3 and v[1] == "at" else 0.0, float(v[0])))
+        except (IndexError, ValueError):
+            raise ScoreError(f"bad tempo line {line!r}") from None
     if not out:
         return None
-    return out[0][1] if len(out) == 1 else out
+    return out[0][1] if len(out) == 1 and out[0][0] == 0 else out
 
 
 _SMALL = set("ぁぃぅぇぉゃゅょゎァィゥェォャュョヮっッー")
@@ -375,7 +379,7 @@ def syllables(text: str) -> list[str]:
     """Kana as sung syllables: small kana and っ join the syllable before."""
     out: list[str] = []
     for c in text:
-        if c.isspace() or c in "、。！？!?・「」『』,.":
+        if c.isspace() or c in "、。！？!?・「」『』,.\ufeff":  # \ufeff: the byte order mark of a lyrics file
             continue
         if out and c in _SMALL:
             out[-1] += c

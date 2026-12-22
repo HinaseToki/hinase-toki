@@ -162,7 +162,7 @@ def prepare(
     if breaths not in BREATHS:
         raise ValueError(f"breaths: one of {', '.join(BREATHS)}, not {breaths!r}")
     out.mkdir(parents=True, exist_ok=True)
-    words = lyrics.read_text(encoding="utf-8") if lyrics else None
+    words = lyrics.read_text(encoding="utf-8-sig") if lyrics else None
     is_midi = lead.suffix.lower() in (".mid", ".midi")
     if is_midi and track is None:
         info = Score.midi_tracks(lead)

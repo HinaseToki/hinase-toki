@@ -14,6 +14,9 @@ others keep what their format has a place for, and this page says what that is.
 `Score.save` raises a `ScoreError` for `.mid`, `.midi`, `.wav`, `.flac`, `.mp3` and `.ogg` instead of writing a
 text score into them: `voice.sing(score).save("vocal.wav")` sings a score into audio.
 
+A `.txt` is UTF-8 (a byte order mark is skipped). A lyric with spaces in it, which is how a `.ustx` carries
+phonemes (`k a cl`), is written in double quotes: `"k a cl" A4 1 ph=k,a,cl`.
+
 A `.toki.yaml` can name how it is sung:
 
 ```yaml

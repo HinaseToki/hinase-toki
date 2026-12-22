@@ -94,6 +94,15 @@ the slice lost them.)
 - A tempo or a note length of NaN or infinity raises a `ScoreError` (`Score(tempo=nan)`, a `tempo: nan` line,
   `Note(beats=inf)`). They passed the checks, were saved as `tempo: nan` and `bpm: .nan`, and failed later with
   other errors. An error in a `.txt`'s tempo lines names the file.
+- A `.txt` score saved as UTF-8 with a byte order mark (Windows Notepad) is read; its first line was refused, or
+  the mark became part of the first lyric. A `--lyrics` file with one starts on the first note (the mark was
+  sung as a syllable, every word one note late).
+- A `.txt`'s tempo line is the same line to every reader: `  tempo: 100`, `Tempo 100`, `tempo : 100` and
+  `tempo:100` give the tempo (the first three were skipped as a tempo line and then gave no tempo). A file whose
+  only tempo line is a change (`tempo: 140 at 32`) is refused, as a tempo map that does not start at beat 0 is;
+  it was read as 140 from the start.
+- `Score.save("x.txt")` writes a lyric that has spaces (the phonemes a `.ustx` gives for っ, `k a cl`) in double
+  quotes, and `Score.load` reads it; it wrote a file that `Score.load` refused.
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`

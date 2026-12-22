@@ -63,3 +63,74 @@ def test_the_whole_midi_range_is_a_pitch():
     assert Note("か", "A4", 1).replace(pitch=60).midi == 60 and Note.rest(1).midi is None
     with pytest.raises(ScoreError):
         Score([Note("か", 127, 1)], 120).transpose(1)
+
+
+# ---------------------------------------------------------------- .txt scores
+BOM = "\ufeff"
+
+
+@pytest.mark.parametrize("first", ["tempo: 120", "# a comment\ntempo: 120", "か A4 1\ntempo: 120"])
+def test_a_txt_score_saved_with_a_byte_order_mark_is_read(tmp_path, first):
+    (tmp_path / "b.txt").write_text(BOM + first + "\nき B4 1\n", encoding="utf-8")
+    back = Score.load(tmp_path / "b.txt")
+    assert back.tempo == 120.0 and [n.lyric for n in back][-1] == "き" and BOM not in "".join(n.lyric for n in back)
+    from hinase_toki import _score
+
+    assert _score.score_tempo(tmp_path / "b.txt") == 120.0
+
+
+@pytest.mark.parametrize("line", ["tempo: 100", "  tempo: 100", "Tempo 100", "tempo : 100", "TEMPO: 100", "tempo:100"])
+def test_every_line_the_txt_reader_takes_for_the_tempo_line_gives_the_tempo(tmp_path, line):
+    from hinase_toki import _score
+
+    (tmp_path / "t.txt").write_text(line + "\nか A4 1\n", encoding="utf-8")
+    assert Score.load(tmp_path / "t.txt").tempo == 100.0 and len(Score.load(tmp_path / "t.txt")) == 1
+    assert _score.score_tempo(tmp_path / "t.txt") == 100.0
+
+
+def test_a_lone_tempo_change_does_not_become_the_tempo_from_the_start(tmp_path):
+    (tmp_path / "t.txt").write_text("tempo: 140 at 32\nか A4 1\n", encoding="utf-8")
+    with pytest.raises(ScoreError, match=r"t\.txt.*beat 0"):
+        Score.load(tmp_path / "t.txt")
+    (tmp_path / "u.txt").write_text("tempo: 120\ntempo: 140 at 32\nか A4 1\n", encoding="utf-8")
+    assert Score.load(tmp_path / "u.txt").tempo == [(0.0, 120.0), (32.0, 140.0)]
+    (tmp_path / "v.txt").write_text("tempo: 140 at 0\nか A4 1\n", encoding="utf-8")
+    assert Score.load(tmp_path / "v.txt").tempo == 140.0
+
+
+def test_a_lyric_with_spaces_is_written_to_a_txt_so_that_it_reads_back(tmp_path):
+    s = Score([Note("か", "A4", 1), Note("かっ", "A4", 1), Note("ー", "A4", 1)], 120)
+    s.save(tmp_path / "p.ustx")
+    read = Score.load(tmp_path / "p.ustx")  # what the dictionary has no entry for comes back as phonemes
+    assert read[1].lyric == "k a cl" and read[1].phonemes == ("k", "a", "cl")
+    read.save(tmp_path / "p.txt")
+    assert '"k a cl" A4 1 ph=k,a,cl' in (tmp_path / "p.txt").read_text(encoding="utf-8").splitlines()
+    assert list(Score.load(tmp_path / "p.txt")) == list(read)
+    odd = Score([Note("a  b", "A4", 1, vib=0.3), Note.rest(1), Note("か", "C5", 0.5)], 90)
+    odd.save(tmp_path / "o.txt")
+    assert list(Score.load(tmp_path / "o.txt")) == list(odd)
+    with pytest.raises(ScoreError, match="quote"):
+        Score([Note('say "a b"', "A4", 1)], 120).save(tmp_path / "q.txt")
+
+
+def test_lyrics_saved_with_a_byte_order_mark_start_on_the_first_note(tmp_path, voice_dir, monkeypatch):
+    import mido
+
+    from hinase_toki import _score_io, cli
+
+    assert _score_io.syllables(BOM + "かぜが") == ["か", "ぜ", "が"]
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    for pitch in (60, 62, 64):
+        track.append(mido.Message("note_on", note=pitch, velocity=80, time=0))
+        track.append(mido.Message("note_off", note=pitch, time=480))
+    mid.save(str(tmp_path / "m.mid"))
+    (tmp_path / "lyr.txt").write_text(BOM + "かぜが", encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(cli, "_perform", lambda a, voice, score: seen.append([n.lyric for n in score]) or 1 / 0)
+    monkeypatch.setattr("hinase_toki.voice.load", lambda name: None)
+    args = ["sing", str(tmp_path / "m.mid"), "--lyrics", str(tmp_path / "lyr.txt"), "-o", str(tmp_path / "o.wav")]
+    with pytest.raises(ZeroDivisionError):
+        cli.main(args)
+    assert seen == [["か", "ぜ", "が"]]

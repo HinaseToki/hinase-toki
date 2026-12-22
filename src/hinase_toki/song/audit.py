@@ -560,7 +560,7 @@ def main() -> None:
     )
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
-    words = a.lyrics.read_text(encoding="utf-8") if a.lyrics else None
+    words = a.lyrics.read_text(encoding="utf-8-sig") if a.lyrics else None
     is_midi = a.score.suffix.lower() in (".mid", ".midi")
     score = Score.load(a.score, lyrics=words, track=a.track) if is_midi else Score.load(a.score)
     if a.tempo:  # sung at this tempo: measured at it

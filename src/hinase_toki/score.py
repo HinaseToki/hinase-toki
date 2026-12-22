@@ -1,7 +1,8 @@
 """Scores: :class:`Note` and :class:`Score`, and the ``.txt`` score format.
 
 Score lines: ``lyric NOTE beats [key=value ...]``; rests ``- 0 beats``; breaths ``AP 0 beats``;
-an optional ``tempo: 120`` line.
+an optional ``tempo: 120`` line (later changes: ``tempo: 140 at 32``). A lyric with spaces in it is written in
+double quotes (``"k a cl" A4 1 ph=k,a,cl``).
 """
 
 from __future__ import annotations
@@ -269,7 +270,7 @@ class Score(Sequence[Note]):
 
         try:
             notes = _score.read_score(p)
-            text = p.read_text(encoding="utf-8")
+            text = _score.read_text(p)
             return cls([Note._from_engine(n) for n in notes], tempo_lines(text))
         except (ValueError, UnicodeDecodeError) as e:  # a ScoreError is a ValueError: the file is named
             raise ScoreError(f"{p}: {e}") from None
