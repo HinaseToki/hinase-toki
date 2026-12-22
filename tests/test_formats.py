@@ -202,8 +202,10 @@ def test_a_ustx_writes_a_replaced_pitch_as_cents_from_the_notes(tmp_path):
     s.curves["pitch"] = toki.Curve([(0.0, 60.0), (0.5, 60.5), (1.5, 60.0), (2.5, 62.25)], unit="midi", mode="replace")
     s.save(tmp_path / "p.ustx")
     part = yaml.safe_load((tmp_path / "p.ustx").read_text(encoding="utf-8"))["voice_parts"][0]
-    cents = [0, 50, 0, 112.031, -87.5, 25]  # was [60, 60.5, 60, 62.25]; D4 starts at 2 s, inside the last stretch
-    assert {c["abbr"]: c["ys"] for c in part["curves"]}["pitd"] == cents
+    # was [60, 60.5, 60, 62.25]; D4 starts at 2 s, inside the last stretch. Whole cents, as OpenUtau's curve holds
+    # them (112.031 and -87.5 before), and the last value held to the part's end, where Toki holds it
+    cents = [0, 50, 0, 112, -88, 25]
+    assert {c["abbr"]: c["ys"] for c in part["curves"]}["pitd"] == [*cents, 25]
     back = toki.Score.load(tmp_path / "p.ustx").curves["pitch"]
     assert back.mode == "add" and [v for _, v in back.points] == cents
 
@@ -214,7 +216,7 @@ def test_a_ustx_keeps_a_replaced_glide_across_a_note_start(tmp_path):
     s.curves["pitch"] = toki.Curve([(0.0, 60.0), (2.0, 62.0)], unit="midi", mode="replace")
     s.save(tmp_path / "g.ustx")
     pitd = yaml.safe_load((tmp_path / "g.ustx").read_text(encoding="utf-8"))["voice_parts"][0]["curves"][0]
-    assert pitd["xs"] == [0, 479, 480, 960] and pitd["ys"] == pytest.approx([0, 99.79, -100, 0], abs=0.01)
+    assert pitd["xs"] == [0, 479, 480, 960] and pitd["ys"] == [0, 100, -100, 0]  # whole cents (99.79 before)
 
 
 @pytest.mark.parametrize(

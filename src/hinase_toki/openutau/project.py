@@ -240,13 +240,7 @@ class Project:
         raw = _ustx.read(Path(path))
         if int(raw.get("resolution", _ustx.RESOLUTION)) != _ustx.RESOLUTION:
             raise ScoreError(f"{path}: {raw['resolution']} ticks a beat (OpenUtau writes {_ustx.RESOLUTION})")
-        tempos = sorted((int(t["position"]), t["bpm"]) for t in raw.get("tempos") or [{"position": 0, "bpm": 120}])
-        if tempos[0][0] != 0:
-            tempos.insert(0, (0, tempos[0][1]))
-        sigs = [
-            (int(t.get("bar_position", 0)), int(t.get("beat_per_bar", 4)), int(t.get("beat_unit", 4)))
-            for t in raw.get("time_signatures") or []
-        ]
+        tempos, sigs = _ustx.tempos_of(raw), _ustx.signatures_of(raw)  # before ustx 0.6: the top-level bpm and bar
         lead = round(offset * tempos[0][1] / 60 * _ustx.RESOLUTION) if offset > 0 else 0
         if any(at < lead for at, _ in tempos[1:]):
             raise ScoreError(f"{path}: a tempo change in the lead-in of {offset} s, which is at the first tempo")

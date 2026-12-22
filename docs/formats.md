@@ -104,6 +104,19 @@ OpenUtau). `Score.save` writes a project of one track.
 | VELC | velocity | 2^((value - 100) / 100), scaling |
 | TENC | tension | value / 20 logit (100 is 5), added to the tension a voice that takes it sings |
 
+A curve is read as OpenUtau samples it: at its default before its first point and after its last (a Toki curve
+holds its last value), each part's curve within its part. So a curve that ends off its default is back at the
+default a tick after its last point, and `Score.save` writes a curve Toki holds to the end with a last point at
+the part's end, which reads back as the curve it was. Values are written as whole numbers within the curve's range
+(OpenUtau's curves hold ints; a value beyond the range is clipped with a warning): a round trip comes back
+rounded to 1 cent, 0.1 dB of dynamics, 0.12 dB of breathiness and voicing, 0.024 of gender. Two points at the same
+time (a step) are written a tick apart.
+
+A note `AP` is read as a breath (`Note.breath`), as `toki bake` and DiffSinger write one. A phoneme override
+replaces the phoneme at its index (`か` with index 1 `o` is `k o`). A vibrato keeps its fade in and out. A project
+saved before ustx 0.6 is read with its top-level `bpm`, `beat_per_bar` and `beat_unit`. A file that is not shaped
+as a project (a note without a duration, a tempo without a bpm) raises a `ScoreError` that says what is wrong.
+
 A curve is written in the mode its OpenUtau curve has: `add` (velocity: `scale`). A pitch curve that replaces the
 pitch (`mode="replace"`, MIDI note numbers) is written as PITD cents from the note sung at each point (in a rest,
 the note before it) and comes back as an `add` curve in cents. Any other mode (a `scale` pitch curve, a `replace`

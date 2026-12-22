@@ -123,6 +123,31 @@ the slice lost them.)
 - `Score.save("x.ust")` spells a lyric that is phonemes (`k a cl`, as a `.ustx` gives a note with っ) in kana
   (`かっ`). Written as it was, the UST reader took its last word for a stop: the note was joined to the note
   before it, or became a rest. A lyric with no such spelling that a reader would take for a rest is named.
+- `.ustx`, written: every note is placed at the tick of the beat it starts on. Lengths were rounded to ticks one
+  by one and added up, so notes whose lengths are not whole ticks (septuplets, MIDI at another resolution) drifted
+  away from the tempo map and the curves, and the saved song was longer or shorter than the score.
+- `.ustx`, read: a note `AP` is a breath (`Note.breath`), as in every other score file. It was read as a sung
+  note on its tone, so `--breaths none` still sang and baked it and `auto` put its own breath in front of it:
+  `toki bake` of a baked project doubled every breath.
+- `.ustx`, read: a phoneme override replaces the phoneme at its index (`か` with `{index: 1, phoneme: o}` is `k o`);
+  the overrides present were taken for the note's whole phoneme list (`o`). A note sung with fewer phonemes than
+  its lyric has is written as those phonemes, not as overrides that leave the lyric's last phonemes in place.
+- `.ustx`, read: a curve is at its default after its last point and each part's curve keeps to its part, as
+  OpenUtau samples them. The last value was held to the end of the song, the curves of a track's parts were
+  joined into one line (a ramp across the gap between two parts, a zig-zag where parts overlap), and a PITD
+  drawn over one note bent every later note. `Score.save` writes a curve Toki holds to the end with a last
+  point at the part's end; a `.ustx` saved before, whose curve ends off its default before the end, now reads as
+  OpenUtau sings it.
+- `.ustx`, written: curve values are whole numbers within the curve's range (clipped with a warning) and no two
+  points share a tick. OpenUtau's curves hold ints: a project with `ys: [0.0, -12.34]` does not load there.
+- `.ustx`: a vibrato's fade in and out are written (they stayed OpenUtau's 10 %), and Toki's own 0.35 s and 0.12 s
+  where the note names none. The known loss of 17.1 is gone.
+- `.ustx`: a file with a missing or wrongly shaped field (a note without `duration`, a tempo without `bpm`,
+  `resolution: 0`, `tracks: abc`, a curve with `xs` and no `ys`) raises a `ScoreError` that names the file and the
+  field, from `Score.load` and `openutau.Project.load`; they raised `KeyError`, `AttributeError`, `TypeError` or
+  `ZeroDivisionError`, a traceback in the command.
+- `openutau.Project.load` reads a project saved before ustx 0.6 at its top-level `bpm` (it was read at 120 and
+  saved back at 120), and both readers keep its `beat_per_bar` and `beat_unit` (a 3/4 project became 4/4).
 
 ### Sound changes
 - **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
@@ -131,10 +156,6 @@ the slice lost them.)
   to 0.18 s before the next note (was 0.30 s, which kept room for the breath), as a rest inside a phrase already
   is. Which rests count as between phrases does not move with `lead` (`assemble.clean_rests`). `toki cover --breaths auto` writes none of it and
   gives the sound of before; a `song.yaml` already written is not changed. Not judged by ear.
-
-### Known losses
-- A `.ustx` round trip loses a vibrato's fade in and out: a test marked as expected to fail until it is fixed.
-  (A `replace` pitch curve in `midi`, the other loss found with the snapshots, is fixed above: its test now passes.)
 
 ## [17.1] - 2026-12-21
 

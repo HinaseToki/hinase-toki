@@ -171,8 +171,10 @@ voice_parts:
   - xs:
     - 0
     - 480
+    - 960
     ys:
-    - 0.0
-    - 30.0
+    - 0
+    - 30
+    - 30
     abbr: tenc
 wave_parts: []

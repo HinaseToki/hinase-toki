@@ -330,3 +330,226 @@ def test_a_ust_is_written_with_lyrics_its_reader_reads_as_the_same_notes(tmp_pat
             Score([Note("x q", "A4", 1, phonemes=["x", "q"]), Note("か", "A4", 1)], 120), tmp_path / "q.ust"
         )
     assert any("lyric" in t and "x q" in t for t in told) and "x q" in caplog.text
+
+
+# ---------------------------------------------------------------- OpenUtau (.ustx)
+def _ustx(path, parts, **top):
+    """parts: [(position, [note, ...], [curve, ...])] on track 0; a note: (position, duration, tone, lyric, {more})."""
+    doc = {"ustx_version": "0.6", "resolution": 480, "tempos": [{"position": 0, "bpm": 120}], "tracks": [{}]}
+    doc.update(top)
+    doc["voice_parts"] = [
+        {
+            "position": at,
+            "track_no": 0,
+            "duration": max((n[0] + n[1] for n in notes), default=0),
+            "notes": [{"position": n[0], "duration": n[1], "tone": n[2], "lyric": n[3], **n[4]} for n in notes],
+            "curves": curves,
+        }
+        for at, notes, curves in parts
+    ]
+    path.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _part(path):
+    return yaml.safe_load(path.read_text(encoding="utf-8"))["voice_parts"][0]
+
+
+def test_a_ustx_places_every_note_by_its_beat_not_by_lengths_rounded_one_by_one(tmp_path):
+    s = Score([Note("ら", "A4", 1 / 7) for _ in range(70)] + [Note("ら", "C5", 1.0)], tempo=[(0, 120), (10, 60)])
+    s.curves["pitch"] = Curve([(0.0, 0.0), (s.time_at(10), 100.0), (s.time_at(10.5), 0.0)], unit="cents")
+    s.save(tmp_path / "drift.ustx")
+    part = _part(tmp_path / "drift.ustx")
+    assert part["notes"][-1]["position"] == 4800 and part["duration"] == 5280  # on the tempo change, as in the score
+    assert part["curves"][0]["xs"] == [0, 4800, 5040]
+    assert [n["position"] + n["duration"] for n in part["notes"][:-1]] == [n["position"] for n in part["notes"][1:]]
+    back = Score.load(tmp_path / "drift.ustx")
+    assert sum(n.beats for n in back) == pytest.approx(11.0) and back.seconds == pytest.approx(6.0)
+
+
+def test_a_breath_note_of_a_ustx_is_read_as_a_breath(tmp_path, voice):
+    from hinase_toki import openutau
+    from hinase_toki.options import SingOptions
+
+    notes = [(0, 960, 69, "か", {}), (1440, 480, 69, "AP", {}), (1920, 960, 71, "ら", {})]
+    back = Score.load(_ustx(tmp_path / "ap.ustx", [(0, notes, [])]))
+    assert list(back) == [Note("か", "A4", 2), Note.rest(1), Note.breath(1), Note("ら", "B4", 2)]
+    written = {}
+    for policy in ("auto", "none", "score"):
+        out = tmp_path / f"{policy}.ustx"
+        report = openutau.bake(voice, back, out, options=SingOptions(breaths=policy))
+        written[policy] = (report["breaths"], [n["position"] for n in _part(out)["notes"] if n["lyric"] == "AP"])
+    assert written["none"] == (0, [])  # README: toki bake song.ustx --breaths none writes no breath notes
+    assert written["score"] == (1, [1440])
+    assert written["auto"][0] == 1 and len(written["auto"][1]) == 1  # one breath in the pause, not two in a row
+    again = Score.load(tmp_path / "auto.ustx")  # a baked project baked again does not double its breaths
+    assert openutau.bake(voice, again, tmp_path / "again.ustx")["breaths"] == 1
+
+
+@pytest.mark.parametrize(
+    "lyric, overrides, want",
+    [
+        ("か", [{"index": 1, "phoneme": "o"}], ("k", "o")),
+        ("か", [{"index": 0, "phoneme": "g"}], ("g", "a")),
+        ("か", [{"index": 0, "offset": -30}, {"index": 1, "phoneme": "o", "offset": 10}], ("k", "o")),
+        ("か", [{"index": 0, "phoneme": "g"}, {"index": 1, "phoneme": "o"}], ("g", "o")),
+        ("か", [{"index": 0, "offset": -30}], None),
+        ("k a cl", [{"index": 1, "phoneme": "o"}], ("k", "o", "cl")),
+        ("+", [{"index": 0, "phoneme": "o"}], ("o",)),
+        (
+            "か",
+            [{"index": 0, "phoneme": "k"}, {"index": 1, "phoneme": "a"}, {"index": 2, "phoneme": "N"}],
+            ("k", "a", "N"),
+        ),
+    ],
+)
+def test_a_ustx_phoneme_override_replaces_the_phoneme_at_its_index(tmp_path, lyric, overrides, want):
+    notes = [(0, 480, 60, "か", {}), (480, 480, 60, lyric, {"phoneme_overrides": overrides})]
+    back = Score.load(_ustx(tmp_path / "o.ustx", [(0, notes, [])]))
+    assert back[1].phonemes == want
+    back.save(tmp_path / "again.ustx")
+    assert Score.load(tmp_path / "again.ustx")[1].phonemes == want
+
+
+def _at(curve, seconds):
+    import numpy as np
+
+    return float(curve._lane().values(np.array([seconds]))[0][0])
+
+
+def test_a_ustx_curve_is_at_its_default_after_its_last_point_as_in_openutau(tmp_path):
+    notes = [(0, 960, 60, "ら", {}), (3840, 960, 60, "ら", {})]
+    curve = {"abbr": "pitd", "xs": [0, 240], "ys": [0, 100]}
+    pitch = Score.load(_ustx(tmp_path / "c.ustx", [(0, notes, [curve])])).curves["pitch"]
+    assert _at(pitch, 0.25) == pytest.approx(100) and _at(pitch, 0.125) == pytest.approx(50)
+    assert _at(pitch, 0.3) == 0 and _at(pitch, 4.2) == 0  # the second note, 3600 ticks later, is not bent
+    voic = {"abbr": "voic", "xs": [0, 240], "ys": [100, 50]}  # VOIC's default is 100: 0 dB
+    voicing = Score.load(_ustx(tmp_path / "v.ustx", [(0, notes, [voic])])).curves["voicing"]
+    assert _at(voicing, 0.25) == pytest.approx(-6) and _at(voicing, 4.2) == 0
+    drawn = {"pitch": {"data": [{"x": 0, "y": 0, "shape": "l"}, {"x": 100, "y": 5, "shape": "l"}], "snap_first": True}}
+    bent = [(0, 960, 60, "ら", {}), (3840, 960, 60, "ら", drawn)]  # pitch drawn on the second note, PITD on the first
+    pitch = Score.load(_ustx(tmp_path / "d.ustx", [(0, bent, [curve])])).curves["pitch"]
+    assert _at(pitch, 4.2) == pytest.approx(50) and _at(pitch, 3.9) == 0 and _at(pitch, 5.1) == 0
+
+
+def test_the_curves_of_a_ustx_tracks_parts_each_keep_to_their_part(tmp_path):
+    one = [(0, 480, 60, "ら", {})]
+    first = (0, one, [{"abbr": "pitd", "xs": [0, 240], "ys": [100, 100]}])
+    later = (1920, one, [{"abbr": "pitd", "xs": [0, 240], "ys": [-50, -50]}])
+    pitch = Score.load(_ustx(tmp_path / "two.ustx", [first, later])).curves["pitch"]
+    assert [_at(pitch, t) for t in (0.1, 0.3, 1.0, 1.99, 2.1, 2.3)] == pytest.approx([100, 0, 0, 0, -50, 0])
+    long = [(0, 960, 60, "ら", {}), (1920, 960, 60, "ら", {})]
+    under = (0, long, [{"abbr": "pitd", "xs": [0, 2880], "ys": [-50, -50]}])
+    over = (960, [(0, 960, 64, "ら", {})], [{"abbr": "pitd", "xs": [0, 960], "ys": [10, 10]}])
+    pitch = Score.load(_ustx(tmp_path / "over.ustx", [under, over])).curves["pitch"]
+    # each note is bent by the curve of the part it is in: -50, then 10 while the other part's note sings, then -50
+    assert [_at(pitch, t) for t in (0.5, 0.99, 1.01, 1.5, 1.99, 2.01, 2.9)] == pytest.approx(
+        [-50, -50, 10, 10, 10, -50, -50]
+    )
+
+
+def test_a_curve_score_save_wrote_holds_to_the_end_in_openutau_and_reads_back_as_it_was(tmp_path):
+    from hinase_toki import _ustx
+
+    s = Score([Note("か", "A4", 2), Note("き", "A4", 2)], 120)
+    s.curves["pitch"] = Curve([(0.0, 0.0), (0.5, 40.0)], unit="cents")  # Toki holds 40 cents to the end
+    s.curves["dynamics"] = Curve([(0.0, -3.0), (0.5, 0.0)], unit="dB")  # back at its default: nothing to hold
+    s.save(tmp_path / "h.ustx")
+    curves = {c["abbr"]: c for c in _part(tmp_path / "h.ustx")["curves"]}
+    assert (curves["pitd"]["xs"], curves["pitd"]["ys"]) == ([0, 480, 1920], [0, 40, 40])
+    assert (curves["dyn"]["xs"], curves["dyn"]["ys"]) == ([0, 480], [-30, 0])
+    assert _ustx._sample(list(zip(curves["pitd"]["xs"], curves["pitd"]["ys"])), 1900, 0) == 40  # as OpenUtau samples it
+    assert Score.load(tmp_path / "h.ustx").curves == s.curves
+
+
+def test_a_ustx_curve_is_written_as_openutau_reads_one(tmp_path):
+    s = Score([Note("ら", 60, 1), Note("ら", 62, 1)], 120)
+    s.curves["dynamics"] = Curve([(0.0, 0.0), (0.5, -1.234), (1.0, -30.0)], unit="dB")
+    s.curves["pitch"] = Curve([(0.0, 0.0), (0.5, 33.3), (0.5, 5000.0)], unit="cents")
+    s.curves["gender"] = Curve([(0.0, 0.5), (1.0, 0.0)])
+    with pytest.warns(UserWarning, match="PITD's range"):
+        s.save(tmp_path / "c.ustx")
+    curves = {c["abbr"]: (c["xs"], c["ys"]) for c in _part(tmp_path / "c.ustx")["curves"]}
+    assert curves["dyn"] == ([0, 480, 960], [0, -12, -240])  # whole numbers (UCurve's ys are ints), in DYN's range
+    assert curves["pitd"] == ([0, 480, 481, 960], [0, 33, 1200, 1200])  # no two points on a tick; held to the end
+    assert curves["genc"] == ([0, 960], [-21, 0])
+    assert all(type(v) is int for xs, ys in curves.values() for v in xs + ys)
+
+
+def test_a_ustx_keeps_a_vibratos_own_fades_and_tokis_where_it_names_none(tmp_path):
+    s = Score([Note("か", "A4", 4, vib=0.3), Note("き", "A4", 4, vib=0.3, vib_delay=1.5, vib_in=0.4, vib_out=0.3)], 120)
+    s.save(tmp_path / "v.ustx")
+    first, second = (n["vibrato"] for n in _part(tmp_path / "v.ustx")["notes"])
+    assert (first["in"], first["out"]) == (20.3, 7.0)  # 0.35 s and 0.12 s of a vibrato 1.72 s long
+    assert (second["in"], second["out"]) == (80.0, 20.0)  # together they are the whole vibrato, never more
+    back = Score.load(tmp_path / "v.ustx")
+    assert (back[0].expr["vib_in"], back[0].expr["vib_out"]) == pytest.approx((0.35, 0.12), abs=0.001)
+    assert (back[1].expr["vib_in"], back[1].expr["vib_out"]) == pytest.approx((0.4, 0.1), abs=0.001)
+
+
+NOTE = "{position: 0, duration: 480, tone: 60, lyric: か}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"resolution: 0\nvoice_parts: [{{notes: [{NOTE}]}}]",
+        "voice_parts: [{notes: [{position: 0, tone: 60, lyric: か}]}]",
+        "voice_parts: [{notes: [{position: 0, duration: 480, lyric: か}]}]",
+        "voice_parts: [{notes: [{duration: 480, tone: 60, lyric: か}]}]",
+        "voice_parts: [{notes: [{position: 0, duration: 480, tone: 200, lyric: か}]}]",
+        f"tempos: [{{position: 0}}]\nvoice_parts: [{{notes: [{NOTE}]}}]",
+        f"tempos: [{{bpm: 100}}]\nvoice_parts: [{{notes: [{NOTE}]}}]",
+        f"tempos: [{{position: 0, bpm: fast}}]\nvoice_parts: [{{notes: [{NOTE}]}}]",
+        f"tempos: [{{position: 0, bpm: 0}}]\nvoice_parts: [{{notes: [{NOTE}]}}]",
+        f"bpm: .nan\nvoice_parts: [{{notes: [{NOTE}]}}]",
+        f"tracks: abc\nvoice_parts: [{{notes: [{NOTE}]}}]",
+        f"tracks: [5]\nvoice_parts: [{{notes: [{NOTE}]}}]",
+        "voice_parts: abc",
+        "voice_parts: [{notes: [5]}]",
+        f"voice_parts: [{{notes: [{NOTE}], curves: [{{abbr: pitd, xs: [0, 10]}}]}}]",
+        f"voice_parts: [{{notes: [{NOTE}], curves: [{{abbr: pitd, xs: [0, 10], ys: [a, b]}}]}}]",
+        "voice_parts: [{notes: [{position: 0, duration: 480, tone: 60, phoneme_overrides: [{phoneme: o}]}]}]",
+        "voice_parts: [{notes: [{position: 0, duration: 480, tone: 60, pitch: {data: [{y: 0}, {x: 5, y: 0}]}}]}]",
+        "voice_parts: [{notes: [{position: 0, duration: 480, tone: 60, vibrato: {length: long}}]}]",
+        f"voice_parts: [{{notes: [{NOTE}]}}]\nwave_parts: [5]",
+        f"voice_parts: [{{notes: [{NOTE}]}}]\ntime_signatures: [{{beat_per_bar: x}}]",
+    ],
+)
+def test_a_ustx_that_is_not_shaped_as_a_project_is_refused_by_name(tmp_path, text):
+    from hinase_toki import openutau
+
+    (tmp_path / "bad.ustx").write_text(text, encoding="utf-8")
+    for load in (Score.load, openutau.Project.load):
+        with pytest.raises(ScoreError, match=r"bad\.ustx: "):
+            load(tmp_path / "bad.ustx")
+
+
+def test_a_project_saved_before_ustx_06_keeps_its_tempo_and_bar(tmp_path):
+    from hinase_toki import openutau
+
+    old = {
+        "ustx_version": "0.5",
+        "tempos": None,
+        "bpm": 90,
+        "beat_per_bar": 3,
+        "beat_unit": 4,
+        "tracks": [{"singer": "X"}],
+    }
+    path = _ustx(tmp_path / "old.ustx", [(0, [(0, 480, 60, "か", {})], [])], **old)
+    score, project = Score.load(path), openutau.Project.load(path)
+    assert score.tempo == 90.0 and score.meta["time_signatures"] == [[0, 3, 4]]
+    assert project.tempos == [(0, 90)] and project.time_signatures == [(0, 3, 4)]
+    for name, saved in (("score.ustx", score), ("project.ustx", project)):
+        saved.save(tmp_path / name)
+        doc = yaml.safe_load((tmp_path / name).read_text(encoding="utf-8"))
+        assert (doc["bpm"], doc["beat_per_bar"], doc["beat_unit"]) == (90, 3, 4)
+        assert doc["time_signatures"] == [{"bar_position": 0, "beat_per_bar": 3, "beat_unit": 4}]
+        assert doc["tempos"] == [{"position": 0, "bpm": 90}]
+
+
+def test_a_note_sung_with_fewer_phonemes_than_its_lyric_has_is_written_as_those_phonemes(tmp_path):
+    s = Score([Note("か", "A4", 1, phonemes=["a"]), Note("か", "A4", 1, phonemes=["g", "a"])], 120)
+    s.save(tmp_path / "p.ustx")  # an override at index 0 alone would leave か's own a after it: "a a"
+    assert [n["lyric"] for n in _part(tmp_path / "p.ustx")["notes"]] == ["a", "か"]
+    assert [n.phonemes for n in Score.load(tmp_path / "p.ustx")] == [("a",), ("g", "a")]
