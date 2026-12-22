@@ -75,7 +75,9 @@ Each is a number from 0 to 1. `--set` sets one for the whole song:
 | `diction` | the words: a nasal (n, m), a flap (r), a voiced stop (b, d, g, z, j) and a vowel sung again on the next note get the dip in level they have when spoken clearly, short notes most; on notes of a quarter second or less the vowel keeps more of the note against a long consonant after it | each brought to the dip of clear speech (4 to 9 dB under the vowel), by 6 dB at most; the vowel keeps 0.7 of a short note |
 
 `breath` is the one element the strength does not scale: every manner but `plain` keeps the breaths quiet (0 to
-0.3), because a loud breath is rarely wanted. `--set breath=0.5` gives the voice's own breaths back.
+0.3), because a loud breath is rarely wanted. `--set breath=0.5` gives the voice's own breaths back. Whether there
+is a breath at all is not the performance's: `--breaths` (auto, few, none, score; `SingOptions.breaths`) says
+where the voice breathes, and with `none` the element has nothing to shape. `toki cover` writes `none`.
 
 `dynamics` and `diction` are the two to reach for when a take sounds even or its words run together:
 

@@ -56,6 +56,8 @@ def command(
         args += ["--high-phrases", ",".join(str(int(x)) for x in v["high_phrases"])]
     if not v.get("vibrato", True):
         args += ["--no-vibrato"]
+    if v.get("breaths", "auto") != "auto":  # where she breathes (spec.VOICE)
+        args += ["--breaths", str(v["breaths"])]
     for k in ("attack", "hold", "high", "vowel_br"):  # late notes, falling phrase ends, high held notes, breathy vowels
         if v.get(k) is not None:
             args += [f"--{k.replace('_', '-')}", f"{v[k]:g}"]

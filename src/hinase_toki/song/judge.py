@@ -47,10 +47,11 @@ def sung_notes(notes: list[en.Note], beat: float) -> list[Sung]:
 
 
 def phrase_spans(
-    notes: list[en.Note], beat: float, split: float = 1.0, max_seconds: float = 12.0
+    notes: list[en.Note], beat: float, split: float = 1.0, max_seconds: float = 12.0, breaths: str = "auto"
 ) -> list[tuple[float, float]]:
-    """The engine's phrases, in seconds: what is sung in one pass (and can be swapped whole)."""
-    segs, _ = en.phrases(notes, beat, split, max_seconds)
+    """The engine's phrases, in seconds: what is sung in one pass (and can be swapped whole). breaths: the policy
+    the takes are sung with (song.yaml voice.breaths), which moves where a phrase starts and where a long one is cut."""
+    segs, _ = en.phrases(notes, beat, split, max_seconds, breaths)
     return [(s * beat, (s + sum(n.beats for n in ns)) * beat) for s, ns in segs]
 
 

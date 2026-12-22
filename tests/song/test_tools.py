@@ -167,3 +167,69 @@ def test_run_steps_listen_here_and_naturalness(tmp_path, monkeypatch):
     assert got == again and calls == [1]
     assert st.naturalness(s, {"a1": w}, [[0.0, 1.0]], {}) == {"a1": [3.0]}
     assert st.next_version(tmp_path, "x") == "v1"
+
+
+def test_sing_exact_breathes_as_asked(tmp_path, monkeypatch, capsys):
+    from hinase_toki.song import _en as en
+    from hinase_toki.song import sing_exact
+
+    voice_dir = _fake_voice_dir(tmp_path / "v")
+    real = en.Voice
+    monkeypatch.setattr(en, "Voice", lambda d, seed=None, **k: real(voice_dir, session=FakeSession, seed=seed))
+    score = tmp_path / "s.txt"
+    score.write_text("tempo: 120\nか A4 2\n- 0 2\nら C5 2\n", encoding="utf-8")
+    assert sing_exact.cover_options().breaths == "auto"
+    for flag, breaths in (([], 2), (["--breaths", "none"], 0)):
+        monkeypatch.setattr(
+            sys, "argv", ["sing_exact", str(voice_dir), str(score), "120", str(tmp_path / "o.wav"), *flag]
+        )
+        sing_exact.main()
+        assert f"2 phrases, {breaths} breaths" in capsys.readouterr().out
+
+
+def _long_breath_score(path):
+    """120 BPM: a written breath of 0.75 s before 11.45 s of singing. auto breathes 0.35 s there and sings one
+    phrase (11.8 s); score breathes as written, 12.2 s, so the phrase is cut in two at its inner rest."""
+    rows = ["tempo: 120", "- 0 2", "AP 0 1.5", *["ら A4 1"] * 11, "- 0 0.5", *["ら B4 1"] * 11, "ら B4 0.4"]
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return path
+
+
+def test_sing_exact_in_parts_sings_every_phrase_of_its_breaths(tmp_path, monkeypatch):
+    import subprocess
+
+    from hinase_toki.song import _en as en
+    from hinase_toki.song import sing_exact
+
+    score = _long_breath_score(tmp_path / "s.txt")
+    notes = en.read_score(score)
+    assert len(en.phrases(notes, 0.5)[0]) == 1 and len(en.phrases(notes, 0.5, breaths="score")[0]) == 2
+    sung = []
+
+    class Part:  # a --jobs part: its phrases noted, its file written
+        returncode = 0
+
+        def __init__(self, cmd, env=None):
+            sung.extend(int(x) for x in cmd[cmd.index("--phrases") + 1].split(","))
+            part = next(Path(x) for x in cmd if Path(x).name.startswith("part"))
+            write_wav(part, np.zeros(SR, np.float32))
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", Part)
+    out = tmp_path / "o.wav"
+    argv = ["sing_exact", str(tmp_path / "v"), str(score), "120", str(out), "--jobs", "2", "--breaths", "score"]
+    monkeypatch.setattr(sys, "argv", argv)
+    sing_exact.main()
+    assert sorted(sung) == [1, 2] and out.exists()  # with auto's count, phrase 2 was never sung
+
+
+def test_high_phrases_are_numbered_as_the_breaths_make_them():
+    from hinase_toki.song import _en as en
+
+    notes = [en.Note("", None, 2), en.Note("AP", None, 1.5)] + [en.Note("ら", 69, 1) for _ in range(11)]
+    notes += [en.Note("", None, 0.5)] + [en.Note("ら", 71, 1) for _ in range(11)] + [en.Note("ら", 71, 0.4)]
+    high = lambda b: [n.midi for n in en.mark_high(notes, 0.5, {2}, breaths=b) if n.expr.get("high")]  # noqa: E731
+    assert high("auto") == []  # one phrase only
+    assert high("score") == [71] * 12  # phrase 2 as score sings it: after the inner rest

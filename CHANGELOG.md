@@ -4,7 +4,84 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+**One breath policy.** Where the voice breathes is one setting, `breaths`: `auto` (before each phrase and in its
+rests of 0.25 s or more: what the engine always did, and the default of `toki sing`, `toki render` and `toki bake`),
+`few` (only in rests of 0.6 s or more), `none` (no breaths; a breath the score writes is a rest) or `score` (only
+the breaths the score writes, `AP`, as long as written). A take with the defaults is the same sample for sample.
+
+Apart from what Sound changes lists below (new covers; `toki song` and `toki cover`; a voice that takes
+tension, Toki 1.6), no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 every score sings
+as in 17.1. (A slice of a
+score that has curves now sings them, as the whole score does; before, the slice lost them.)
+
+### Added
+- `SingOptions(breaths=...)` (and `breaths:` in a `.toki.yaml`'s options or `toki.json` defaults), honoured where
+  the engine makes its phrases (`plan`, `render`, `retake`, `toki song`'s takes, and where `toki song` numbers
+  them for retakes, `--jobs` and `high_phrases`). `OFF` (or `null` in the defaults) is `none`.
+- `--breaths auto|few|none|score` on `toki bake` (`--breaths none` writes no AP notes) and `toki cover`;
+  `voice: {breaths: ...}` in `song.yaml`; `toki sing-exact --breaths`.
+- `song.yaml` `assemble.post` takes a list of the post pass's steps (`[splice, attacks, booth]`: all but the
+  breaths it adds from the takes); `true` and `false` as before.
+- `Score.same(other)`: the notes, tempo, curves, phrase seeds and meta compared (`==` compares notes and tempo).
+- A snapshot suite that needs no model (`tests/snapshots/`): the performance of a made-up song in every manner
+  and auto with two seeds, the plan, what the acoustic graph is given by a voice flagged as Toki 1.5 and one flagged
+  as Toki 1.6, and the bytes of `Score.save` (.txt, .toki.yaml, .ustx) and `openutau.bake` (one bake with wide
+  gender, breath and voicing lanes, so that a change of their scale is caught). `TOKI_SNAPSHOTS=update pytest tests/snapshots` writes them again.
+- `tools/pin_voice.py`: the sha256 of what a voice from Hugging Face sings, pinned per platform and onnxruntime
+  (`tests/golden/hub/`), checked with `TOKI_HUB_GOLDEN=1`. Toki 1.5 and Toki 1.6 are pinned for Linux x86-64 with
+  onnxruntime 1.32.0.
+- CONTRIBUTING.md: the checks, the snapshots, and the rule for sound changes.
+- `Score.save("song.ust")` writes a UTAU score: cp932 (UTF-8 with `Charset=UTF-8` when a lyric needs it), 480
+  ticks a beat, tempo changes, and a note's dyn, vel, vibrato, scoop/fall/port and gen/br as Intensity, Velocity,
+  VBR, PBS/PBW/PBY and the g and B flags. It warns of what a UST has no place for.
+  `Score.from_ust(path, expression=True)` reads those fields back (off by default: a voicebank's UST keeps
+  singing as before). docs/formats.md says what every score file keeps.
+- A `.toki.yaml` keeps `feel` (`toki render` and `toki sing` perform it so; `toki sing --feel` wins; a
+  `.feel.yaml` it names is beside the project) and what an OpenUtau project it came from says (`openutau_track`,
+  `openutau_offsets`).
+- **`toki check --ear`: are the words understood?** A speech recogniser (faster-whisper, `medium` unless another
+  model is named; `pip install "hinase-toki[listen]"`, which now also brings pykakasi) writes down each line of the
+  take, and the letters it gets wrong are counted against the score's lyrics as they sound (hiragana, particles as
+  sung), as the voice's own evaluation counts them: the CER of the take and the worst lines with their times
+  (`hinase_toki.song.ear`; any function from 16 kHz audio to text can stand in for the recogniser). Nothing
+  changes without `--ear`. Measured on three evaluation scores sung by Toki 1.5 and 1.6 (4 CPU cores): medium
+  takes about as long as the take, small 0.4 of that, large-v3-turbo 1.3; CER 0.40, 0.23, 0.32 (1.5) and 0.60,
+  0.36, 0.57 (1.6, performed: see above for why 1.6 came out worse) with medium, and the same take moved by up to 0.3 between small, medium and large-v3-turbo (small
+  looped on a word, large-v3-turbo wrote words never sung). A rough guide to compare takes of one song, not a
+  listener.
+
 ### Changed
+- `toki sing --breaths` sets where the engine breathes. Before, `none` and `few` only edited the score's AP notes,
+  which the engine then replaced with its own breaths, so nothing heard changed. Its old names `keep` and `normal`
+  are read as `auto`. `--cut` is as it was.
+- A song folder made before is sung again once (the engine's files changed), with the same settings and sound.
+
+### Fixed
+- A slice of a score (`score[4:12]`) keeps its meta, and the curves and tempo map under its notes, moved to start
+  where its first note starts (before, it kept the notes and tempo only). The meta placed in time moves with it:
+  the time signatures from the bar it starts in, and the phonemes moved by hand in OpenUtau of its own notes, so a
+  baked slice keeps each on its note. A slice from the first note also keeps the phrase seeds; a slice with a step
+  keeps the meta only, without what is placed in time. The meta is copied all the way down: changing a slice's
+  `meta["options"]` leaves the score's alone.
+- `Score.save` raises on `.mid`, `.midi`, `.wav`, `.flac`, `.mp3` and `.ogg` instead of writing a text score
+  into them.
+- `.ustx`: a pitch curve that replaces the pitch (MIDI) is written as cents from the notes; it came back as
+  +60 cents for a C4. A curve in a mode its OpenUtau curve has no place for raises instead of being written as
+  if it were one.
+- `toki score ust` and `toki song piano-band` read a UST through `Score.from_ust`: a UTF-8 UST's lyrics were
+  read as Shift-JIS mojibake, and VCV aliases and romaji are now read as their kana. As `Score.from_ust` reads
+  it, a stop (`k`, `っ`) is now part of the note before it (`き` + `k` is one `きっ`), a breath is `br`, every
+  rest is MIDI 60, rests after the last sung note are left out, and a UST of only rests is an error.
+- `Score.load` and `Score.from_ust`: a UST lyric `+` or `+~` (OpenUtau's extenders) holds the note before it; it
+  was sung as a note with the lyric `+`.
+
+### Sound changes
+- **New covers have as few breath sounds as can be:** `toki cover` writes `voice: {breaths: none, vowel_br: -6}`
+  and `assemble: {post: [splice, attacks, booth], lead: 0.18}` into the `song.yaml` it makes: no breaths sung, none
+  added from the takes, vowels 3 dB less breathy than the song default (-3), and a rest between phrases silent up
+  to 0.18 s before the next note (was 0.30 s, which kept room for the breath), as a rest inside a phrase already
+  is. Which rests count as between phrases does not move with `lead` (`assemble.clean_rests`). `toki cover --breaths auto` writes none of it and
+  gives the sound of before; a `song.yaml` already written is not changed. Not judged by ear.
 - **`toki song` and `toki cover` mix around what the performed score asks.** The voice's levelling and compression
   in the song pipeline now take `mix.intent` of the performed score (17.0 had the path, but the two commands still
   levelled around the voice's own slow level). A song sung `plain` asks nothing and is mixed as before;
@@ -33,24 +110,15 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
   on medium: performed minus plain +0.040 ±0.023 over the three scores, worse on 8 of 10 seeds (eval_mix +0.035,
   eval_fast 0.000, eval_sokuon +0.086). Turbo hears no loss only in that mean (-0.004 ±0.021); on eval_mix it is
   +0.050 worse, offset by eval_fast and eval_sokuon (docs/performance.md).
-
 - **`toki song` and `toki cover` perform for the song's voice, as `toki sing` does.** Until now they performed
   the score without asking the voice what it takes, so no note got `ten` (tension) or `gen`; now a voice that takes
   them gets them (and its own `toki.json` tension mapping). **Covers made with these commands sound different
   from 17.1 for that reason**: on Toki 1.6 the dynamics move tension, and on Toki 1.5 and 1.6 a louder note's
   formants go a little up (`gen`). A voice that cannot be found where the song is prepared is performed as before.
 
-### Added
-- **`toki check --ear`: are the words understood?** A speech recogniser (faster-whisper, `medium` unless another
-  model is named; `pip install "hinase-toki[listen]"`, which now also brings pykakasi) writes down each line of the
-  take, and the letters it gets wrong are counted against the score's lyrics as they sound (hiragana, particles as
-  sung), as the voice's own evaluation counts them: the CER of the take and the worst lines with their times
-  (`hinase_toki.song.ear`; any function from 16 kHz audio to text can stand in for the recogniser). Nothing
-  changes without `--ear`. Measured on three evaluation scores sung by Toki 1.5 and 1.6 (4 CPU cores): medium
-  takes about as long as the take, small 0.4 of that, large-v3-turbo 1.3; CER 0.40, 0.23, 0.32 (1.5) and 0.60,
-  0.36, 0.57 (1.6, performed: see above for why 1.6 came out worse) with medium, and the same take moved by up to 0.3 between small, medium and large-v3-turbo (small
-  looped on a word, large-v3-turbo wrote words never sung). A rough guide to compare takes of one song, not a
-  listener.
+### Known losses
+- A `.ustx` round trip loses a vibrato's fade in and out: a test marked as expected to fail until it is fixed.
+  (A `replace` pitch curve in `midi`, the other loss found with the snapshots, is fixed above: its test now passes.)
 
 ## [17.1] - 2026-12-21
 

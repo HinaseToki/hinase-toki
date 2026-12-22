@@ -1,0 +1,24 @@
+{
+ "voice": "toki-1.5",
+ "singer": "HinaseToki_1.5",
+ "notes": 5,
+ "breaths": 1,
+ "curves": [
+  "brec",
+  "dyn",
+  "genc",
+  "pitd",
+  "velc",
+  "voic"
+ ],
+ "consonants_moved": 2,
+ "voicing_cut_short": {
+  "frames": 0,
+  "most_db": 0.0
+ },
+ "set_in_openutau": {
+  "steps": 40,
+  "depth": 0.6,
+  "pitch_and_variance_steps": 20
+ }
+}

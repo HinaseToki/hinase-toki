@@ -6,6 +6,7 @@ an optional ``tempo: 120`` line.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
@@ -20,6 +21,9 @@ __all__ = ["EXPRESSION", "LANES", "Curve", "Note", "Score"]
 LANES: tuple[str, ...] = _lanes.LANES
 
 EXPRESSION: tuple[str, ...] = _score.EXPRESSION
+
+_NOT_SAVED = (".mid", ".midi", ".wav", ".flac", ".mp3", ".ogg")  # Score.save would write text into them
+PLACED_META = ("openutau_offsets", "time_signatures")  # meta placed by tick or bar: a slice moves it (_placed_meta)
 
 
 class Note:
@@ -267,7 +271,15 @@ class Score(Sequence[Note]):
         return out
 
     @classmethod
-    def from_ust(cls, path: str | Path, *, shortest: float = 0.125, through: float = 0.0, breath: float = 0.0) -> Score:
+    def from_ust(
+        cls,
+        path: str | Path,
+        *,
+        shortest: float = 0.125,
+        through: float = 0.0,
+        breath: float = 0.0,
+        expression: bool = False,
+    ) -> Score:
         """A UTAU score (.ust) as Toki sings it.
 
         Its lyric field holds a voicebank's sample names; they are read as what they mean: a VCV alias ("a か")
@@ -277,10 +289,17 @@ class Score(Sequence[Note]):
         Lengths in beats.  shortest: a syllable shorter than this takes the difference from the note before it.
         through: gaps up to this inside a line are sung through (0: every rest is kept, as a song with cuts
         wants; about 0.3 for a bank-style score whose small stops would chop Toki's line).  breath: breaths
-        shorter than this grow into the rest before them, or are left out."""
+        shorter than this grow into the rest before them, or are left out.
+
+        expression: also read each note's Intensity, Velocity, VBR, pitch points (PBS/PBW/PBY) and g and B flags
+        as dyn, vel, vibrato, scoop/fall/port, gen and br (as :meth:`save` writes them: docs/formats.md).  Off by
+        default: a UST made for a UTAU voicebank carries that bank's vibrato and bends, and Toki's own performance
+        leaves a note's expression alone."""
         from . import _ust
 
-        out: Score = _ust.load(cls, Note, path, shortest=shortest, through=through, breath=breath)
+        out: Score = _ust.load(
+            cls, Note, path, shortest=shortest, through=through, breath=breath, expression=expression
+        )
         return out
 
     @staticmethod
@@ -292,9 +311,23 @@ class Score(Sequence[Note]):
         return midi_tracks(path)
 
     def save(self, path: str | Path) -> None:
-        """Writes the score: ``.txt`` (notes and tempo), ``.toki.yaml`` (everything) or ``.ustx`` (OpenUtau)."""
+        """Writes the score: ``.txt`` (notes and tempo), ``.toki.yaml`` (everything), ``.ustx`` (OpenUtau) or
+        ``.ust`` (UTAU). A ``.ust`` and a ``.ustx`` carry less than a ``.toki.yaml``: docs/formats.md says what each
+        keeps, and saving a ``.ust`` warns of what it left out. Audio and MIDI are not scores to save
+        (``voice.sing(score).save("vocal.wav")`` sings one)."""
         p = Path(path)
         name = p.name.lower()
+        if name.endswith(_NOT_SAVED):
+            what = "MIDI" if name.endswith((".mid", ".midi")) else "audio"
+            raise ScoreError(
+                f"{p.name}: Score.save writes no {what} (.txt, .toki.yaml, .ustx or .ust); "
+                + ("sing it with voice.sing(score).save(path)" if what == "audio" else "save a .ust or .ustx")
+            )
+        if name.endswith(".ust"):
+            from . import _ust
+
+            _ust.save(self, p)
+            return None
         if name.endswith(".toki.yaml") or name.endswith(".toki.yml"):
             from . import _project
 
@@ -356,7 +389,7 @@ class Score(Sequence[Note]):
     def _with(self, notes: Iterable[Note]) -> Score:
         """These notes with this score's tempo, curves and phrase seeds."""
         out = Score(notes, self.tempo)
-        out.curves, out.phrase_seeds, out.meta = dict(self.curves), dict(self.phrase_seeds), dict(self.meta)
+        out.curves, out.phrase_seeds, out.meta = dict(self.curves), dict(self.phrase_seeds), copy.deepcopy(self.meta)
         return out
 
     def _engine_notes(self) -> list[_score.Note]:
@@ -364,8 +397,54 @@ class Score(Sequence[Note]):
 
     def __getitem__(self, i: Any) -> Any:
         if isinstance(i, slice):
-            return Score(self._notes[i], self.tempo)
+            return self._slice(i)
         return self._notes[i]
+
+    def _slice(self, i: slice) -> Score:
+        """Notes i with the meta, and the tempo and curves as they are under those notes, moved to start where the
+        first of them starts (a score without a tempo cannot place its curves: they are kept as they are). The meta
+        placed by tick or bar moves too (`_placed_meta`). Phrase seeds stay with a slice from the first note: phrases
+        are counted from there. A slice with a step keeps the meta only, without what is placed in time: its notes no
+        longer follow each other."""
+        start, _, step = i.indices(len(self._notes))
+        if step == 1 and start == 0:
+            return self._with(self._notes[i])
+        out = Score(self._notes[i], self.tempo)
+        out.meta = {k: v for k, v in copy.deepcopy(self.meta).items() if k not in PLACED_META}
+        if step != 1:
+            return out
+        beat = sum(n.beats for n in self._notes[:start])
+        out.meta.update(_placed_meta(self.meta, beat, beat + sum(n.beats for n in out._notes)))
+        if self.tempo is None:
+            out.curves = dict(self.curves)
+            return out
+        t0 = self.time_at(beat)
+        tmap = self.tempo_map
+        bpm = [b for at, b in tmap if at <= beat][-1]
+        later = [(at - beat, b) for at, b in tmap if at > beat]
+        out.tempo = [(0.0, bpm), *later] if later else bpm
+        for lane, c in self.curves.items():
+            before = [p for p in c.points if p[0] < t0][-1:]  # the point the curve comes into the slice from
+            points = [(t - t0, v) for t, v in before + [p for p in c.points if p[0] >= t0]]
+            out.curves[lane] = Curve(points, unit=c.unit, mode=c.mode, interp=c.interp)
+        return out
+
+    def same(self, other: Score) -> bool:
+        """Whether both hold the same notes, tempo, curves, phrase seeds and meta (``==`` compares the notes and the
+        tempo only).
+
+        >>> a = Score([Note("か", "A4", 1)], tempo=120)
+        >>> b = Score([Note("か", "A4", 1)], tempo=120)
+        >>> b.curves["pitch"] = Curve([(0.0, 30)], unit="cents")
+        >>> a == b, a.same(b)
+        (True, False)
+        """
+        return (
+            self == other
+            and self.curves == other.curves
+            and self.phrase_seeds == other.phrase_seeds
+            and self.meta == other.meta
+        )
 
     def __len__(self) -> int:
         return len(self._notes)
@@ -383,3 +462,31 @@ class Score(Sequence[Note]):
 
     def __repr__(self) -> str:
         return f"Score({len(self._notes)} notes, tempo={self.tempo})"
+
+
+def _placed_meta(meta: Mapping[str, Any], start: float, end: float) -> dict[str, Any]:
+    """The meta placed in time for the notes from beat start to beat end, moved to start at 0: the phonemes moved
+    by hand in OpenUtau (keyed by their note's tick) of the notes in there, and the time signatures from the bar the
+    notes start in (only the one in force there when they start inside a bar: the bars after it would no longer be
+    whole)."""
+    from ._ustx import RESOLUTION
+
+    out: dict[str, Any] = {}
+    a, b = round(start * RESOLUTION), round(end * RESOLUTION)
+    moved = {str(int(t) - a): dict(by) for t, by in (meta.get("openutau_offsets") or {}).items() if a <= int(t) < b}
+    if moved:
+        out["openutau_offsets"] = moved
+    sigs = sorted([int(x) for x in sig] for sig in meta.get("time_signatures") or [])
+    if sigs:
+        at = 0.0  # the beat the signature in force starts at
+        for k, (bar, per_bar, unit) in enumerate(sigs):
+            length = per_bar * 4 / unit  # beats a bar
+            if k + 1 == len(sigs) or start < at + (sigs[k + 1][0] - bar) * length:
+                break
+            at += (sigs[k + 1][0] - bar) * length
+        into = (start - at) / length  # bars into this signature
+        out["time_signatures"] = [[0, per_bar, unit]]
+        if abs(into - round(into)) < 1e-9:
+            first = bar + round(into)
+            out["time_signatures"] += [[b - first, n, u] for b, n, u in sigs[k + 1 :]]
+    return out

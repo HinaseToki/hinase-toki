@@ -1,0 +1,184 @@
+name: edited
+comment: ''
+output_dir: Vocal
+cache_dir: UCache
+ustx_version: '0.6'
+resolution: 480
+bpm: 110.0
+beat_per_bar: 4
+beat_unit: 4
+time_signatures:
+- bar_position: 0
+  beat_per_bar: 4
+  beat_unit: 4
+tempos:
+- position: 0
+  bpm: 110.0
+- position: 1920
+  bpm: 96.0
+tracks:
+- singer: HinaseToki_1.5
+  phonemizer: OpenUtau.Core.DiffSinger.DiffSingerJapanesePhonemizer
+  renderer_settings:
+    renderer: DIFFSINGER
+  track_name: Toki
+  mute: false
+  solo: false
+  volume: 0
+  pan: 0
+voice_parts:
+- duration: 3360
+  name: Toki
+  comment: ''
+  track_no: 0
+  position: 0
+  notes:
+  - position: 0
+    duration: 480
+    tone: 69
+    lyric: か
+    pitch:
+      data:
+      - x: -25
+        y: 0
+        shape: io
+      - x: 25
+        y: 0
+        shape: io
+      snap_first: true
+    vibrato:
+      length: 63.3
+      period: 181.8
+      depth: 30.0
+      in: 10
+      out: 10
+      shift: 0
+      drift: 0
+      vol_link: 0
+    phoneme_expressions: []
+    phoneme_overrides: []
+  - position: 480
+    duration: 240
+    tone: 72
+    lyric: ぜ
+    pitch:
+      data:
+      - x: -25
+        y: 0
+        shape: io
+      - x: 25
+        y: 0
+        shape: io
+      snap_first: true
+    vibrato:
+      length: 0
+      period: 175
+      depth: 25
+      in: 10
+      out: 10
+      shift: 0
+      drift: 0
+      vol_link: 0
+    phoneme_expressions: []
+    phoneme_overrides:
+    - index: 0
+      phoneme: z
+    - index: 1
+      phoneme: e
+  - position: 1200
+    duration: 720
+    tone: 71
+    lyric: ら
+    pitch:
+      data:
+      - x: -25
+        y: 0
+        shape: io
+      - x: 25
+        y: 0
+        shape: io
+      snap_first: true
+    vibrato:
+      length: 0
+      period: 175
+      depth: 25
+      in: 10
+      out: 10
+      shift: 0
+      drift: 0
+      vol_link: 0
+    phoneme_expressions: []
+    phoneme_overrides: []
+  - position: 1920
+    duration: 480
+    tone: 67
+    lyric: と
+    pitch:
+      data:
+      - x: -25
+        y: 0
+        shape: io
+      - x: 25
+        y: 0
+        shape: io
+      snap_first: true
+    vibrato:
+      length: 0
+      period: 175
+      depth: 25
+      in: 10
+      out: 10
+      shift: 0
+      drift: 0
+      vol_link: 0
+    phoneme_expressions: []
+    phoneme_overrides: []
+  - position: 2400
+    duration: 960
+    tone: 69
+    lyric: あ
+    pitch:
+      data:
+      - x: -25
+        y: 0
+        shape: io
+      - x: 25
+        y: 0
+        shape: io
+      snap_first: true
+    vibrato:
+      length: 0
+      period: 175
+      depth: 25
+      in: 10
+      out: 10
+      shift: 0
+      drift: 0
+      vol_link: 0
+    phoneme_expressions: []
+    phoneme_overrides: []
+  curves:
+  - xs:
+    - 440
+    - 792
+    - 1144
+    ys:
+    - 0.0
+    - 40.0
+    - 0.0
+    abbr: pitd
+  - xs:
+    - 0
+    - 2548
+    ys:
+    - 0.0
+    - -60.0
+    abbr: dyn
+  - xs:
+    - 880
+    - 1760
+    ys:
+    - 100.0
+    - 137.851
+    abbr: velc
+wave_parts: []
