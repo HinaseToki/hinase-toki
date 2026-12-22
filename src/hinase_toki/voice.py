@@ -122,6 +122,11 @@ def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
         "fit",
         "tilt",
         "art",
+        "pres",
+        "pres_hz",
+        "press",
+        "asp",
+        "sib",
     }
     if flags.get("use_key_shift_embed"):
         have |= {"gen", "gender"}

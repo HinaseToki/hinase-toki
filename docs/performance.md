@@ -290,6 +290,35 @@ The loudest part of the song is sung where the voice is and everything else unde
 louder, the rest was the ceiling turning the song down). If a stressed note still passes the ceiling the whole
 take is turned down by that much, as ever; nothing is clipped.
 
+### The tone of a note
+
+Four more note expressions change the balance of the sung audio itself (`hinase_toki/_tone.py`, numpy only). The
+phrase is split into its harmonics and the noise between them with the pitch it was sung at, and each key moves
+one part. No manner writes them yet: they are for a score or a feel file, and the styles to come are built on
+them.
+
+| on a note | what it does |
+| --- | --- |
+| `pres=dB` | presence: the harmonics around 3 kHz up (+) or down (-), a bell from 1.8 kHz over 3.2 kHz to 5.5 kHz. `pres_hz=Hz` moves its top (2600 to 3800) |
+| `press=dB` | a pressed (+) or a slack (-) voice: the first harmonic falls `press` dB against the second (-0.6 x on the first, +0.4 x on the ones over it, fading out from 4 to 7 kHz). On notes over 600 Hz the amount fades, to nothing at 900 Hz, where it would only be a change of volume |
+| `asp=dB` | the breath in the vowel: the noise between the harmonics down (to -12 dB) or the voice's own noise from 2 to 8 kHz up (to +6 dB); less of either where the pitch glides (a vibrato is not a glide). No noise is added; more air than that is sung with `br` and `voi` |
+| `sib=dB` | the hiss of s, sh, ts, ch, z, j, f and h: 5 to 10 kHz on those consonants, up or down (within 6 dB) |
+
+`pres`, `press` and `asp` act on voiced vowels only, coming in over 8 ms inside the vowel: every consonant,
+breath and rest is the samples the voice sang. `sib` acts on the hissing consonants only. `pres` and `press` move
+the harmonics and leave the breath between them, `asp` moves that breath and leaves the harmonics, on a note with
+vibrato as on a held one, so the three can be written on one note and each does what it says. All keys together move
+the harmonics by 6 dB at most. A note stays as loud as it was sung (its vowel's level is measured before and
+after and the difference taken back), so a tone key is not a hidden `dyn`. It is done first, on the vocoder's own
+output, before `art`, `fit`, `dyn` and a rough voice. A phrase none of whose notes has one of the four is not
+touched.
+
+    さ C5 2 pres=3 press=2
+    ら D5 2 asp=-4 sib=-3
+
+Past about 4 dB of `pres` or `press` a voice begins to sound filtered. `toki bake` does not carry them (OpenUtau
+sings the track itself, and these are made from the audio the library sings); a UST names them as left out.
+
 ### Tension, on a voice that takes it
 
 A voice whose acoustic model takes a tension curve (`use_tension_embed`) gets that curve from its own tension
