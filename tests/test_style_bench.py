@@ -3,6 +3,8 @@ offline check on the stand-in voice (no model), and the two bench scores."""
 
 import importlib.util
 import json
+import math
+import types
 from pathlib import Path
 
 import numpy as np
@@ -213,12 +215,21 @@ def test_calibration_is_made_one_render_at_a_time_and_goes_on_where_it_stopped(p
     assert again == done and StandIn.calls == []  # all there: nothing is sung again
 
 
-def test_the_calibration_tables_in_the_docs_say_that_nothing_is_measured_yet():
-    for voice in ("toki-1.5", "toki-1.6"):
-        stored = json.loads((ROOT / "docs" / "data" / f"calibration_{voice}.json").read_text(encoding="utf-8"))
-        assert stored == sb.stub(voice) and stored["status"] == "not measured"
-        assert stored["seed_band"] is None and stored["paired_noise"] is None and stored["response"] is None
-    assert "not yet measured" in (ROOT / "docs" / "data" / "README.md").read_text(encoding="utf-8")
+@pytest.mark.parametrize(("voice", "tension"), [("toki-1.5", False), ("toki-1.6", True)])
+def test_the_stored_calibrations_are_whole_and_the_bench_uses_them(voice, tension):
+    stored = json.loads((ROOT / "docs" / "data" / f"calibration_{voice}.json").read_text(encoding="utf-8"))
+    assert (stored["voice"], stored["status"], stored["bench"]) == (voice, "measured", "tests/data/bench_a.toki.yaml")
+    skipped = {name for name, step in stored["steps"].items() if "skipped" in step}
+    assert skipped == {"shift-300", "shift+150", "shift+300", "high_c6"} | (set() if tension else {"ten-3"})
+    assert set(stored["response"]) == set(stored["steps"]) - skipped - {f"plain_seed{i}" for i in range(1, 6)} - {
+        "timing_only"
+    }
+    for band in ("seed_band", "paired_noise"):
+        assert all(math.isfinite(v) and v >= 0 for v in stored[band].values())
+        assert {"presence", "h1h2", "hnr", "noise_hi", "level", "vib_cents"} <= set(stored[band])
+    assert stored["response"]["br+3"]["noise_hi"] > 3 * stored["paired_noise"]["noise_hi"]
+    noise = sb.load_calibration(types.SimpleNamespace(info=types.SimpleNamespace(name=voice)))
+    assert noise is not None
 
 
 def test_a_calibration_that_is_not_measured_is_not_used(performer, monkeypatch, tmp_path):

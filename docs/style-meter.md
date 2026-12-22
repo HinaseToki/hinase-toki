@@ -4,8 +4,8 @@ A way of singing (a manner, `--feel shout`) is only worth having when it can be 
 be measured. The meter measures a take; the bench sings the same score plain and styled with the same seed and
 says what moved; the listening page asks a person. None of the three changes how anything is sung.
 
-Nothing here has been measured on the real voices yet. The noise bands every threshold leans on are filled by
-the calibration below ([docs/data](data/README.md) says so until then).
+The noise bands every threshold leans on come from the calibration below, measured on Toki 1.5 and 1.6
+([docs/data](data/README.md)). No way of singing has been measured against its targets yet.
 
 ## The meter (`hinase_toki._measure`)
 
@@ -167,11 +167,11 @@ of bench B are then named by the nearest centre. Passed when every style is name
 
 ## The calibration
 
-About 47 short renders over the two voices, one at a time. They have **not** been made yet. To make them:
+27 short renders over the two voices, made once. To make them again, into a new file:
 
     python tools/style_bench.py --calibrate --voice toki-1.6 --list        # what it would render
-    python tools/style_bench.py --calibrate --voice toki-1.6 --out docs/data/calibration_toki-1.6.json
-    python tools/style_bench.py --calibrate --voice toki-1.5 --out docs/data/calibration_toki-1.5.json
+    python tools/style_bench.py --calibrate --voice toki-1.6 --out calibration_toki-1.6.json
+    python tools/style_bench.py --calibrate --voice toki-1.5 --out calibration_toki-1.5.json
 
 The file is written whole after every render, so a run that is stopped goes on where it was (`--step plain_seed3` makes
 one). It holds each step's measures, `seed_band` (each measure's spread over five plain seeds), `paired_noise`
@@ -182,7 +182,7 @@ sings with, and refuses one that stands under that voice's name and says it is a
 Steps this engine cannot make yet are written into the file as skipped, with the reason: the tone shift (no
 `shift` on a note), tension on a voice that takes none, and the C6-D6 take (no `high_shift` option).
 
-Two more checks belong to the calibration and need takes that are not in this repository:
+Two more checks belong to the calibration, have not been run, and need takes that are not in this repository:
 
     python tools/style_bench.py --offline take.wav --score take.toki.yaml  # no model: tilt +3 dB and the shout
                                                                            # kind at 0.4 and 0.8 on a stored take
