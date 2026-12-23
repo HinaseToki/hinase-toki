@@ -246,7 +246,7 @@ function changed(what = "all") { // what: "pitch" when only the pitch curve chan
   syncLoop(); $("emptyHint").hidden = proj.notes.length > 0;
   layout(); draw(); syncRender(); scheduleAuto(); checkSoon(); voiceAhead();
 }
-const FULL_STEPS = 40; // toki-1.5's recommended acoustic steps (toki.json): exports always use it
+const FULL_STEPS = 40; // toki-1.6's recommended acoustic steps (toki.json): exports always use it
 let unsavedConfig = null; // chosen in this visit where the browser keeps nothing
 function readEngineConfig() {
   if (unsavedConfig) return { ...unsavedConfig };
@@ -266,7 +266,7 @@ function readEngineConfig() {
 // ---------------------------------------------------------------- engine worker
 let worker = null, calls = new Map(), callId = 0, device = "cpu", readings = new Map(), phonemeNames = null;
 let engineReady = false, engineFailed = "", voiceReady = false, voiceFailed = "";
-let haveVoice = false, downloading = false, VOICE_MB = 491; // the six graphs, fetched once, after the user first asks to hear something
+let haveVoice = false, downloading = false, VOICE_MB = 574; // the eight graphs, fetched once, after the user first asks to hear something
 let voiceUp = null, voiceUpDone = null; // resolves true when the engine can sing, false when it cannot
 let up = null, upDone = null; // the same for reading and writing files, which needs no voice
 const canSing = typeof WebAssembly === "object" && typeof WebAssembly.Suspending === "function";
@@ -291,7 +291,7 @@ function startEngine() {
   if (playing) pause();
   engineReady = voiceReady = downloading = false; engineFailed = voiceFailed = ""; busy = false; job = null; again = null; setPending(null); sung = null; clearAlert("engine");
   progress(true); engineText("엔진 준비 중…"); syncRender();
-  worker = new Worker(`engine.mjs?v=19&device=${cfg.device}&threads=${cfg.threads}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
+  worker = new Worker(`engine.mjs?v=20&device=${cfg.device}&threads=${cfg.threads}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
   const me = worker;
   worker.onmessage = (e) => { if (me === worker) (HEAR[e.data.type] || (() => {}))(e.data); }; // not from an engine that was replaced
   worker.onerror = (e) => { if (me === worker) { e.preventDefault(); const why = e.message || "알 수 없는 오류"; HEAR.fatal({ text: why }); failCalls(engineFailed || why); } };
@@ -1658,7 +1658,7 @@ function settingsDialog() {
 }
 function singerDialog() {
   const dl = (rows) => el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]));
-  dialog("히나세 토키", [el("img", { src: "logo.svg", alt: "", width: 56, height: 56 }), dl([["음성", "toki-1.5 (DiffSinger)"], ["언어", "일본어"], ["라이선스", "CC BY-NC-SA 4.0"], ["사용 조건", "비상업 이용, \"Hinase Toki\" 표기"]]), el("p", {}, el("a", { href: "https://huggingface.co/HinaseToki/toki-1.5", target: "_blank", rel: "noopener", textContent: "음성 모델" }), "  ", el("a", { href: "https://github.com/HinaseToki/hinase-toki", target: "_blank", rel: "noopener", textContent: "합성 엔진" }))], null, "닫기", true);
+  dialog("히나세 토키", [el("img", { src: "logo.svg", alt: "", width: 56, height: 56 }), dl([["음성", "toki-1.6 (DiffSinger)"], ["언어", "일본어"], ["라이선스", "CC BY-NC-SA 4.0"], ["사용 조건", "비상업 이용, \"Hinase Toki\" 표기"]]), el("p", {}, el("a", { href: "https://huggingface.co/HinaseToki/toki-1.6", target: "_blank", rel: "noopener", textContent: "음성 모델" }), "  ", el("a", { href: "https://github.com/HinaseToki/hinase-toki", target: "_blank", rel: "noopener", textContent: "합성 엔진" }))], null, "닫기", true);
 }
 function help() {
   const groups = [...(touchy ? [["터치", [["빈 칸 누르기", "음표 추가"], ["길게 누른 채 끌기", "긴 음표"], ["음표 한 번 더 누르기", "가사 입력"], ["두 손가락", "확대, 이동"]]]] : []),
