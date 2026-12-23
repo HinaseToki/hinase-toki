@@ -27,7 +27,7 @@ import yaml
 
 import hinase_toki as toki
 from fakes import TOKI_JSON, StandIn, make_voice_dir
-from hinase_toki import openutau, perform
+from hinase_toki import openutau, perform, styles
 from hinase_toki.plan import _voice_for
 from hinase_toki.voice import Voice, _controls
 
@@ -159,10 +159,10 @@ def _score(s: toki.Score) -> dict[str, Any]:
     }
 
 
-def performed(manner: str, seed: int) -> dict[str, Any]:
+def performed(manner: str, seed: int, singer: styles.Singer | None = None) -> dict[str, Any]:
     """The song performed for a voice that takes everything Toki 1.6 takes (tension and gender included)."""
     controls = _controls({"use_key_shift_embed": True, "use_speed_embed": True, "use_tension_embed": True})
-    done = perform.perform(song(), None if manner == "auto" else manner, seed=seed, controls=controls)
+    done = perform.perform(song(), None if manner == "auto" else manner, seed=seed, controls=controls, singer=singer)
     return {"line": done.line, "feel": done.as_mapping(), "score": _score(done.score)}
 
 
@@ -213,9 +213,9 @@ def planned(root: Path) -> dict[str, Any]:
     return {"plain": _plan(v.plan(sc, feel="plain")), "lead": _plan(v.plan(sc, feel="lead", seed=2))}
 
 
-def conditions(v: Voice) -> dict[str, Any]:
+def conditions(v: Voice, feel: str = "lead") -> dict[str, Any]:
     """What the acoustic graph is given for each phrase of the short score, performed in the manner lead."""
-    plan = v.plan(short(), feel="lead", seed=2)
+    plan = v.plan(short(), feel=feel, seed=2)
     out = []
     for p in plan.phrases:
         feeds, dyn = _voice_for(v._engine, p, plan).conditions(p._plan, plan.options)
@@ -310,6 +310,13 @@ def test_the_performance(manner, seed):
     check_data(f"perform_{manner}_{seed}", performed(manner, seed))
 
 
+@pytest.mark.parametrize("seed", SEEDS)
+@pytest.mark.parametrize("style", styles.STYLES)
+def test_the_performance_in_a_style(style, seed):
+    """Revision 2, for Toki 1.6 as its defaults are."""
+    check_data(f"perform_{style}@2_{seed}", performed(f"{style}@2", seed, styles.Singer("toki-1.6", 0.46)))
+
+
 def test_a_change_of_the_automatic_strength_is_caught(monkeypatch):
     want = json.loads((DATA / "perform_auto_1.json").read_text(encoding="utf-8"))
     monkeypatch.setattr(perform, "AUTO_STRENGTH", perform.AUTO_STRENGTH + 0.05)
@@ -339,6 +346,12 @@ def test_the_plan(tmp_path):
 def test_what_the_acoustic_graph_is_given(tmp_path, make):
     v = make(tmp_path / "voice")
     check_data(f"conditions_{v.info.name}", conditions(v))
+
+
+@pytest.mark.parametrize("make", [voice_15, voice_16], ids=["toki-1.5", "toki-1.6"])
+def test_what_the_acoustic_graph_is_given_in_a_style(tmp_path, make):
+    v = make(tmp_path / "voice")
+    check_data(f"conditions_{v.info.name}_rev2", conditions(v, "shout@2"))
 
 
 @pytest.mark.parametrize("suffix", [".txt", ".toki.yaml", ".ustx"])

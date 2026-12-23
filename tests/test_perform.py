@@ -7,8 +7,9 @@ import pytest
 
 import hinase_toki as toki
 from fakes import StandIn, make_voice_dir
-from hinase_toki import cli, perform
+from hinase_toki import _yaml, cli, perform
 from hinase_toki._audio import FT
+from hinase_toki.errors import ScoreError
 
 N = toki.Note
 SUNG = lambda s: [n for n in s if n.midi is not None and n.lyric not in ("", "AP")]  # noqa: E731
@@ -429,3 +430,80 @@ def test_the_help_of_toki_sing_stays_short(capsys):
     text = capsys.readouterr().out
     assert "--feel" in text and "--explain" in text and "docs/performance.md" in text
     assert "ELEMENT=VALUE" not in text and "VOCAL.wav" not in text and "--no-cache" not in text  # in the manual
+
+
+# ---------------------------------------------------------------- what a person wrote is in the file (revision 1 too)
+def _small():
+    line = [toki.Note("か", 60, 2 / 3), toki.Note("ら", 64, 1), toki.Note("と", 67, 2), toki.Note.rest(1)]
+    return toki.Score(line * 4, 120)
+
+
+def _taken(done):
+    return [(dict(n.expr), n.beats) for n in done.score]
+
+
+@pytest.mark.parametrize("own", [{"cents": 7}, {"br": 6}, {"pres": 2, "drop": 120}, {"dyn": 3, "vib_rate": 6}])
+def test_an_expression_on_a_note_line_is_saved_with_the_performance(tmp_path, own):
+    done = perform.perform(_small(), {"feel": "lead", "notes": [{"beat": 0, **own}]})
+    again = perform.perform(_small(), done.save(tmp_path / "x.feel.yaml"))
+    assert _taken(again) == _taken(done) and {k: again.score[0].expr[k] for k in own if k != "dyn"} == {
+        k: v for k, v in own.items() if k != "dyn"
+    }
+
+
+def test_an_edge_a_person_wrote_is_saved_to_the_last_digit(tmp_path):
+    """At revision 1 a note a hair before a part's edge is the part before's."""
+    long = [toki.Note("か", 60, 1.0625), toki.Note("ら", 64, 1), toki.Note("と", 67, 1.9375), toki.Note.rest(1)] * 20
+    long += [toki.Note("か", 60, 1.1875), toki.Note("ら", 64, 1), toki.Note("と", 67, 1.8125), toki.Note.rest(1)] * 10
+    for s, at in (
+        (_small(), sum(n.beats for n in _small()[:8])),
+        (toki.Score(long, 120), 101.1875),
+    ):
+        parts = [{"from": 0, "to": at, "kind": "soft"}, {"from": at, "to": s.seconds * 2, "kind": "out"}]
+        done = perform.perform(s, {"feel": "rock", "sections": parts})
+        assert _taken(perform.perform(s, done.save(tmp_path / "x.feel.yaml"))) == _taken(done)
+    found = perform.perform(_small(), "rock")  # the engine's own are written as they were: in four digits
+    assert all(s[k] == round(s[k], 4) for s in found.sections for k in ("from", "to"))
+
+
+@pytest.mark.parametrize("rev", [1, 2])
+def test_the_recording_followed_is_named_in_the_file(rev):
+    name = "take: 1 #2.wav"
+    done = perform._run(_small(), perform.Feel("lead", follow=name, rev=rev), 1, None)
+    assert perform.Feel.from_mapping(_yaml.load(done.explain())).follow == name
+    assert "follow" not in perform.perform(_small(), "lead").as_mapping()
+
+
+def test_two_lines_for_one_note_are_said(caplog):
+    lines = [{"beat": 1.6667, "scoop": 0.4}, {"beat": 1.6667, "vib": 0.2}, {"beat": 0, "dyn": 4}]
+    with caplog.at_level("WARNING", logger="hinase_toki"):
+        perform.perform(_small(), {"feel": "lead", "notes": lines[1:]})
+        assert not caplog.records
+    lines[0]["beat"] = lines[1]["beat"] = round(2 / 3, 4)
+    with caplog.at_level("WARNING", logger="hinase_toki"):
+        perform.perform(_small(), {"feel": "lead", "notes": lines})
+    assert [r.getMessage() for r in caplog.records] == [
+        "feel notes: more than one line for beat 0.6667: only the last is used"
+    ]
+
+
+@pytest.mark.parametrize(
+    "text, says",
+    [
+        ("strength: loud", "strength is 0..1, not 'loud'"),
+        ("elements: {dynamics: loud}", "elements: dynamics is a number"),
+        ("elements: [1]", "elements: a mapping"),
+        ("notes: [{beat: x}]", "notes: beat is a number, not 'x'"),
+        ("notes: [{beat: 0, late: x}]", "notes, beat 0: late is a number"),
+        ("notes: 3", "notes: a list"),
+        ("sections: 3", "sections: a list"),
+        ("sections: [{from: x, to: 4}]", "sections: from is a number"),
+        ("seed: x", "seed: a whole number"),
+    ],
+)
+def test_a_value_of_the_wrong_kind_is_refused_with_the_file_and_the_key(tmp_path, text, says):
+    path = tmp_path / "x.feel.yaml"
+    path.write_text(f"feel: lead\n{text}\n", encoding="utf-8")
+    with pytest.raises(ScoreError) as e:
+        perform.perform(_small(), path)
+    assert "x.feel.yaml: " in str(e.value) and says in str(e.value)

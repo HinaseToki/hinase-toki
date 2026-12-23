@@ -8,6 +8,7 @@ double quotes (``"k a cl" A4 1 ph=k,a,cl``).
 from __future__ import annotations
 
 import copy
+import logging
 import math
 import numbers
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -25,6 +26,7 @@ LANES: tuple[str, ...] = _lanes.LANES
 
 EXPRESSION: tuple[str, ...] = _score.EXPRESSION
 
+log = logging.getLogger("hinase_toki")
 _NOT_SAVED = (".mid", ".midi", ".wav", ".flac", ".mp3", ".ogg")  # Score.save would write text into them
 PLACED_META = ("openutau_offsets", "time_signatures")  # meta placed by tick or bar: a slice moves it (_placed_meta)
 
@@ -118,6 +120,11 @@ class Note:
     @property
     def is_rest(self) -> bool:
         return self.midi is None and self.lyric == ""
+
+    @property
+    def _styled(self) -> bool:
+        """Whether a style (revision 2 of the performance) wrote on it."""
+        return self._expr.get("rev", 1) >= 2
 
     def replace(self, **changes: Any) -> Note:
         """A copy with lyric, pitch, beats or expression values changed (``None`` removes an expression)."""
@@ -371,6 +378,13 @@ class Score(Sequence[Note]):
                 f"{p.name}: Score.save writes no {what} (.txt, .toki.yaml, .ustx or .ust); "
                 + ("sing it with voice.sing(score).save(path)" if what == "audio" else "save a .ust or .ustx")
             )
+        kept = self.meta.get("style_options") or {}  # (hinase_toki.styles.OPTIONS)
+        if kept and not name.endswith((".toki.yaml", ".toki.yml")):
+            log.warning(
+                "%s has no place for the options the style was sung with (%s): a .toki.yaml keeps them",
+                p.name,
+                ", ".join(f"{k} {v:g}" for k, v in kept.items()),
+            )
         if name.endswith(".ust"):
             from . import _ust
 
@@ -423,13 +437,17 @@ class Score(Sequence[Note]):
         bpm0 = tmap[0][1]
         if len(tmap) == 1:
             return bpm0, self._engine_notes()
-        notes, pos = [], 0.0
+        notes, pos, at = [], 0.0, 0.0  # at: where the note is written, whatever a performance has moved
         for n in self._notes:
             e = n._engine()
             secs = self.time_at(pos + n.beats) - self.time_at(pos)
             pos += n.beats
-            if e.written is not None and n.beats > 0:  # measured in the same beats
+            long = n.beats if n._written is None else n._written
+            if n._styled and e.written is not None:  # as long as it is where it is written, not where it is sung
+                e.written = (self.time_at(at + long) - self.time_at(at)) * bpm0 / 60
+            elif e.written is not None and n.beats > 0:  # measured in the same beats
                 e.written *= secs * bpm0 / 60 / n.beats
+            at += long
             e.beats = secs * bpm0 / 60
             notes.append(e)
         return bpm0, notes
@@ -448,6 +466,15 @@ class Score(Sequence[Note]):
         """These notes with this score's tempo, curves and phrase seeds."""
         out = Score(notes, self.tempo)
         out.curves, out.phrase_seeds, out.meta = dict(self.curves), dict(self.phrase_seeds), copy.deepcopy(self.meta)
+        return out
+
+    def _written_starts(self) -> list[float]:
+        """The beat each sung note is written on, whatever a performance has moved."""
+        out, t = [], 0.0
+        for n in self._notes:
+            if n.midi is not None and n.lyric not in ("", "AP"):
+                out.append(t)
+            t += n.beats if n._written is None else n._written
         return out
 
     def _engine_notes(self) -> list[_score.Note]:

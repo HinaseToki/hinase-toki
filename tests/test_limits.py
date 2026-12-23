@@ -281,3 +281,7 @@ def test_the_limits_table_names_every_key_of_the_spec():
     assert set(_limits.HARMONIC) <= set(_limits.STYLE)
     assert all(lo <= hi for lo, hi in [*_limits.STYLE.values(), *_limits.TRAINED.values()])
     assert json.dumps(_limits.STYLE)  # plain numbers: a style file can quote them
+
+
+def test_the_sum_of_the_harmonic_gains_may_be_left_to_the_tone():
+    assert _limits.clamp({"pres": 9.0, "press": 4.0}, total=None) == {"pres": 4.0, "press": 4.0}

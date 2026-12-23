@@ -5,8 +5,8 @@ others keep what their format has a place for, and this page says what that is.
 
 | File | Read | Written | Keeps |
 |---|---|---|---|
-| `.toki.yaml` | yes | yes | everything: notes with every expression, phonemes and their lengths, the tempo map, curves, phrase seeds, and how to sing it (voice, seed, feel, options, rules, lyrics, time signatures, the OpenUtau singer and moved phonemes of a project it came from) |
-| `.txt` | yes | yes | notes with every expression, phonemes and their lengths, the tempo map |
+| `.toki.yaml` | yes | yes | everything: notes with every expression, phonemes and their lengths, the tempo map, curves, phrase seeds, and how to sing it (voice, seed, feel, options, the options of the style it was performed in (`style_options`), rules, lyrics, time signatures, the OpenUtau singer and moved phonemes of a project it came from) |
+| `.txt` | yes | yes | notes with every expression, phonemes and their lengths, the tempo map, and `written` (below) |
 | `.ustx` (OpenUtau) | yes | yes | notes, the dictionary's lyrics, phonemes, vibrato, the tempo map, time signatures, curves (below) |
 | `.ust` (UTAU) | yes | yes | notes, rests, breaths, the tempo map, and a note's dyn, vel, vibrato, scoop, fall, port, gen and br (below) |
 | `.mid` | yes | no | read: one track's melody and its words (`Score.from_midi`) |
@@ -21,6 +21,11 @@ A note of a performed score keeps which of its `br`, `voi` and `ten` the perform
 (`[あ, D5, 2, {ten: -1.5, auto: [ten]}]`): the warning of a score that leaves the range the voices were trained on
 (docs/performance.md) is for what a person wrote only. Take a key out of `auto` when you change its value by hand.
 Nothing sung reads it, and no other format keeps it.
+
+A score performed in a style (`@2`) says on a note or rest whose start the style moved how many beats it is written with:
+`[い, D5, 0.98, {rev: 2, written: 1}]`, in a `.txt` `い D5 0.98 written=1.0 rev=2`. The score rules (a whispered す, `center`
+and `flat` on long notes) go by it. Take it out when you change such a note's length by hand. A `.ustx` and a `.ust` have
+no place for it.
 
 A `.toki.yaml` can name how it is sung:
 
@@ -56,7 +61,7 @@ A note's expression:
 | `dyn` (dB) | `Intensity` | 100 x 10^(dyn / 20), 1..200 (so -40 to +6 dB) |
 | `vel` | `Velocity` | 100 + 100 x log2(vel), 0..200 (OpenUtau's VELC) |
 | `vib`, `vib_rate`, `vib_delay`, `vib_in`, `vib_out` | `VBR` | length: the share of the note from `vib_delay` on (%); cycle: 1000 / `vib_rate` ms; depth: `vib` x 100 cents; fade in and out: `vib_in`, `vib_out` as % of the vibrato. Toki's own defaults (0.35 s in, 0.12 s out, 5.3 Hz) where a note leaves them out |
-| `scoop` (semitones) | `PBS`, `PBW`, `PBY` | the first pitch point at -scoop x 10 (tenths of a semitone), back to the note over 160 ms (or half the note) |
+| `scoop` (semitones) | `PBS`, `PBW`, `PBY` | the first pitch point at -scoop x 10 (tenths of a semitone), back to the note over 160 ms, or its `scoop_ms` (at most half the note) |
 | `fall` (semitones) | `PBW`, `PBY` | the last pitch point, -fall x 10, over the note's last 200 ms (or half the note) |
 | `port` (s) | `PBS`, `PBW` | a first point with no height (`PBS=0`: it starts on the note before), reached after port x 1000 ms |
 | `gen` | `Flags` g | -gen x 100 x 5 / 12, -100..100 (OpenUtau's GENC) |
@@ -75,7 +80,7 @@ is at or after the score's end, and when the score has no sung note (a UST of on
 Not written, and named in the warning: the other expression (`ten`, `voi`, `rough`, `rough_type`, `cents`,
 `high`, `center`, `vs`, `flat`, `expr`, `fit`, `tilt`, `art`, the tone keys `pres`, `pres_hz`, `press`, `asp`,
 `sib`, the pitch gestures `kobushi`, `kobushi_n`, `flip`, `ovs`, `drop`, `drop_ms`, the vibrato's shape `vib_grow`,
-`vib_ramp`, `vib_at`, and `lvib`, `on`, `rough_len`), phonemes and their lengths, curves, phrase seeds.
+`vib_ramp`, `vib_at`, and `lvib`, `on`, `rough_len`, a style's `keep` and `rev`), phonemes and their lengths, curves, phrase seeds.
 A rest at the very end of a score is written but not read back (a UST's notes end where its last sung note does).
 A lyric that is phonemes (`k a cl`, how a `.ustx` carries a syllable its dictionary has no entry for) is written
 in kana (`かっ`), which a UST reader reads as the same sounds.

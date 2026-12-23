@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 import warnings
@@ -12,13 +13,13 @@ from typing import Any
 
 import numpy as np
 
-from . import _limits, _voice
+from . import _limits, _voice, styles
 from . import perform as _perform
 from . import plan as _plan
 from . import rules as _rules
 from ._audio import SR, Array, write_wav
 from .errors import LyricError, NotAVoice, ScoreError, UnsupportedControl, VoiceNotFound
-from .options import SingOptions
+from .options import OFF, SingOptions
 from .plan import PhrasePlan, Plan
 from .score import LANES, Note, Score
 
@@ -107,6 +108,7 @@ def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
         "ovs",
         "drop",
         "drop_ms",
+        "scoop_ms",
         "lvib",
         "on",
         "rough_len",
@@ -127,6 +129,8 @@ def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
         "press",
         "asp",
         "sib",
+        "keep",
+        "rev",
     }
     if flags.get("use_key_shift_embed"):
         have |= {"gen", "gender"}
@@ -276,7 +280,7 @@ class Voice:
         score = done.score
         beat_tempo, notes = score._for_engine(tempo)
         _rules.apply(notes, 60 / beat_tempo, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
-        opts = (options or SingOptions()).resolve(self.info.defaults, _experimental)
+        opts = (done.sing_options(options) or SingOptions()).resolve(self.info.defaults, _experimental)
         use = seed if seed is not None else self.seed if self.seed is not None else DEFAULT_SEED
         seeds = [use, *score.phrase_seeds.values()]
         if any(not isinstance(x, int) or isinstance(x, bool) or x < 0 for x in seeds):
@@ -286,7 +290,7 @@ class Voice:
         lanes = {k: c._lane() for k, c in score.curves.items()}
         with self._lock:
             made = _plan.make(self._engine, notes, beat_tempo, opts, use, dict(score.phrase_seeds), lanes)
-        made.performance = done
+        made.performance, made._given = done, options
         return made
 
     def perform(
@@ -297,11 +301,12 @@ class Voice:
         tempo: float | None = None,
         seed: int | None = None,
         options: SingOptions | None = None,
+        _openutau: bool = False,
     ) -> _perform.Performance:
         """The score as this voice will sing it (``.score``) and what the performance engine decided
         (:mod:`hinase_toki.perform`): what :meth:`sing` does first. feel: as :meth:`sing` takes it. options: as
         :meth:`sing` takes them (where the voice breathes decides which breaths the performance shapes)."""
-        breaths = (options or SingOptions()).resolve(self.info.defaults).breaths
+        opts = (options or SingOptions()).resolve(self.info.defaults)
         if tempo and score.tempo != float(tempo):  # sung at this tempo: its seconds are counted at it
             score = score._with(list(score))
             score.tempo = float(tempo)
@@ -312,7 +317,8 @@ class Voice:
             seed=use,
             controls=self.info.controls,
             tension=self._engine.ten_map,
-            breaths=breaths,
+            breaths=opts.breaths,
+            singer=styles.Singer(self.info.name, opts.vowel_share, _openutau),
         )
 
     def replan(
@@ -343,7 +349,7 @@ class Voice:
         """One phrase's mel spectrogram and f0 (Hz per frame), before the vocoder."""
         with self._lock:
             v = _plan._voice_for(self._engine, phrase, plan)
-            mel, f0, _ = v.acoustic(phrase._plan, plan.options)
+            mel, f0, _ = v.acoustic(phrase._plan, _plan._options(phrase, plan))
         return mel, f0
 
     def vocode(self, mel: Array, f0: Array) -> Array:
@@ -372,7 +378,7 @@ class Voice:
         the score is performed (default: as the song was: a score as written is performed again the same way;
         "plain" for a score that is already the performed one, ``song.plan.performance.score``)."""
         target = phrase
-        notes = None
+        notes = opts = written = lanes = None
         if score is not None:
             if phrase is None or song.plan is None:
                 raise ScoreError("retake: score= goes with phrase= and a song that has its plan")
@@ -382,8 +388,23 @@ class Voice:
             if feel is None and was is not None:  # the same choices again, on the score as changed
                 feel = "plain" if was.plain else was.feel
             sung_at = None if isinstance(score.tempo, list) else song.plan.tempo
-            as_sung = SingOptions(breaths=song.plan.options.breaths)  # the breaths the song was performed for
-            score = self.perform(score, feel, tempo=sung_at, seed=song.seed, options=as_sung).score
+            sung = song.plan.options  # what the song was performed for: its breaths, the vowels' least share
+            as_sung = SingOptions(
+                breaths=sung.breaths, vowel_share=OFF if sung.vowel_share is None else sung.vowel_share
+            )
+            done = self.perform(score, feel, tempo=sung_at, seed=song.seed, options=as_sung)
+            score = done.score
+            if was is not None:
+                written = (was.score._written_starts(), score._written_starts())
+            # the options a style asks for are its phrase's: this one's in, the ones of the style before out
+            given, own = song.plan._given or SingOptions(), self.defaults
+            styled = {**(was.options if was is not None else {}), **done.options}
+            mine: dict[str, Any] = {
+                k: done.options.get(k, getattr(own, k)) for k in styled if getattr(given, k) is None
+            }
+            opts = dataclasses.replace(sung, **mine)
+            if done.rev > 1 or (was is not None and was.rev > 1):  # a style's fades and swells are its phrase's too
+                lanes = {k: c._lane() for k, c in score.curves.items()}
             notes = score._for_engine()[1] if isinstance(score.tempo, list) else score._engine_notes()
             beat = 60 / song.plan.tempo
             _rules.apply(notes, beat, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
@@ -393,9 +414,8 @@ class Voice:
             base = song.plan.phrases[phrase].seed if phrase is not None and 0 <= phrase < len(song.plan) else song.seed
             seed = base + 1000
         with self._lock:
-            return _plan.retake(
-                self._engine, song, target, at, seed if seed is not None else DEFAULT_SEED + 1000, notes
-            )
+            use = seed if seed is not None else DEFAULT_SEED + 1000
+            return _plan.retake(self._engine, song, target, at, use, notes, opts, written, lanes)
 
     def sing(
         self,

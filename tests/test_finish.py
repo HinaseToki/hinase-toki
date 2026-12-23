@@ -141,3 +141,30 @@ def test_a_voice_sings_the_three_and_plain_notes_are_the_samples_they_were(voice
     assert told.shape == plain.shape and not np.array_equal(told, plain) and np.isfinite(told).all()
     with pytest.raises(toki.ScoreError, match="unknown expression"):
         N("か", 60, 1, tone=3.0)
+
+
+def test_at_revision_2_the_level_is_fitted_after_the_consonants_and_measured_again():
+    """Short notes (93 ms) beside loud ones: the eased gain of one note runs into the next, so one look falls short."""
+    levels, per = [0.0, -5.0, 4.0, -3.0, 1.0, -5.0, 3.0], 8
+    exprs = [{"fit": 1.0, "rev": 2}] * 7
+    wav, ph, durs, ph_note, notes = _phrase("aiueoai", levels, exprs, per)
+    middle = lambda y: np.array(  # noqa: E731
+        [v for _, v in sorted(_finish._levels(y, ph, durs, ph_note, notes).items())]
+    )
+    once, closed = (f(wav, ph, durs, ph_note, notes) for f in (_finish.apply, _finish.apply_styled))
+    asked = np.median(middle(wav))
+    off = [np.abs(middle(y) - asked).max() for y in (once, closed)]
+    assert off[1] < 0.7 * off[0]
+    assert len(closed) == len(wav) and closed.dtype == np.float32
+
+
+def test_at_revision_2_a_note_that_does_not_ask_and_a_phrase_without_a_level_stay():
+    wav, ph, durs, ph_note, notes = _phrase("ai", [0.0, -6.0], [{"fit": 1.0}] * 2)
+    assert np.array_equal(_finish.apply_styled(wav, ph, durs, ph_note, notes), wav)
+    wav, ph, durs, ph_note, notes = _phrase("aiueo", [0, -4, 3, -30, 1], [{}, {}, {}, {"fit": 1.0}, {}])
+    assert np.array_equal(_finish.apply_styled(wav, ph, durs, ph_note, notes), wav)  # too quiet to be a sung vowel
+
+
+def test_a_note_far_off_is_moved_six_db_at_most():
+    wav, ph, durs, ph_note, notes = _phrase("aiueo", [0, 0, 0, -15, 0], [{"fit": 1.0}] * 5, per=30)
+    assert _finish.fit_closed(wav, ph, durs, ph_note, notes).max() == pytest.approx(_finish.FIT_MOST, abs=0.01)

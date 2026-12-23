@@ -13,6 +13,7 @@ the tempo map, curves, phrase seeds, and how to sing it (voice, seed, options, r
       - [-, 0, 0.5]
       - [ら, C5, 1, {phonemes: [r, a], ph_len: [0.04, null]}]
       - [あ, D5, 2, {ten: -1.5, auto: [ten]}]   # auto: which of br, voi and ten the performance wrote, not a person
+      - [い, D5, 0.98, {rev: 2, written: 1}]     # written: its length before a style moved it (the score rules' one)
     curves:
       pitch: {points: [[12.0, 0], [12.4, 80]], unit: cents, mode: add, interp: linear}
     phrase_seeds: {3: 9}
@@ -25,19 +26,38 @@ from typing import Any
 
 import yaml
 
-from . import _limits, _yaml
+from . import _limits, _yaml, styles
 from ._audio import midi_to_note
+from ._score import WRITTEN, written_beats
 from .errors import ScoreError
 from .score import Curve, Note, Score
 
 # how to sing it, and what an OpenUtau project it came from says (its singer and phonemizer, the phoneme starts
-# moved by hand: hinase_toki.openutau keeps them)
-META = ("voice", "seed", "feel", "options", "rules", "lyrics", "time_signatures", "openutau_track", "openutau_offsets")
+# moved by hand: hinase_toki.openutau keeps them), and the voice's options
+# the style it was performed in asked for (`style_options`: hinase_toki.styles.OPTIONS)
+META: tuple[str, ...] = (
+    "voice",
+    "seed",
+    "feel",
+    "options",
+    "rules",
+    "lyrics",
+    "time_signatures",
+    "openutau_track",
+    "openutau_offsets",
+    styles.OPTIONS,
+)
 
 # the expression whose mark "the performance wrote this, not a person" is kept with the note (`auto`): what the
 # warning of a score that leaves the trained range reads, so a performance saved and sung again is as quiet as it
 # was from memory. A value changed by hand in the file is a person's once its key is taken out of the list.
 AUTO = tuple(_limits.KEYS.values())
+STYLED = ("vel",)  # a style's note (rev: 2) keeps the mark of these too: what a style wrote is held to a range
+
+
+def _marked(note: Note) -> tuple[str, ...]:
+    """The expression whose mark is kept with this note."""
+    return (*AUTO, *STYLED) if note.expr.get("rev", 1) >= 2 else AUTO
 
 
 def _note(row: Any, i: int) -> Note:
@@ -48,17 +68,20 @@ def _note(row: Any, i: int) -> Note:
     extra = dict(row[3]) if len(row) > 3 and row[3] else {}
     try:
         lyric, pitch, beats = str(row[0]), row[1], float(row[2])
+        written = extra.pop(WRITTEN, None)
+        if written is not None:
+            written = written_beats(written)
         if lyric in ("-", "R"):
-            return Note.rest(beats)
+            return Note.rest(beats)._as_written(written)
         if lyric == "AP":
-            return Note.breath(beats)
+            return Note.breath(beats)._as_written(written)
         phonemes = extra.pop("phonemes", None)
         ph_len = extra.pop("ph_len", None)
         auto = extra.pop("auto", None) or []
         if not isinstance(auto, list) or not all(isinstance(k, str) for k in auto):
             raise ScoreError(f"auto: {auto!r} (the keys the performance wrote: [ten, voi])")
         note = Note(lyric, pitch, beats, phonemes=phonemes, ph_len=ph_len, **{k: float(v) for k, v in extra.items()})
-        return note._by_engine(k for k in auto if k in AUTO)
+        return note._by_engine(k for k in auto if k in _marked(note))._as_written(written)
     except (TypeError, ValueError) as e:  # a ScoreError is a ValueError: the note's own is named by its row too
         raise ScoreError(f"notes[{i}]: {e}") from None
 
@@ -122,24 +145,28 @@ def load(path: Path) -> Score:
     except ScoreError as e:
         raise ScoreError(f"{path}: {e}") from None
     score.meta = {k: raw[k] for k in META if k in raw}
+    if styles.OPTIONS in raw:
+        try:
+            score.meta[styles.OPTIONS] = styles.kept_options(raw[styles.OPTIONS])
+        except ScoreError as e:
+            raise ScoreError(f"{path}: {styles.OPTIONS}: {e}") from None
     return score
 
 
 def save(score: Score, path: Path) -> None:
     notes: list[list[Any]] = []
+    styled = any(n._styled for n in score)
     for n in score:
-        if n.is_rest:
-            notes.append(["-", 0, n.beats])
+        moved = {WRITTEN: n._written} if styled and n._written is not None else {}
+        if n.is_rest or (n.lyric == "AP" and n.midi is None):
+            notes.append(["-" if n.is_rest else "AP", 0, n.beats, *([moved] if moved else [])])
             continue
-        if n.lyric == "AP" and n.midi is None:
-            notes.append(["AP", 0, n.beats])
-            continue
-        extra: dict[str, Any] = dict(n.expr)
+        extra: dict[str, Any] = {**n.expr, **moved}
         if n.phonemes:
             extra["phonemes"] = list(n.phonemes)
         if n.ph_len:
             extra["ph_len"] = list(n.ph_len)
-        auto = sorted(n._auto & set(AUTO))
+        auto = sorted(n._auto & set(_marked(n)))
         if auto:
             extra["auto"] = auto
         row: list[Any] = [n.lyric, midi_to_note(n.midi) if n.midi is not None else 0, n.beats]

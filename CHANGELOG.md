@@ -8,12 +8,39 @@ Apart from what Sound changes lists below (`toki song` and `toki cover`; a voice
 no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 every score sings as in 17.2.
 
 ### Added
+- Revision 2 of the performance: a manner sung as a full style, only when asked for with `@2` (`--feel shout@2`,
+  `--feel husky:0.5@2`, `rev: 2` in a feel file, `Feel(rev=2)`), for lead, sweet, bright, rock, shout, close, clear
+  and husky. A style (`hinase_toki.styles`) says what the voice is told on each note, the tone, how it follows the
+  level, the level's range, the gestures, their share of the notes, the timing and the rough voice; `style:` in a
+  feel file lays your own values over it. What it writes stays inside `styles.limits()` and the curves' trained
+  range; what a score holds wins. **Its numbers were set by measurement on Toki 1.5 and Toki 1.6, not by ear:
+  nobody has listened to them yet** (docs/style-meter.md, "What the styles read", with what is not met). Without `@2` nothing changes: the default is revision 1, value for value.
+  The phrase is then finished in the order tone, consonants, level, the level measured again after it is moved.
+  A feel file's `engine:` line also holds the elements, sections and rough voice you had set, so a file written
+  with them is read back with the engine's lines still the engine's.
+  In a style the score rules (a devoiced す, `center` and `flat` on long notes) go by the length a note is written
+  with, so the seed's few ms no longer decide them.
+  A performed score saved as a `.toki.yaml` keeps the voice's options its style asked for (`style_options`), and
+  `retake(score=, feel="shout@2")` sings its phrase with them, from where the style starts it, with its fades and swells.
+  It also keeps the length a note is written with where the style moved its start (`written`; a `.txt` too, and so
+  `toki song` and `toki cover`), so the score rules find the same notes when it is read back.
+  The engine asks no note for more than 1 dB over its part's level (over 0 where the part lies under it; the `dyn`
+  you write on a note is asked as written), so that one high
+  note no longer has the ceiling turn the whole song down (by up to 3 dB on the meter's bench); a styled song is
+  held under the ceiling between its samples too; and after a phrase's last vowel the level only falls
+  (`_curves.let_go`: a breath let out into the rest is sound where nothing is sung), and a long, high last note that
+  the voice sings on for a quarter second into the rest ends where it is written to.
+- `toki style check SCORE --feel NAME@2`: the score sung plain and in the style, and the style's targets on the
+  difference (met, missed, not measured).
+- Note expression `scoop_ms` (how long a scoop takes, 160 ms where it is left out), and `keep` and `rev`, which the
+  styles write (how much of the loudness the tone changes stays; the order the phrase is finished in).
 - Four note expressions for the tone of the sung audio (`hinase_toki/_tone.py`; docs/performance.md, "The tone of
   a note"): `pres` (dB: the harmonics around 3 kHz; `pres_hz` moves the bell's top), `press` (dB: the first
   harmonic against the second, a pressed or a slack voice), `asp` (dB: the noise between the harmonics of a
   vowel) and `sib` (dB: the hiss of s, sh, ts, ch, z, j, f, h). Vowel keys leave every consonant as sung, a note
-  stays as loud as it was sung, and a phrase that asks for none is the same samples. No manner writes them:
-  nothing sings differently unless a score or a feel file asks. `voice.info.controls` lists them; a UST names
+  stays as loud as it was sung, and a phrase that asks for none is the same samples. No manner of
+  revision 1 writes them: without `@2` nothing sings differently unless a score or a feel file asks.
+  `voice.info.controls` lists them; a UST names
   them as left out.
 - `hinase_toki/_hn.py`: the split of a sung phrase into its harmonics and the noise between them, shared by the
   rough voices (moved from `_rough.py`, which sings the same samples) and the tone keys, with the voice's
@@ -35,7 +62,8 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   PITD and DYN. `on` can be written bare (`on: 40`) in a `.toki.yaml`, a feel file's note line and a `song.yaml`:
   a mapping key written exactly so is the word there, not YAML's true (`yes:`, `true:` and `1:` are refused as
   before). The sizes and times are first settings, measured on synthetic curves and the test suite's
-  stand-in voice only: not yet rendered with a real voice or heard. The manners do not write these keys yet.
+  stand-in voice only: not yet rendered with a real voice or heard. The manners of
+  revision 1 do not write these keys; the styles (`@2`) write some of them.
   docs/performance.md lists them.
 - A meter for ways of singing, with no change to how anything is sung (docs/style-meter.md). `hinase_toki._measure`
   (numpy only, no model) measures a take note by note beside the pitch that was asked, and a styled take against the
@@ -44,6 +72,10 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   follow what was asked, loudness, vibrato (rate, extent, start, the level's swing), scoops, how much of an asked
   gesture was sung, the formant shift, onsets, leaks, clicks and whether a note at A5 or above stands on its pitch.
   Every measure reads back a value planted in a made-up signal (tests/test_measure.py).
+  How noisy a take is is read against its own level (`noise_rel`), a rise from the area it leaves open and not from
+  where 90 % is first touched, and a note whispered on purpose is no part of the pitch or of the levels' spread.
+  The style bench and `toki style check` read every target of the styles by the same code (`release_fade`, `am_x`,
+  the drop at a line's end, and `crest_mix` with the [song] extra).
 - `tools/style_bench.py`: sings a score plain and styled with the same seed and gives every target a status (met,
   at_bound, guard, below_noise, missed); `--mix` measures after the mix's voice chain, `--identify` asks whether
   styles can be told apart, `--calibrate` makes the calibration's renders one at a time, `--offline` and `--ablate`
@@ -86,7 +118,7 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   score read back from a `.txt`, `.ust` or `.ustx` is a score like any other, and what it holds counts as
   written. Sung side by side (`workers=`), the line is still one per curve and names the same first phrase: it
   is then said when all phrases are sung. `hinase_toki._limits` holds those ranges, the limits a style may write within and their
-  clamp (used by the styles to come; nothing calls it on a score; a style's value that is no number is left
+  clamp (used on every note a style writes, never on what a score holds; a style's value that is no number is left
   out, not written). The three ranges are the design's first
   values, not yet checked against a voice's training data.
 - A warning for notes at C6 or above when the voice is Toki 1.5, which loses its pitch there: from `Voice.plan`
@@ -95,7 +127,7 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   counts the sung notes, not the breaths written beside them).
 - `toki bake --feel NAME[:STRENGTH]` and `--set ELEMENT=VALUE`: a performance baked (the default stays `plain`,
   byte for byte as before). `toki bake`'s report gains `dropped`: every key the score asks for that OpenUtau's
-  renderer has no place for (`tilt`, `fit`, `art`, `rough`, `ten`, the tone keys of the styles to come, a voicing
+  renderer has no place for (`tilt`, `fit`, `art`, `rough`, `ten`, the tone keys (`pres`, `press`, `asp`, `sib`), a voicing
   the engine raised, a roughness or tension curve), with the notes it is on, its median and its largest size (the median of the
   sizes: a key written up on some notes and down on others does not cancel) and its unit, and says them in one line on stderr (`--quiet`: not). In Python: `openutau.bake(..., dropped=True)` and
   `bake_part(...).dropped`; without `dropped=True` the report of `bake` has the keys it had.
@@ -108,6 +140,21 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   graphs, with the steps after the vocoder also one by one), on the test suite's stand-in voice or a real one. A
   test holds the stand-in numbers under two limits (all of the engine's own time; the part outside the named
   steps), so a cost added anywhere in the render fails the suite, and tests show that it does.
+
+### Fixed
+- A saved feel file (`--explain`, `Performance.save`) holds what it left out: the note expression you wrote on a note
+  line (`cents`, `br`, `drop`, ...), the recording that was followed (`follow:`), and the edges of your own sections to
+  the last digit. A value of the wrong kind in a feel file is refused by file and key, not with a traceback, and two
+  lines for one note give a warning (the last is used, as before).
+- A feel file of a song with triplets past beat 100 could not be sung again ("no sung note starts on beat
+  102.667"): its beats were written in six digits. They are written to the fourth decimal now, at both revisions.
+- `toki check`: a note both whispered and made rough on purpose is no longer called off its pitch.
+- `toki check` no longer calls a pitch a squeak where the note itself asks it to move there (`drop`, `fall`,
+  `scoop`, `kobushi`, `flip`, `ovs`, `port`): a line's end dropped by 300 cents read as one every time. What goes
+  2.5 semitones past the pitch asked still is one. `--mend` and `--refine` count squeaks the same way, so they may
+  keep a phrase that they used to sing again for such a fall.
+- With the song's plan at hand, neither is a leap that is on its way within 60 ms of the seam of two notes sung on
+  without a rest, where the voice does what the plan says and is between the two notes.
 
 ### Sound changes
 - **`toki song` and `toki cover` mix around what the performed score asks.** The voice's levelling and compression

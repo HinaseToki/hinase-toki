@@ -1,6 +1,8 @@
 """The meter (hinase_toki._measure) on signals made with the value planted: every measure has to read back what
 was put in, within 0.5 dB, 5 cents, 0.2 Hz, 0.7 % or 3 ms, before it may gate anything."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -580,6 +582,100 @@ def test_attack_is_the_vowels_own_rise_whatever_consonant_stands_before_it(onset
     assert got["attack"] == pytest.approx(16.0, abs=3.0)  # 10 to 90 % of a straight 20 ms ramp
 
 
+@pytest.mark.parametrize("bump", [0.86, 0.94])
+def test_attack_does_not_turn_on_whether_a_first_swell_touches_nine_tenths(bump):
+    """A sung vowel often comes up at once to about where it settles, dips and comes up again. Whether the first
+    swell reaches 90 % of the level moved the reading from 8 to 60 ms."""
+    n, begins = SR, int(0.3 * SR)
+    t = np.arange(n - begins) / SR
+    level = np.interp(t, [0, 0.01, 0.02, 0.06, 0.08], [0, bump, bump, 0.88, 1.0])
+    y = np.zeros(n)
+    y[begins:] = 0.1 * level * np.sin(2 * np.pi * 330.0 * t)
+    assert ms.onset(y, SR, 330.0, 0.3, 1.0) == pytest.approx(10.0, abs=4.0)
+
+
+@pytest.mark.parametrize("length", [30.0, 60.0])
+def test_attack_reads_a_vowel_that_comes_in_under_itself(length):
+    """The soft onset of a style: from 6 dB under the level up to it over `length` ms, a raised cosine in dB."""
+
+    def take(on):
+        """(what is read, the time of the straight ramp that leaves as much open)."""
+        t = np.arange(int(0.7 * SR)) / SR
+        under = -6.0 * (0.5 + 0.5 * np.cos(np.pi * np.clip(t / (on / 1000), 0, 1))) if on else 0.0
+        level = np.clip(t / 0.008, 0, 1) * 10 ** (under / 20)
+        y = np.concatenate([np.zeros(int(0.3 * SR)), 0.1 * level * np.sin(2 * np.pi * 330.0 * t)])
+        ramp = np.linspace(0, 1, 100001)  # one a unit long
+        left = [np.maximum(0, 1 - x[x > 0.1] / 0.89).sum() for x in (level, ramp)]
+        return ms.onset(y, SR, 330.0, 0.3, 1.0), 0.8 * 1000 * (left[0] / SR) / (left[1] / 100000)
+
+    (hard, _), (soft, want) = take(0), take(length)
+    assert soft == pytest.approx(want, abs=3.0) and soft > hard + 0.3 * length
+
+
+def test_attack_is_none_where_the_level_stands_there_already_or_nothing_sounds():
+    t = np.arange(SR) / SR
+    assert np.isnan(ms.onset(np.sin(2 * np.pi * 220 * t), SR, 220.0, 0.3, 1.0))
+    assert np.isnan(ms.onset(np.zeros(SR), SR, 220.0, 0.3, 1.0))
+    assert np.isnan(ms.onset(np.zeros(SR), SR, 220.0, 0.3, 0.31))
+
+
+@pytest.mark.parametrize("fade", [0.0, 6.0, 12.0])
+def test_the_release_fade_reads_what_a_line_end_was_faded_by(fade):
+    """A straight line in dB over the last 0.2 s, down by `fade` at the end: the last 60 ms lie 0.85 of it down."""
+    take = Take()
+    for cut in (0.0, fade):
+        take.add(62, 1.0, rise=5.0, fall=1.0)
+        y = take.audio[-2]
+        t = np.arange(len(y)) / SR
+        y *= 10 ** (-cut * np.clip((t - 0.8) / 0.2, 0, 1) / 20)
+    plain, faded = (n["release_fade"] for n in take.measure()["notes"])
+    assert plain == pytest.approx(0.0, abs=0.3) and faded == pytest.approx(0.85 * fade, abs=0.6)
+    inside = Take().add(62, 1.0, last=False).measure()["notes"][0]
+    assert np.isnan(inside["release_fade"])  # only a line's end lets go
+
+
+def test_a_take_sung_quieter_is_no_less_noisy():
+    """`noise_hi` falls with the level, `noise_rel` does not; more noise under the same voice moves both."""
+    rng = np.random.default_rng(1)
+    loud, soft, airy = (one(62, 1.0) for _ in range(3))
+    hush = [0.002 * rng.standard_normal(len(x)) for x in loud.audio]
+    loud.audio = [x + h for x, h in zip(loud.audio, hush)]
+    soft.audio = [0.5 * x for x in loud.audio]
+    airy.audio = [x + 10 ** (6 / 20) * h for x, h in zip(airy.audio, hush)]
+    base = loud.measure()
+    quieter, noisier = ms.paired(soft.measure(), base), ms.paired(airy.measure(), base)
+    assert quieter["noise_hi"] == pytest.approx(-6.0, abs=0.2) and quieter["noise_rel"] == pytest.approx(0.0, abs=0.2)
+    assert noisier["noise_rel"] == pytest.approx(6.0, abs=0.3) == pytest.approx(noisier["noise_hi"], abs=0.3)
+
+
+def test_a_whispered_note_is_no_part_of_the_levels_spread_and_has_no_pitch():
+    line = Take(0.0)
+    for k, midi in enumerate((62, 64, 62, 65)):
+        line.add(midi, 0.4, first=k == 0, last=k == 3)
+    at = line.notes[2]
+    y = np.concatenate(line.audio)
+    a, b = int(at.start * SR), int(at.end * SR)
+    y[a:b] = 10 ** (-35 / 20) * np.random.default_rng(2).standard_normal(b - a)
+    f0 = np.where((c := np.concatenate(line.curve)) > 0, hz_of(c), 0.0)[HOP // 2 :: HOP]
+    unsaid = ms.measure(y, None, f0, None, notes=line.notes)
+    line.notes[2] = replace(at, whispered=True)
+    said = ms.measure(y, None, f0, None, notes=line.notes)
+    assert unsaid["take"]["level_sd"] > 3.5 and said["take"]["level_sd"] < 1.0
+    note = said["notes"][2]
+    assert note["whispered"] and note["high_ok"] is None and note["vib"] is False
+    for key in ms.VOICED:
+        assert np.isnan(note[key]), key
+    assert np.isfinite(note["level"]) and np.isfinite(note["noise_hi"]) and not np.isfinite(note["trace"]).any()
+
+
+def test_the_notes_the_devoice_rule_whispers_are_known_from_the_plan(voice):
+    N = toki.Note
+    score = toki.Score([N("か", "A4", 0.4), N("す", "A4", 0.4), N("と", "A4", 1), N("ら", "A4", 1, voi=-12)], tempo=120)
+    song = voice.sing(score, seed=1, feel="plain")
+    assert [n.whispered for n in ms.spans(score, song.plan)] == [False, True, False, True]
+    assert [n.whispered for n in ms.spans(score)] == [False, False, False, True]  # the score holds the person's only
+
+
 def test_late_is_read_against_the_written_grid_when_a_performance_moved_the_notes():
     take = Take()
     for late, moved in [(0.004, 0.012), (0.0, 0.009), (0.006, 0.015)]:
@@ -1093,3 +1189,18 @@ def test_the_paired_extent_is_none_where_a_kobushi_and_no_vibrato_was_sung():
     styled, plain = take(True), take(False)
     assert styled["notes"][0]["vib"] is False and styled["notes"][0]["vib_cents"] < 5.0
     assert ms.paired(styled, plain)["vib_cents"] == pytest.approx(0.0, abs=5.0)
+
+
+def test_no_pitch_is_read_of_a_note_whispered_on_purpose(voice):
+    """A devoiced す is breath: the comb found a pitch in it, 1300 cents off on one take and 40 on the next, and
+    the pitch guard read the difference (every style on Toki 1.5's bench A)."""
+    N = toki.Note
+    score = toki.Score([N("か", "A4", 1), N("ら", "B4", 1, voi=-30.0), N("か", "C6", 1, voi=-30.0)], tempo=120)
+    song = voice.sing(score)
+    assert [n.whispered for n in ms.spans(score, song.plan)] == [False, True, True]
+    assert [n.whispered for n in ms.spans(score)] == [False, True, True]  # a note's own voi needs no plan
+    sung, breath, high = ms.measure(song.audio, song.plan, None, score)["notes"]
+    assert np.isfinite(sung["off"]) and np.isfinite(sung["trace"]).any()
+    for n in (breath, high):
+        assert np.isnan(n["off"]) and np.isnan(n["scoop"]) and not np.isfinite(n["trace"]).any() and not n["vib"]
+    assert high["high_ok"] is None  # not a high note that failed: one that was not to be sung

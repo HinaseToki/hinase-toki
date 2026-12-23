@@ -23,6 +23,7 @@ import json
 from pathlib import Path
 
 from .._audio import SR, write_wav
+from .._score import ceiling_gain
 from . import _en as en
 
 
@@ -159,9 +160,7 @@ def in_parts(a) -> None:
         mix = np.zeros(n, np.float32)
         for y in ys:
             mix[: len(y)] += y.mean(1) if y.ndim > 1 else y
-    peak = float(np.abs(mix).max())
-    if peak > en.CEILING:
-        mix *= en.CEILING / peak
+    mix *= ceiling_gain(mix, any(n.expr.get("rev", 1) >= 2 for n in notes))
     write_wav(out, mix, SR)
     print(f"wrote {out}: {len(mix) / SR:.1f} s, {len(segs)} phrases in {jobs} processes")
 

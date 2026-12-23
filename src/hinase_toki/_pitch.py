@@ -257,9 +257,12 @@ def _ease(x: Array) -> Array:
     return eased
 
 
+SCOOP_MS = 160.0  # a scoop's length where the note has no scoop_ms
+
+
 def shape_pitch(pitch: Array, frames: list[int], notes: list[Note]) -> Array:
-    """The notes' own detune (cents), scoop and fall (semitones), and portamento: `port` seconds gliding in from
-    the sung note before (eased)."""
+    """The notes' own detune (cents), scoop (over `scoop_ms`) and fall (semitones), and portamento: `port` seconds
+    gliding in from the sung note before (eased)."""
     p = np.array(pitch, dtype="float32", copy=True)
     pos, prev = 0, None
     for n, note in zip(frames, notes):
@@ -277,7 +280,7 @@ def shape_pitch(pitch: Array, frames: list[int], notes: list[Note]) -> Array:
         t = np.arange(n) * FT
         p[0, a : a + n] += (
             e.get("cents", 0) / 100
-            - e.get("scoop", 0) * _ease(t / min(0.16, n * FT / 2))
+            - e.get("scoop", 0) * _ease(t / min(max(e.get("scoop_ms", SCOOP_MS) / 1000, FT), n * FT / 2))
             - e.get("fall", 0) * _ease((n * FT - FT - t) / min(0.2, n * FT / 2))
         ).astype("float32")
     return p

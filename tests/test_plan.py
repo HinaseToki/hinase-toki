@@ -60,3 +60,18 @@ def test_a_retake_changes_one_phrase_only(voice):
     assert np.array_equal(song.audio[a:b], other.audio[a:b]) and other.plan.phrases[1].seed == 99
     with pytest.raises(toki.ScoreError):
         voice.retake(song)
+
+
+@pytest.mark.parametrize("feel", ["rock", "close@2"])
+def test_a_phrase_that_starts_where_it_did_is_put_on_the_same_sample(voice, feel):
+    """Added up again from the notes of another feel, the start differs in its last bit, which int() turned into the
+    sample before or after."""
+    beats = [1 / 3, 0.25, 0.5, 2 / 3, 1, 0.25, 0.5]
+    for bpm in (60, 75, 90, 100):
+        line = [toki.Note("か", 60 + i % 5, b) for i, b in enumerate(beats)]
+        s = toki.Score([*line, toki.Note.rest(1.5), *line[:4], toki.Note.rest(1), *line[2:]], bpm)
+        was = voice.sing(s, feel="lead", seed=2)
+        for k in range(len(was.plan)):
+            got = voice.retake(was, phrase=k, score=s, feel=feel, seed=2)
+            if abs(got.phrases[k].start - was.phrases[k].start) < 1e-6:
+                assert got.phrases[k].start == was.phrases[k].start

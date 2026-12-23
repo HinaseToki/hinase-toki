@@ -5,7 +5,8 @@ be measured. The meter measures a take; the bench sings the same score plain and
 says what moved; the listening page asks a person. None of the three changes how anything is sung.
 
 The noise bands every threshold leans on come from the calibration below, measured on Toki 1.5 and 1.6
-([docs/data](data/README.md)). No way of singing has been measured against its targets yet.
+([docs/data](data/README.md)). The eight styles have been measured against their targets on Toki 1.5 and Toki 1.6
+([what they read](#what-the-styles-read)); nobody has listened to them.
 
 ## The meter (`hinase_toki._measure`)
 
@@ -35,12 +36,15 @@ consonant that follows it.
 | `sibilance` | level at 5-10 kHz on s, sh, ts, ch |
 | `h1h2`, `h1a3` | the first harmonic minus the second; minus the strongest harmonic at 2.5-3.5 kHz |
 | `hnr`, `cpp` | harmonics-to-noise ratio and cepstral peak prominence, on a note's steady stretch (the pitch moving under 4 semitones a second, 60 ms or more) |
-| `noise_hi` | noise level at 2-8 kHz |
+| `noise_hi`, `noise_rel` | noise level at 2-8 kHz; the same less the note's level |
 | `jitter`, `shimmer`, `sub`, `am` | cycle-to-cycle change of period and level (%), energy between the harmonics (dB), the level's movement at 30-80 Hz |
-| `attack`, `release` | ms the vowel takes from 10 to 90 % of its level at a line's start (counted from the level its own consonant leaves), from 90 to 10 % at its end (one value a millisecond) |
+| `attack`, `release` | ms the vowel takes from 10 to 90 % of its level at a line's start (counted from the level its own consonant leaves), from 90 to 10 % at its end |
+| `release_fade` | dB the last 60 ms of a line's last vowel lie under its middle |
 | `level`, `level_sd`, `level_range` | a note's level; the notes' spread: sd, and 10th to 90th percentile |
 | `follows_res` | the median absolute rest of sung against asked note level |
 | `loudness`, `crest` | K-weighted loudness of the sung notes (LUFS without the gates); peak over level |
+| `crest_mix` | `crest` after the mix's voice chain (the bench and the check, with the [song] extra) |
+| `am_x` | how many times as much the level moves at 30-80 Hz on the notes made rough as on the same notes plain |
 | `vib_recall`, `vib_share` | the share of the notes a vibrato was asked of (of all notes of 0.5 s or more) on which one was found |
 | `vib_rate`, `vib_cents`, `vib_delay`, `lvib` | its rate (Hz), extent (cents each way), start (s into the note) and the level's swing at that rate (dB each way) |
 | `scoop`, `scoop_share` | cents a note comes in under where it settles; the share of notes that do by 40 cents or more, of the notes that do not come up from the note before them |
@@ -57,6 +61,19 @@ within 0.7 %, rise times within 3 ms, and every planted vibrato of 20 cents or m
 
 What to know when reading the numbers:
 
+- **A note whispered on purpose** (the devoice rule's す in かすと; `voi` of -10 dB or under) has no harmonics and
+  lies about 17 dB under the notes beside it. Nothing that reads the voice (pitch, tone, harmonics-to-noise, a
+  vibrato) is read on it, and it is no part of the notes' level spread. Three of bench A's 54 notes are such: with
+  them the plain voice's `level_sd` read 4.0 dB (without them 0.8 to 0.9 on Toki 1.5 and 0.9 to 1.0 on Toki 1.6,
+  seeds 1 to 3), and the pitch the comb found in their hiss read
+  as notes up to an octave off.
+- **`attack`** is not read off where 90 % is first touched. A sung vowel often comes up at once to about where
+  it settles, dips by a dB or two and comes up again; whether that first swell touches 90 % turns on a few tenths of a
+  dB, and the same syllable of one take read 8 and 160 ms. Read is the area the rise leaves open under the level the
+  vowel settles at (the median from 80 to 250 ms into it), as the time of the straight ramp that leaves as much;
+  within 1 dB of that level counts as risen.
+- **`noise_rel`** says how noisy a take is, `noise_hi` how loud its noise is: a take sung 6 dB quieter has 6 dB
+  less of the second and none less of the first.
 - **Noise** is not what the harmonic mask leaves. Between close harmonics the mask never closes, and a 46 ms
   window's side lobes lie only 30 to 50 dB under a harmonic, so a clean voice would read as noisy. The noise is
   read from a second, longer spectrum (93 ms, a window whose side lobes lie 92 dB down) as the level of the bins
@@ -123,6 +140,15 @@ The two scores:
   every class of consonant and three line starts after rests.
 - `tests/data/bench_b.toki.yaml`: 24 s, G3-A5. The five vowels held for 1.25 s each in three registers.
 
+### What the targets are read on
+
+The styles' own targets (`hinase_toki.styles`) are read the same way by the bench and by `toki style check`: both hand
+the meter what `asked_of` reads off the two plans, and both read `crest_mix` after the same chain. Bench A has no
+dynamics written on it, and the plain voice sings it as flat as it is written (80 % of its notes lie within
+1.6 to 2.2 dB on Toki 1.5 and 1.8 to 2.4 dB on Toki 1.6, seeds 1 to 3). What is meant as the style's own spread
+is therefore held against a number of its own (`abs`) and not against plain's:
+`level_range` and `level_sd`, `crest_mix`, and `attack` where plain is as fast as a voice gets.
+
 A targets file is a list. A target is a change, styled less plain (`late`, `vib_share`, `scoop_share` and
 `vib_rate` as well); `abs` takes the styled take's own number instead. `vib_recall` and `high_ok` are the styled
 take's own either way. A measure a style places on some notes only (`vib_cents`, `scoop`, `sub`, `am`) is read on
@@ -151,8 +177,8 @@ calibration. A target whose range holds zero ("within 1.5 dB") and an absolute o
 
 The guards the bench checks by itself: every note within 50 cents of where the plain take has it on its steady
 part, the gesture asked of the note taken out (`pitch_cents`: a drop asked on a short line end is no pitch that
-is off); every note the plain take sings read in the styled take as well (`pitch_read`); `high_ok`, no clicks,
-no leaks, no squeaks, no sung breaths, no more bad notes than plain, the render's ceiling gain no more than 1 dB
+is off; a note whispered on purpose, a devoiced す, has no pitch and none is read of it); every note the plain take sings read in the styled take as well (`pitch_read`); `high_ok`, no clicks,
+no leaks, no squeaks (a leap the song's plan starts within 60 ms of the seam of two joined notes is none), no sung breaths, no more bad notes than plain, the render's ceiling gain no more than 1 dB
 under plain's, the true peak under -0.1 dBFS. Words (CER) and naturalness (SingMOS) need a recogniser and a
 judge, and squeaks, sung breaths and bad notes the [song] extra: a guard that was not measured is printed as
 "not measured" (`null` in `--json`), never as ok, and is not held against the way of singing. The bench passes
@@ -165,9 +191,42 @@ units of its seed band; a band is never taken smaller than a tenth of the measur
 measure that happens to be the same on every plain seed does not decide alone). The centres are made from seeds 1 and 2 on bench A; seed 3 of bench A and seeds 1 and 2
 of bench B are then named by the nearest centre. Passed when every style is named on 80 % of its held-out takes.
 
+## What the styles read
+
+**[docs/data/styles_rev2.md](data/styles_rev2.md)** holds the whole reading: the eight styles of revision 2 at full
+strength against plain, on Toki 1.5 and 1.6, seeds 1 to 3, bench A dry and after the mix and bench B, with every miss
+seed by seed, the guards, the words and the identification test. Measured, not judged by ear. In short:
+
+- **Bench A, dry and after the mix's voice chain:** every must target is met on both voices (`shout`'s `level_range` against a
+  bar that was loosened: see "Two targets looser than planned" there), and no guard the bench reads
+  trips. `shout`'s and `close`'s `attack` miss; after the mix so do `sweet`'s `attack`, `lead`'s `level_range` and, on
+  Toki 1.5, `close`'s `loudness`.
+- **Bench B** (long vowels alone, G3 to A5): `clear` misses a must target on both voices, `vib_share`: a turn of the
+  voice's own at the end of 2 or 3 of 15 notes, read as a vibrato. `lead`'s `level_range`, `rock`'s `crest_mix`,
+  `shout`'s `attack` and, on one voice only, `sweet`'s and `close`'s `attack`, `rock`'s `h1h2` and `husky`'s `cpp`
+  miss there too. `husky` on Toki 1.5 has one bad note more than plain at two seeds of three (A5).
+- **Words** (CER of two recognisers, bench A): no style loses more than 0.09 against plain. `clear`, which was to lose
+  none, reads 0.03 to 0.05 worse.
+- **Telling them apart** (`--identify`'s rule): Toki 1.6 passes. Toki 1.5 does not: `bright` is taken for `shout` on one
+  of its three takes.
+- **Not measured:** naturalness (SingMOS), and how any of it sounds.
+
+How loud each is against plain (dB, bench A, median of the seeds):
+
+| style | Toki 1.5 | Toki 1.6 |
+| --- | --- | --- |
+| lead | -2.00 | -2.08 |
+| sweet | -1.92 | -2.19 |
+| bright | -0.93 | -1.01 |
+| rock | -0.66 | -0.75 |
+| shout | -0.64 | -0.74 |
+| close | -1.97 | -2.40 |
+| clear | -1.41 | -1.38 |
+| husky | -3.03 | -3.37 |
+
 ## The calibration
 
-27 short renders over the two voices, made once. To make them again, into a new file:
+27 short renders over the two voices. To make them again, into a new file:
 
     python tools/style_bench.py --calibrate --voice toki-1.6 --list        # what it would render
     python tools/style_bench.py --calibrate --voice toki-1.6 --out calibration_toki-1.6.json

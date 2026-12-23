@@ -46,7 +46,7 @@ _REST = {"", "R", "r", "-", "pau", "sil", "SP"}
 HOLD = "+"  # what syllable() gives for a note that only carries the syllable before it into the next consonant
 _HELD = {"+", "+~"}  # a note that holds the one before (OpenUtau's extender; save() writes it for a split note)
 _VIBRATO = ("vib", "vib_rate", "vib_delay", "vib_in", "vib_out")
-CARRIED = ("dyn", "vel", "gen", "br", "scoop", "fall", "port", *_VIBRATO)  # the expression a UST carries
+CARRIED = ("dyn", "vel", "gen", "br", "scoop", "scoop_ms", "fall", "port", *_VIBRATO)  # the expression a UST carries
 
 Row = tuple[int, int, int, str, dict[str, float]]  # (start tick, ticks, pitch, syllable, expression)
 
@@ -350,7 +350,7 @@ def _bends(e: Any, ms: float, first: float) -> tuple[list[tuple[float, float]], 
         return [], told
     pts = [(0.0, -10 * scoop)]
     if scoop:
-        pts.append((min(160.0, ms / 2), 0.0))  # as Toki scoops: back to the note over 0.16 s
+        pts.append((min(float(e.get("scoop_ms", 160.0)), ms / 2), 0.0))  # as Toki scoops: back to the note over 0.16 s
         if port:
             told.add("port on a note that also scoops (the scoop is kept)")
     elif port:

@@ -25,16 +25,18 @@ def _style(s: sp.Spec, score: Path, beat: float) -> dict | None:
 
 
 def _voice_says(s: sp.Spec) -> dict:
-    """What the song's voice takes and how its tension follows the dynamics (perform's `controls` and `tension`), as
-    `toki sing` gives them; {} when the voice cannot be found here (the engine then writes only what every voice
+    """What the song's voice takes, how its tension follows the dynamics and who it is to a style (perform's
+    `controls`, `tension` and `singer`), as `toki sing` gives them; {} when the voice cannot be found here (the engine then writes only what every voice
     takes)."""
     folder = sp.model_dir(s.voice.get("timbre"))
     if folder is None or not (folder / "acoustic").is_dir():
         return {}
+    from ..styles import Singer
     from ..voice import Voice
 
     v = Voice(folder)  # its graphs are opened only when it sings
-    return {"controls": v.info.controls, "tension": v._engine.ten_map}
+    singer = Singer(v.info.name, s.voice.get("vowel_share"))
+    return {"controls": v.info.controls, "tension": v._engine.ten_map, "singer": singer}
 
 
 def _perform(s: sp.Spec, score: Path) -> Path:
@@ -42,11 +44,15 @@ def _perform(s: sp.Spec, score: Path) -> Path:
     choices it made (cover/feel.yaml); the score itself when the song is sung plain."""
     from .. import perform as pf
     from ..score import Score
+    from ..styles import OPTIONS
     from . import feel as fl
 
     written = Score.load(score)
     written.tempo = float(s.tempo)
     done = pf.perform(written, s.feel, **_voice_says(s))  # ten (tension) and gen where the voice takes them
+    for k, v in done.options.items():  # what a style asks of the voice, where the song left its setting alone
+        if s.voice.get(k) == sp.VOICE.get(k):
+            s.voice[k] = v
     if done.plain:
         if done.chosen:
             print(done.line, flush=True)
@@ -54,8 +60,10 @@ def _perform(s: sp.Spec, score: Path) -> Path:
     notes = list(done.score)
     if s.style.get("follow") and (s.reference or s.reference_vocal):  # a person's scoops are copied in the next
         for i, got in done.touched.items():  # step: the engine's guesses make room for them
-            if "scoop" in got and "scoop" not in done.pinned.get(i, set()):
-                notes[i] = notes[i].replace(scoop=None)
+            mine = done.pinned.get(i, set())
+            gone = [k for k in ("scoop", "scoop_ms", "ovs") if k in got and k not in mine]
+            if gone:
+                notes[i] = notes[i].replace(**dict.fromkeys(gone))
     # the .txt the takes sing keeps no mark of who wrote a value. Where every ten in it is the engine's, the takes
     # are told so (takes.command): kept inside the tension the voice was trained on, as `toki sing` keeps it, and
     # not warned about. One ten of a person's (in the score, on a note in the feel file) and none is: all are
@@ -66,7 +74,9 @@ def _perform(s: sp.Spec, score: Path) -> Path:
     else:
         s.voice.pop("engine_ten", None)
     out = s.work / "score_0f.txt"
-    fl.bake(done.score._with(notes)).save(out)  # a .txt holds no curves: the fades as the notes' own level
+    sung = done.score._with(notes)
+    sung.meta.pop(OPTIONS, None)  # they are the song's own settings from here on (s.voice)
+    fl.bake(sung).save(out)  # a .txt holds no curves: the fades as the notes' own level
     done.save(s.work / "feel.yaml")
     print(done.line.split("; --feel plain")[0], flush=True)
     print(

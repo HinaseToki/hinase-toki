@@ -68,6 +68,15 @@ def restore_sokuon(notes: list[Note], lyrics: str) -> list[str]:
     return changed
 
 
+def _seconds(n: Note, beat: float) -> float:
+    """A note's length as the rules see it. In a style (revision 2) the length the score gives it, to the
+    microsecond as the performance reads it: a few ms of lateness, drawn from the seed, must not decide whether a
+    note is whispered. Otherwise the length it is sung with."""
+    if n.expr.get("rev", 1) < 2:
+        return n.beats * beat
+    return round((n.beats if n.written is None else n.written) * beat, 6)
+
+
 def devoice(
     notes: list[Note],
     beat: float,
@@ -86,7 +95,7 @@ def devoice(
             or b.midi is None
             or a.lyric not in DEVOICE
             or "voi" in a.expr
-            or a.beats * beat > longest
+            or _seconds(a, beat) > longest
             or (top is not None and a.midi >= top)
             or not b.lyric
             or b.lyric == "AP"
@@ -109,7 +118,7 @@ def long_notes(
     for n in notes:
         if n.midi is None:
             continue
-        sec = n.beats * beat
+        sec = _seconds(n, beat)
         if center_from is not None and sec >= center_from and "center" not in n.expr:
             n.expr["center"] = 0.35
             c += 1

@@ -1,9 +1,10 @@
 """toki check: a take measured against its score, frame by frame."""
 
 import numpy as np
+import pytest
 
 import hinase_toki as toki
-from hinase_toki._audio import SR
+from hinase_toki._audio import FT, SR
 from hinase_toki.song import audit as au
 
 
@@ -101,6 +102,19 @@ def test_a_note_whispered_on_purpose_is_not_a_fault_and_each_fault_names_its_cur
     assert au.whispered(high) == [False] * 5 and au.whispered(high, devoice_top=None)[1]  # C5 and up stay voiced
     own = toki.Score([N("あ", 69, 1, voi=-30), N("あ", 69, 1)], 120)
     assert au.whispered(own, devoice=False) == [True, False]  # a note's own voi is always meant
+
+
+@pytest.mark.parametrize("kind", ["breathy", "hoarse", "growl", "fry"])
+def test_a_note_whispered_and_made_rough_on_purpose_has_no_pitch_to_be_off(kind):
+    """`sweet@2` and `close@2` lay a light air on every note: what pitch is read in a whisper is no fault."""
+    N = toki.Note
+    rough = {"rough": 0.2, "rough_type": kind}
+    score = toki.Score([N("な", 69, 0.5), N("く", 69, 0.5, **rough), N("て", 69, 0.5), N("な", 67, 2, **rough)], 120)
+    y = np.concatenate([_tone(69, 0.25), _tone(67.9, 0.25), _tone(69, 0.25), _tone(66.1, 1)])
+    rep = au.audit(y, score)
+    assert rep["whispered"] == 1 and "く 69" not in [b["note"] for b in rep["bad_notes"]]
+    if kind in ("breathy", "hoarse"):  # a rough note that is sung is still held to its pitch
+        assert [b["note"] for b in rep["bad_notes"]] == ["な 67"]
 
 
 def _sharp_voice(tmp_path, sharp=0.6, feel="plain"):
@@ -226,3 +240,100 @@ def test_refine_softens_what_the_engine_shaped_before_it_detunes_and_leaves_what
     assert {s["index"] for s in rep3["refine"]["softened"]} == set(engine)
     assert all("scoop" not in eased[i].expr and "cents" not in eased[i].expr for i in engine)
     assert eased[4].expr["scoop"] == 0.7 and "cents" in eased[4].expr  # hers: kept, and the note detuned instead
+
+
+def _glide(midi, seconds, drop, over):
+    """A tone that falls by `drop` semitones over its last `over` s (half a cosine, as the engine's `drop`)."""
+    t = np.arange(int(seconds * SR)) / SR
+    x = np.clip((t - (seconds - over)) / over, 0, 1)
+    hz = 440 * 2 ** ((midi - 69 - drop * (0.5 - 0.5 * np.cos(np.pi * x))) / 12)
+    ph = 2 * np.pi * np.cumsum(hz) / SR
+    return (0.3 * (np.sin(ph) + 0.4 * np.sin(2 * ph))).astype(np.float32)
+
+
+def test_a_drop_the_note_asks_for_is_no_squeak_and_past_it_or_unasked_it_is():
+    """A rock line's end falls 300 cents (`drop`): 50 cents past what a squeak is, on every one of them."""
+    N = toki.Note
+    asks = toki.Score([N("あ", 69, 2, drop=300, drop_ms=200), N.rest(1)], 120)
+    plain = toki.Score([N("あ", 69, 2), N.rest(1)], 120)
+    rest = np.zeros(SR // 2, np.float32)
+    y = np.concatenate([_glide(69, 1, 3.0, 0.2), rest])
+    assert au.audit(y, asks)["squeaks"] == [] and len(au.audit(y, plain)["squeaks"]) == 1
+    deep = np.concatenate([_glide(69, 1, 7.0, 0.2), rest])  # four semitones further than asked
+    assert len(au.audit(deep, asks)["squeaks"]) == 1
+    up = y.copy()
+    _put(up, 0.9, _tone(74, 0.1))  # where it was asked down, five semitones up
+    assert len(au.audit(up, asks)["squeaks"]) == 1
+    early = y.copy()
+    _put(early, 0.3, _tone(66, 0.1))  # three semitones down where nothing was asked yet
+    assert [round(s["at"], 1) for s in au.audit(early, asks)["squeaks"]] == [0.3]
+    low, high = au.asked_moves(asks)[0]
+    assert low[0] == 0.0 and low[-1] == pytest.approx(-3.0, abs=0.01) and not high.any()
+    assert not any(a.any() or b.any() for a, b in au.asked_moves(toki.Score([N("あ", 69, 2, cents=80)], 120)))
+
+
+def test_a_leap_the_plan_starts_early_is_no_squeak_and_what_the_plan_does_not_say_is():
+    """A breathy take's leap of nine semitones was on its way 30 ms before the next note is written to start: the
+    voice did what the plan says. The same sound where the plan says nothing of it is a squeak as before."""
+    N = toki.Note
+    score = toki.Score([N("あ", 74, 2), N("い", 65, 2)], 120)  # the seam at 1 s
+
+    def plan(midis):
+        pad = np.full(round(0.3 / FT), midis[0])
+        row = np.concatenate([pad, midis]).astype(np.float32)
+        inner = type("Inner", (), {"notes": [], "words": [], "durs": [], "ph_note": []})()
+        lengths = [round(0.3 / FT), round(1 / FT), round(1 / FT)]
+        said = {"start": 0.0, "pitch": row, "_plan": inner, "phonemes": ["SP", "a", "i"], "durations": lengths}
+        one = type("Phrase", (), said)()
+        return type("Plan", (), {"phrases": [one]})()
+
+    y = np.concatenate([_tone(74, 1), _tone(65, 1)])
+    _put(y, 0.955, _tone(70, 0.05))
+    at = np.arange(int(2 / FT)) * FT
+    gliding = np.where(at < 0.95, 74.0, np.where(at < 1.005, 70.0, 65.0))
+    assert len(au.audit(y, score)["squeaks"]) == 1
+    assert au.audit(y, score, plan=plan(gliding))["squeaks"] == []
+    straight = np.where(at < 1.0, 74.0, 65.0)
+    assert len(au.audit(y, score, plan=plan(straight))["squeaks"]) == 1
+    past = y.copy()
+    _put(past, 0.955, _tone(60, 0.05))  # under both notes: no way from one to the other
+    under = np.where(at < 0.95, 74.0, np.where(at < 1.005, 60.0, 65.0))
+    assert len(au.audit(past, score, plan=plan(under))["squeaks"]) >= 1
+    inside = np.concatenate([_tone(74, 1), _tone(65, 1)])
+    _put(inside, 0.5, _tone(70, 0.05))  # far from the seam, though the plan says so too
+    middle = np.where((at >= 0.495) & (at < 0.555), 70.0, straight)
+    assert len(au.audit(inside, score, plan=plan(middle))["squeaks"]) == 1
+
+
+def test_refine_counts_squeaks_by_the_same_rule_before_and_after(tmp_path, monkeypatch):
+    """A take is measured with its own plan both times: two rules for one count would keep or drop a change wrongly."""
+    voice, seen, plans = _sharp_voice(tmp_path), [], []
+    measure, sing, again = au._measure, voice.sing, voice.retake
+    monkeypatch.setattr(
+        au, "_measure", lambda *a, **k: seen.append((a[0], k.get("plan", (*a, None)[4]))) or measure(*a, **k)
+    )
+
+    def noted(sung):
+        plans.append((sung.audio, sung.plan))
+        return sung
+
+    voice.sing = lambda *a, **k: noted(sing(*a, **k))
+    voice.retake = lambda *a, **k: noted(again(*a, **k))
+    au.refine(voice, _two_lines(), rounds=2, seeds=(), seed=3)
+    assert len(seen) >= 3  # the first take and a retake a phrase
+    for audio, plan in seen:
+        assert plan is not None and any(audio is y and plan is p for y, p in plans)
+
+
+def test_a_drop_is_looked_for_where_the_plan_ends_the_note(tmp_path):
+    """The next note's consonant is sung at the end of a note's length: the fall the engine makes lies before it."""
+    voice = _sharp_voice(tmp_path, 0.0)
+    N = toki.Note
+    score = toki.Score([N("あ", 69, 2, drop=300, drop_ms=200), N("か", 69, 2)], 120)
+    plan = voice.plan(score)
+    durs = plan.phrases[0].durations
+    tail = durs[plan.phrases[0].phonemes.index("k")]
+    assert tail >= 3
+    without, given = au.asked_moves(score)[0][0], au.asked_moves(score, plan)[0][0]
+    first = lambda low: int(np.argmax(low < -1.5))  # noqa: E731
+    assert first(without) - first(given) == pytest.approx(tail, abs=1)

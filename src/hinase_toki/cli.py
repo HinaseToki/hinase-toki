@@ -7,6 +7,8 @@
     toki sing song.ust --feel husky:0.6 --refine -o vocal.wav            a manner at a strength; sung, mended
     toki sing song.ust -o vocal.wav --explain                            vocal.feel.yaml: every choice, to edit
     toki sing song.ust -o vocal.wav --feel vocal.feel.yaml               sung again as edited
+    toki sing song.ust --feel shout@2 -o vocal.wav                       the manner as a style (revision 2)
+    toki style check song.ust --feel shout@2                             plain against the style, measured
     toki sing song.ust --feel plain -o vocal.wav                         the voice alone, as before 17.0
     toki sing song.ust --breaths none -o vocal.wav                       no breath sounds (auto, few, none, score)
     toki tracks song.mid                                                 its tracks, and the one that is sung
@@ -107,7 +109,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--feel", metavar="NAME[:STRENGTH]",
         help="how it is performed: close, lead, rock, bright, sweet, clear, husky or shout, with a strength 0..1 "
-        "(husky:0.5); plain: the voice alone; or a .feel.yaml file (default: chosen from the song)",
+        "(husky:0.5), as the fuller style of revision 2 with "
+        "@2 (shout@2, husky:0.5@2); plain: the voice alone; or a .feel.yaml file (default: chosen from the song)",
     )  # fmt: skip
     s.add_argument(
         "--explain", action="store_true",
@@ -160,7 +163,8 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--breaths", type=_breaths, metavar="|".join(BREATHS), help=BREATHS_HELP + " (AP notes)")
     b.add_argument(
         "--feel", metavar="NAME[:STRENGTH]",
-        help="bake a performance: a manner with a strength 0..1 (lead:0.6) or a .feel.yaml file (default: plain, "
+        help="bake a performance: a manner with a strength 0..1 (lead:0.6), at revision 2 with @2 (lead@2), or a "
+        ".feel.yaml file (default: plain, "
         "the voice alone; with only --set: chosen from the song)",
     )  # fmt: skip
     b.add_argument(
@@ -168,6 +172,23 @@ def _parser() -> argparse.ArgumentParser:
         help="one element of the performance (vibrato=0.3; docs/performance.md); may be given more than once",
     )  # fmt: skip
     b.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no notes on stderr")
+    c = sub.add_parser(
+        "style",
+        help="a style measured on your own song",
+        description="check: sings the score plain and in a style with the same seed, measures both and holds what "
+        "changed against the style's targets (docs/performance.md, Revision 2). One render after the other.",
+        epilog="example: toki style check song.toki.yaml --feel shout@2",
+    )
+    c.add_argument("what", choices=["check"])
+    c.add_argument("score", type=Path)
+    c.add_argument("--feel", required=True, metavar="NAME[:STRENGTH]@2", help="the style (shout@2, husky:0.6@2)")
+    c.add_argument("--voice", help="voice name or export folder (default: the project's, else latest)")
+    c.add_argument("--tempo", type=float, help="beats per minute (default: the score's)")
+    c.add_argument("--seed", type=int, help="the take (default: the project's, else 1)")
+    c.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ; a .mid's words)")
+    c.add_argument("--track", type=int, help="a .mid's melody track or a .ustx's track (default: as toki sing)")
+    c.add_argument("--json", action="store_true", help="print the result as JSON")
+    c.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no notes on stderr")
     t = sub.add_parser("tracks", help="a MIDI file's tracks and the one sung by default")
     t.add_argument("midi", type=Path)
     t.add_argument("--json", action="store_true", help="print the tracks as JSON")
@@ -292,7 +313,7 @@ def _sing(a: argparse.Namespace) -> int:
     rules: Any = False if a.no_rules else True if a.devoice_top is None else {"devoice_top": a.devoice_top}
     opts = SingOptions(breaths=a.breaths) if a.breaths else None
     done, explained = _perform(a, voice, written, opts)
-    score = done.score  # what is sung, and what the take is measured against
+    score, opts = done.score, done.sing_options(opts)  # what is sung, and what the take is measured against
     clock = Clock()
 
     def progress(done: int, total: int) -> None:
@@ -441,6 +462,28 @@ def _bake(a: argparse.Namespace) -> int:
     return 0
 
 
+def _style(a: argparse.Namespace) -> int:
+    from . import _style_check
+    from .voice import load
+
+    if a.tempo is not None and a.tempo <= 0:
+        raise ScoreError(f"--tempo: {a.tempo:g} (beats per minute, over 0)")
+    meter = _style_check.meter()  # asked before a voice is loaded and anything is sung
+    style = _style_check.wanted(a.feel)
+    lyrics = a.lyrics.read_text(encoding="utf-8-sig") if a.lyrics else None
+    score = _read(a.score, lyrics, a.track)
+    if a.tempo is not None:
+        score = score._with(list(score))
+        score.tempo = a.tempo
+    meta = score.meta
+    voice = load(a.voice or meta.get("voice") or "latest")
+    seed = a.seed if a.seed is not None else meta.get("seed", 1)
+    say = None if a.quiet else (lambda m: print(m, file=sys.stderr, flush=True))
+    got = _style_check.check(voice, score, style, seed=seed, lyrics=lyrics or meta.get("lyrics"), meter=meter, log=say)
+    print(json.dumps(got, ensure_ascii=False) if a.json else "\n".join(_style_check.table(got)))
+    return 0
+
+
 def _voices() -> int:
     from .hub import LATEST, cache_dir
 
@@ -551,6 +594,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _bake(a)
         if a.cmd == "tracks":
             return _tracks(a)
+        if a.cmd == "style":
+            return _style(a)
         if a.cmd == "voices":
             return _voices()
         return _download(a.name)

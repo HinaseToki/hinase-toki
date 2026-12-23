@@ -12,7 +12,8 @@ import pytest
 
 import hinase_toki as toki
 from fakes import StandIn
-from hinase_toki._audio import SR, write_wav
+from hinase_toki import _measure as ms
+from hinase_toki._audio import HOP, SR, write_wav
 
 ROOT = Path(__file__).resolve().parents[1]
 N = toki.Note
@@ -489,10 +490,56 @@ def test_a_note_made_rough_is_named_to_the_meter(performer):
 
     score = toki.Score([N("か", "A4", 2), N("ぜ", "C5", 2).replace(rough=0.6), N.rest(1)], tempo=120)
     song = performer.sing(score, seed=1, feel="plain")
-    asked = sb.asked_of(score, song.plan, song.plan, len(song.audio) / SR)
+    asked = ms.asked_of(score, song.plan, song.plan, len(song.audio) / SR)
     assert asked == {1: {"rough": True}}
     got = ms.measure(song.audio, song.plan, None, score, asked=asked)
     assert [n["placed"] for n in got["notes"]] == [[], ["rough"]]
+
+
+def test_both_revisions_drops_are_asked_of_the_meter_and_a_note_can_hold_a_scoop_as_well(performer):
+    from hinase_toki import _measure as ms
+
+    plain = toki.Score([N("ら", "A4", 2), N.rest(1)] * 3, tempo=120)
+    says = [{"fall": 3.0}, {"drop": 300, "drop_ms": 200}, {"drop": 300, "drop_ms": 200, "scoop": 1.0}]
+    line = [n.replace(**says[i // 2]) if n.midi is not None else n for i, n in enumerate(plain)]
+    score = toki.Score(line, tempo=120)
+    song, base = (performer.sing(s, seed=1, feel="plain") for s in (score, plain))
+    seconds = len(song.audio) / SR
+    asked = ms.asked_of(score, song.plan, base.plan, seconds)
+    kinds = [[g["kind"] for g in ms.gestures(asked[i])] for i in (0, 2, 4)]
+    assert kinds == [["drop"], ["drop"], ["scoop", "drop"]]
+    for i in (2, 4):  # the pitch the engine was asked to drop by, at the note's very end
+        assert ms.gestures(asked[i])[-1]["cents"].min() == pytest.approx(-300, abs=30)
+    styled = ms.measure(song.audio, song.plan, None, score, asked=asked)
+    theirs = ms.measure(base.audio, base.plan, None, plain)
+    got = ms.paired(styled, theirs)["gesture"]
+    assert got["drop"]["notes"] == 3 and got["scoop"]["notes"] == 1
+    assert got["drop"]["gain"] == pytest.approx(1.0, abs=0.15)  # the stand-in sings what it is asked
+    assert styled["notes"][2]["placed"] == ["drop", "scoop"]
+    worst, unread = sb.pitch_off(styled["notes"], theirs["notes"])
+    assert worst <= 30.0 and unread == 0  # neither gesture is a pitch that is off
+
+
+def test_the_crest_after_the_mix_is_the_takes_and_the_changes(performer):
+    from hinase_toki import _measure as ms
+
+    got = sb.pair(performer, _score(), "rock@2", 1)
+    song = performer.sing(_score(), seed=1, feel="rock@2")
+    want = ms.crest(sb.mixed(song.audio), ms.spans(song.plan.performance.score, song.plan))
+    one, two = got["styled"]["take"]["crest_mix"], got["plain"]["take"]["crest_mix"]
+    assert one == pytest.approx(want, abs=1e-6) and got["paired"]["crest_mix"] == pytest.approx(one - two)
+    assert sb.known("crest_mix", True) and sb.known("crest_mix", False) and sb.known("am_x", False)
+
+
+def test_every_target_of_a_style_is_a_measure_the_bench_knows(tmp_path):
+    import yaml
+
+    from hinase_toki import styles
+
+    for name, style in styles.STYLES.items():
+        path = tmp_path / f"{name}.yaml"
+        path.write_text(yaml.safe_dump([dict(t) for t in style["targets"]]), encoding="utf-8")
+        assert len(sb.load_targets(path)) == len(style["targets"])
 
 
 def test_a_targets_file_with_a_name_or_a_number_that_is_none_is_refused(tmp_path):
@@ -1092,3 +1139,20 @@ def test_a_vibrato_rate_no_voice_sings_does_not_end_the_bench(performer):
     )
     got = sb.pair(performer, score, "lead", 1)
     assert got["styled"]["notes"][1]["vib_asked"] is True and got["styled"]["notes"][1]["vib"] is False
+
+
+def test_the_pitch_guard_passes_over_a_note_both_takes_whisper_and_not_over_one_that_is_lost():
+    def take(seed, whispered, voiced=True):
+        t = np.arange(SR) / SR
+        breath = 0.05 * np.random.default_rng(seed).standard_normal(SR)
+        tone = 0.3 * sum(np.sin(2 * np.pi * 440 * k * t) / k for k in range(1, 9)) if voiced else 0.0 * t
+        rows = [
+            ms.Span(0, 0.0, 1.0, 69, "か", 0.0, True, False, 0.0),
+            ms.Span(1, 1.0, 2.0, 69, "す", 1.0, False, True, 0.0, whispered=whispered),
+        ]
+        guide = np.full(2 * SR // HOP + 2, 440.0)
+        return ms.measure(np.r_[tone, breath], None, guide, None, notes=rows)["notes"]
+
+    worst, unread = sb.pitch_off(take(1, True), take(2, True))
+    assert worst < 1.0 and unread == 0
+    assert sb.pitch_off(take(1, True, voiced=False), take(2, True))[1] == 1  # a note plain sings and this one lost

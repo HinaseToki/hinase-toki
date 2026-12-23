@@ -108,6 +108,31 @@ def load(path: Path, target: int = SR) -> Array:
     return resample(y, sr, target)
 
 
+def true_peak(y: Any) -> float:
+    """The highest level between the samples as well as on them (four times oversampled; linear, full scale 1): what a
+    player's converter reaches. Read a part at a time, and only where a sample comes within 12 dB of the highest."""
+    x = np.asarray(y, np.float64).reshape(-1)
+    top = float(np.abs(x).max()) if len(x) else 0.0
+    if not np.isfinite(top) or top <= 0:
+        return top
+    size, edge = 1 << 14, 512  # a part, and what is read either side of it (eased to 0, so that no edge rings into it)
+    ease = 0.5 - 0.5 * np.cos(np.pi * (np.arange(edge) + 0.5) / edge)
+    padded = np.pad(x, (edge, edge + size))
+    n = size + 2 * edge
+    peak = top
+    for a in range(0, len(x), size):
+        if np.abs(x[a : a + size]).max() < 0.25 * top:
+            continue
+        part = padded[a : a + n].copy()
+        part[:edge] *= ease
+        part[-edge:] *= ease[::-1]
+        spec = np.fft.rfft(part)
+        spec[-1] *= 0.5  # the highest bin is shared with its mirror image in the longer row
+        fine = np.fft.irfft(np.pad(spec, (0, 2 * n - n // 2)), 4 * n) * 4
+        peak = max(peak, float(np.abs(fine[4 * edge : 4 * (edge + size)]).max()))
+    return peak
+
+
 def loud_threshold(levels_db: Any, gap: float = 1.0) -> float | None:
     """The level (dB) above which a part of a song counts as its loud part (the choruses): the levels in three groups
     (quiet, verse, chorus; 1-D k-means from the 10/50/90th percentiles), halfway between the top two; None when there

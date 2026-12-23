@@ -24,6 +24,7 @@ from ._curves import (
     gate,
     head_window,
     high_notes,
+    let_go,
     level_shape,
     phoneme_curve,
     scale_durations,
@@ -88,6 +89,25 @@ def _without_ten(n: Note) -> Note:
 def _amount(x: object) -> bool:
     """A number that is 0 or more (not NaN, not infinite, not true or false)."""
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and x >= 0
+
+
+def _styled(notes: list[Note], key: str = "") -> bool:
+    """Whether a style (revision 2 of the performance) wrote on any of these notes; key: wrote this expression."""
+    return any(n.expr.get("rev", 1) >= 2 and (not key or (key in n.auto and key in n.expr)) for n in notes)
+
+
+HELD = ("br", "voi", "vel")  # what a style wrote of these is kept in a range, and what a person wrote is not
+
+
+def held_keys(n: Note) -> tuple[str, ...]:
+    """The expression on this note that is sung differently because a style wrote it (the phrase cache's name for a
+    take reads it: `plan.phrase_key`)."""
+    return tuple(f"a style's {k}" for k in HELD if _styled([n], k))
+
+
+def _by_style(notes: list[Note], key: str) -> list[Note]:
+    """The notes with this expression only where a style wrote it."""
+    return [n if _styled([n], key) else n.copy(expr={}) for n in notes]
 
 
 class _Ranged:
@@ -504,14 +524,19 @@ class Voice:
         mel, f0, dyn = self.acoustic(plan, o)
         wav = self.vocode(mel, f0)
         if _tone.wanted(plan.notes):  # first, on the vocoder's own output: there the harmonic split is best
-            wav = _tone.apply(wav, f0[0], plan.ph, plan.durs, plan.ph_note, plan.notes)
+            keep = [n.expr.get("keep", 0.0) for n in plan.notes]  # the share of its loudness change each note keeps
+            more: dict[str, Any] = {"keep": keep} if any(keep) else {}
+            wav = _tone.apply(wav, f0[0], plan.ph, plan.durs, plan.ph_note, plan.notes, **more)
         if _finish.wanted(plan.notes):  # each note's level, tone and consonants, before its dyn
-            wav = _finish.apply(wav, plan.ph, plan.durs, plan.ph_note, plan.notes)
+            finish = _finish.apply_styled if _styled(plan.notes) else _finish.apply  # revision 2: the level last
+            wav = finish(wav, plan.ph, plan.durs, plan.ph_note, plan.notes)
         gain = dynamics_gain(dyn[0])[: len(wav)]
         wav = wav * np.pad(gain, (0, len(wav) - len(gain)), constant_values=1.0)
         rough = self.roughness(plan)
         if rough:  # after the level, before the gate: the vowels made rough, nothing else touched
             wav = _rough.apply(wav, f0[0], rough, seed=self.rough_seed()).astype(np.float32)
+        if o.gate and _styled(plan.notes):  # revision 2: no breath out in the rest after the line
+            wav = let_go(wav, plan.ph, plan.durs)
         return Phrase(
             0.0, gate(wav, plan.ph, plan.durs, o.gate_soft) if o.gate else wav, plan.ph, plan.durs, plan.pitch[0]
         )
@@ -584,7 +609,13 @@ class Voice:
         if self.flags.get("use_speed_embed"):
             vel = fast_velocity(nf, o.speed) if o.speed != 1.0 else np.ones((1, n_frames), np.float32)
             if any("vel" in n.expr for n in notes):
-                vel = vel * per_note(nf, [n.expr.get("vel", 1.0) for n in notes])
+                if _styled(notes):  # revision 2: over a note's own phonemes (its first consonant is sung in the
+                    more = [n.copy(expr={"vel": n.expr.get("vel", 1.0) - 1.0}) for n in notes]  # frames before it),
+                    sped = vel * (1.0 + phoneme_curve(ph, durs, ph_note, more, "vel")[None])  # eased between notes
+                    mine = np.repeat([_styled([notes[k]], "vel") for k in ph_note], durs)[None]
+                    vel = np.where(mine, within(vel, sped - vel, _limits.VELOCITY), sped)
+                else:
+                    vel = vel * per_note(nf, [n.expr.get("vel", 1.0) for n in notes])
             extra["velocity"] = apply_lane(vel, self.lanes.get("velocity"), times).astype(np.float32)
         if self.flags.get("use_energy_embed"):
             extra["energy"] = curves["energy"].astype(np.float32)
@@ -631,6 +662,8 @@ class Voice:
         if o.dyn_timbre:  # louder is also a fuller, less airy voice
             d = curve("dyn", True)
             voicing, breath = voicing + o.dyn_timbre * d, breath - o.dyn_timbre * d
+        breath = self._held("breathiness", breath, plan, notes)  # what a style wrote stays in the trained range
+        voicing = self._held("voicing", voicing, plan, notes)
         times = frame_times(self.t0, sum(durs), FT)
         out = {
             "breathiness": apply_lane(breath, lanes.get("breathiness"), times).astype(np.float32),
@@ -647,6 +680,17 @@ class Voice:
             fed = fed + phoneme_curve(ph, durs, ph_note, theirs, "ten", ramp=TEN_RAMP)[None]
             out["tension"] = apply_lane(fed, lanes.get("tension"), times).astype(np.float32)
         return out
+
+    @staticmethod
+    def _held(name: str, fed: Array, plan: Plan, notes: list[Note]) -> Array:
+        """Breathiness or voicing with what a style wrote on these notes kept from taking it out of the range the
+        voices were trained on; what a person wrote, and a curve no style wrote on, is as it came. (The engine's
+        tension is kept in it at either revision: `within`.)"""
+        key = _limits.KEYS[name]
+        if not _styled(notes, key):
+            return fed
+        more = phoneme_curve(plan.ph, plan.durs, plan.ph_note, _by_style(notes, key), key, True)[None]
+        return within(fed - more, more, _limits.TRAINED[name])
 
     def ranges(self, plan: Plan, o: Options) -> None:
         """The warning of :meth:`conditions` for a plan that is not sung again (a phrase taken from the phrase

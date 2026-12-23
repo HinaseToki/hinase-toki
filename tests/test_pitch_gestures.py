@@ -606,3 +606,15 @@ def test_on_can_be_written_in_a_song_s_feel_settings(tmp_path):
         encoding="utf-8",
     )
     assert spec.load(tmp_path / "song.yaml").feel["notes"] == [{"beat": 0, "on": 40}]
+
+
+def test_a_scoop_comes_up_in_the_time_it_is_given():
+    def bend(**e):
+        return _pitch.shape_pitch(
+            np.full((1, 200), 60.0, "float32"), [200], [Note("か", 60, 1.0, {"scoop": 1.0, **e})]
+        )[0]
+
+    assert np.array_equal(bend(), bend(scoop_ms=160))
+    at = {ms: int(np.argmax(bend(scoop_ms=ms) > 59.99)) * FT * 1000 for ms in (90, 160, 300)}
+    assert at[90] < at[160] < at[300] <= 312
+    assert np.isfinite(bend(scoop_ms=0)).all()
