@@ -4,7 +4,7 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
-Sound changes: none. Nothing is autotuned unless it is asked for.
+Sound changes: none by default. Nothing is autotuned unless it is asked for; `--devoice-top 0` now does what it says.
 
 ### Added
 - **Autotune** (`hinase_toki.tune`, docs/autotune.md; numpy only): `toki tune vocal.wav -o tuned.wav` puts the notes
@@ -15,6 +15,10 @@ Sound changes: none. Nothing is autotuned unless it is asked for.
   stays (each period is moved as it was sung), and breath, consonants without a pitch and notes already in tune are
   the same samples. A note sung more than 3.5 semitones from the one meant is left, and counted in the report.
 - `toki sing --tune [natural|pop|hard]`: the take autotuned onto its own score.
+
+### Fixed
+- `--devoice-top 0` (and `rules={"devoice_top": 0}`) keeps every short syllable voiced. The 0 was read as "off", which
+  whispers them at any pitch: the opposite.
 
 ## [17.3] - 2026-12-23
 

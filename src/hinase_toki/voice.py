@@ -203,9 +203,9 @@ class Voice:
                 )
             for name, on in rules.items():
                 if name == "devoice_top":  # a MIDI number; None or False: whispered at any pitch
-                    if on is True or (on not in (None, False) and not isinstance(on, (int, float))):
+                    if on is True or (on is not None and not isinstance(on, (int, float))):
                         raise ScoreError(f"rules devoice_top is a MIDI number (72 = C5) or None, not {on!r}")
-                    settings[name] = None if on in (None, False) else int(on)
+                    settings[name] = None if on is None or on is False else int(on)
                 elif not on:
                     settings[name] = False if name == "sokuon" else None
         return settings
