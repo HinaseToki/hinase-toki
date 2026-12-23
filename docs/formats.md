@@ -6,7 +6,7 @@ others keep what their format has a place for, and this page says what that is.
 | File | Read | Written | Keeps |
 |---|---|---|---|
 | `.toki.yaml` | yes | yes | everything: notes with every expression, phonemes and their lengths, the tempo map, curves, phrase seeds, and how to sing it (voice, seed, feel, options, the options of the style it was performed in (`style_options`), rules, lyrics, time signatures, the OpenUtau singer and moved phonemes of a project it came from) |
-| `.txt` | yes | yes | notes with every expression, phonemes and their lengths, the tempo map |
+| `.txt` | yes | yes | notes with every expression, phonemes and their lengths, the tempo map, and `written` (below) |
 | `.ustx` (OpenUtau) | yes | yes | notes, the dictionary's lyrics, phonemes, vibrato, the tempo map, time signatures, curves (below) |
 | `.ust` (UTAU) | yes | yes | notes, rests, breaths, the tempo map, and a note's dyn, vel, vibrato, scoop, fall, port, gen and br (below) |
 | `.mid` | yes | no | read: one track's melody and its words (`Score.from_midi`) |
@@ -21,6 +21,11 @@ A note of a performed score keeps which of its `br`, `voi` and `ten` the perform
 (`[あ, D5, 2, {ten: -1.5, auto: [ten]}]`): the warning of a score that leaves the range the voices were trained on
 (docs/performance.md) is for what a person wrote only. Take a key out of `auto` when you change its value by hand.
 Nothing sung reads it, and no other format keeps it.
+
+A score performed in a style (`@2`) says on a note or rest whose start the style moved how many beats it is written with:
+`[い, D5, 0.98, {rev: 2, written: 1}]`, in a `.txt` `い D5 0.98 written=1.0 rev=2`. The score rules (a whispered す, `center`
+and `flat` on long notes) go by it. Take it out when you change such a note's length by hand. A `.ustx` and a `.ust` have
+no place for it.
 
 A `.toki.yaml` can name how it is sung:
 

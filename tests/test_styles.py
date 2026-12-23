@@ -4,6 +4,7 @@ import copy
 import json
 import sys
 import types
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -14,6 +15,7 @@ from hinase_toki._audio import HOP, SR, true_peak
 from hinase_toki._curves import let_go
 from hinase_toki.cli import main
 from hinase_toki.errors import ScoreError
+from hinase_toki.plan import phrase_key
 from hinase_toki.voice import _controls
 from snapshots.test_snapshots import short, song, voice_15, voice_16
 
@@ -1457,3 +1459,211 @@ def test_a_phrase_is_sung_again_in_a_style_whose_lines_start_late(tmp_path, make
     other = toki.Score([*line, N.rest(3.9), *line, N.rest(4.1), *line], tempo)
     with pytest.raises(ScoreError, match="not the song's"):
         v.retake(was, phrase=1, score=other, feel="close@2")
+
+
+# ---------------------------------------------------------------- the score over a file written before it
+LATER = {"scoop": 0, "vib": 0.05, "rough": 0, "on": 5, "drop": 10, "cents": -9, "center": 0.1, "scoop_ms": 50}
+
+
+@pytest.mark.parametrize("name", styles.STYLES)
+def test_what_is_written_in_the_score_after_the_file_was_saved_wins(tmp_path, name):
+    """The engine's own line of the file, untouched, is not a person's for the score's owning the key now."""
+    rows = [N("か", 60, 1), N("ら", 67, 1), N("と", 60, 0.5), N("と", 72, 2), N.rest(1)] * 2
+    path = sung(f"{name}@2", toki.Score(rows, 120)).save(tmp_path / "x.feel.yaml")
+    for i, key in ((i, k) for i in (0, 1, 3) for k in LATER):
+        s = toki.Score([*rows[:i], rows[i].replace(**{key: LATER[key]}), *rows[i + 1 :]], 120)
+        got = sung(path, s)
+        assert got.score[i].expr[key] == LATER[key]
+        assert take(got) == take(sung(f"{name}@2", s)), (i, key)
+    text = path.read_text(encoding="utf-8").replace("{beat: 0, lyric: か", "{beat: 0, lyric: か, br: 4", 1)
+    path.write_text(text, encoding="utf-8")  # and a line a person did write is still theirs, over the score's
+    s = toki.Score([rows[0].replace(br=1), *rows[1:]], 120)
+    assert sung(path, s).score[0].expr["br"] == 4
+
+
+@pytest.mark.parametrize("name", ["rock", "shout"])
+@pytest.mark.parametrize("own, line", [({"fall": 0.3}, {}), ({}, {"fall": 0.3})])
+def test_a_drop_beside_a_fall_of_ones_own_lists_no_length_that_was_not_sung(tmp_path, name, own, line):
+    s = toki.Score([N("か", 60, 1), N("ら", 62, 1), N("と", 64, 2, **own), N.rest(2)], 120)
+    done = sung({"feel": f"{name}@2", "notes": [{"beat": 2, "drop": 123, **line}]}, s)
+    assert "drop_ms" not in done.score[2].expr
+    assert "drop_ms" not in next(n for n in done.notes if n["beat"] == 2)
+    assert take(sung(done.save(tmp_path / "x.feel.yaml"), s)) == take(done)
+
+
+# ---------------------------------------------------------------- a performed score, saved
+@pytest.mark.parametrize("make", [voice_15, voice_16], ids=["toki-1.5", "toki-1.6"])
+@pytest.mark.parametrize("ending", [".toki.yaml", ".txt"])
+@pytest.mark.parametrize("bpm, beats", [(120, 0.5), (120, 2), (100, 2 / 3), (80, 4 / 3)])
+def test_a_performed_score_read_back_is_whispered_and_held_the_same(tmp_path, make, ending, bpm, beats):
+    """The rules go by the length a note is written with, so a file has to say it."""
+    v = make(tmp_path / "voice")
+    s = toki.Score([N("か", 60, beats), N("す", 60, beats), N("か", 60, 1), N("ら", 60, 1)], bpm)
+
+    def ruled(score, feel):
+        rows = v.plan(score, feel=feel, seed=1).phrases[0]._plan.notes
+        return [{k: n.expr.get(k) for k in ("voi", "br", "center", "flat")} for n in rows if n.sung]
+
+    for name in ("lead", "close"):
+        for seed in range(1, 9):
+            done = v.perform(s, f"{name}@2", seed=seed).score
+            done.save(tmp_path / f"x{ending}")
+            read = toki.Score.load(tmp_path / f"x{ending}")
+            assert ruled(read, "plain") == ruled(done, "plain"), (name, seed)
+            assert read._written_starts() == pytest.approx(s._written_starts(), abs=1e-4)
+
+
+def test_only_a_score_sung_in_a_style_says_how_long_its_notes_are_written(tmp_path):
+    s = triplets(2)
+    for ending in (".toki.yaml", ".txt"):
+        for feel, says in (("lead", False), ("close@2", True)):
+            path = tmp_path / f"x{ending}"
+            sung(feel, s).score.save(path)
+            assert ("written" in path.read_text(encoding="utf-8")) is says
+    path.write_text("tempo: 120\nか C4 1 rev=2 written=long\n", encoding="utf-8")
+    with pytest.raises(ScoreError, match="long"):
+        toki.Score.load(path)
+    path = tmp_path / "x.toki.yaml"
+    path.write_text("tempo: 120\nnotes:\n  - [か, C4, 1, {rev: 2, written: -1}]\n", encoding="utf-8")
+    with pytest.raises(ScoreError, match=r"notes\[0\]: written: -1"):
+        toki.Score.load(path)
+
+
+def test_a_note_that_ends_at_a_tempo_change_is_whispered_whatever_the_seed(tmp_path):
+    """Its written length is taken where it is written, not from the tempo it is sung on into."""
+    v = voice_16(tmp_path / "voice")
+    rows = [N("か", 60, 1), N("か", 60, 1), N("す", 60, 0.5), N("か", 60, 1), N("ら", 60, 2)]
+    for tempo in ([(0, 120), (2.5, 60)], [(0, 60), (2, 120)]):
+        for seed in range(1, 13):
+            plan = v.plan(toki.Score(rows, tempo), feel="lead@2", seed=seed)
+            assert [n.expr.get("voi") for n in plan.phrases[0]._plan.notes if n.lyric == "す"] == [-30.0], seed
+
+
+# ---------------------------------------------------------------- what a feel file says wrongly, or cannot say
+@pytest.mark.parametrize(
+    "line, says",
+    [
+        ("elements: 0.5", "elements: a mapping"),
+        ("elements: [1]", "elements: a mapping"),
+        ("elements: {dynamics: loud}", "elements: dynamics is a number"),
+        ("elements: {dynamics: 7}", "dynamics: 0..1"),
+        ("sections: 3", "sections: a list"),
+        ("sections: [3]", "sections: each is"),
+        ("sections: [{from: 0}]", "sections: each is"),
+        ("sections: [{from: a, to: 4}]", "sections: from is a number, not 'a'"),
+        ("sections: [{from: 0, to: 4, kind: zz}]", "kind is soft, mid or out"),
+        ("sections: [{from: 0, to: 4, level: }]", "level is a number"),
+        ("seed: null", "seed: a whole number"),
+        ("strength: loud", "a strength is 0..1, not 'loud'"),
+    ],
+)
+def test_a_wrong_engine_line_is_refused_by_name(tmp_path, line, says):
+    path = tmp_path / "x.feel.yaml"
+    path.write_text(f"feel: lead@2\nengine: {{feel: lead, rev: 2, seed: 1, {line}}}\n", encoding="utf-8")
+    if line.startswith("seed"):
+        path.write_text("feel: lead@2\nengine: {feel: lead, rev: 2, seed: null}\n", encoding="utf-8")
+    with pytest.raises(ScoreError) as e:
+        sung(path)
+    assert "x.feel.yaml: engine: " in str(e.value) and says in str(e.value)
+
+
+@pytest.mark.parametrize("pres", [1e-5, 1.23456789e-5, -2e-7, 1.23456789])
+def test_a_number_however_small_is_read_back(tmp_path, pres):
+    s = triplets(2)
+    for feel in ({"style": {"tone": {"pres": pres}}}, {"notes": [{"beat": 0, "pres": pres}]}):
+        done = sung({"feel": "rock@2", **feel}, s)
+        again = sung(done.save(tmp_path / "x.feel.yaml"), s)
+        assert take(again) == take(done)
+        assert (again.feel.style, again.feel.notes) == (done.feel.style, done.feel.notes)
+
+
+# ---------------------------------------------------------------- where a part starts
+def test_a_part_starts_with_the_note_a_hundredth_of_a_beat_away_and_no_further():
+    s = triplets(4)
+    end = sum(n.beats for n in s)
+
+    def parted(name, at):
+        parts = [{"from": 0, "to": at, "kind": "soft", "level": -9}, {"from": at, "to": end, "kind": "out", "level": 0}]
+        return sung({"feel": name, "sections": parts}, s).score[4].expr["dyn"]  # it starts on 4 2/3
+
+    new, before = parted("rock@2", 4.6), parted("rock@2", 4.8)
+    assert new - before > 4
+    assert parted("rock@2", 4.67) == pytest.approx(new, abs=0.2)  # near enough
+    assert parted("rock@2", 4.68) == pytest.approx(before, abs=0.2)  # not
+    assert parted("rock", 4.667) == pytest.approx(parted("rock", 4.8), abs=0.2)  # revision 1: to the last digit
+
+
+@pytest.mark.parametrize("set_by", ["section", "element"])
+def test_at_half_the_strength_a_level_made_of_ones_own_dynamics_is_ones_own(set_by):
+    """The tone follows a part's level half as far when the person made the level: here by its dynamics alone."""
+    s = triplets(4)
+    parts = [{"from": 0, "to": 28 / 3, "kind": "soft"}, {"from": 28 / 3, "to": 56 / 3, "kind": "out"}]
+    feel = {"feel": "rock@2", "strength": 0.5, "sections": parts}
+    if set_by == "section":
+        parts[0]["dynamics"] = 1.0
+    else:
+        feel["elements"] = {"dynamics": 0.9}
+    done = sung(feel, s)
+    level = {**feel, "sections": [{**parts[0], "level": done.sections[0]["level"]}, parts[1]]}
+    assert take(done) == take(sung(level, s))  # as if the level were written out
+
+
+# ---------------------------------------------------------------- phrases sung again, once more
+def test_a_phrase_sung_again_fades_and_swells_as_its_style_does(tmp_path):
+    line = [N("か", 60, 1), N("ら", 62, 1), N("と", 64, 3), N.rest(4)]
+    s = toki.Score(line * 3, 120)
+    v = voice_16(tmp_path / "voice")
+    for first, second in (("plain", "sweet@2"), ("sweet@2", "rock@2"), ("shout@2", "lead")):
+        was, want = (v.sing(s, feel=f, seed=3) for f in (first, second))
+        got = v.retake(was, phrase=1, score=s, feel=second)
+        assert np.array_equal(got.phrases[1].wav, want.phrases[1].wav), (first, second)
+        for again in (v.retake(got, phrase=1, seed=3), v.render(v.replan(got.plan))):  # from its plan: as it is
+            assert np.array_equal(again.phrases[1].wav, want.phrases[1].wav)
+        p = got.plan.phrases[1]  # and a cache does not take it for the phrase under the song's own curves
+        assert phrase_key(v._engine, p, got.plan) != phrase_key(v._engine, replace(p, _lanes=None), got.plan)
+        back = v.retake(got, phrase=1, score=s, feel=first)
+        assert np.array_equal(back.phrases[1].wav, was.phrases[1].wav)
+        assert np.allclose(back.audio, was.audio, atol=1e-5)
+
+
+@pytest.mark.parametrize("inner", [[N.breath(0.5)], [N.rest(0.1)]])
+def test_a_phrase_with_a_breath_or_a_rest_in_it_is_found_again(tmp_path, inner):
+    s = toki.Score([N("か", 60, 1), *inner, N("ら", 62, 1), N("と", 64, 2), N.rest(4)] * 3, 120)
+    v = voice_16(tmp_path / "voice")
+    was, want = v.sing(s, feel="plain", seed=3), v.sing(s, feel="close@2", seed=3)
+    got = v.retake(was, phrase=2, score=s, feel="close@2")
+    assert got.plan.phrases[2].start == want.plan.phrases[2].start
+    assert np.array_equal(got.phrases[2].wav, want.phrases[2].wav)
+
+
+def test_phrases_close_together_are_cut_where_the_next_one_starts_now(tmp_path):
+    line = [N("か", 60, 1), N("ら", 62, 1), N("と", 64, 2), N.rest(1.1)]
+    s = toki.Score(line * 3, 120)
+    v = voice_16(tmp_path / "voice")
+    want = v.sing(s, feel="close@2", seed=3)
+    got = v.sing(s, feel="plain", seed=3)
+    for k in (2, 1, 0):
+        got = v.retake(got, phrase=k, score=s, feel="close@2")
+        after = got.plan.phrases[k + 1].start if k < 2 else None
+        assert got.plan.phrases[k].next_start == after
+    n = min(len(got.audio), len(want.audio))
+    assert np.allclose(got.audio[:n] / got.gain, want.audio[:n] / want.gain, atol=1e-5)
+
+
+@pytest.mark.parametrize("name", ["lead", "close"])
+def test_a_song_whispers_what_the_voice_whispers_whatever_the_seed(tmp_path, capsys, name):
+    """`toki song` applies the score rules to the performed score as a .txt has it."""
+    from hinase_toki.song import _en, _run_prepare, spec
+
+    voice_16(tmp_path / "voice")
+    toki.Score([N("か", 60, 0.5), N("す", 60, 0.5), N("か", 60, 1), N("ら", 60, 1)], 120).save(tmp_path / "s.txt")
+    for seed in range(1, 9):
+        (tmp_path / "song.yaml").write_text(
+            f"score: s.txt\ntempo: 120\nfeel: {{feel: {name}@2, seed: {seed}}}\n"
+            f"voice: {{timbre: {json.dumps(str(tmp_path / 'voice'))}}}\ntidy: null\n",
+            encoding="utf-8",
+        )
+        s = spec.load(tmp_path / "song.yaml")
+        s.work.mkdir(exist_ok=True)
+        score = _run_prepare.prepare_scores(s, 0.5)[1]
+        assert [n.expr.get("voi") for n in _en.read_score(score) if n.lyric == "す"] == [-30.0], seed

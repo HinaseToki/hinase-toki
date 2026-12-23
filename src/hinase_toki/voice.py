@@ -378,7 +378,7 @@ class Voice:
         the score is performed (default: as the song was: a score as written is performed again the same way;
         "plain" for a score that is already the performed one, ``song.plan.performance.score``)."""
         target = phrase
-        notes = opts = written = None
+        notes = opts = written = lanes = None
         if score is not None:
             if phrase is None or song.plan is None:
                 raise ScoreError("retake: score= goes with phrase= and a song that has its plan")
@@ -403,6 +403,8 @@ class Voice:
                 k: done.options.get(k, getattr(own, k)) for k in styled if getattr(given, k) is None
             }
             opts = dataclasses.replace(sung, **mine)
+            if done.rev > 1 or (was is not None and was.rev > 1):  # a style's fades and swells are its phrase's too
+                lanes = {k: c._lane() for k, c in score.curves.items()}
             notes = score._for_engine()[1] if isinstance(score.tempo, list) else score._engine_notes()
             beat = 60 / song.plan.tempo
             _rules.apply(notes, beat, self._engine.kana_phonemes, self._rule_settings(rules), lyrics)
@@ -412,9 +414,8 @@ class Voice:
             base = song.plan.phrases[phrase].seed if phrase is not None and 0 <= phrase < len(song.plan) else song.seed
             seed = base + 1000
         with self._lock:
-            return _plan.retake(
-                self._engine, song, target, at, seed if seed is not None else DEFAULT_SEED + 1000, notes, opts, written
-            )
+            use = seed if seed is not None else DEFAULT_SEED + 1000
+            return _plan.retake(self._engine, song, target, at, use, notes, opts, written, lanes)
 
     def sing(
         self,

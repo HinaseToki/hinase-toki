@@ -41,6 +41,7 @@ class PhrasePlan:
     _plan: _voice.Plan = field(repr=False)
     _durs: list[int] = field(default_factory=list, repr=False)  # the phoneme lengths the arrays were made with
     _options: _voice.Options | None = field(default=None, repr=False)  # sung with these, not the plan's (retake)
+    _lanes: dict[str, Any] | None = field(default=None, repr=False)  # and under these curves (retake in a style)
 
     def __post_init__(self) -> None:
         if self._plan is not None and not self._durs:
@@ -129,7 +130,7 @@ def _voice_for(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> _voice.Voice:
     own (the graphs are shared), so phrases sung side by side never see each other's place."""
     v = copy.copy(engine.with_seed(p.seed))
     v.phrase = p.index + 1
-    v.lanes = dict(plan.lanes)
+    v.lanes = dict(_lanes(p, plan))
     v.t0 = p.start - _voice.PAD
     return v
 
@@ -170,7 +171,7 @@ def replan(engine: _voice.Voice, plan: Plan, keep: str | None, seed: int | None,
             out.phrases.append(p)
             continue
         q = PhrasePlan(p.index, p.start, p.next_start, seed if seed is not None else p.seed, p._plan)
-        q._options, o = p._options, _options(p, plan)
+        q._options, q._lanes, o = p._options, p._lanes, _options(p, plan)
         v = _voice_for(engine, q, out)
         pl = p._plan
         n = len(pl.pitch[0])
@@ -217,6 +218,11 @@ def _options(p: PhrasePlan, plan: Plan) -> _voice.Options:
     return plan.options if p._options is None else p._options
 
 
+def _lanes(p: PhrasePlan, plan: Plan) -> dict[str, Any]:
+    """The song's curves as this phrase is sung under them: the plan's, but for one sung again in another style."""
+    return plan.lanes if p._lanes is None else p._lanes
+
+
 KEPT = 600  # phrases a cache folder holds at most (the oldest go first)
 _CODE: list[str] = []  # the engine's own code, hashed once: another version sings again
 # the options read only where a phrase is put into the song (_render.place), after the cache: a phrase's audio is
@@ -248,7 +254,7 @@ def phrase_key(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> str:
         ],
         pl.ph,
         pl.durs,
-        sorted((k, repr(v)) for k, v in plan.lanes.items()),
+        sorted((k, repr(v)) for k, v in _lanes(p, plan).items()),
     ]
     h.update(repr(said).encode())
     h.update(np.ascontiguousarray(pl.pitch, np.float32).tobytes())
@@ -337,13 +343,14 @@ def retake(
     notes: list[_score.Note] | None = None,
     options: _voice.Options | None = None,
     written: tuple[list[float], list[float]] | None = None,
+    lanes: dict[str, Any] | None = None,
 ) -> Song:
     """The song with one phrase sung again (phrase), or with the pitch and curves of a stretch predicted again around
     the rest (at, seconds); every other sample stays, and so does the song's level. notes: the whole score again
     with expression changed (the phrase is sung from them; its phrases must be the song's). options: what the
     phrase is sung with from here on (None: as it was). written: where each sung note is written, in the song's score
     and in the one given: a phrase that another way of singing starts later or earlier is still the song's, and
-    starts where that way has it."""
+    starts where that way has it. lanes: with notes, the curves the phrase is sung under (None: the song's)."""
     from .voice import Song
 
     if song.plan is None:
@@ -364,6 +371,7 @@ def retake(
     engine._ranged.clear()  # a curve outside the trained range is said once per retake, as per render
     after = plan.phrases[target.index + 1].start if target.index + 1 < len(plan.phrases) else None
     q = PhrasePlan(target.index, target.start, after, seed, target._plan, _options=target._options)
+    q._lanes = target._lanes if notes is None else lanes
     if options is not None:
         q._options = None if options == plan.options else options
     o = _options(q, plan)
@@ -384,7 +392,9 @@ def retake(
             if not same:
                 raise ScoreError("retake: the score's phrases are not the song's (only expression may change)")
             mine = segs[target.index][1]
-            q.start = segs[target.index][0] * beat
+            start = segs[target.index][0] * beat
+            if abs(start - target.start) >= 1e-6:  # else the song's to the last bit: it says which sample is the first
+                q.start = start
         v = _voice_for(engine, q, plan)
         q._plan = v.plan_phrase(mine, beat, o)
     else:

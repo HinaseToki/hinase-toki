@@ -105,6 +105,20 @@ The misses, seed by seed (`below_noise`: the change is under the smallest audibl
 - **Only just met:** `close`'s `presence` on bench B of Toki 1.6 (-2.52, wanted -2.5 or less), `rock`'s there (2.57,
   wanted 2.5 or more), `husky`'s `cpp` on bench B of Toki 1.5 (-3.21, wanted -3 or less).
 
+## Two targets looser than planned
+
+Both were changed while the measures were being settled, before these takes were sung.
+
+- **`shout`, `level_range`** (a must target) was planned as 0.7 of plain's spread or less, and is now 6 dB or less of its
+  own. Plain has next to no spread on bench A, so a share of it asks for less than the spread of a flat score. **The 6 is
+  not derived from anything:** it is about what `shout` read at the time (5.97 and 6.00 dB on single takes). It
+  tells `shout@2` (1.4 to 3.5 dB here) from `shout` at revision 1 (13.8), but not from most other styles: `sweet`, `bright`,
+  `rock`, `close` and `clear` lie under it on bench A too (3.7 to 5.8). By the planned share these takes would fail on
+  bench A at every seed: 1.54 to 2.33 of plain's dry, 0.77 to 1.23 after the mix. Bench B alone would pass (0.26 to 0.59).
+- **`clear`, `scoop_share`** was planned within 0.05 of plain either way and now has no lower bound: fewer scoops are
+  what `clear` is for. That is a choice, not a measurement. Two medians would miss the planned range, both -0.07
+  (bench A dry on Toki 1.6, after the mix on Toki 1.5).
+
 ## Guards
 
 Read on all 96 takes, bench A's also after the mix. The extremes are of the dry takes.

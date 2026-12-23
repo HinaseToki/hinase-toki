@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import logging
 import math
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -80,6 +81,7 @@ __all__ = [
     "sections",
 ]
 
+log = logging.getLogger("hinase_toki")
 ELEMENTS = ("timing", "entry", "release", "vibrato", "dynamics", "breath", "rough", "diction")
 # at revision 2 a note this long (s) that gets no vibrato is told so (`vib: 0`): left out, the voice would sing its own
 # late one from 0.62 s (SingOptions.vibrato), and `toki cover` would mark one from 0.5 s
@@ -232,7 +234,7 @@ class Feel:
             styles.validate(self.style, whole=False)
             if self.rev < styles.REV or self.manner == "plain":
                 raise ScoreError("feel: style: is read at revision 2 of a manner only (feel: shout, rev: 2)")
-        if self.strength is not None and not 0 <= float(self.strength) <= 1:
+        if self.strength is not None and not 0 <= _amount(self.strength, "feel: a strength is 0..1") <= 1:
             raise ScoreError(f"feel: a strength is 0..1, not {self.strength!r}")
         for name, value in self.elements.items():
             _element(name, value)
@@ -309,32 +311,35 @@ class Feel:
             # `strength:` still takes away the one beside the name)
             empty = {k for k, v in raw.items() if v is None and (k == "rev" or rev == styles.REV)}
             raw = {**said, **{k: v for k, v in raw.items() if k not in empty}}
-        rows = raw.get("sections")
-        for s in rows or []:
-            if not isinstance(s, Mapping) or "from" not in s or "to" not in s:
-                raise ScoreError(f"sections: each is {{from: beat, to: beat, kind: soft | mid | out}}, not {s!r}")
-            if s.get("kind", "mid") not in ("soft", "mid", "out"):
-                raise ScoreError(f"sections: kind is soft, mid or out, not {s.get('kind')!r}")
-            for k, v in s.items():
-                if k in ELEMENTS:
-                    _element(k, v)
-                elif k == "rough_type":
-                    _kind(v)
-                elif k not in ("from", "to", "kind", "level", "scale"):
-                    raise ScoreError(f"sections: unknown setting {k!r} (from, to, kind, level, scale, an element)")
-        for n in raw.get("notes") or []:
+        notes = raw.get("notes") or []
+        if not isinstance(notes, (list, tuple)):
+            raise ScoreError(f"notes: a list of {{beat: where it starts, ...}}, not {notes!r}")
+        for n in notes:
             if not isinstance(n, Mapping) or "beat" not in n:
                 raise ScoreError(f"notes: each is {{beat: where it starts, ...}}, not {n!r}")
+            _amount(n["beat"], "notes: beat is a number")
+            for k in ("late", "fade"):
+                if n.get(k) is not None:
+                    _amount(n[k], f"notes, beat {n['beat']}: {k} is a number")
+        if raw.get("seed") is not None:
+            _whole(raw["seed"])
+        base = dict(raw["engine"]) if isinstance(raw.get("engine"), Mapping) else None
+        if base is not None:
+            try:
+                _made_from(base, 1, None)
+                _whole(base.get("seed", 1))
+            except ScoreError as e:
+                raise ScoreError(f"engine: {e}") from None
         return cls(
             manner=feel,
             strength=raw.get("strength"),
-            elements={str(k): float(v) for k, v in (raw.get("elements") or {}).items()},
+            elements=_elements(raw.get("elements")),
             rough_type=raw.get("rough_type"),
-            sections=[dict(s) for s in rows] if rows is not None else None,
-            notes=[dict(n) for n in raw.get("notes") or []],
+            sections=_sections(raw.get("sections")),
+            notes=[dict(n) for n in notes],
             seed=raw.get("seed"),
             follow=raw.get("follow"),
-            base=dict(raw["engine"]) if isinstance(raw.get("engine"), Mapping) else None,
+            base=base,
             rev=1 if raw.get("rev") is None else raw["rev"],
             style=raw.get("style"),
         )
@@ -384,6 +389,50 @@ def _element(name: str, value: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= float(value) <= 1:
         raise ScoreError(f"{name}: 0..1, not {value!r}")
     return float(value)
+
+
+def _amount(value: Any, says: str) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        raise ScoreError(f"{says}, not {value!r}") from None
+
+
+def _whole(seed: Any) -> int:
+    try:
+        return int(seed)
+    except (TypeError, ValueError, OverflowError):
+        raise ScoreError(f"seed: a whole number, not {seed!r}") from None
+
+
+def _elements(raw: Any) -> dict[str, float]:
+    """A file's elements as numbers (`Feel` says which there are, and how far they go)."""
+    if raw and not isinstance(raw, Mapping):
+        raise ScoreError(f"elements: a mapping ({{vibrato: 0.3}}), not {raw!r}")
+    return {str(k): _amount(v, f"elements: {k} is a number 0..1") for k, v in (raw or {}).items()}
+
+
+def _sections(rows: Any) -> list[dict[str, Any]] | None:
+    """A file's sections, each looked over."""
+    if rows is None:
+        return None
+    if not isinstance(rows, (list, tuple)):
+        raise ScoreError(f"sections: a list of {{from: beat, to: beat, kind: soft | mid | out}}, not {rows!r}")
+    for s in rows:
+        if not isinstance(s, Mapping) or "from" not in s or "to" not in s:
+            raise ScoreError(f"sections: each is {{from: beat, to: beat, kind: soft | mid | out}}, not {s!r}")
+        if s.get("kind", "mid") not in ("soft", "mid", "out"):
+            raise ScoreError(f"sections: kind is soft, mid or out, not {s.get('kind')!r}")
+        for k, v in s.items():
+            if k in ELEMENTS:
+                _element(k, v)
+            elif k == "rough_type":
+                _kind(v)
+            elif k in ("from", "to", "level", "scale"):
+                _amount(v, f"sections: {k} is a number")
+            elif k != "kind":
+                raise ScoreError(f"sections: unknown setting {k!r} (from, to, kind, level, scale, an element)")
+    return [dict(s) for s in rows]
 
 
 def _kind(value: Any) -> str:
@@ -460,11 +509,13 @@ class Performance:
         said: dict[str, Any] = {} if self.rev == 1 else {"rev": self.rev}
         if self.feel is not None and self.feel.style:
             said["style"] = self.feel.style
+        follow = {"follow": str(self.feel.follow)} if self.feel is not None and self.feel.follow else {}
         return {
             "feel": self.manner,
             "strength": self.strength,
             **said,
             "seed": self.seed,
+            **follow,
             "elements": dict(self.elements),
             "rough_type": self.rough_type,
             "sections": [dict(s) for s in self.sections],
@@ -494,6 +545,7 @@ class Performance:
             *([f"rev: {self.rev}   # the engine's revision: at 2 the manner is a style"] if "rev" in m else []),
             *([f"style: {flow(m['style'])}   # laid over the named style"] if "style" in m else []),
             f"seed: {self.seed}",
+            *([f"follow: {_text(m['follow'], quote=True)}   # whose scoops are copied"] if "follow" in m else []),
             "elements:   # each 0..1 (breath: 0 none, 0.5 as the voice breathes by itself)",
             *(f"  {k}: {self.elements[k]:g}" for k in ELEMENTS),
             f"rough_type: {self.rough_type}   # {', '.join(_rough.TYPES)}",
@@ -517,8 +569,11 @@ class Performance:
 
 def _number(v: float, exact: bool) -> str:
     """A number in a feel file: in six digits, or (exact) in as many as it takes to read back as the same number."""
-    short, full = f"{v:g}", repr(float(v))
-    return full if exact and float(short) != v and "e" not in full else short
+    short = f"{v:g}"
+    if not exact:
+        return short
+    text = short if float(short) == v else repr(float(v))
+    return text.replace("e", ".0e") if "e" in text and "." not in text else text  # YAML reads 1e-05 as a word
 
 
 def _text(v: Any, *, quote: bool = False, key: bool = False) -> str:
@@ -743,10 +798,13 @@ def perform(
         seeded, who = int(want.base.get("seed", use)), _singer_of(want.base)
         base = _run(score, was, seeded, sung_by, tension, breaths, who)
         others: list[Performance] = []
+        if want.rev >= styles.REV and any(n.expr for n in score):
+            others.append(_unowned(score, lambda s: _run(s, was, seeded, sung_by, tension, breaths, who)))
         if was.rev < styles.REV <= want.rev:  # its `engine:` line does not say what a person had set: the file does
-            was, base, others = _set_before(
+            was, base, more = _set_before(
                 score, want, base, was, lambda f: _run(score, f, seeded, sung_by, tension, breaths, who)
             )
+            others += more
         want = _pins(want, base, was, others)
     done = _run(score, want, int(use), controls, tension, breaths, singer)
     if want.follow:
@@ -764,9 +822,10 @@ def _made_from(
         style=base.get("style"),
     )  # fmt: skip
     if was.rev > 1:  # (revision 1 writes no more than that)
-        parts = base.get("sections")
-        was.elements, was.rough_type = dict(base.get("elements") or {}), base.get("rough_type")
-        was.sections = None if parts is None else [dict(s) for s in parts]
+        was = replace(
+            was, elements=_elements(base.get("elements")), rough_type=base.get("rough_type"),
+            sections=_sections(base.get("sections")),
+        )  # fmt: skip
     if was.rev > 1 and "ten" in base:
         others = {c for c in controls or () if c not in ("ten", "tension")}
         controls = {*others, "ten", "tension"} if base["ten"] else others
@@ -775,6 +834,17 @@ def _made_from(
 
 def _singer_of(base: Mapping[str, Any]) -> styles.Singer:
     return styles.Singer(name=str(base.get("voice", "")), openutau=bool(base.get("openutau", False)))
+
+
+def _unowned(score: Score, run: Callable[[Score], Performance]) -> Performance:
+    """What the engine chooses of the keys the notes' own expression leaves out (`_Engine.left_free`), were it not
+    there. A file written before the score had it lists them: they are the engine's still, and the score wins."""
+    done, at, own = run(score._with(n.replace(**dict.fromkeys(n.expr)) for n in score)), 0.0, {}
+    for n in score:
+        own[round(at, 4)] = {"beat", *n.expr, *(k for key in n.expr for k in BESIDE.get(key, ()))}
+        at += n.beats
+    done.notes = [{k: v for k, v in line.items() if k in own[line["beat"]]} for line in done.notes]
+    return done
 
 
 def _set_before(
@@ -1007,6 +1077,9 @@ class _Engine:
             elif lines[-1]:
                 lines.append([])
         self.lines = [ln for ln in lines if ln]
+        beats = [round(float(n["beat"]), 4) for n in self.want.notes]
+        for beat in sorted({b for b in beats if beats.count(b) > 1}):
+            log.warning("feel notes: more than one line for beat %g: only the last is used", beat)
         self.pins = {
             round(float(n["beat"]), 4): {k: v for k, v in n.items() if k not in ("beat", "lyric")}
             for n in self.want.notes
@@ -1208,20 +1281,19 @@ class _Engine:
             own, asked = set(self.rows[i].expr), self.pins.get(round(self.starts[i], 4), {})
             said = own | set(asked)
             gone = own.union(*(BESIDE[k] for k in said if k in BESIDE)) - set(asked)
-            if "drop" in asked:  # its length is the style's still (`gestures`)
+            if "drop" in asked and "fall" not in said:  # its length is the style's still (`gestures`)
                 gone.discard("drop_ms")
             out[i] = {k: v for k, v in got.items() if k not in gone}
         return out
 
     def listed(self, auto: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
-        """The notes' lines of a feel file; at revision 2 with whatever else a person's line says of the note (its
-        vib_rate, its br)."""
+        """The notes' lines of a feel file, with whatever else a person's line says of the note (its vib_rate, its
+        br)."""
         keys = NOTE_KEYS if self.style is None else (*NOTE_KEYS, *STYLE_KEYS)
         out = []
         for i, got in sorted(self.left_free(auto).items()):
             line = {k: got[k] for k in keys if k in got}
-            if self.style is not None:
-                line.update({k: v for k, v in self.pins.get(round(self.starts[i], 4), {}).items() if k not in line})
+            line.update({k: v for k, v in self.pins.get(round(self.starts[i], 4), {}).items() if k not in line})
             if line:
                 out.append({"beat": round(self.starts[i], 4), "lyric": self.rows[i].lyric, **line})
         return out
@@ -1428,10 +1500,11 @@ class _Engine:
         _add(out, "dynamics", sorted(dict(fades).items()))
         _add(out, "dynamics", sorted(dict(points).items()))
         listed = self.listed(auto)
-        shown = [
+        own = self.style is None and want.sections is not None  # revision 1 takes an edge to the last digit: a
+        shown = [  # person's is written with every one
             {
-                "from": round(s["from"], 4),
-                "to": round(s["to"], 4),
+                "from": s["from"] if own else round(s["from"], 4),
+                "to": s["to"] if own else round(s["to"], 4),
                 **{k: v for k, v in s.items() if k not in ("from", "to")},
             }
             for s in self.parts

@@ -263,7 +263,8 @@ STYLES: dict[str, dict[str, Any]] = {
         mix=dict(ratio=2.5, follow=0.6),
         targets=[
             _t("presence", 3.0, must=True, control="pres"),
-            # its own spread, not a share of plain's: on a score without dynamics plain has next to none (1.6 to 2.4 dB)
+            # its own spread, not a share of plain's: on a score without dynamics plain has next to none (1.6-2.4 dB).
+            # The 6 is no measured bar, only about what shout read when it was set (docs/data/styles_rev2.md)
             _t("level_range", most=6.0, must=True, abs=True, control="range"),
             _t("h1h2", most=-2.5, control="press"),
             # its own: plain's is at 13 to 17 ms, there is no 10 ms to take off. No control tried moves it on both
@@ -315,7 +316,7 @@ STYLES: dict[str, dict[str, Any]] = {
             _t("onset_sd", most=10, abs=True, control="timing"),
             _t("noise_rel", most=-2.0, control="asp"),
             _t("hnr", 2.0, control="asp"),
-            # no more of them than plain has by itself; fewer is what it is for
+            # no more of them than plain has by itself; fewer is what it is for (planned: 0.05 either way)
             _t("scoop_share", most=0.05, control="scoop"),
         ],
         guards={**_GUARDS, "cer": 0.0},

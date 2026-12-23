@@ -73,6 +73,15 @@ EXPRESSION = (
     "rev",
 )
 LISTS = ("ph", "ph_len")  # a note's own phonemes, and their lengths (s; empty: the model's)
+WRITTEN = "written"  # in a file of a score sung in a style: `Note.written`, where the note is sung longer or shorter
+
+
+def written_beats(value: object) -> float:
+    """`WRITTEN` as a file has it: a length in beats."""
+    beats = float(value)  # type: ignore[arg-type]
+    if not 0 <= beats < float("inf"):
+        raise ScoreError(f"{WRITTEN}: {value!r} (a length in beats)")
+    return beats
 
 
 @dataclass
@@ -144,12 +153,15 @@ def read_score(path: Path) -> list[Note]:
         expr: dict[str, float] = {}
         ph: list[str] | None = None
         ph_len: list[float | None] | None = None
+        written: float | None = None
         for kv in p[3:]:
             k, _, v = kv.partition("=")
             if k == "ph":
                 ph = [x for x in v.split(",") if x]
             elif k == "ph_len":
                 ph_len = [float(x) if x else None for x in v.split(",")]
+            elif k == WRITTEN:
+                written = written_beats(v)
             elif k == "rough_type":  # written by name: rough_type=growl
                 try:
                     expr[k] = _rough.code(float(v) if v.replace(".", "", 1).isdigit() else v)
@@ -161,27 +173,33 @@ def read_score(path: Path) -> list[Note]:
                 raise ScoreError(f"line {i}: unknown expression {k!r} (one of {', '.join(EXPRESSION + LISTS)})")
         rest = p[0] in ("-", "R")
         silent = rest or p[0] == "AP"  # a breath has no pitch either: `AP 0 0.5`
-        out.append(Note("" if rest else p[0], None if silent else note_to_midi(p[1]), float(p[2]), expr, ph, ph_len))
+        note = Note("" if rest else p[0], None if silent else note_to_midi(p[1]), float(p[2]), expr, ph, ph_len)
+        note.written = written
+        out.append(note)
     return out
 
 
 def write_score(path: Path, notes: list[Note], tempo: float | None = None) -> None:
     lines = [f"tempo: {tempo:g}"] if tempo else []
+    styled = any(n.expr.get("rev", 1) >= 2 for n in notes)
     for n in notes:
+        beats, long = f"{n.beats:.6g}", n.beats if n.written is None else n.written
+        if styled and float(beats) != long:  # what the score rules go by in a style, with every digit
+            beats += f" {WRITTEN}={long!r}"
         kv = "".join(f" {k}={_rough.name(v) if k == 'rough_type' else format(v, 'g')}" for k, v in n.expr.items())
         if n.phonemes:
             kv += " ph=" + ",".join(n.phonemes)
         if n.ph_len:
             kv += " ph_len=" + ",".join("" if x is None else f"{x:g}" for x in n.ph_len)
         if n.midi is None:
-            lines.append(f"{'AP' if n.lyric == 'AP' else '-'} 0 {n.beats:.6g}")
+            lines.append(f"{'AP' if n.lyric == 'AP' else '-'} 0 {beats}")
             continue
         lyric = n.lyric
         if any(c.isspace() for c in lyric):  # phonemes as a .ustx carries them ("k a cl"): quoted, or read_score
             if '"' in lyric:  # would take its second word for the pitch
                 raise ScoreError(f"note {lyric!r}: a .txt has no place for a lyric with both spaces and a quote")
             lyric = f'"{lyric}"'
-        lines.append(f"{lyric} {midi_to_note(n.midi)} {n.beats:.6g}{kv}")
+        lines.append(f"{lyric} {midi_to_note(n.midi)} {beats}{kv}")
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 

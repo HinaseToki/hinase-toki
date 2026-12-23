@@ -197,7 +197,8 @@ of bench B are then named by the nearest centre. Passed when every style is name
 strength against plain, on Toki 1.5 and 1.6, seeds 1 to 3, bench A dry and after the mix and bench B, with every miss
 seed by seed, the guards, the words and the identification test. Measured, not judged by ear. In short:
 
-- **Bench A, dry and after the mix's voice chain:** every must target is met on both voices, and no guard the bench reads
+- **Bench A, dry and after the mix's voice chain:** every must target is met on both voices (`shout`'s `level_range` against a
+  bar that was loosened: see "Two targets looser than planned" there), and no guard the bench reads
   trips. `shout`'s and `close`'s `attack` miss; after the mix so do `sweet`'s `attack`, `lead`'s `level_range` and, on
   Toki 1.5, `close`'s `loudness`.
 - **Bench B** (long vowels alone, G3 to A5): `clear` misses a must target on both voices, `vib_share`: a turn of the

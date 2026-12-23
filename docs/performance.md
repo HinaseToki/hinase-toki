@@ -72,7 +72,7 @@ A manner is eight strengths. A style (`hinase_toki.styles`) starts from them and
 
 | block | what it is |
 | --- | --- |
-| `model` | what the voice is told: breathiness and voicing (`br`, `voi`, dB), gender (`gen`; no style writes it: neither voice answers to it), tension (`ten`, only on a voice that takes it), consonant speed (`vel`), the vowel's share (`vs`). A note written a quarter second long or less keeps its `br`, `voi` and `gen` (the devoice rule may whisper it; in a style that rule, and those for long notes, go by the length a note is written with, not by the few ms a performance moves it); tension is made even over a line, as at revision 1 |
+| `model` | what the voice is told: breathiness and voicing (`br`, `voi`, dB), gender (`gen`; no style writes it: neither voice answers to it), tension (`ten`, only on a voice that takes it), consonant speed (`vel`), the vowel's share (`vs`). A note written a quarter second long or less keeps its `br`, `voi` and `gen` (the devoice rule may whisper it; in a style that rule, and those for long notes, go by the length a note is written with, not by the few ms a performance moves it; a performed score saved as a `.toki.yaml` or `.txt` keeps that length, `written`); tension is made even over a line, as at revision 1 |
 | `tone`, `keep` | the tone keys below (`pres`, `press`, `asp`, `sib`, `pres_hz`), and how much of the loudness they change stays |
 | `slope` | how much more `pres`, `press` and `asp` a note gets for every dB it is asked over the song's middle level, 2 dB at most; for a level you set yourself, as much of it as the strength says |
 | `level` | `range` (how wide the song's plan and the lines' arcs are), `fit` (how far a note's sung level is brought to the one asked), `offset` (dB), a line end's `fade` and `fade_s`, the least `art` |
@@ -126,7 +126,8 @@ not that it was the engine that wrote it, so there only the note limits hold for
 curves' range (tension is kept in it there too). In `toki cover` a style's `attack` is used where the song's
 `voice: attack` is at its default. `retake(score=, feel="shout@2")` sings its phrase with the style's options too,
 unless you gave the song your own; the other phrases keep theirs. The phrase starts where that style starts it
-(`close@2`: 20 ms late); the song's own curves, with the fades and swells of the feel it was sung in, stay.
+(`close@2`: 20 ms late) and has that style's fades and swells: it is sung under the curves of the score you give.
+Between two feels of revision 1 the song's own curves, with the fades and swells it was sung with, stay as before.
 
 ## Level 2: the details
 
@@ -223,7 +224,9 @@ Three rules, and they are the whole of it:
 (The `engine:` line is how the file knows which lines are still the engine's; at revision 2 it also holds the
 elements, sections and rough voice you had set when the file was written. Leave it. A file without it is
 taken as written, line for line. A file of revision 1 that you change to `@2` is asked for them itself: its lines
-are the engine's where revision 1 chooses the same with the elements, sections and rough voice the file has. The file belongs to its score: note lines are found by the beat they start on.)
+are the engine's where revision 1 chooses the same with the elements, sections and rough voice the file has. At
+revision 2 you may also write on a note of the score after the file was saved: the score wins over the engine's line, and
+a line that says exactly what the engine would choose counts as the engine's. The file belongs to its score: note lines are found by the beat they start on; of two lines for one beat the last is used, and a warning says so.)
 
 What can be written:
 
@@ -298,7 +301,8 @@ this has been tuned by ear on the real voices yet.
 
 copies a person's scoops and levels, note by note, from a recording of the same song (44.1 kHz, the voice alone;
 it is lined up with the score, and refused when it does not line up). The engine's own guesses give way to what
-the person did; what you wrote still wins. Needs the `[song]` extra. In a feel file: `follow: FILE`.
+the person did; what you wrote still wins. Needs the `[song]` extra. In a feel file: `follow: FILE`
+(`--explain` writes it, so the file read back follows the recording again).
 
 ### With --refine
 

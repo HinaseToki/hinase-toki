@@ -21,7 +21,9 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   In a style the score rules (a devoiced す, `center` and `flat` on long notes) go by the length a note is written
   with, so the seed's few ms no longer decide them.
   A performed score saved as a `.toki.yaml` keeps the voice's options its style asked for (`style_options`), and
-  `retake(score=, feel="shout@2")` sings its phrase with them, from where the style starts it.
+  `retake(score=, feel="shout@2")` sings its phrase with them, from where the style starts it, with its fades and swells.
+  It also keeps the length a note is written with where the style moved its start (`written`; a `.txt` too, and so
+  `toki song` and `toki cover`), so the score rules find the same notes when it is read back.
   The engine asks no note for more than 1 dB over its part's level (over 0 where the part lies under it; the `dyn`
   you write on a note is asked as written), so that one high
   note no longer has the ceiling turn the whole song down (by up to 3 dB on the meter's bench); a styled song is
@@ -140,6 +142,10 @@ no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 ev
   steps), so a cost added anywhere in the render fails the suite, and tests show that it does.
 
 ### Fixed
+- A saved feel file (`--explain`, `Performance.save`) holds what it left out: the note expression you wrote on a note
+  line (`cents`, `br`, `drop`, ...), the recording that was followed (`follow:`), and the edges of your own sections to
+  the last digit. A value of the wrong kind in a feel file is refused by file and key, not with a traceback, and two
+  lines for one note give a warning (the last is used, as before).
 - A feel file of a song with triplets past beat 100 could not be sung again ("no sung note starts on beat
   102.667"): its beats were written in six digits. They are written to the fourth decimal now, at both revisions.
 - `toki check`: a note both whispered and made rough on purpose is no longer called off its pitch.
