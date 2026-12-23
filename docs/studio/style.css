@@ -61,6 +61,7 @@ svg .fill { fill: currentColor; stroke: none; }
 /* bars */
 #topbar, #tools { display: flex; align-items: center; gap: 5px; min-height: 40px; padding: 5px 8px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 #play { min-width: 104px; } #play.armed .spin { transform-origin: 12px 12px; animation: turn 1s linear infinite; }
+#render { min-width: 104px; } @media (min-width: 761px) and (max-width: 870px) { #open span, #export span { display: none; } } /* a sing that starts must not break the bar in two */
 #clock { font-size: 15px; font-variant-numeric: tabular-nums; min-width: 78px; text-align: center; }
 #tools label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; } #tools input { margin: 0; accent-color: var(--accent2); }
 .views { display: inline-flex; gap: 10px; } .zoom { display: inline-flex; gap: 2px; } .group { display: inline-flex; margin-right: 6px; } .zoom .icon { width: 26px; font-size: 15px; }
@@ -148,7 +149,7 @@ dialog details { margin-top: 8px; } dialog summary { cursor: pointer; color: var
 .chips { display: flex; flex-wrap: wrap; gap: 3px; max-height: 96px; overflow: auto; } .chips span { padding: 1px 6px; border-radius: 2px; background: var(--panel2); } .chips .over { opacity: .5; outline: 1px dashed var(--muted); outline-offset: -1px; } .chips .bad { background: var(--bad); color: #fff; }
 .badText { color: var(--badText); }
 #welcome { width: min(400px, calc(100vw - 24px)); min-width: 0; padding: 22px 24px 18px; } #welcome h2 { display: flex; align-items: center; gap: 12px; font-size: 20px; margin: 0 0 12px; }
-#welcome menu { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 18px 0; } #welcome menu button { min-height: 36px; } #welcome .small { font-size: 12px; margin: 0; line-height: 1.6; } #welcome .small span { display: block; }
+#welcome menu { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 18px 0; } #welcome menu button { min-height: 36px; } #welcomeCopy { white-space: normal; } #welcome .small { font-size: 12px; margin: 0; line-height: 1.6; } #welcome .small span { display: block; }
 
 #dropHint { display: none; position: fixed; inset: 0; z-index: 50; background: #0008; place-items: center; pointer-events: none; }
 #dropHint div { font-size: 18px; font-weight: 600; color: #fff; }
@@ -163,7 +164,7 @@ body.dropping #dropHint { display: grid; }
 /* narrow screens: one scrolling row per bar, the notes get the room */
 @media (max-width: 760px) {
   #topbar, #tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } #topbar .grow, #tools .grow { display: none; } #menubar { overflow-x: visible; } #menubar > div > button { padding: 5px 8px; }
-  #open span, #export span, .tool span { display: none; } #engineState { max-width: 40%; } #lyricsBtn, #panelBtn { order: -2; } #modeSimple, #modeFull { order: -1; }
+  #open span, #export span, .tool span { display: none; } #engineState { flex: none; max-width: 45%; white-space: normal; text-align: right; } #lyricsBtn, #panelBtn { order: -2; } #modeSimple, #modeFull { order: -1; }
   #topbar, #tools { mask-image: linear-gradient(90deg, transparent 0, #000 var(--fadeL, 0px), #000 calc(100% - var(--fadeR, 0px)), transparent 100%); }
   #tracks { grid-template-columns: 200px 1fr; } .head { padding: 5px 6px; } #volume, #backVolume { width: 48px; } .singer { padding: 1px 2px; } .singer img { display: none; } #backHead .lbl { display: none; } #backOffset { width: 7ch; } .singer small { max-width: 80px; } #tools .sep { display: none; }
   #status { align-items: flex-start; min-height: 42px; } #statusText { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } #status.open #statusText { -webkit-line-clamp: 12; } #progress { width: 60px; margin-top: 6px; }
