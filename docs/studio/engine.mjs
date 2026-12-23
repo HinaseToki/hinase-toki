@@ -1,18 +1,20 @@
 // The hinase-toki Python engine in a worker: Pyodide runs the package unchanged, its graphs run on onnxruntime-web.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const ORT_VERSION = "1.31.1", ORT = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
-const REVISION = "88342e3366ea926b0d9a6645e38fb23491d74e9a"; // the voice files this page was tested with
-const VOICE = `https://huggingface.co/HinaseToki/toki-1.5/resolve/${REVISION}/`;
+const REVISION = "c0afd540e9d3e5720609d307b038c6b438af99e7"; // the voice files this page was tested with
+const VOICE = `https://huggingface.co/HinaseToki/toki-1.6/resolve/${REVISION}/`;
 const PACKAGES = ["mido==1.3.3", "hinase-toki==17.4"]; // pinned: PY below also reaches into the package's private modules
 const SMALL = [
-  "toki.json", "acoustic/dictionary-ja.txt", "acoustic/dsconfig.yaml", "acoustic/toki_jadur1x_acoustic.languages.json",
-  "acoustic/toki_jadur1x_acoustic.phonemes.json", "variance/dictionary-ja.txt", "variance/dsconfig.yaml",
+  "toki.json", "acoustic/dictionary-ja.txt", "acoustic/dsconfig.yaml", "acoustic/toki_jaten1_acoustic.languages.json",
+  "acoustic/toki_jaten1_acoustic.phonemes.json", "variance/dictionary-ja.txt", "variance/dsconfig.yaml",
   "variance/toki_jadur1x_variance.languages.json", "variance/toki_jadur1x_variance.phonemes.json",
+  "tension/dictionary-ja.txt", "tension/dsconfig.yaml", "tension/toki_jaten1_variance.languages.json", "tension/toki_jaten1_variance.phonemes.json",
 ];
 const GRAPHS = { // path -> bytes, the largest first (the order they are downloaded in)
-  "acoustic/toki_jadur1x_acoustic.self_ja_1.onnx": 286041522, "variance/toki_jadur1x_variance.self_ja_1.linguistic.onnx": 59973026,
-  "vocoder/vocoder.onnx": 56619116, "variance/toki_jadur1x_variance.self_ja_1.pitch.onnx": 51228652,
-  "variance/toki_jadur1x_variance.self_ja_1.variance.onnx": 23670870, "variance/toki_jadur1x_variance.self_ja_1.dur.onnx": 13317479,
+  "acoustic/toki_jaten1_acoustic.self_ja_1.onnx": 286045502, "variance/toki_jadur1x_variance.self_ja_1.linguistic.onnx": 59973026,
+  "tension/toki_jaten1_variance.self_ja_1.linguistic.onnx": 59967115, "vocoder/vocoder.onnx": 56619116,
+  "variance/toki_jadur1x_variance.self_ja_1.pitch.onnx": 51228652, "variance/toki_jadur1x_variance.self_ja_1.variance.onnx": 23670870,
+  "tension/toki_jaten1_variance.self_ja_1.variance.onnx": 23662736, "variance/toki_jadur1x_variance.self_ja_1.dur.onnx": 13317479,
 };
 const TOTAL = Object.values(GRAPHS).reduce((a, b) => a + b, 0);
 const q = new URL(self.location.href).searchParams;
@@ -28,7 +30,7 @@ let ort, py, scipyReady = false;
 const T = { float32: Float32Array, int64: BigInt64Array, bool: Uint8Array, int32: Int32Array, float64: Float64Array };
 
 // ---------------------------------------------------------------- the voice's files, kept in the browser after the first visit
-const CACHE = "toki-1.5@" + REVISION.slice(0, 8), PART = 64e6; // big files are kept in parts: one 286 MB entry is refused in some windows
+const CACHE = "toki-1.6@" + REVISION.slice(0, 8), PART = 64e6; // big files are kept in parts: one 286 MB entry is refused in some windows
 let cachePromise = null;
 const openCache = () => (cachePromise ||= (async () => { try { return await caches.open(CACHE); } catch (e) { return null; } })());
 const failed = (path, why) => new Error(`목소리 파일을 받지 못했습니다 (huggingface.co, ${path.split("/").pop()}): ${why}`);
@@ -801,14 +803,14 @@ async function boot() {
   await py.runPythonAsync(PY);
   post({ type: "ready", threads: ort.env.wasm.numThreads });
 }
-async function adoptOldCache() { // the files cached under "main" before the revision was pinned are the same files
+async function adoptOldCache() { // what Toki 1.5 left here: its variance and vocoder graphs are 1.6's to the byte, the rest is let go
   try {
     for (const k of await caches.keys()) {
-      if (!k.startsWith("toki-1.5") || k === CACHE) continue;
+      if (!/^toki-1\.\d/.test(k) || k === CACHE) continue;
       const old = await caches.open(k), now = await caches.open(CACHE);
       for (const req of await old.keys()) {
         const path = req.url.split("/resolve/")[1]?.split("/").slice(1).join("/");
-        if (path && !(await now.match(VOICE + path))) await now.put(VOICE + path, await old.match(req));
+        if (path && /^(variance|vocoder)\//.test(path) && !(await now.match(VOICE + path))) await now.put(VOICE + path, await old.match(req));
       }
       await caches.delete(k);
     }

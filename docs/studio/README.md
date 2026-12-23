@@ -22,7 +22,7 @@ an expression panel) and sings with the `hinase-toki` engine. It shares no code 
 - One phrase can be sung another way until it is right.
 - A backing track can be loaded, lined up by hand or by itself, and mixed into the export.
 
-The voice (491 MB) is fetched once, from the first note written or the first play on, and kept in the browser.
+The voice, Toki 1.6 (574 MB; 370 MB where the page has been used with 1.5, whose other files it shares), is fetched once, from the first note written or the first play on, and kept in the browser.
 Listening takes 10 steps by default, exports 40. With a graphics card, the page times one graph on it and on the
 processor, compares what they give, and keeps the card only where it is right and clearly faster. The project is
 saved in the browser (localStorage; the backing in IndexedDB) and nothing is uploaded. File > Open reads `.ustx`,
@@ -30,7 +30,7 @@ saved in the browser (localStorage; the backing in IndexedDB) and nothing is upl
 writes `.json`; `.ustx`, `.toki.yaml` and `.wav` are in the menu, and a format that cannot hold something says so.
 `logo.svg` is the official mark of Hinase Toki.
 
-It needs WebAssembly JSPI: Chrome or Edge on a computer, with about 1.5 GB of memory free.
+It needs WebAssembly JSPI: Chrome or Edge on a computer, with about 1.7 GB of memory free.
 
 The voice is CC BY-NC-SA 4.0: not for commercial use, and what is published with it names "Hinase Toki".
 
