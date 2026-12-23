@@ -286,12 +286,12 @@ function startEngine() {
   if (!canSing) { engineText("재생 미지원 브라우저"); progress(null); voiceUpDone?.(false); engineAlert(); return; }
   if (!upDone) up = new Promise((r) => { upDone = (ok) => { upDone = null; r(ok); }; });
   const fetching = downloading; if (/^(합성 중|내보내는 중|엔진 준비 중|음성 데이터 (받는|여는) 중|다음 구절을 합성)/.test($("statusText").textContent)) status(""); // what the engine before this one was doing
-  const cfg = readEngineConfig(), wheels = new URLSearchParams(location.search).get("wheels"); // honoured by the worker only on localhost
+  const cfg = readEngineConfig(), kept = new URL(import.meta.url).searchParams.get("kept"), wheels = new URLSearchParams(location.search).get("wheels"); // honoured by the worker only on localhost
   if (worker) { worker.terminate(); failCalls("엔진을 다시 시작했습니다."); }
   if (playing) pause();
   engineReady = voiceReady = downloading = false; engineFailed = voiceFailed = ""; busy = false; job = null; again = null; setPending(null); sung = null; clearAlert("engine");
   progress(true); engineText("엔진 준비 중…"); syncRender();
-  worker = new Worker(`engine.mjs?v=20&device=${cfg.device}&threads=${cfg.threads}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
+  worker = new Worker(`engine.mjs?v=20&device=${cfg.device}&threads=${cfg.threads}${kept ? "&kept=" + kept : ""}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
   const me = worker;
   worker.onmessage = (e) => { if (me === worker) (HEAR[e.data.type] || (() => {}))(e.data); }; // not from an engine that was replaced
   worker.onerror = (e) => { if (me === worker) { e.preventDefault(); const why = e.message || "알 수 없는 오류"; HEAR.fatal({ text: why }); failCalls(engineFailed || why); } };
@@ -300,7 +300,7 @@ function startEngine() {
 const HEAR = {
   status(m) { if (busy) status(m.text); else engineText(m.text); },
   ready(m) {
-    engineReady = true; upDone?.(true);
+    engineReady = true; upDone?.(true); navigator.serviceWorker?.controller?.postMessage({ type: "keep" }); // this page works: it is kept for a visit without a connection
     if (m.threads === 1 && readEngineConfig().threads > 1) status("CPU 스레드를 하나만 쓸 수 있어 합성이 느립니다. 새로고침하거나 시크릿 창이 아닌 창에서 여세요.");
   },
   device(m) { device = m.device; }, // where most of the singing is worked out, after the trial
