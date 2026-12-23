@@ -4,6 +4,10 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [17.4] - 2026-12-23
+
+Autotune, and a way of singing that is exact.
+
 Sound changes: none by default. Nothing is autotuned unless it is asked for; `--devoice-top 0` now does what it says.
 
 ### Added
