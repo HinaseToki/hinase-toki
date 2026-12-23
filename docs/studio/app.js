@@ -60,7 +60,7 @@ const PROP = Object.fromEntries(PROPS.map((p) => [p.k, p]));
 const OTHER_EXPR = { high: [-1000, 1000], center: [0, 100], vs: [0, 1], ten: [-100, 100], fit: [0, 1], rough_type: [1, 6] }; // kept from files, not in the dialog (rough_type has its own field)
 const EXAMPLE = [["か", 69, 1], ["ぜ", 72, 1], ["が", 74, 1], ["ふ", 72, 0.5], ["く", 69, 1.5]];
 const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-const FEELS = { plain: "기본", close: "가깝게", lead: "리드", rock: "록", bright: "밝게", sweet: "달콤하게", clear: "맑게", husky: "허스키", shout: "외치듯" };
+const FEELS = { exact: "정확하게", plain: "기본", close: "가깝게", lead: "리드", rock: "록", bright: "밝게", sweet: "달콤하게", clear: "맑게", husky: "허스키", shout: "외치듯" };
 const toneName = (t) => NAMES[((t % 12) + 12) % 12] + (Math.floor(t / 12) - 1);
 function toneOf(text) { // "C#5", "db4" or a MIDI number; null when it is neither
   const m = /^([a-g])([#b♯♭]?)(-?\d)$/i.exec(text.trim()); if (/^\d+$/.test(text.trim())) return Math.min(127, Number(text));
@@ -70,7 +70,8 @@ function toneOf(text) { // "C#5", "db4" or a MIDI number; null when it is neithe
 }
 
 let KEY_H = 18, ppb = 80; // row height and beat width
-const emptyProject = () => ({ tempo: 120, sig: [4, 4], title: "", notes: [], curves: {}, feel: "", takes: {}, whisper: true, vibrato: true });
+const DEFAULT_FEEL = "exact"; // as the package sings where nobody names a manner
+const emptyProject = () => ({ tempo: 120, sig: [4, 4], title: "", notes: [], curves: {}, feel: DEFAULT_FEEL, takes: {}, whisper: true, vibrato: true });
 let proj = emptyProject();
 let nextId = 1, tool = "pen", lane = "pitch", playhead = 0, lastTone = 69, editedAt = 0;
 let selected = new Set(), badNotes = new Set(), undo = [], redo = [], clipboard = null;
@@ -164,6 +165,10 @@ function cleanProject(raw) { // a project from storage or a file, with anything 
       else for (let j = 0; j < 4; j++) clean[4 * +i + j] = clamp(v, L.min, L.max); // before version 2: one value per eighth of a beat
     }
     if (Object.keys(clean).length) out.curves[k] = clean;
+  }
+  if (typeof raw.feel !== "string" && out.notes.length) { // a file names no manner: one that is shaped by hand is sung as it is written (the package's own rule)
+    const own = out.notes.filter((n) => n.expr).length;
+    if (Object.keys(out.curves).length || own >= Math.max(1, 0.2 * out.notes.length)) out.feel = "";
   }
   return out;
 }
@@ -286,7 +291,7 @@ function startEngine() {
   if (playing) pause();
   engineReady = voiceReady = downloading = false; engineFailed = voiceFailed = ""; busy = false; job = null; again = null; setPending(null); sung = null; clearAlert("engine");
   progress(true); engineText("엔진 준비 중…"); syncRender();
-  worker = new Worker(`engine.mjs?v=18&device=${cfg.device}&threads=${cfg.threads}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
+  worker = new Worker(`engine.mjs?v=19&device=${cfg.device}&threads=${cfg.threads}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
   const me = worker;
   worker.onmessage = (e) => { if (me === worker) (HEAR[e.data.type] || (() => {}))(e.data); }; // not from an engine that was replaced
   worker.onerror = (e) => { if (me === worker) { e.preventDefault(); const why = e.message || "알 수 없는 오류"; HEAR.fatal({ text: why }); failCalls(engineFailed || why); } };
@@ -1710,7 +1715,7 @@ async function exportProject(ext) {
   if (!canSing) return alertUser("file", ONLY_JSON, ["작업 파일로 저장", () => exportProject("json")]);
   if (engineFailed) return void engineAlert(); if (!engineReady) { status("엔진 준비 중…"); if (!(await up)) return; } // reading and writing files needs no voice
   const m = await call({ cmd: "save", project, ext }); if (m.error) return alertUser("file", "저장하지 못했습니다.", ["작업 파일로 저장", () => exportProject("json")], m.detail || m.error);
-  download(name, m.bytes, "application/octet-stream"); const lost = [...(m.lost || [])]; if (feel) lost.push("창법"); if (!whisper || !vibrato) lost.push("노래 설정"); if (back) lost.push("반주");
+  download(name, m.bytes, "application/octet-stream"); const lost = [...(m.lost || [])]; if (feel !== DEFAULT_FEEL) lost.push("창법"); if (!whisper || !vibrato) lost.push("노래 설정"); if (back) lost.push("반주");
   if (m.dropped && m.dropped.length) { if (no === songNo) { badNotes = new Set(m.dropped); draw(); } lost.unshift(`시작 위치가 겹친 음표 ${m.dropped.length}개(빨간색)`); }
   status(`저장했습니다: ${name}` + (lost.length ? ` (제외된 항목: ${lost.join(", ")})` : ""), !!(m.dropped && m.dropped.length));
 }
@@ -1846,7 +1851,7 @@ function syncFeel() { const own = !proj.feel && sung && sung.no === songNo && su
 function syncHeader() { syncFeel(); $("trackName").textContent = proj.title; $("trackName").hidden = !proj.title; document.title = proj.title ? `${proj.title} - 토키 스튜디오` : "토키 스튜디오"; syncBacking(); }
 
 // ---------------------------------------------------------------- the panel: how Toki sings, the song's or the picked notes', by cards and sliders
-const FEEL_TEXT = [["", "자동", "곡에 맞춰 선택"], ["plain", "기본", "악보 그대로"], ["close", "가깝게", "작고 가까운 소리"], ["lead", "리드", "고르고 안정적"], ["rock", "록", "강하고 거친 고음"], ["bright", "밝게", "시원하고 열린 소리"], ["sweet", "달콤하게", "부드럽고 여린 소리"], ["clear", "맑게", "비브라토 없이 또렷"], ["husky", "허스키", "숨 섞인 쉰 소리"], ["shout", "외치듯", "가장 강한 소리"]];
+const FEEL_TEXT = [["exact", "정확하게", "박자와 음에 딱 맞게"], ["", "자동", "사람처럼, 곡에 맞춰"], ["plain", "기본", "악보 그대로"], ["close", "가깝게", "작고 가까운 소리"], ["lead", "리드", "고르고 안정적"], ["rock", "록", "강하고 거친 고음"], ["bright", "밝게", "시원하고 열린 소리"], ["sweet", "달콤하게", "부드럽고 여린 소리"], ["clear", "맑게", "비브라토 없이 또렷"], ["husky", "허스키", "숨 섞인 쉰 소리"], ["shout", "외치듯", "가장 강한 소리"]];
 const SLIDERS = [ // rest: where the thumb waits while the note follows the manner
   { k: "dyn", name: "세기", min: -12, max: 6, step: 0.5, rest: 0, unit: "dB" },
   { k: "br", name: "숨소리", min: -12, max: 12, step: 0.5, rest: 0, unit: "dB" },

@@ -3,7 +3,7 @@ const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const ORT_VERSION = "1.31.1", ORT = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
 const REVISION = "88342e3366ea926b0d9a6645e38fb23491d74e9a"; // the voice files this page was tested with
 const VOICE = `https://huggingface.co/HinaseToki/toki-1.5/resolve/${REVISION}/`;
-const PACKAGES = ["mido==1.3.3", "hinase-toki==17.0"]; // pinned: PY below also reaches into the package's private modules
+const PACKAGES = ["mido==1.3.3", "hinase-toki==17.4"]; // pinned: PY below also reaches into the package's private modules
 const SMALL = [
   "toki.json", "acoustic/dictionary-ja.txt", "acoustic/dsconfig.yaml", "acoustic/toki_jadur1x_acoustic.languages.json",
   "acoustic/toki_jadur1x_acoustic.phonemes.json", "variance/dictionary-ja.txt", "variance/dsconfig.yaml",
@@ -300,17 +300,17 @@ class WebSession:
         return [np.frombuffer(o.data.to_py(), dtype=kinds[o.type]).reshape([int(d) for d in o.dims]).copy() for o in got]
 
 import hinase_toki as toki
-from hinase_toki import _render, _rough, _score, perform
+from hinase_toki import _hn, _render, _rough, _score, _tone, perform
 from hinase_toki import plan as _plan
 from hinase_toki._score_io import romaji_to_kana
 from hinase_toki._text import SUNG, kana_phonemes
 def _stft32(y, frames):   # the engine's sliding_window_view makes a view too big for 32-bit wasm
-    pad = (_rough.NFFT - _rough.HOP) // 2
-    x = np.pad(y, (pad, max(0, (frames - 1) * _rough.HOP + _rough.NFFT - pad - len(y))))
-    n = min(frames, (len(x) - _rough.NFFT) // _rough.HOP + 1)
-    idx = np.arange(n)[:, None] * _rough.HOP + np.arange(_rough.NFFT)[None, :]
-    return np.fft.rfft(x[idx] * _rough._WIN, axis=1)
-_rough._stft = _stft32
+    pad = (_hn.NFFT - _hn.HOP) // 2
+    x = np.pad(y, (pad, max(0, (frames - 1) * _hn.HOP + _hn.NFFT - pad - len(y))))
+    n = min(frames, (len(x) - _hn.NFFT) // _hn.HOP + 1)
+    idx = np.arange(n)[:, None] * _hn.HOP + np.arange(_hn.NFFT)[None, :]
+    return np.fft.rfft(x[idx] * _hn._WIN, axis=1)
+_hn._stft = _rough._stft = _tone._stft = _stft32
 
 FT = 512 / 44100
 PAD = 0.3
@@ -519,8 +519,8 @@ def sing(text):
     mute = [n["id"] for n in project["notes"] if n.get("phonemes") and sung_lyric(n["lyric"]) not in (None, "AP") and not any(x in _text.VOWELS for x in n["phonemes"])]
     if mute: return json.dumps({"error": "no vowel", "notes": mute, "dropped": dropped}), None
     v = voice()
-    feel = project.get("feel") or None
-    auto = feel is None
+    feel = project.get("feel") or "auto"  # no name: chosen from the song (the package's own default is exact, which the editor names)
+    auto = feel == "auto"
     if auto and (score.curves or any(n.expr for n in score)):  # one drawn curve must not switch the whole song's manner off
         manner, _ = perform.choose(to_score(project, bare=True)[0])
         feel = manner if manner == "plain" else f"{manner}:{perform.AUTO_STRENGTH:g}"
@@ -528,7 +528,7 @@ def sing(text):
     _job = Job([i for i in ids if i is not None], project.get("takes") or {}, score.curves.get("pitch"))
     try:
         rules = True if project.get("whisper", True) else {"devoice": False}
-        if not project.get("vibrato", True): feel = {**({"feel": feel} if feel else {}), "elements": {"vibrato": 0.0}}  # the manner's vibrato too, not only the voice's own
+        if not project.get("vibrato", True): feel = {"feel": feel, "elements": {"vibrato": 0.0}}  # the manner's vibrato too, not only the voice's own
         mine = [{k: n.expr[k] for k in ("dyn", "br", "tilt") if k in n.expr} for n in score]  # a note's own dB add to what the manner gives it; the package puts them in its place
         done = None
         if any(mine):
