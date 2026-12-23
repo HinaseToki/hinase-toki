@@ -31,7 +31,7 @@ def _in(done, part):
 
 
 def test_the_soft_parts_are_sung_well_under_the_sung_out_ones_and_nothing_much_over_the_voice():
-    for feel in (None, "lead", "bright:0.7", "sweet:0.7"):  # what the engine picks by itself, and at its strength
+    for feel in ("auto", "lead", "bright:0.7", "sweet:0.7"):  # what the engine picks by itself, and at its strength
         done = perform.perform(_song(), feel)
         soft, out = (
             np.mean([n.expr.get("dyn", 0.0) for s in done.sections if s["kind"] == kind for n in _in(done, s)])
@@ -116,7 +116,7 @@ def test_dynamics_at_zero_writes_none_of_it_and_a_persons_own_values_stay():
 # ---------------------------------------------------------------- diction
 def test_diction_is_one_element_from_0_to_1_set_like_the_others():
     assert "diction" in perform.ELEMENTS and all("diction" in m for m in perform.MANNERS.values())
-    done = perform.perform(_song())
+    done = perform.perform(_song(), "auto")
     assert done.elements["diction"] == pytest.approx(0.7 * perform.MANNERS["lead"]["diction"])
     assert perform.perform(_song(), "clear").elements["diction"] == 1.0
     assert perform.perform(_song(), "plain").elements["diction"] == 0.0

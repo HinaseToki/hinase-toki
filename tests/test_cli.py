@@ -29,7 +29,7 @@ def test_sing_says_how_long_is_left_and_takes_the_devoice_top(tmp_path, voice_di
     (tmp_path / "s.txt").write_text(
         "tempo: 120\nな C5 0.5\nく C5 0.5\nて C5 1\n- 0 2\nか A4 2\n- 0 2\nか A4 1\n", encoding="utf-8"
     )
-    args = ["sing", str(tmp_path / "s.txt"), "-o", str(tmp_path / "v.wav"), "--voice", str(voice_dir)]
+    args = ["sing", str(tmp_path / "s.txt"), "-o", str(tmp_path / "v.wav"), "--voice", str(voice_dir), "--feel", "auto"]
     StandIn.calls = []
     assert cli.main(args) == 0
     err = capsys.readouterr().err
@@ -53,7 +53,7 @@ def test_sing_refine_corrects_the_take_and_keeps_the_mended_score(tmp_path, voic
     (tmp_path / "s.txt").write_text("tempo: 120\nか A4 0.6\nら B4 0.6\nと C5 0.6\n", encoding="utf-8")
     code = cli.main(
         ["sing", str(tmp_path / "s.txt"), "-o", str(tmp_path / "v.wav"), "--voice", str(voice_dir), "--json"]
-        + ["--refine", "--keep-score", str(tmp_path / "kept.txt")]
+        + ["--feel", "auto", "--refine", "--keep-score", str(tmp_path / "kept.txt")]
     )
     out = capsys.readouterr()
     got = json.loads(out.out)

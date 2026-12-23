@@ -3,7 +3,8 @@
     toki sing score.txt -o vocal.wav [--voice toki-1.5] [--seed 1234] [--no-rules] [--tempo 120] [--lyrics lyrics.txt]
     toki sing song.mid [--lyrics lyrics.txt] [--track 0] -o vocal.wav    a MIDI melody (its own words, or these)
     toki sing song.ustx --track 1 -o vocal.wav                           another track of an OpenUtau project
-    toki sing song.ust -o vocal.wav                                      performed: the manner chosen from the song
+    toki sing song.ust -o vocal.wav                                      sung exactly as written (--feel exact)
+    toki sing song.ust --feel auto -o vocal.wav                          the manner chosen from the song
     toki sing song.ust --feel husky:0.6 --refine -o vocal.wav            a manner at a strength; sung, mended
     toki sing song.ust -o vocal.wav --explain                            vocal.feel.yaml: every choice, to edit
     toki sing song.ust -o vocal.wav --feel vocal.feel.yaml               sung again as edited
@@ -108,13 +109,15 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--quiet-rests", action="store_true", help="silence whatever sounds in the score's rests ([song])")
     s.add_argument(
         "--devoice-top", type=int, metavar="MIDI",
-        help="short syllables at this note or above stay voiced (72 = C5; 128: whispered at any pitch, as before 16.0)",
+        help="short syllables at this note or above stay voiced (72 = C5; 128: whispered at any pitch, as "
+        "before 16.0); --feel exact whispers none",
     )  # fmt: skip
     s.add_argument(
         "--feel", metavar="NAME[:STRENGTH]",
         help="how it is performed: close, lead, rock, bright, sweet, clear, husky, shout or exact, with a strength "
         "0..1 (husky:0.5), as the fuller style of revision 2 with "
-        "@2 (shout@2, husky:0.5@2); plain: the voice alone; or a .feel.yaml file (default: chosen from the song)",
+        "@2 (shout@2, husky:0.5@2); plain: the voice alone; auto: chosen from the song; or a .feel.yaml "
+        "file (default: exact; a score with expression of its own as written)",
     )  # fmt: skip
     s.add_argument(
         "--explain", action="store_true",
@@ -174,7 +177,7 @@ def _parser() -> argparse.ArgumentParser:
         "--feel", metavar="NAME[:STRENGTH]",
         help="bake a performance: a manner with a strength 0..1 (lead:0.6), at revision 2 with @2 (lead@2), or a "
         ".feel.yaml file (default: plain, "
-        "the voice alone; with only --set: chosen from the song)",
+        "the voice alone; with only --set: exact)",
     )  # fmt: skip
     b.add_argument(
         "--set", action="append", default=[], metavar="ELEMENT=VALUE",

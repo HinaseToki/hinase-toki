@@ -158,7 +158,7 @@ class Voice:
         _session: _voice.SessionFactory | None = None,
     ) -> None:
         self.folder = Path(folder)
-        self.feel: FeelLike = feel  # how this voice sings when :meth:`sing` is given no feel (None: chosen per song)
+        self.feel: FeelLike = feel  # how this voice sings when :meth:`sing` is given no feel (None: exact)
         self._engine = _voice.Voice(self.folder, _session or _voice.ort_sessions(providers, threads))
         self._lock = threading.Lock()
         self.seed = seed
@@ -435,7 +435,8 @@ class Voice:
         """Sings a score with this voice's recommended settings and score rules: :meth:`plan` then :meth:`render`.
 
         feel: how it is performed (:mod:`hinase_toki.perform`). None: as the voice was loaded (``load(...,
-        feel=...)``), else chosen from the song; a manner by name (``"lead"``, ``"husky:0.5"``); a ``.feel.yaml``
+        feel=...)``), else ``"exact"`` (a score with expression of its own: as written); ``"auto"``: chosen from the
+        song; a manner by name (``"lead"``, ``"husky:0.5"``); a ``.feel.yaml``
         file, a mapping or a :class:`hinase_toki.perform.Feel` for the details; ``"plain"``: the voice alone,
         nothing added (the sound before 17.0). ``song.plan.performance`` says what was decided.
 

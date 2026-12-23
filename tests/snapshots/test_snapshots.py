@@ -162,7 +162,7 @@ def _score(s: toki.Score) -> dict[str, Any]:
 def performed(manner: str, seed: int, singer: styles.Singer | None = None) -> dict[str, Any]:
     """The song performed for a voice that takes everything Toki 1.6 takes (tension and gender included)."""
     controls = _controls({"use_key_shift_embed": True, "use_speed_embed": True, "use_tension_embed": True})
-    done = perform.perform(song(), None if manner == "auto" else manner, seed=seed, controls=controls, singer=singer)
+    done = perform.perform(song(), manner, seed=seed, controls=controls, singer=singer)
     return {"line": done.line, "feel": done.as_mapping(), "score": _score(done.score)}
 
 

@@ -2,7 +2,8 @@
 sung. Nothing is trained; the voice is the same, it is told more.
 
     from hinase_toki import perform
-    done = perform.perform(score)                      # the manner chosen from the song
+    done = perform.perform(score)                      # `DEFAULT`: exact
+    done = perform.perform(score, "auto")              # the manner chosen from the song
     done = perform.perform(score, "husky:0.6")         # a manner by name, at a strength
     done = perform.perform(score, perform.Feel("lead", elements={"vibrato": 0.3, "rough": 0}))
     done.score                                         # the score as it will be sung
@@ -98,6 +99,7 @@ BESIDE = {
 BEATS = ("beat", "from", "to")  # a feel file's places in the song: beat 102.6667 is not beat 102.667
 NEAR = 0.01  # at revision 2: a note this near (beats) to where a part of the song starts is the part's first
 SHAKEN = ("vib_rate", "vib_delay", "vib_in", "vib_out", "vib_at", "vib_grow", "vib_ramp")  # a vibrato's shape
+DEFAULT = "exact"  # what is sung where nobody names a way of singing ("auto": chosen from the song, as before 17.4)
 AUTO_STRENGTH = 0.7  # how strongly a manner the engine chose by itself is sung
 SCALED = ("entry", "vibrato", "dynamics", "rough")  # what a section's `scale` holds back or lets out
 NOTE_KEYS = ("late", "scoop", "fall", "fade", "vib", "dyn", "rough", "rough_type")  # a note's line in a feel file
@@ -220,6 +222,7 @@ class Feel:
     base: dict[str, Any] | None = None  # a file's `engine:` line: what its lines were made from (see `load`)
     rev: int = 1
     style: dict[str, Any] | None = None
+    unsaid: bool = field(default=False, compare=False, repr=False)  # nobody named the manner: it is `DEFAULT`
 
     def __post_init__(self) -> None:
         if self.manner == "auto":
@@ -244,11 +247,11 @@ class Feel:
 
     @classmethod
     def parse(cls, text: str | Feel | Mapping[str, Any] | Path | None) -> Feel:
-        """A feel from what a person gives: None or "auto", a name ("lead"), a name and a strength ("lead:0.5"),
-        either at revision 2 ("lead@2", "lead:0.5@2"), a .feel.yaml file, a mapping with a feel file's keys, or a
-        Feel."""
+        """A feel from what a person gives: None (`DEFAULT`; a score that carries its own expression is sung as
+        written), "auto" (chosen from the song), a name ("lead"), a name and a strength ("lead:0.5"), either at
+        revision 2 ("lead@2", "lead:0.5@2"), a .feel.yaml file, a mapping with a feel file's keys, or a Feel."""
         if text is None:
-            return cls()
+            return cls(DEFAULT, unsaid=True)
         if isinstance(text, Feel):
             return text
         if isinstance(text, Mapping):
@@ -785,14 +788,19 @@ def perform(
 ) -> Performance:
     """The score performed (a new Score; the one given is not changed) and what was decided.
 
-    feel: None (the manner chosen from the song), a name, "name:strength", a .feel.yaml file, a mapping or a
-    `Feel`. seed: what the small differences are drawn from when the feel names none (default 1). controls: what
-    the voice takes (`voice.info.controls`); without it only what every voice takes is written. tension: the voice's
-    own `per_db`, `over`, `under` and `slew` (toki.json; see `TENSION`, `TENSION_SLEW`), each in place of the
-    engine's. breaths: where the voice will breathe (`SingOptions.breaths`): with "score" the breath element shapes
-    the breaths the score writes, over their whole length, not the engine's own. singer: at revision 2, the
-    voice a style is sung by."""
+    feel: None (`DEFAULT`, exact; a score that carries its own expression is sung as written), "auto" (the manner
+    chosen from the song), a name, "name:strength", a .feel.yaml file, a mapping or a `Feel`. seed: what the small
+    differences are drawn from when the feel names none (default 1). controls: what the voice takes
+    (`voice.info.controls`); without it only what every voice takes is written. tension: the voice's own `per_db`,
+    `over`, `under` and `slew` (toki.json; see `TENSION`, `TENSION_SLEW`), each in place of the engine's. breaths:
+    where the voice will breathe (`SingOptions.breaths`): with "score" the breath element shapes the breaths the
+    score writes, over their whole length, not the engine's own. singer: at revision 2, the voice a style is sung
+    by."""
     want = Feel.parse(feel)
+    if (
+        want.unsaid and score.tempo is not None and choose(score)[0] == "plain"
+    ):  # drawn by hand: not for a default to straighten
+        want = replace(want, manner=None, rev=1, unsaid=False)
     use = want.seed if want.seed is not None else seed if seed is not None else 1
     if want.base is not None:  # a file: the lines that still say what the engine chose are the engine's
         was, sung_by = _made_from(want.base, use, controls)

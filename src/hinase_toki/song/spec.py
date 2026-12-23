@@ -15,7 +15,7 @@ Hugging Face voice ("latest", "toki-1.6", "toki-1.5").
     mix: {level: 0.9, reverb: 0.10, dip: 3, wide: 2.5, band_eq: band_eq.npy, band_tone: true, quiet: [[20, 0], [23, -1.6], [52, -1.6], [57, 0]]}
     mix: {preset: dry, loudness: -14}   # a named mix (sweet | dry | bright | loud) under the song's own settings
     feel: husky:0.6                 # how it is performed (hinase_toki.perform): a manner, a manner and a strength, a
-                                    # .feel.yaml file or its settings; plain: the voice alone; left out: chosen from the song
+                                    # .feel.yaml file or its settings; plain: the voice alone; auto: chosen from the song; left out: exact
     listen: {enabled: false}        # Whisper hears every take (here: in this process, [listen])
     judge: {naturalness: auto}      # SingMOS where torch and s3prl are installed ([judge]); off elsewhere
 
@@ -244,7 +244,7 @@ class Spec:
     parts: list = field(default_factory=list)  # settings for parts of the song (hinase_toki/song/parts.py)
     voices: list = field(default_factory=list)  # other sung parts: [{score, pan (-1..1), db (under the lead), seed}]
     beats_per_bar: float = 4.0  # what `bars:` in parts counts
-    feel: Any = None  # how it is performed (hinase_toki.perform); None: chosen from the song, "plain": as written
+    feel: Any = None  # how it is performed (hinase_toki.perform); None: exact, "plain": as written
 
     @property
     def work(self) -> Path:

@@ -6,9 +6,16 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [17.4] - 2026-12-23
 
-Autotune, and a way of singing that is exact.
+**The default way of singing has changed**: `toki sing`, `toki cover`, `toki song` and `Voice.sing` now sing in the new
+style `exact` when none is named. `--feel auto` (`feel: auto`, `feel="auto"`) is what they did before.
 
-Sound changes: none by default. Nothing is autotuned unless it is asked for; `--devoice-top 0` now does what it says.
+### Sound changes
+- Where no `feel` is given, a score is sung with `exact` and no longer in a manner chosen from the song: notes on the
+  beat, straight steps from pitch to pitch, every syllable voiced. To get the old sound back: `--feel auto` in `toki
+  sing` and `toki cover`, `feel: auto` in `song.yaml`, `feel="auto"` in Python. As before, a score that carries its own
+  expression is sung as written, a `.feel.yaml` file sings what it says, and `toki bake` writes the voice alone.
+- `toki bake --set ...` without `--feel` bakes `exact`, too.
+- `--devoice-top 0` now does what it says (see Fixed). Nothing is autotuned unless it is asked for.
 
 ### Added
 - **Autotune** (`hinase_toki.tune`, docs/autotune.md; numpy only): `toki tune vocal.wav -o tuned.wav` puts the notes
@@ -21,7 +28,7 @@ Sound changes: none by default. Nothing is autotuned unless it is asked for; `--
 - **A ninth way of singing, `exact`** (`--feel exact`; docs/performance.md, "Exact"): the line as it is written, not as a
   person would bend it. Notes start on the beat, the pitch steps from note to note without a slide or a vibrato, every
   syllable is voiced, held vowels keep their level and r, n and m are a light tap. It was set by listening on one song
-  with Toki 1.6. It is never chosen by itself. A note may ask for it alone (`exact`, 0..1).
+  with Toki 1.6. `auto` never chooses it. A note may ask for it alone (`exact`, 0..1).
 - `toki sing --tune [natural|pop|hard]`: the take autotuned onto its own score.
 
 ### Fixed

@@ -8,8 +8,8 @@ made from what it sang.
 
 You do not have to do anything to get it:
 
-    toki sing song.ust -o vocal.wav
-    toki cover song.ust --backing inst.mp3
+    toki sing song.ust -o vocal.wav --feel auto
+    toki cover song.ust --backing inst.mp3 --feel auto
 
 and it prints one line that says what it chose:
 
@@ -21,6 +21,13 @@ alone, sample for sample what it sang before.
 There are three levels. Each one overrides the one under it, and none is needed.
 
 ## Level 0: nothing given
+
+Since 17.4 a score is sung in the style [`exact`](#exact) when no way of singing is named; one that carries its own
+expression (curves, or expression on a fifth of its notes) is sung as written. From 17.0 to 17.3 the manner was chosen
+from the song, which is now `--feel auto` (`feel: auto` in `song.yaml`, `feel="auto"` in Python). A feel file without a
+`feel:` line is still `auto`.
+
+### auto
 
 The engine reads the song and picks a manner, conservatively:
 
@@ -136,7 +143,7 @@ Between two feels of revision 1 the song's own curves, with the fades and swells
     toki sing song.ust -o vocal.wav --feel exact
 
 The other way round from the rest: not how a person would sing the line, but the line as it is written, as a singing
-synthesizer is known for. (`exact` has no revision 1: the name alone is the style, and it is never chosen by itself.)
+synthesizer is known for. (`exact` has no revision 1: the name alone is the style. It is the default; `auto` never chooses it.)
 
 - Every note starts where it is written, and its pitch is there when its vowel starts: a step of 46 ms from the note
   before, no scoop, no fall, no vibrato. A tenth of the voice's own movement on a note stays.
@@ -180,7 +187,7 @@ where the voice breathes, and with `none` the element has nothing to shape. `tok
     toki sing song.ust -o vocal.wav --set dynamics=0.3      # nearer one level
     toki sing song.ust -o vocal.wav --set diction=0         # the consonants as the voice sings them
 
-Nothing has to be set: the manner the engine picks has both (`lead` at 0.7: dynamics 0.56, diction 0.49), and
+Nothing has to be set: the manner `auto` picks has both (`lead` at 0.7: dynamics 0.56, diction 0.49), and
 what a note gets is read from the song (its place in the line and on the beat, its length: a note of 0.2 s is
 articulated in full, one of half a second or more 0.6 of that). See "What is made after singing" below for how.
 
@@ -335,7 +342,7 @@ is rough on purpose is not reported as a fault.
 
     feel: husky:0.6            # or a name, plain, a .feel.yaml file next to the song, or the file's keys inline
 
-`toki cover --feel ...` writes that line. Left out, the manner is chosen from the song. Each run writes the
+`toki cover --feel ...` writes that line. Left out, it is `exact`; `auto` is chosen from the song. Each run writes the
 choices it made to `cover/feel.yaml`: copy it, change it, and name the copy under `feel:`. (In the song pipeline
 the scores are `.txt` files, which hold no curves: the fades become the notes' own levels.)
 

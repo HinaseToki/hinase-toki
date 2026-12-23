@@ -37,8 +37,19 @@ def test_plain_is_the_score_as_it_came():
     assert s == _song()  # the score given is never changed
 
 
-def test_nothing_given_a_moderate_manner_is_chosen_and_said_in_one_line():
+def test_nothing_given_is_sung_exactly_and_a_score_with_its_own_expression_as_written():
     done = perform.perform(_song())
+    assert (done.manner, done.strength, done.rev, done.chosen) == ("exact", 1.0, 2, "")
+    assert done.score == perform.perform(_song(), perform.DEFAULT).score
+    own = toki.Score([n.replace(vib=0.2) if i < 4 else n for i, n in enumerate(_song())], 120)
+    for feel in (None, perform.Feel.parse(None).with_set([])):  # as Python gives it, and as the command does
+        assert perform.perform(own, feel).plain
+    assert not perform.perform(own, "exact").plain  # asked for by name: sung so
+    assert perform.perform(_song(), perform.Feel.parse(None).with_set(["dynamics=0.2"])).elements["dynamics"] == 0.2
+
+
+def test_auto_a_moderate_manner_is_chosen_and_said_in_one_line():
+    done = perform.perform(_song(), "auto")
     assert (done.manner, done.strength) == ("lead", perform.AUTO_STRENGTH) and not done.plain
     assert "\n" not in done.line and "lead at 0.7" in done.line and "120 bpm" in done.line
     assert "--feel plain" in done.line and "--explain" in done.line
@@ -293,7 +304,7 @@ def test_a_voice_performs_by_default_and_plain_is_the_voice_alone(performer, voi
     score = _song()
     song = performer.sing(score)
     done = song.plan.performance
-    assert done.manner == "lead" and not done.plain and done.score != score
+    assert done.manner == "exact" and not done.plain and done.score != score
     old = voice.sing(score)  # the shared fixture: feel="plain"
     assert old.plan.performance.plain
     plain = performer.sing(score, feel="plain")
@@ -385,8 +396,11 @@ def test_toki_sing_performs_by_default_says_one_line_and_plain_says_nothing(tmp_
     assert cli.main(args) == 0
     got = capsys.readouterr()
     lines = [ln for ln in got.err.splitlines() if ln.startswith("feel:")]
-    assert len(lines) == 1 and "lead at 0.7" in lines[0] and "--feel plain" in lines[0]
-    assert json.loads(got.out)["feel"] == {
+    assert len(lines) == 1 and "exact@2 at 1" in lines[0] and "--feel plain" in lines[0]
+    assert json.loads(got.out)["feel"] == {"manner": "exact", "strength": 1.0, "chosen": None}
+    assert cli.main([*args, "--feel", "auto"]) == 0
+    got = capsys.readouterr()
+    assert "lead at 0.7" in got.err and json.loads(got.out)["feel"] == {
         "manner": "lead",
         "strength": 0.7,
         "chosen": "120 bpm, notes of 0.50 s, C4-C5",
@@ -418,7 +432,7 @@ def test_toki_sing_explains_and_sings_the_edited_file(tmp_path, voice_dir, monke
     assert (tmp_path / "edited.wav").read_bytes() != (tmp_path / "vocal.wav").read_bytes()
     capsys.readouterr()
     assert cli.main([*base, "-o", str(tmp_path / "set.wav"), "--set", "vibrato=0", "--set", "rough=0.5", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["feel"]["manner"] == "lead"
+    assert json.loads(capsys.readouterr().out)["feel"]["manner"] == "exact"
     assert cli.main([*base, "-o", str(tmp_path / "bad.wav"), "--feel", "loudly"]) == 3
     assert cli.main([*base, "-o", str(tmp_path / "bad.wav"), "--set", "volume=1"]) == 3
     assert "unknown element" in capsys.readouterr().err
