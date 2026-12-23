@@ -1609,6 +1609,25 @@ def test_at_half_the_strength_a_level_made_of_ones_own_dynamics_is_ones_own(set_
 
 
 # ---------------------------------------------------------------- phrases sung again, once more
+def test_a_phrase_sung_again_at_revision_1_keeps_the_songs_own_fades(tmp_path):
+    """As it always did: only a style of revision 2 brings its own."""
+    v = voice_15(tmp_path / "voice")
+    s = toki.Score([N("か", 60, 1), N("ら", 67, 1), N("と", 64, 1), N("ら", 62, 2), N.rest(2)] * 3, 120)
+    song = v.sing(s, feel="lead", seed=1)
+    lanes = []
+    whole = toki.plan.retake
+
+    def seen(*args):
+        lanes.append(args[-1])
+        return whole(*args)
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(toki.plan, "retake", seen)
+        v.retake(song, phrase=1, score=s, feel="rock", seed=1)
+        v.retake(song, phrase=1, score=s, feel="rock@2", seed=1)
+    assert lanes[0] is None and lanes[1]
+
+
 def test_a_phrase_sung_again_fades_and_swells_as_its_style_does(tmp_path):
     line = [N("か", 60, 1), N("ら", 62, 1), N("と", 64, 3), N.rest(4)]
     s = toki.Score(line * 3, 120)
