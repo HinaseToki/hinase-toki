@@ -1,0 +1,7 @@
+# Checks of Toki Studio (docs/studio)
+
+They open the page in Chromium with real mouse and keyboard input. `node` and `playwright` are all they need.
+
+- `node tests/studio/run.js`: every check of the editor, about a minute. `fake.js` stands in for the engine: a sine for
+  each phrase, no download. `run.js curves lyrics` runs the files with these words in their names.
+- `node tests/studio/voice.js`, then `node tests/studio/real.js`: the page with the real engine and voice.
