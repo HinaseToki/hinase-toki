@@ -595,8 +595,8 @@ function play() {
   startOrSing();
 }
 function intoLoop() { if (loop.on && loop.b - loop.a > 1e-3 && (playhead < loop.a - 1e-6 || playhead >= loop.b - 1e-6)) playhead = playFrom = loop.a; }
-const pastWords = () => { if (/^재생(을 취소했습니다\.| 위치: )/.test($("statusText").textContent)) status(busy && !downloading && job.intent !== "export" ? "합성 중" : ""); }; // what they say has passed
-function startOrSing() { pastWords(); if (!playSpan) intoLoop(); if (fresh()) startPlayback(playSpan, true); else render("play"); }
+const pastWords = () => { if (/^재생(을 취소했습니다\.| 위치: )/.test($("statusText").textContent)) status(busy && !downloading && /^(play|render)$/.test(job.intent) ? "합성 중" : ""); }; // what they say has passed
+function startOrSing() { if (!playSpan) intoLoop(); if (fresh()) startPlayback(playSpan, true); else render("play"); pastWords(); } // last: by then it is known whether the sing under way is for this play
 function playRange(a, b) { // the selection, a phrase or the last edit, once
   const back = playSpan && (playing || pending === "play") ? playFrom : playhead; // where the playhead goes back to: not into the preview before this one
   if (playing) pause(); audio(); follow = true; stalled = rewind = false; playFrom = back; playhead = Math.max(0, a); playSpan = { a: playhead, b }; draw(); startOrSing();
@@ -1198,7 +1198,7 @@ $("roll").addEventListener("pointerleave", () => { if (!drag && (hoverTone !== n
 $("roll").addEventListener("dblclick", (e) => { const p = at(e), hit = p.x >= KEYS && p.y >= RULER && tool !== "bend" && noteAt(p.beat, p.tone); if (hit) editLyric(hit); });
 $("rollWrap").addEventListener("scroll", () => {
   placeLyric(); if (playing && $("rollWrap").scrollLeft === selfX) return; // the playhead's own gliding: drawn with it
-  if (playing) { const x = playhead * ppb - $("rollWrap").scrollLeft; follow = x > 0 && x < $("rollWrap").clientWidth - KEYS && !drag; }
+  if (playing) { const x = playhead * ppb - $("rollWrap").scrollLeft; follow = x >= 0 && x < $("rollWrap").clientWidth - KEYS && !drag; }
   draw();
 });
 
@@ -2000,8 +2000,8 @@ function buildLanes() {
   });
   $("expr").setAttribute("aria-labelledby", "lane-" + lane);
 }
-function seekTo(beat) { // by the keyboard: the playhead, kept in view and told
-  const b = clamp(beat, 0, songBeats()), w = $("rollWrap"), x = b * ppb; seek(b); if (x < w.scrollLeft || x > w.scrollLeft + w.clientWidth - beside() - KEYS - 20) w.scrollLeft = Math.max(0, x - 80); status(`재생 위치: ${position(b)}`);
+function seekTo(beat) { // by the keyboard: the playhead, kept in view and told; a loop that plays has its own start
+  seek(clamp(beat, 0, songBeats())); const b = playhead, w = $("rollWrap"), x = b * ppb; if (x < w.scrollLeft || x > w.scrollLeft + w.clientWidth - beside() - KEYS - 20) w.scrollLeft = Math.max(0, x - 80); status(`재생 위치: ${position(b)}`);
 }
 function toggle(id) { if (!full && id !== "showBacking") { setMode(true); $(id).checked = true; } else $(id).checked = !$(id).checked; $(id).dispatchEvent(new Event("change")); }
 const menuOpen = buildMenus(), EDITOR = new Set(["rollWrap", "roll", "expr", "overview", "phonemes"]);

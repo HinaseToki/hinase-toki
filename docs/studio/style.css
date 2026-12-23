@@ -180,6 +180,6 @@ body.dropping #dropHint { display: grid; }
 #dlgBody:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--accent2); }
 ::placeholder { color: var(--muted); opacity: 1; }
 @media (forced-colors: active) { /* a contrast theme takes the backgrounds away: what is on or chosen keeps one */
-  :is([aria-pressed=true], [aria-selected=true]) { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border-color: Highlight !important; }
+  :is([aria-pressed=true], [aria-selected=true]):not(#_#_) { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border-color: Highlight !important; }
   #progress { border: 1px solid CanvasText; height: 6px; } #progress > i { forced-color-adjust: none; background: Highlight; }
 }
