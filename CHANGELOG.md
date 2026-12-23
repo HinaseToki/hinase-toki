@@ -4,6 +4,14 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [17.3] - 2026-12-23
+
+17.2 is on GitHub but was never on PyPI (a release candidate of NumPy that a development tool pulled in stopped its
+checks): coming from 17.0, this release also brings what 17.2 and 17.1 list below, above all **the new default
+voice, Toki 1.6** (`--voice toki-1.5` keeps the old one).
+
+**Eight ways of singing as full styles, only when asked for** (`--feel shout@2`): set by measurement, not yet by ear.
+
 Apart from what Sound changes lists below (`toki song` and `toki cover`; a voice that takes tension, Toki 1.6),
 no sound changes: with `toki sing`, `toki render` and `toki bake` on Toki 1.5 every score sings as in 17.2.
 
