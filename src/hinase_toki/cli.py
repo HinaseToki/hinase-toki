@@ -11,6 +11,9 @@
     toki style check song.ust --feel shout@2                             plain against the style, measured
     toki sing song.ust --feel plain -o vocal.wav                         the voice alone, as before 17.0
     toki sing song.ust --breaths none -o vocal.wav                       no breath sounds (auto, few, none, score)
+    toki sing song.ust --tune hard -o vocal.wav                          sung, then autotuned onto the score
+    toki tune vocal.wav --score song.ust -o tuned.wav                    any recording of one voice, autotuned
+    toki tune vocal.wav --key Dm --mode hard -o tuned.wav                onto a key's notes (default: the key it fits)
     toki tracks song.mid                                                 its tracks, and the one that is sung
     toki render song.ustx -o vocal.wav [--workers 2]                     a .toki.yaml or OpenUtau project
     toki bake score.txt -o baked.ustx [--lyrics ...] [--no-rules]        the engine's singing written for OpenUtau
@@ -49,6 +52,7 @@ BREATHS_HELP = (
     "where she breathes: auto (before each phrase and in its rests, the default), few (only in rests of 0.6 s or "
     "more), none (no breath sounds) or score (only the breaths the score writes, AP)"
 )
+TUNE_MODES = ("natural", "pop", "hard")  # hinase_toki.tune.MODES
 OLD_BREATHS = {"keep": "auto", "normal": "auto"}  # toki sing's earlier names (17.1 and before)
 SONG_HELP = """song making (pip install "hinase-toki[song]"), each with its own --help:
   toki cover song.mid|main.ust     a finished song from the file you have (writes the song folder, runs it)
@@ -125,6 +129,11 @@ def _parser() -> argparse.ArgumentParser:
         help="a breath the score writes (AP) shorter than this many seconds is a rest; it does not stop the breaths "
         "--breaths auto and few take in the rests ([song])",
     )  # fmt: skip
+    s.add_argument(
+        "--tune", nargs="?", const="natural", choices=TUNE_MODES, metavar="|".join(TUNE_MODES),
+        help="autotune the take onto the score's notes: natural (when no mode is named; slides and vibrato stay), pop "
+        "or hard (the robotic effect); see toki tune",
+    )  # fmt: skip
     s.add_argument("--json", action="store_true", help="print a JSON summary")
     s.add_argument("--workers", type=int, default=1, help="phrases sung side by side (the same song, sooner)")
     s.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no progress on stderr")
@@ -189,6 +198,7 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--track", type=int, help="a .mid's melody track or a .ustx's track (default: as toki sing)")
     c.add_argument("--json", action="store_true", help="print the result as JSON")
     c.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS, help="no notes on stderr")
+    _tune_parser(sub)
     t = sub.add_parser("tracks", help="a MIDI file's tracks and the one sung by default")
     t.add_argument("midi", type=Path)
     t.add_argument("--json", action="store_true", help="print the tracks as JSON")
@@ -196,6 +206,36 @@ def _parser() -> argparse.ArgumentParser:
     d = sub.add_parser("download", help="download a voice into the cache")
     d.add_argument("name")
     return ap
+
+
+def _tune_parser(sub: Any) -> None:
+    u = sub.add_parser(
+        "tune",
+        help="autotune a recording of one voice",
+        description="Puts the notes of a sung recording (Toki's or a person's, one voice without a band) right: onto "
+        "a score, or onto the notes of a key. The voice's colour stays, and so does what has no pitch.",
+        epilog="examples: toki tune vocal.wav --score song.ust -o tuned.wav\n"
+        "          toki tune vocal.wav --key Dm --mode hard -o tuned.wav\n"
+        "every setting: docs/autotune.md",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    u.add_argument("vocal", type=Path, help="a .wav (16, 24 or 32 bit PCM)")
+    u.add_argument("-o", "--out", type=Path, required=True, help="output .wav")
+    onto = u.add_mutually_exclusive_group()
+    onto.add_argument("--score", type=Path, help="the notes meant: any score toki sing reads")
+    onto.add_argument("--key", help='"D minor", Dm, F#, chromatic or auto (default: auto, the key it fits best)')
+    u.add_argument(
+        "--mode", choices=TUNE_MODES, default="natural",
+        help="natural (default: slides and vibrato stay), pop (quicker, half the vibrato) or hard (the robotic effect)",
+    )  # fmt: skip
+    u.add_argument("--amount", type=float, help="0..1: how far each note is moved (1: all the way)")
+    u.add_argument("--speed", type=float, metavar="MS", help="how long the voice's own way into a note stays (0: none)")
+    u.add_argument("--vibrato", type=float, help="0..1: how much of the vibrato stays")
+    u.add_argument("--offset", default="0", metavar="S|auto", help="the recording's time (s) of the score's start (0)")
+    u.add_argument("--tempo", type=float, help="beats per minute (default: the score's)")
+    u.add_argument("--track", type=int, help="a .mid's melody track or a .ustx's track (default: as toki sing)")
+    u.add_argument("--a4", type=float, default=440.0, metavar="HZ", help="the pitch of A4 (440)")
+    u.add_argument("--json", action="store_true", help="print the report as JSON, with every note")
 
 
 def _breaths(text: str) -> str:
@@ -347,6 +387,9 @@ def _sing(a: argparse.Namespace) -> int:
             song = audit.mend(voice, song, score, seeds=[1001 + 1000 * i for i in range(a.mend)], log=say)
         if a.quiet_rests:
             song = dataclasses.replace(song, audio=audit.quiet_rests(song.audio, score, song.sample_rate))
+    tuned = None
+    if a.tune:
+        song, tuned = _tune_song(a, song, score, say)
     out = song.save(a.out)
     if a.json:
         summary = {
@@ -359,8 +402,62 @@ def _sing(a: argparse.Namespace) -> int:
             **({"explain": str(explained)} if explained else {}),
             **({"reused": reused} if reused is not None else {}),
             **({"refine": refined} if refined else {}),
+            **({"tune": tuned} if tuned else {}),
         }
         print(json.dumps(summary))
+    return 0
+
+
+def _tune_song(a: argparse.Namespace, song: Any, score: Any, say: Any) -> tuple[Any, dict[str, Any]]:
+    """toki sing --tune: (the song put onto its score, the report)."""
+    import dataclasses
+
+    from . import tune
+
+    got = tune.tune(song.audio, song.sample_rate, score=score, mode=a.tune)
+    if say:
+        say(_tune_line(got.report))
+    return dataclasses.replace(song, audio=got.audio.astype(song.audio.dtype)), got.report
+
+
+def _tune_line(r: dict[str, Any]) -> str:
+    onto = f"key {r['key']}" if "key" in r else "the score"
+    if not r["notes"]:
+        return f"tune: nothing sung on a pitch was found ({onto})"
+    off = "" if r["cents_before"] is None else f", off by {r['cents_before']} cents before, {r['cents_after']} now"
+    left = f"; {r['left']} too far from the note meant, left as sung" if r["left"] else ""
+    return f"tune: {r['notes']} notes onto {onto} ({r['mode']}){off}{left}"
+
+
+def _tune(a: argparse.Namespace) -> int:
+    from . import tune
+    from ._audio import read_wav_channels
+
+    if a.out.exists() and a.out.samefile(a.vocal):
+        raise ScoreError(f"{a.out}: is the recording itself (give another name)")
+    try:
+        offset: float | str = a.offset if a.offset == "auto" else float(a.offset)
+    except ValueError:
+        raise ScoreError(f"--offset: {a.offset!r} (seconds, or auto)") from None
+    if a.score is None and (a.tempo is not None or a.track is not None or offset != 0):
+        raise ScoreError("--tempo, --track and --offset are about a score: give --score too")
+    score = None
+    if a.score is not None:
+        score = _read(a.score, None, a.track)
+        if a.tempo is not None:
+            tempo = type(score)([], a.tempo).tempo
+            score = score._with(list(score))
+            score.tempo = tempo
+    y, sr = read_wav_channels(a.vocal)
+    got = tune.tune(
+        y, sr, score=score, key=a.key, mode=a.mode, amount=a.amount, speed=a.speed, vibrato=a.vibrato, offset=offset,
+        a4=a.a4,
+    )  # fmt: skip
+    out = got.save(a.out)
+    if a.json:
+        print(json.dumps({"out": str(out), **got.report, "each": got.notes}, ensure_ascii=False))
+    else:
+        print(_tune_line(got.report))
     return 0
 
 
@@ -584,7 +681,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--keep-score writes the score as --refine mended it: give --refine too")
     logging.basicConfig(level=logging.WARNING if a.quiet else logging.INFO, format="%(message)s")
     try:
-        if a.cmd in ("sing", "render", "bake"):
+        if a.cmd in ("sing", "render", "bake", "tune"):
             _check_out(a.out)
         if a.cmd == "sing":
             return _sing(a)
@@ -596,6 +693,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _tracks(a)
         if a.cmd == "style":
             return _style(a)
+        if a.cmd == "tune":
+            return _tune(a)
         if a.cmd == "voices":
             return _voices()
         return _download(a.name)

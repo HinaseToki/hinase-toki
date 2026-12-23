@@ -4,6 +4,18 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+Sound changes: none. Nothing is autotuned unless it is asked for.
+
+### Added
+- **Autotune** (`hinase_toki.tune`, docs/autotune.md; numpy only): `toki tune vocal.wav -o tuned.wav` puts the notes
+  of any recording of one voice right, a person's or Toki's: onto a score (`--score`, in any octave, its place in the
+  recording found with `--offset auto`) or onto a key (`--key Dm`; without one, the key the recording fits best).
+  `--mode natural` (default) moves each note and keeps its slides and vibrato, `pop` is quicker and keeps half the
+  vibrato, `hard` is the robotic effect; `--amount`, `--speed` and `--vibrato` set each by itself. The voice's colour
+  stays (each period is moved as it was sung), and breath, consonants without a pitch and notes already in tune are
+  the same samples. A note sung more than 3.5 semitones from the one meant is left, and counted in the report.
+- `toki sing --tune [natural|pop|hard]`: the take autotuned onto its own score.
+
 ## [17.3] - 2026-12-23
 
 17.2 is on GitHub but was never on PyPI (a release candidate of NumPy that a development tool pulled in stopped its

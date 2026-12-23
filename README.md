@@ -71,6 +71,15 @@ shout, scream: made from the sung vowel, the consonants untouched; scream is an 
 expression is never replaced. In Python: `voice.sing(score, feel="husky:0.5")`, `feel="plain"`,
 `toki.load("latest", feel="plain")`. **[docs/performance.md](docs/performance.md)** is the manual.
 
+## Autotune
+
+    toki tune vocal.wav --score song.ust -o tuned.wav            # any recording of one voice, onto a score
+    toki tune vocal.wav --key "D minor" --mode hard -o tuned.wav # onto a key; hard: the robotic effect
+    toki sing song.ust --tune -o vocal.wav                       # Toki's own take
+
+Each note is moved onto its pitch, and the voice's colour, slides and vibrato stay (`--mode natural`). No score and no
+key: the key the recording fits best. **[docs/autotune.md](docs/autotune.md)** has every setting and what it cannot do.
+
 ## Editing
 
 ```python
