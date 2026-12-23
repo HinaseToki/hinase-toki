@@ -818,7 +818,7 @@ function drawRoll() {
     g.lineWidth = 3; g.strokeStyle = bad ? css("--bad") : sel ? css("--noteSel") : css("--note"); g.strokeText(text, x + 6, y + KEY_H / 2 + 0.5); // a halo, so the pitch line never crosses a letter
     g.fillStyle = bad ? "#fff" : sel ? css("--noteSelText") : css("--noteText"); g.fillText(text, x + 6, y + KEY_H / 2 + 0.5); g.restore();
   }
-  g.lineWidth = 1;
+  g.lineWidth = 1; drawVib(g);
   if (hoverAt && !drag && tool === "knife") { const n = noteAt(hoverAt.beat, hoverAt.tone), c = snap(hoverAt.beat, hoverAt.free); if (n && c > n.start + 1e-6 && c < n.start + n.len - 1e-6) { g.strokeStyle = css("--text"); g.lineWidth = 2; line(g, xOf(c), yOf(n.tone) - 3, xOf(c), yOf(n.tone) + KEY_H + 3); g.lineWidth = 1; } }
   if (drag && drag.kind === "marquee") {
     const x = xOf(Math.min(drag.b0, drag.b1)), y = RULER + Math.min(drag.y0, drag.y1) - ST, mw = Math.abs(drag.b1 - drag.b0) * ppb, mh = Math.abs(drag.y1 - drag.y0);
@@ -831,6 +831,7 @@ function drawRoll() {
   } else if (hoverAt && (tool === "bend" || (drag && drag.kind === "bend"))) {
     const q = pitchAt(hoverAt.beat); if (q) { const t = Math.round(q[0]), c = Math.round((q[0] - t) * 100); label(g, `${toneName(t)} ${c >= 0 ? "+" : "−"}${Math.abs(c)} cent${q[2] ? "" : " (수정 전)"}`, hoverAt.x + 14, hoverAt.y - 18, w, h); }
   }
+  if (drag && drag.kind === "vib" ? drag.did : hoverAt && !drag) { const B = vibBox(), key = B && (drag ? drag.key : vibAt(hoverAt)); if (key) label(g, vibText(B, key), hoverAt.x + 14, hoverAt.y - 18, w, h); }
   drawRuler(g, w); drawKeys(g, h, first, last);
 }
 function drawRuler(g, w) { // bars numbered, beats ticked, the loop, and under them how far the singing is
@@ -1041,7 +1042,7 @@ function touchView() { const v = [...touches.values()], x = v.reduce((s, q) => s
 function abandonDrag() { // a second finger, or Escape: what the drag did so far is taken back
   const d = drag; drag = null; clearTimeout(holdTimer); if (d && d.kind === "loop") { Object.assign(loop, d.was); syncLoop(); } if (d && d.before) restore(d.before); else if (d && d.did && undo.length) { const kept = redoWas, s = undo.pop(); restore(s); redo = kept; syncUndo(); }
 }
-let holdTimer = 0, lastMove = null, pressed = null; // pressed: where the drag began
+let holdTimer = 0, lastMove = null, pressed = null, vibHot = null; // pressed: where the drag began
 function eraseAt(p) { const hit = noteAt(p.beat, p.tone); if (!hit) return; if (!drag.did) { remember(); drag.did = true; } edited(hit.start); removeNotes(new Set([hit.id])); changed(); }
 function beginNote(p) {
   remember();
@@ -1067,7 +1068,7 @@ $("roll").addEventListener("pointerdown", (e) => {
   }
   if (p.x < KEYS) { beep(p.tone); return; }
   if (p.tone > TOP || p.tone < BOTTOM) return;
-  const hit = noteAt(p.beat, p.tone);
+  const hit = noteAt(p.beat, p.tone), grip = vibAt(p, touch); if (grip) return beginVib(p, grip, e);
   if (tool === "bend") return beginBend(p, e.button === 2);
   if (e.button === 2) { // right button: delete with the pen and the eraser (OpenUtau's pen-plus), nothing else
     if (tool === "pen" || tool === "eraser") { drag = { kind: "erase", did: false, last: p }; eraseAt(p); } return;
@@ -1120,6 +1121,7 @@ function dragMove(e) { // also called while the view scrolls under a pointer hel
     for (let i = 1; i <= k; i++) eraseAt({ beat: q.beat + ((p.beat - q.beat) * i) / k, tone: Math.ceil(q.fine + ((p.fine - q.fine) * i) / k - 0.5 - NEAR) });
   }
   else if (drag.kind === "bend") bendTo(p);
+  else if (drag.kind === "vib") vibTo(p);
   else if (drag.kind === "new") {
     const n = drag.note, tone = clamp(p.tone, BOTTOM, TOP), g = gridStep(); drag.at = p;
     const len = p.free || !snapDiv() ? Math.max(STEP, tick(p.beat - n.start)) : Math.max(g, Math.ceil((p.beat - n.start) * snapDiv() - NEAR) / snapDiv());
@@ -1164,9 +1166,9 @@ $("roll").addEventListener("pointermove", (e) => {
   lastMove = e;
   if (drag) { dragMove(e); if (!edgeRaf) edgeRaf = requestAnimationFrame(edgeScroll); return; }
   const p = at(e), over = p.x >= KEYS && p.y >= RULER, tone = p.y >= RULER && p.tone <= TOP && p.tone >= BOTTOM ? p.tone : null, hit = over ? noteAt(p.beat, p.tone) : null;
-  const stir = tone !== hoverTone || tool === "knife" || tool === "bend" || tool === "eraser"; hoverTone = tone; hoverAt = over ? p : null;
+  const grip = over && vibAt(p), stir = grip !== vibHot || !!grip || tone !== hoverTone || tool === "knife" || tool === "bend" || tool === "eraser"; hoverTone = tone; hoverAt = over ? p : null; vibHot = grip;
   const edge = hit && (tool === "select" || tool === "pen") && atEdge(hit, p.beat, false) !== "move";
-  const cursor = p.y < RULER && p.x >= KEYS ? "col-resize" : !over ? "pointer" : tool === "eraser" ? "var(--eraser)" : tool === "knife" ? (hit ? "crosshair" : "default") : tool === "bend" ? "crosshair" : edge ? "ew-resize" : hit ? "move" : tool === "pen" ? "var(--pencil)" : "default";
+  const cursor = p.y < RULER && p.x >= KEYS ? "col-resize" : !over ? "pointer" : grip ? { on: "pointer", vib: "ns-resize" }[grip] || "ew-resize" : tool === "eraser" ? "var(--eraser)" : tool === "knife" ? (hit ? "crosshair" : "default") : tool === "bend" ? "crosshair" : edge ? "ew-resize" : hit ? "move" : tool === "pen" ? "var(--pencil)" : "default";
   if ($("roll").style.cursor !== cursor) $("roll").style.cursor = cursor;
   const tip = !hit ? "" : unread(hit) ? WHY_UNREAD(hit.lyric) : [hit.expr || hit.ph_len ? describe(hit) : "", sung && sung.whispered.has(hit.id) && sameNotes(sung) ? "모음 무성화" : ""].filter(Boolean).join("\n");
   if ($("roll").title !== tip) $("roll").title = tip;
@@ -1189,6 +1191,7 @@ function endDrag(e) {
   else if (d.kind === "new") { coachStep(0); const gone = trimAround(new Set([d.note.id])); const cut = [...shortened]; changed(); lastDrawn = d.note.id; status(gone ? `겹친 음표 ${gone}개를 새 음표로 바꿨습니다.` : cut.length ? `겹친 음표 "${cut[0].lyric}"의 길이를 ${+(cut[0].len / beatUnit()).toFixed(3)}박으로 줄였습니다.` : touchy ? "가사: 음표를 한 번 더 누르기" : "가사: 더블클릭 또는 Enter"); }
   else if (d.kind === "marquee" && selected.size) announce(byTime().find((n) => selected.has(n.id)));
   else if (d.kind === "bend") endBend(d);
+  else if (d.kind === "vib") { if (d.did) { if (same(undo[undo.length - 1], snapshot())) { forget(); version++; } edited(d.note.start); changed(); status(vibText({ v: vibOf(d.note) }, d.key)); } }
   else if (d.was) {
     if (!d.did) { if (e && e.type === "pointerup") { if (d.again) editLyric(d.again, true); else if (d.was.length > 1) { selected = new Set([d.was[0].n.id]); announce(d.was[0].n); } } return draw(); } // touch: a second tap on a note opens its lyric
     if (d.copy && !d.db && !d.dt) { drag = d; abandonDrag(); return draw(); } // Alt+drag there and back: no copy
@@ -1231,6 +1234,61 @@ function bendTo(p) {
 function endBend(d) {
   if (proj.curves.pitch && !Object.keys(proj.curves.pitch).length) delete proj.curves.pitch; curvesVersion++;
   if (same(d.before, snapshot())) return; remember(d.before); edited((d.last ? d.last.i : 0) * STEP); changed("pitch"); status(d.erase ? "피치 편집을 지웠습니다." : "피치를 수정했습니다.");
+}
+
+// ---- vibrato on the picked note: its shape under the note, with a handle for each of the engine's own fields
+const VIB_IN = 0.35, VIB_OUT = 0.12, VIB_RATE = 5.3; // what the engine takes where a note does not say (hinase_toki._pitch)
+function vibOf(n) {
+  const e = n.expr || {}, dur = secs(n.len), late = Math.min(e.vib_delay ?? Math.min(0.28, dur * 0.3), dur);
+  return { dur, late, depth: e.vib || 0, rate: e.vib_rate ?? VIB_RATE, up: Math.min(e.vib_in ?? VIB_IN, dur - late), down: Math.min(e.vib_out ?? VIB_OUT, dur - late) };
+}
+function vibBox() { // where it is on the screen: under the note, over it where the view ends; null where there is none to show
+  if (!full || selected.size !== 1 || editing !== null || !/^(select|pen)$/.test(tool) || (drag && drag.kind !== "vib")) return null;
+  const n = byId([...selected][0]), r = n && readingOf(n); if (!n || n.len * ppb < 28 || (r && !r.length)) return null;
+  const v = vibOf(n), below = drag ? drag.below : yOf(n.tone) + KEY_H + 80 < VH, s = below ? 1 : -1, edge = yOf(n.tone) + (below ? KEY_H : 0), x = (t) => xOf(n.start + (n.len * t) / v.dur), top = edge + s * 19, foot = top + s * (10 + v.depth * 36), out = [["on", x(v.dur) - 11, edge + s * 9]];
+  if (v.depth && x(v.dur) - x(v.late) >= 48) { // the speed's handle is at the end of the wave nearest to the middle, so it goes along with the wave
+    const k = drag ? drag.waves : Math.max(1, Math.round(((v.dur - v.late) * v.rate) / 2)), t = v.late + k / v.rate;
+    out.push(["vib_delay", x(v.late), top], ["vib_in", x(v.late + v.up), foot], ["vib_out", x(v.dur - v.down), foot], ["vib", x((v.late + v.up + v.dur - v.down) / 2), foot]); if (t < v.dur) out.push(["vib_rate", x(t), top, k]);
+  }
+  return { n, v, s, x, top, foot, spots: out };
+}
+function vibAt(p, touch) { // the handle under the pointer; never beside the note, where the next one may be
+  const B = p.y > RULER && p.x > KEYS && vibBox(); if (!B || p.x < B.x(0) - 5 || p.x > B.x(B.v.dur) + 5) return null;
+  let best = null, near = touch ? 18 : 8; for (const [key, x, y] of B.spots) { const d = Math.hypot(p.x - x, p.y - y); if (d <= near) { near = d; best = key; } } return best;
+}
+const vibText = ({ v }, key) => (key === "on" ? (v.depth ? "비브라토 끄기" : "비브라토 켜기") : { vib: `비브라토 크기 ${+v.depth.toFixed(2)}반음`, vib_rate: `속도 ${+v.rate.toFixed(1)} Hz`, vib_delay: `시작 ${v.late.toFixed(2)}초 뒤`, vib_in: `페이드 인 ${v.up.toFixed(2)}초`, vib_out: `페이드 아웃 ${v.down.toFixed(2)}초` }[key]);
+function drawVib(g) {
+  const B = vibBox(); if (!B) return; const { v, x, top, foot, spots } = B, env = (t) => clamp((t - v.late) / Math.max(v.up, 1e-3), 0, 1) * clamp((v.dur - t) / Math.max(v.down, 1e-3), 0, 1), hot = drag ? drag.key : hoverAt && vibAt(hoverAt);
+  g.save(); g.beginPath(); g.rect(KEYS, RULER, VW, VH); g.clip(); g.lineJoin = "round";
+  if (v.depth) {
+    const a = x(v.late), b = x(v.dur), half = (foot - top) / 2, wave = (f) => { for (let q = a; q <= b; q += 1) f(q, ((q - x(0)) / (b - x(0))) * v.dur); };
+    g.beginPath(); g.moveTo(a, top); wave((q, t) => g.lineTo(q, top + env(t) * (foot - top))); g.lineTo(b, top); g.closePath(); g.fillStyle = css("--panel"); g.globalAlpha = 0.85; g.fill(); g.globalAlpha = 1; g.strokeStyle = css("--muted"); g.stroke();
+    g.beginPath(); wave((q, t) => { const e = env(t), y = top + e * (half - Math.abs(half) * Math.sin(2 * Math.PI * v.rate * (t - v.late))); q === a ? g.moveTo(q, y) : g.lineTo(q, y); }); g.strokeStyle = css("--pitch"); g.lineWidth = 1.5; g.stroke(); g.lineWidth = 1;
+  }
+  for (const [key, px0, y] of spots) {
+    g.fillStyle = key === hot ? css("--text") : css("--panel"); g.strokeStyle = css("--text"); g.beginPath();
+    if (key === "on") { g.globalAlpha = v.depth || hot === "on" ? 1 : 0.65; g.roundRect(px0 - 9, y - 6, 18, 12, 3); g.fillStyle = v.depth ? css("--accent") : css("--panel"); g.fill(); g.stroke(); g.beginPath(); for (let i = -6; i <= 6; i++) g.lineTo(px0 + i, y - 2.5 * Math.sin((i * Math.PI) / 4)); g.strokeStyle = v.depth ? "#fff" : css("--text"); g.stroke(); g.globalAlpha = 1; continue; }
+    if (key === "vib" || key === "vib_rate") g.roundRect(px0 - 6, y - 3, 12, 6, 3); else g.arc(px0, y, 4, 0, 7); g.fill(); g.stroke();
+  }
+  g.restore();
+}
+function vibSwitch(n) { // on: as deep as the panel's slider begins, in the shape the note had; the fades never longer than the note
+  const on = !(n.expr && n.expr.vib); remember(); setExpr(n, "vib", on ? 0.3 : 0); if (on) vibFit(n); edited(n.start); changed(); status(on ? "비브라토를 켰습니다." : "비브라토를 껐습니다.");
+}
+function vibFit(n, keep = "") { // the fades together no longer than the vibrato; keep: the one under the hand
+  const v = vibOf(n), e = n.expr, L = v.dur - v.late, up = e.vib_in ?? VIB_IN, down = e.vib_out ?? VIB_OUT; if (up + down <= L + 1e-6) return; const put = (k, x) => { e[k] = Math.max(0.01, Math.floor(x * 100 + 1e-6) / 100); };
+  if (keep === "vib_in") put("vib_out", L - up); else if (keep === "vib_out") put("vib_in", L - down); else { put("vib_in", (L * up) / (up + down)); put("vib_out", (L * down) / (up + down)); }
+}
+function vibAuto(n) { if (!n.expr || !Object.keys(n.expr).some((k) => /^vib/.test(k))) return status("비브라토: 자동"); remember(); for (const k of Object.keys(n.expr)) if (/^vib/.test(k)) setExpr(n, k, null); edited(n.start); changed(); status("비브라토: 자동"); }
+function beginVib(p, key, e) {
+  const B = vibBox(), { n, v } = B; if (e.button === 2) return vibAuto(n); if (e.button) return; if (key === "on") return vibSwitch(n);
+  drag = { kind: "vib", key, note: n, v, below: B.s > 0, x: p.x, y: p.y, did: false, expr: { ...n.expr }, waves: (B.spots.find((q) => q[0] === "vib_rate") || [])[3] || 1 }; draw();
+}
+function vibTo(p) {
+  const { key, note: n, v } = drag, dt = ((p.x - drag.x) / ppb / n.len) * v.dur, L = v.dur - v.late, two = (x) => +x.toFixed(2); if (!drag.did) { if (Math.hypot(p.x - drag.x, p.y - drag.y) < 2) return; remember(); drag.did = true; }
+  const to = { vib: () => clamp(two(v.depth + ((p.y - drag.y) * (drag.below ? 1 : -1)) / 36), 0.05, PROP.vib.max), vib_rate: () => clamp(+(drag.waves / Math.max(0.01, drag.waves / v.rate + dt)).toFixed(1), PROP.vib_rate.min, PROP.vib_rate.max),
+    vib_delay: () => two(clamp(v.late + dt, 0, Math.min(PROP.vib_delay.max, v.dur - 0.1))), vib_in: () => two(clamp(v.up + dt, 0.01, L - 0.01)), vib_out: () => two(clamp(v.down - dt, 0.01, L - 0.01)) }[key]();
+  n.expr = { ...drag.expr, [key]: to }; if (/^vib_(delay|in|out)$/.test(key)) vibFit(n, key); changed();
 }
 
 // ---- zoom
