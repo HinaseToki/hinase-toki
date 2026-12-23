@@ -14,6 +14,10 @@ Sound changes: none by default. Nothing is autotuned unless it is asked for; `--
   vibrato, `hard` is the robotic effect; `--amount`, `--speed` and `--vibrato` set each by itself. The voice's colour
   stays (each period is moved as it was sung), and breath, consonants without a pitch and notes already in tune are
   the same samples. A note sung more than 3.5 semitones from the one meant is left, and counted in the report.
+- **A ninth way of singing, `exact`** (`--feel exact`; docs/performance.md, "Exact"): the line as it is written, not as a
+  person would bend it. Notes start on the beat, the pitch steps from note to note without a slide or a vibrato, every
+  syllable is voiced, held vowels keep their level and r, n and m are a light tap. It was set by listening on one song
+  with Toki 1.6. It is never chosen by itself. A note may ask for it alone (`exact`, 0..1).
 - `toki sing --tune [natural|pop|hard]`: the take autotuned onto its own score.
 
 ### Fixed

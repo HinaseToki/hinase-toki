@@ -80,7 +80,7 @@ is at or after the score's end, and when the score has no sung note (a UST of on
 Not written, and named in the warning: the other expression (`ten`, `voi`, `rough`, `rough_type`, `cents`,
 `high`, `center`, `vs`, `flat`, `expr`, `fit`, `tilt`, `art`, the tone keys `pres`, `pres_hz`, `press`, `asp`,
 `sib`, the pitch gestures `kobushi`, `kobushi_n`, `flip`, `ovs`, `drop`, `drop_ms`, the vibrato's shape `vib_grow`,
-`vib_ramp`, `vib_at`, and `lvib`, `on`, `rough_len`, a style's `keep` and `rev`), phonemes and their lengths, curves, phrase seeds.
+`vib_ramp`, `vib_at`, and `lvib`, `on`, `rough_len`, a style's `keep` and `rev`, `exact`), phonemes and their lengths, curves, phrase seeds.
 A rest at the very end of a score is written but not read back (a UST's notes end where its last sung note does).
 A lyric that is phonemes (`k a cl`, how a `.ustx` carries a syllable its dictionary has no entry for) is written
 in kana (`かっ`), which a UST reader reads as the same sounds.

@@ -252,6 +252,36 @@ def sing_long(
     return p
 
 
+STEP_FRAMES = 4  # frames (46 ms) over which the pitch goes to the next note, there when that note's vowel starts
+OWN = 0.1  # how much of the voice's own movement on a note stays when it is sung exactly, and that at most
+OWN_MOST = 0.5  # semitones of it that are looked at
+
+
+def exact_notes(pitch: Array, frames: list[int], notes: list[Note]) -> Array:
+    """Pitch curve [1, n] (MIDI) of notes marked exact (0..1): straight on the note from its first frame, the way
+    from the note before in its last `STEP_FRAMES`; out of a rest the pitch is there before the note is. A scoop, a
+    vibrato or another gesture the note has is laid over it afterwards."""
+    p = np.array(pitch, dtype="float32", copy=True)
+    line = p[0].astype(float)
+    pos = 0
+    for i, (n, note) in enumerate(zip(frames, notes)):
+        a = pos
+        pos += n
+        share = float(np.clip(note.expr.get("exact", 0) or 0, 0, 1))
+        if note.midi is None or share <= 0:
+            continue
+        own = OWN * np.clip(p[0, a : a + n] - note.midi, -OWN_MOST, OWN_MOST)
+        line[a : a + n] += share * (note.midi + own - p[0, a : a + n])
+        if not i:
+            continue
+        k = min(STEP_FRAMES if notes[i - 1].midi is not None else 2 * STEP_FRAMES, frames[i - 1] // 2)
+        x = (np.arange(k) + 0.5) / max(k, 1)
+        up = share * (3 * x**2 - 2 * x**3 if notes[i - 1].midi is not None else np.minimum(1.0, 2 * x))
+        line[a - k : a] += up * (note.midi - line[a - k : a])
+    p[0] = line.astype("float32")
+    return p
+
+
 def _ease(x: Array) -> Array:
     eased: Array = np.square(1 - np.clip(x, 0, 1))
     return eased

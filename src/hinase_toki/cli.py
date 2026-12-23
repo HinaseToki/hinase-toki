@@ -112,8 +112,8 @@ def _parser() -> argparse.ArgumentParser:
     )  # fmt: skip
     s.add_argument(
         "--feel", metavar="NAME[:STRENGTH]",
-        help="how it is performed: close, lead, rock, bright, sweet, clear, husky or shout, with a strength 0..1 "
-        "(husky:0.5), as the fuller style of revision 2 with "
+        help="how it is performed: close, lead, rock, bright, sweet, clear, husky, shout or exact, with a strength "
+        "0..1 (husky:0.5), as the fuller style of revision 2 with "
         "@2 (shout@2, husky:0.5@2); plain: the voice alone; or a .feel.yaml file (default: chosen from the song)",
     )  # fmt: skip
     s.add_argument(

@@ -13,7 +13,7 @@ same takes, retakes, harmony, band, mix and report, and the folder is yours to e
 
 The song is performed (hinase_toki.perform: timing, entries, releases, vibrato, dynamics, a rough voice where
 singers put one), in a manner chosen from the song.  --feel names the manner (close, lead, rock, bright, sweet,
-clear, husky, shout, with a strength: husky:0.6), a .feel.yaml file with every detail, or plain: the voice alone, as
+clear, husky, shout, exact, with a strength: husky:0.6), a .feel.yaml file with every detail, or plain: the voice alone, as
 before 17.0.  It is written into song.yaml (feel: ...), and each run writes the choices it made to cover/feel.yaml.
 --mix names a mix (sweet, dry, bright, loud); --no-harmony leaves the second voice out.
 
@@ -295,7 +295,7 @@ def main() -> None:
     ap.add_argument(
         "--feel",
         metavar="NAME[:STRENGTH]",
-        help="how it is performed: a manner (close, lead, rock, bright, sweet, clear, husky, shout) with a strength "
+        help="how it is performed: a manner (close, lead, rock, bright, sweet, clear, husky, shout, exact) with a strength "
         "0..1, a .feel.yaml file, or plain (the voice alone); default: chosen from the song",
     )
     ap.add_argument("--mix", choices=("sweet", "dry", "bright", "loud"), help="a named mix (default: sweet)")

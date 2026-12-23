@@ -30,6 +30,8 @@ One entry (every block may be left out; the numbers are those at strength 1):
   options   the voice's options, where the caller left them alone: attack (s). A performed score keeps them
   tone      made after singing (hinase_toki._tone): pres, press, asp, sib (dB), pres_hz (Hz)
   slope     pres, press, asp: dB more for every dB a note is asked over the song's middle level, 2 dB at most
+  exact     0..1: sung exactly: the pitch straight on each note and stepping to the next, held vowels level, r, n
+            and m a light tap, and no short syllable whispered (hinase_toki._exact, _pitch.exact_notes)
   keep      0..1: how much of the loudness the tone changes stays (0: as loud as it was sung)
   level     range: x on the song's plan and on the lines' arcs; fit: how far a note's level is brought to what was
             asked (0..1); offset: dB; fade, fade_s: a line end's fade (dB) and its length (s); art: the least a
@@ -86,6 +88,7 @@ _BLOCKS: dict[str, Any] = {
     "tone": _TONE_RANGES,
     "slope": dict.fromkeys(("pres", "press", "asp"), (-1.0, 1.0)),
     "keep": _UNIT,
+    "exact": _UNIT,
     "level": {
         "range": (0.0, 2.0),
         "fit": _UNIT,
@@ -317,6 +320,28 @@ STYLES: dict[str, dict[str, Any]] = {
             _t("noise_rel", most=-2.0, control="asp"),
             _t("hnr", 2.0, control="asp"),
             # no more of them than plain has by itself; fewer is what it is for (planned: 0.05 either way)
+            _t("scoop_share", most=0.05, control="scoop"),
+        ],
+        guards={**_GUARDS, "cer": 0.0},
+    ),
+    "exact": dict(  # no manner of revision 1 has this name: `exact` alone is the style
+        base="clear",
+        about="on the beat and on the note: a step from pitch to pitch, every syllable voiced, no breath",
+        elements=dict(timing=0.0, entry=0.0, release=0.4, dynamics=0.6),
+        model=dict(br=-2.5, voi=0.0, ten=0.0, vel=1.0, vs=-0.04),
+        tone=dict(pres=1.5, press=1.0, asp=-4.0, sib=0.0),
+        slope=_SLOPE,
+        exact=1.0,
+        level=dict(range=0.55, fit=1.0, offset=0.0, fade=5.0, fade_s=0.06, art=1.0),
+        pitch=dict(drop=dict(share=0.0)),  # a line's end does not fall either
+        time=dict(late_mid=0.0),
+        parts=_PARTS,
+        mix=dict(ratio=2.0, follow=0.6),
+        targets=[
+            _t("vib_share", most=0.1, must=True, abs=True, control="vib"),
+            _t("onset_sd", most=10, abs=True, control="timing"),
+            _t("noise_rel", most=-2.0, control="asp"),
+            _t("hnr", 2.0, control="asp"),
             _t("scoop_share", most=0.05, control="scoop"),
         ],
         guards={**_GUARDS, "cer": 0.0},

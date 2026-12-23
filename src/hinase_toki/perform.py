@@ -61,7 +61,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from . import _limits, _rough, styles
+from . import _limits, _rough, rules, styles
 from ._score import CUT_PAUSE
 from .errors import ScoreError
 from .score import Curve, Note, Score
@@ -189,6 +189,7 @@ def manners() -> dict[str, str]:
         "clear": "every word plain: hardly any air, straight notes, almost on the grid",
         "husky": "a breathy, hoarse voice on every note",
         "shout": "sung out hard: the voice driven, bright, the top notes most",
+        "exact": "on the beat and on the note: straight steps, every syllable voiced (revision 2 only)",
     }
 
 
@@ -1346,7 +1347,12 @@ class _Engine:
         keep = float((self.style or {}).get("keep", 0.0))
         if keep and mine - {"sib"}:
             new["keep"] = keep
-        return {k: v for k, v in new.items() if k not in own and (v or k == "dyn")}
+        exact = round(float((self.style or {}).get("exact", 0.0)) * self.strength, 2)
+        if exact:
+            new["exact"] = exact
+            if self.rows[i].lyric in rules.DEVOICE:
+                new.setdefault("voi", 0.0)  # said: the devoice rule leaves it voiced
+        return {k: v for k, v in new.items() if k not in own and (v or k == "dyn" or (exact and k == "voi"))}
 
     def told(self, amount: float, dur: float) -> dict[str, float]:
         """What the model is told on a note of this length, as far as the voice takes it. A note of a quarter second

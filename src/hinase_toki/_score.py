@@ -71,6 +71,9 @@ EXPRESSION = (
     # engine's revision its note is finished in (2: tone, consonants, level against what was asked)
     "keep",
     "rev",
+    # sung exactly (0..1): the pitch straight on the note and stepping to the next (hinase_toki._pitch.exact_notes),
+    # held vowels level and r, n, m a light tap (hinase_toki._exact)
+    "exact",
 )
 LISTS = ("ph", "ph_len")  # a note's own phonemes, and their lengths (s; empty: the model's)
 WRITTEN = "written"  # in a file of a score sung in a style: `Note.written`, where the note is sung longer or shorter
