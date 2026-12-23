@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from . import _finish, _limits, _rough, _tone
+from . import _exact, _finish, _limits, _rough, _tone
 from ._audio import FT, Array
 from ._curves import (
     LEVEL_KEYS,
@@ -38,6 +38,7 @@ from ._pitch import (
     add_vibrato,
     center_notes,
     consonant_tails,
+    exact_notes,
     flatten_notes,
     gesture_pitch,
     lift_attacks,
@@ -479,6 +480,8 @@ class Voice:
             pitch = lift_attacks(pitch, nf, [n.midi for n in notes])
         if any("flat" in n.expr for n in notes):  # long notes held level (no slow sag), vibrato kept
             pitch = flatten_notes(pitch, nf, notes)
+        if any(n.expr.get("exact") for n in notes):  # straight on the note: what a note asks for comes after
+            pitch = exact_notes(pitch, nf, notes)
         if not o.hold_late:  # before vibrato and sing_long: hold limits the model's own
             pitch = steady_notes(pitch, nf, notes, o.attack, o.hold)  # fall, not their movement (2026-12-02)
         if o.vibrato or any("vib" in n.expr for n in notes):
@@ -532,6 +535,8 @@ class Voice:
             wav = finish(wav, plan.ph, plan.durs, plan.ph_note, plan.notes)
         gain = dynamics_gain(dyn[0])[: len(wav)]
         wav = wav * np.pad(gain, (0, len(wav) - len(gain)), constant_values=1.0)
+        if _exact.wanted(plan.notes):  # held vowels level, r and n a light tap: what the level has become by now
+            wav = _exact.apply(wav, plan.ph, plan.durs, plan.ph_note, plan.notes)
         rough = self.roughness(plan)
         if rough:  # after the level, before the gate: the vowels made rough, nothing else touched
             wav = _rough.apply(wav, f0[0], rough, seed=self.rough_seed()).astype(np.float32)

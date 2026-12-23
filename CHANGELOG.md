@@ -4,6 +4,37 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [17.4] - 2026-12-23
+
+**The default way of singing has changed**: `toki sing`, `toki cover`, `toki song` and `Voice.sing` now sing in the new
+style `exact` when none is named. `--feel auto` (`feel: auto`, `feel="auto"`) is what they did before.
+
+### Sound changes
+- Where no `feel` is given, a score is sung with `exact` and no longer in a manner chosen from the song: notes on the
+  beat, straight steps from pitch to pitch, every syllable voiced. To get the old sound back: `--feel auto` in `toki
+  sing` and `toki cover`, `feel: auto` in `song.yaml`, `feel="auto"` in Python. As before, a score that carries its own
+  expression is sung as written, a `.feel.yaml` file sings what it says, and `toki bake` writes the voice alone.
+- `toki bake --set ...` without `--feel` bakes `exact`, too.
+- `--devoice-top 0` now does what it says (see Fixed). Nothing is autotuned unless it is asked for.
+
+### Added
+- **Autotune** (`hinase_toki.tune`, docs/autotune.md; numpy only): `toki tune vocal.wav -o tuned.wav` puts the notes
+  of any recording of one voice right, a person's or Toki's: onto a score (`--score`, in any octave, its place in the
+  recording found with `--offset auto`) or onto a key (`--key Dm`; without one, the key the recording fits best).
+  `--mode natural` (default) moves each note and keeps its slides and vibrato, `pop` is quicker and keeps half the
+  vibrato, `hard` is the robotic effect; `--amount`, `--speed` and `--vibrato` set each by itself. The voice's colour
+  stays (each period is moved as it was sung), and breath, consonants without a pitch and notes already in tune are
+  the same samples. A note sung more than 3.5 semitones from the one meant is left, and counted in the report.
+- **A ninth way of singing, `exact`** (`--feel exact`; docs/performance.md, "Exact"): the line as it is written, not as a
+  person would bend it. Notes start on the beat, the pitch steps from note to note without a slide or a vibrato, every
+  syllable is voiced, held vowels keep their level and r, n and m are a light tap. It was set by listening on one song
+  with Toki 1.6. `auto` never chooses it. A note may ask for it alone (`exact`, 0..1).
+- `toki sing --tune [natural|pop|hard]`: the take autotuned onto its own score.
+
+### Fixed
+- `--devoice-top 0` (and `rules={"devoice_top": 0}`) keeps every short syllable voiced. The 0 was read as "off", which
+  whispers them at any pitch: the opposite.
+
 ## [17.3] - 2026-12-23
 
 17.2 is on GitHub but was never on PyPI (a release candidate of NumPy that a development tool pulled in stopped its

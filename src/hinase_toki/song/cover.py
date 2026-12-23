@@ -12,8 +12,8 @@ Toki sings them, the band's MIDI or recording, a song.yaml that says all of it) 
 same takes, retakes, harmony, band, mix and report, and the folder is yours to edit and run again.
 
 The song is performed (hinase_toki.perform: timing, entries, releases, vibrato, dynamics, a rough voice where
-singers put one), in a manner chosen from the song.  --feel names the manner (close, lead, rock, bright, sweet,
-clear, husky, shout, with a strength: husky:0.6), a .feel.yaml file with every detail, or plain: the voice alone, as
+singers put one), exactly as written (exact).  --feel names the manner (close, lead, rock, bright, sweet,
+clear, husky, shout, exact, with a strength: husky:0.6), a .feel.yaml file with every detail, or plain: the voice alone, as
 before 17.0.  It is written into song.yaml (feel: ...), and each run writes the choices it made to cover/feel.yaml.
 --mix names a mix (sweet, dry, bright, loud); --no-harmony leaves the second voice out.
 
@@ -150,7 +150,7 @@ def prepare(
     breaths: str = "none",
 ) -> Path:
     """Writes the song folder `out` and returns its song.yaml.  feel: how it is performed, written into song.yaml
-    (a manner, "manner:strength", a .feel.yaml file, "plain"; None: chosen from the song when it is run); mix: a
+    (a manner, "manner:strength", a .feel.yaml file, "plain"; None: exact); mix: a
     named mix; harmony=False: no second voice; breaths: where she breathes (none: as few breath sounds as can be,
     see the module's notes).  A backing that ends before the score does: only the notes it covers are written."""
     from .. import perform as pf
@@ -295,8 +295,8 @@ def main() -> None:
     ap.add_argument(
         "--feel",
         metavar="NAME[:STRENGTH]",
-        help="how it is performed: a manner (close, lead, rock, bright, sweet, clear, husky, shout) with a strength "
-        "0..1, a .feel.yaml file, or plain (the voice alone); default: chosen from the song",
+        help="how it is performed: a manner (close, lead, rock, bright, sweet, clear, husky, shout, exact) with a strength "
+        "0..1, a .feel.yaml file, or plain (the voice alone); auto: chosen from the song; default: exact",
     )
     ap.add_argument("--mix", choices=("sweet", "dry", "bright", "loud"), help="a named mix (default: sweet)")
     ap.add_argument("--no-harmony", action="store_true", help="no second voice under the choruses")

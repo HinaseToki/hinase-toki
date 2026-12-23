@@ -8,8 +8,8 @@ made from what it sang.
 
 You do not have to do anything to get it:
 
-    toki sing song.ust -o vocal.wav
-    toki cover song.ust --backing inst.mp3
+    toki sing song.ust -o vocal.wav --feel auto
+    toki cover song.ust --backing inst.mp3 --feel auto
 
 and it prints one line that says what it chose:
 
@@ -21,6 +21,13 @@ alone, sample for sample what it sang before.
 There are three levels. Each one overrides the one under it, and none is needed.
 
 ## Level 0: nothing given
+
+Since 17.4 a score is sung in the style [`exact`](#exact) when no way of singing is named; one that carries its own
+expression (curves, or expression on a fifth of its notes) is sung as written. From 17.0 to 17.3 the manner was chosen
+from the song, which is now `--feel auto` (`feel: auto` in `song.yaml`, `feel="auto"` in Python). A feel file without a
+`feel:` line is still `auto`.
+
+### auto
 
 The engine reads the song and picks a manner, conservatively:
 
@@ -50,6 +57,7 @@ A manner the engine chose is sung at strength 0.7.
 | `clear` | every word plain: hardly any air, straight notes, almost on the grid |
 | `husky` | a breathy, hoarse voice on every note |
 | `shout` | sung out hard: the voice driven and bright, the top notes most |
+| `exact` | on the beat and on the note: a step from pitch to pitch, every syllable voiced, no breath (revision 2 only; [below](#exact)) |
 
 The strength (0..1) scales every element of the manner at once (all but `breath`, see below). `lead:0` is nearly
 `plain`; a name alone is strength 1.
@@ -73,6 +81,7 @@ A manner is eight strengths. A style (`hinase_toki.styles`) starts from them and
 | block | what it is |
 | --- | --- |
 | `model` | what the voice is told: breathiness and voicing (`br`, `voi`, dB), gender (`gen`; no style writes it: neither voice answers to it), tension (`ten`, only on a voice that takes it), consonant speed (`vel`), the vowel's share (`vs`). A note written a quarter second long or less keeps its `br`, `voi` and `gen` (the devoice rule may whisper it; in a style that rule, and those for long notes, go by the length a note is written with, not by the few ms a performance moves it; a performed score saved as a `.toki.yaml` or `.txt` keeps that length, `written`); tension is made even over a line, as at revision 1 |
+| `exact` | sung exactly, 0..1 ([Exact](#exact)); only the style `exact` has it |
 | `tone`, `keep` | the tone keys below (`pres`, `press`, `asp`, `sib`, `pres_hz`), and how much of the loudness they change stays |
 | `slope` | how much more `pres`, `press` and `asp` a note gets for every dB it is asked over the song's middle level, 2 dB at most; for a level you set yourself, as much of it as the strength says |
 | `level` | `range` (how wide the song's plan and the lines' arcs are), `fit` (how far a note's sung level is brought to the one asked), `offset` (dB), a line end's `fade` and `fade_s`, the least `art` |
@@ -129,6 +138,24 @@ unless you gave the song your own; the other phrases keep theirs. The phrase sta
 (`close@2`: 20 ms late) and has that style's fades and swells: it is sung under the curves of the score you give.
 Between two feels of revision 1 the song's own curves, with the fades and swells it was sung with, stay as before.
 
+### Exact
+
+    toki sing song.ust -o vocal.wav --feel exact
+
+The other way round from the rest: not how a person would sing the line, but the line as it is written, as a singing
+synthesizer is known for. (`exact` has no revision 1: the name alone is the style. It is the default; `auto` never chooses it.)
+
+- Every note starts where it is written, and its pitch is there when its vowel starts: a step of 46 ms from the note
+  before, no scoop, no fall, no vibrato. A tenth of the voice's own movement on a note stays.
+- Every syllable is voiced: the devoice rule leaves き, く, し, す and the like alone (your own `voi` still counts).
+- A held vowel keeps its level; `fit` is 1, so each note is as loud as it is asked to be. The song's plan and the lines'
+  arcs stay: that, and the voice, is what is left of a person in it.
+- r, n and m between two vowels fall by 5 dB at most, each in the shape it was sung.
+
+A note asks for it with the expression `exact` (0..1), in a score as well: `exact=1` on one note makes that note so in
+any manner. A scoop, a vibrato or `cents` you write on a note is laid over the straight pitch. In a style it is the
+block `exact`. `toki bake` carries the pitch into OpenUtau, not the level and the taps (the report's `dropped`).
+
 ## Level 2: the details
 
 ### The eight elements
@@ -160,7 +187,7 @@ where the voice breathes, and with `none` the element has nothing to shape. `tok
     toki sing song.ust -o vocal.wav --set dynamics=0.3      # nearer one level
     toki sing song.ust -o vocal.wav --set diction=0         # the consonants as the voice sings them
 
-Nothing has to be set: the manner the engine picks has both (`lead` at 0.7: dynamics 0.56, diction 0.49), and
+Nothing has to be set: the manner `auto` picks has both (`lead` at 0.7: dynamics 0.56, diction 0.49), and
 what a note gets is read from the song (its place in the line and on the beat, its length: a note of 0.2 s is
 articulated in full, one of half a second or more 0.6 of that). See "What is made after singing" below for how.
 
@@ -315,7 +342,7 @@ is rough on purpose is not reported as a fault.
 
     feel: husky:0.6            # or a name, plain, a .feel.yaml file next to the song, or the file's keys inline
 
-`toki cover --feel ...` writes that line. Left out, the manner is chosen from the song. Each run writes the
+`toki cover --feel ...` writes that line. Left out, it is `exact`; `auto` is chosen from the song. Each run writes the
 choices it made to `cover/feel.yaml`: copy it, change it, and name the copy under `feel:`. (In the song pipeline
 the scores are `.txt` files, which hold no curves: the fades become the notes' own levels.)
 

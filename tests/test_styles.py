@@ -37,7 +37,7 @@ def notes(done):
 # ---------------------------------------------------------------- the format
 def test_the_blocks_name_the_engines_own_elements():
     assert styles._ELEMENTS == perform.ELEMENTS
-    assert set(styles.STYLES) <= set(perform.MANNERS)
+    assert set(styles.STYLES) - {"exact"} <= set(perform.MANNERS)  # exact has no revision 1: its name alone is it
     assert {s["base"] for s in styles.STYLES.values()} <= set(perform.MANNERS)
 
 
@@ -156,7 +156,7 @@ def test_a_song_far_from_its_middle_level_is_still_inside(name):
             assert lo <= n.expr.get(k, 0.0) <= hi
 
 
-@pytest.mark.parametrize("name", [*styles.STYLES, "auto", "plain"])
+@pytest.mark.parametrize("name", [*(k for k in styles.STYLES if k != "exact"), "auto", "plain"])
 def test_revision_1_is_what_it_was(name):
     """The snapshots hold its values; here: saying @1 is saying nothing, and no key of a style is written."""
     one, two = sung(name), sung(f"{name}@1")
@@ -588,6 +588,7 @@ def test_the_targets_a_style_must_meet_are_all_there():
         "close": ["presence", "h1h2"],
         "clear": ["vib_share"],  # and the words, which are a guard (cer)
         "husky": ["hnr"],
+        "exact": ["vib_share"],
     }
     assert styles.STYLES["clear"]["guards"]["cer"] == 0.0
 

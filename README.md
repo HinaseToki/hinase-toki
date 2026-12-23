@@ -38,16 +38,27 @@ with the file's own words, or with yours (`--lyrics words.txt`); a file with no 
 Score file: one note per line, `lyric NOTE beats [key=value ...]`, rests `- 0 beats`, optional `tempo: 120`.
 Lyrics are hiragana, katakana or Korean spelling of Japanese.
 
-## Sung like a person
+## How it is sung
 
-Since 17.0 a score is performed, not only sung: notes a few milliseconds off the grid, scoops into some of them,
+Since 17.4 a score is sung **exactly** unless you say otherwise: notes on the beat, straight steps from pitch to pitch,
+every syllable voiced, held notes that stand still, and of a person only the song's plan of loud and soft. A score that
+carries expression of its own (curves, or expression on its notes) is sung as you wrote it.
+
+```bash
+toki sing song.ust -o vocal.wav                       # exact
+toki sing song.ust -o vocal.wav --feel auto           # like a person, in a manner chosen from the song (the default of 17.0 to 17.3)
+```
+
+### Sung like a person
+
+With `--feel auto`, or a manner by its name, a score is performed: notes a few milliseconds off the grid, scoops into some of them,
 phrase ends that let go, a vibrato of its own on each held note, a plan for the whole song (verses held well
 under the choruses, the last one sung out most), strong and weak notes inside each line, a louder note brighter,
 nasals, flaps and repeated vowels articulated so that fast words stay apart, quiet breaths, and a rough voice
-where singers put one. Nothing is trained for it; on Toki 1.6 softer is also less tense. **You do nothing to get it**, and one line says what was chosen:
+where singers put one. Nothing is trained for it; on Toki 1.6 softer is also less tense. One line says what was chosen:
 
 ```bash
-toki sing song.ust -o vocal.wav
+toki sing song.ust -o vocal.wav --feel auto
 # feel: lead at 0.7 (chosen from the song: 128 bpm, notes of 0.31 s, A3-D5; 5 sections, 2 sung out, ...)
 toki sing song.ust -o vocal.wav --feel husky          # a manner: close lead rock bright sweet clear husky shout
 toki sing song.ust -o vocal.wav --feel shout:0.5      # and how strongly, 0..1
@@ -70,6 +81,15 @@ sung again. In a score, `rough=0.6 rough_type=growl` on a note makes it rough (b
 shout, scream: made from the sung vowel, the consonants untouched; scream is an approximation), and a note's own
 expression is never replaced. In Python: `voice.sing(score, feel="husky:0.5")`, `feel="plain"`,
 `toki.load("latest", feel="plain")`. **[docs/performance.md](docs/performance.md)** is the manual.
+
+## Autotune
+
+    toki tune vocal.wav --score song.ust -o tuned.wav            # any recording of one voice, onto a score
+    toki tune vocal.wav --key "D minor" --mode hard -o tuned.wav # onto a key; hard: the robotic effect
+    toki sing song.ust --tune -o vocal.wav                       # Toki's own take
+
+Each note is moved onto its pitch, and the voice's colour, slides and vibrato stay (`--mode natural`). No score and no
+key: the key the recording fits best. **[docs/autotune.md](docs/autotune.md)** has every setting and what it cannot do.
 
 ## Editing
 
@@ -258,7 +278,7 @@ Both are off unless asked for: without them a song is mixed as before. Every cov
 toki cover main.ust --backing short.mp3 --offset -1.4 --feel bright --mix dry --no-harmony
 ```
 
-The song is performed like `toki sing` performs one: `--feel` names the manner (default: chosen from the song;
+The song is performed like `toki sing` performs one: `--feel` names the manner (default: exact; auto: chosen from the song;
 `--feel plain`: the voice alone) and is kept in `song.yaml` as `feel: ...`; each run writes its choices to
 `cover/feel.yaml`. `--mix` names the mix, `--no-harmony` leaves the second voice out. A cover keeps breath sounds
 to a minimum: `song.yaml` gets `voice: {breaths: none, vowel_br: -6}` and `assemble: {post: [splice, attacks,

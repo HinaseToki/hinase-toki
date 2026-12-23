@@ -126,6 +126,9 @@ def test_a_high_short_syllable_stays_voiced_unless_the_rule_is_told_otherwise(vo
     assert voice.apply_rules(s)[1].expr == {}
     assert voice.apply_rules(s, rules={"devoice_top": None})[1].expr == {"voi": -30.0, "br": 6.0}
     assert voice.apply_rules(s, rules={"devoice_top": 73})[1].expr == {"voi": -30.0, "br": 6.0}
+    for off in (None, False):
+        assert voice._rule_settings({"devoice_top": off})["devoice_top"] is None  # whispered at any pitch
+    assert voice._rule_settings({"devoice_top": 0})["devoice_top"] == 0  # the lowest note there is: never whispered
     assert voice.apply_rules(s.transpose(-1))[1].expr == {"voi": -30.0, "br": 6.0}
     with pytest.raises(toki.ScoreError, match="devoice_top"):
         voice.apply_rules(s, rules={"devoice_top": "high"})

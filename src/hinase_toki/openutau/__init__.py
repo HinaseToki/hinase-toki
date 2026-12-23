@@ -68,6 +68,7 @@ DROPPED = {
     "tilt": "dB",
     "fit": "share",
     "art": "share",
+    "exact": "share",
     "rough": "amount",
     "ten": "logit",
     "pres": "dB",

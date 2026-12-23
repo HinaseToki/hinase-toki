@@ -469,8 +469,8 @@ def test_bake_from_the_command_takes_a_feel_and_single_elements(tmp_path, voice,
     assert (tmp_path / "b.ustx").read_bytes() != plain_bytes  # the performance is in the project
     assert cli.main(["--quiet", "bake", str(src), "-o", out, "--feel", "rock:1"]) == 0
     assert capsys.readouterr().err == ""
-    assert cli.main(["bake", str(src), "-o", out, "--set", "vibrato=0.2"]) == 0  # no manner named: chosen
-    assert seen[-1].manner is None and seen[-1].elements == {"vibrato": 0.2}
+    assert cli.main(["bake", str(src), "-o", out, "--set", "vibrato=0.2"]) == 0  # no manner named: the default
+    assert seen[-1].manner == perform.DEFAULT and seen[-1].elements == {"vibrato": 0.2}
     capsys.readouterr()
     assert cli.main(["bake", str(src), "-o", out, "--set", "vibrato"]) == cli.EXIT_SCORE
     assert "ELEMENT=VALUE" in capsys.readouterr().err

@@ -131,6 +131,7 @@ def _controls(flags: Mapping[str, bool]) -> frozenset[str]:
         "sib",
         "keep",
         "rev",
+        "exact",
     }
     if flags.get("use_key_shift_embed"):
         have |= {"gen", "gender"}
@@ -157,7 +158,7 @@ class Voice:
         _session: _voice.SessionFactory | None = None,
     ) -> None:
         self.folder = Path(folder)
-        self.feel: FeelLike = feel  # how this voice sings when :meth:`sing` is given no feel (None: chosen per song)
+        self.feel: FeelLike = feel  # how this voice sings when :meth:`sing` is given no feel (None: exact)
         self._engine = _voice.Voice(self.folder, _session or _voice.ort_sessions(providers, threads))
         self._lock = threading.Lock()
         self.seed = seed
@@ -203,9 +204,9 @@ class Voice:
                 )
             for name, on in rules.items():
                 if name == "devoice_top":  # a MIDI number; None or False: whispered at any pitch
-                    if on is True or (on not in (None, False) and not isinstance(on, (int, float))):
+                    if on is True or (on is not None and not isinstance(on, (int, float))):
                         raise ScoreError(f"rules devoice_top is a MIDI number (72 = C5) or None, not {on!r}")
-                    settings[name] = None if on in (None, False) else int(on)
+                    settings[name] = None if on is None or on is False else int(on)
                 elif not on:
                     settings[name] = False if name == "sokuon" else None
         return settings
@@ -434,7 +435,8 @@ class Voice:
         """Sings a score with this voice's recommended settings and score rules: :meth:`plan` then :meth:`render`.
 
         feel: how it is performed (:mod:`hinase_toki.perform`). None: as the voice was loaded (``load(...,
-        feel=...)``), else chosen from the song; a manner by name (``"lead"``, ``"husky:0.5"``); a ``.feel.yaml``
+        feel=...)``), else ``"exact"`` (a score with expression of its own: as written); ``"auto"``: chosen from the
+        song; a manner by name (``"lead"``, ``"husky:0.5"``); a ``.feel.yaml``
         file, a mapping or a :class:`hinase_toki.perform.Feel` for the details; ``"plain"``: the voice alone,
         nothing added (the sound before 17.0). ``song.plan.performance`` says what was decided.
 
