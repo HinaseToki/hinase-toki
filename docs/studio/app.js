@@ -1032,7 +1032,7 @@ const edited = (beat) => { editedAt = Math.max(0, beat); };
 // ---------------------------------------------------------------- piano roll: pointer
 function at(e) {
   const r = $("roll").getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, wrap = $("rollWrap");
-  return { x, y, beat: (x - KEYS + wrap.scrollLeft) / ppb, tone: TOP - Math.floor((y - RULER + wrap.scrollTop) / KEY_H), fine: TOP + 0.5 - (y - RULER + wrap.scrollTop) / KEY_H, down: y - RULER + wrap.scrollTop, free: e.shiftKey };
+  return { x, y, beat: (x - KEYS + wrap.scrollLeft) / ppb, tone: TOP - Math.floor((y - RULER + wrap.scrollTop) / KEY_H), fine: TOP + 0.5 - (y - RULER + wrap.scrollTop) / KEY_H, down: y - RULER + wrap.scrollTop, free: e.shiftKey, line: e.altKey };
 }
 const edgeZone = (n, touch) => Math.min(touch ? 16 : 7, (n.len * ppb) / 3);
 const atEdge = (n, beat, touch) => ((n.start + n.len - beat) * ppb < edgeZone(n, touch) ? "resize" : (beat - n.start) * ppb < edgeZone(n, touch) && n.len * ppb > 16 ? "resizeStart" : "move");
@@ -1050,6 +1050,10 @@ function beginNote(p) {
   selected = new Set([n.id]); lastTone = p.tone; edited(start); drag = { kind: "new", note: n, did: true, at: p }; beep(p.tone); changed();
 }
 function beginMarquee(p, e) { if (!(e.ctrlKey || e.metaKey || e.shiftKey)) selected = new Set(); drag = { kind: "marquee", b0: p.beat, y0: p.down, b1: p.beat, y1: p.down, base: new Set(selected) }; draw(); }
+function splitAt(hit, cut) {
+  if (!hit || !(cut > hit.start + NEAR && cut < hit.start + hit.len - NEAR)) return false;
+  remember(); const n = addNote(cut, hit.tone, hit.start + hit.len - cut, "ー"); if (hit.expr) { n.expr = { ...hit.expr }; delete n.expr.scoop; delete hit.expr.fall; if (!Object.keys(n.expr).length) delete n.expr; if (!Object.keys(hit.expr).length) delete hit.expr; } hit.len = cut - hit.start; edited(hit.start); changed(); return true;
+}
 $("roll").addEventListener("pointerdown", (e) => {
   const wasEditing = editing !== null; // before the focus moves: that alone closes the box
   $("rollWrap").focus({ preventScroll: true }); closeLyric(true);
@@ -1069,23 +1073,23 @@ $("roll").addEventListener("pointerdown", (e) => {
   if (p.x < KEYS) { beep(p.tone); return; }
   if (p.tone > TOP || p.tone < BOTTOM) return;
   const hit = noteAt(p.beat, p.tone), grip = vibAt(p, touch); if (grip) return beginVib(p, grip, e);
-  if (tool === "bend") return beginBend(p, e.button === 2);
+  if (tool === "bend" && !(e.ctrlKey || e.metaKey)) return beginBend(p, e.button === 2);
   if (e.button === 2) { // right button: delete with the pen and the eraser (OpenUtau's pen-plus), nothing else
     if (tool === "pen" || tool === "eraser") { drag = { kind: "erase", did: false, last: p }; eraseAt(p); } return;
   }
   if (tool === "eraser") { drag = { kind: "erase", did: false, last: p }; return eraseAt(p); }
   if (tool === "knife") {
-    const cut = snap(p.beat, p.free);
-    if (hit && cut > hit.start + NEAR && cut < hit.start + hit.len - NEAR) { remember(); const n = addNote(cut, hit.tone, hit.start + hit.len - cut, "ー"); if (hit.expr) { n.expr = { ...hit.expr }; delete n.expr.scoop; delete hit.expr.fall; if (!Object.keys(n.expr).length) delete n.expr; if (!Object.keys(hit.expr).length) delete hit.expr; } hit.len = cut - hit.start; edited(hit.start); changed(); }
-    return;
+    splitAt(hit, snap(p.beat, p.free)); return;
   }
   if (hit) {
     lastDrawn = 0;
-    if (e.ctrlKey || e.metaKey || e.shiftKey) { selected.has(hit.id) ? selected.delete(hit.id) : selected.add(hit.id); announce(hit); draw(); return; }
+    if (e.shiftKey && selected.size) return selectTo(hit);
+    if (e.ctrlKey || e.metaKey || e.shiftKey) { selected.has(hit.id) ? selected.delete(hit.id) : selected.add(hit.id); anchor = head = hit.id; announce(hit); draw(); return; }
     const alone = selected.size === 1 && selected.has(hit.id);
     if (!selected.has(hit.id)) selected = new Set([hit.id]);
-    const kind = atEdge(hit, p.beat, touch), notes = selectedNotes().sort((a, b) => (a === hit ? -1 : b === hit ? 1 : 0)); // the one under the pointer first
-    drag = { kind, beat: p.beat, tone: p.tone, x: p.x, y: p.y, did: false, again: touch && alone ? hit : null, copy: e.altKey && kind === "move", was: notes.map((n) => ({ n, start: n.start, len: n.len, tone: n.tone })), heard: 0 };
+    anchor = head = hit.id; const kind = atEdge(hit, p.beat, touch), beside = e.altKey && kind !== "move" && proj.notes.find((n) => Math.abs(kind === "resize" ? n.start - hit.start - hit.len : n.start + n.len - hit.start) < NEAR); if (beside) selected = new Set([hit.id]);
+    const notes = selectedNotes().sort((a, b) => (a === hit ? -1 : b === hit ? 1 : 0)); // the one under the pointer first
+    drag = { kind, beat: p.beat, tone: p.tone, x: p.x, y: p.y, did: false, again: touch && alone ? hit : null, copy: e.altKey && kind === "move", was: notes.map((n) => ({ n, start: n.start, len: n.len, tone: n.tone })), heard: 0, joint: beside ? { n: beside, start: beside.start, len: beside.len } : null };
     lastTone = hit.tone; beep(hit.tone); announce(hit); draw(); return;
   }
   if (touch) { // a tap draws or clears, a drag moves the view, holding still first draws a long note or a selection
@@ -1099,6 +1103,9 @@ $("roll").addEventListener("pointerdown", (e) => {
   }
   beginMarquee(p, e);
 });
+function jointBy(p) { // how far the edge between two notes goes: neither gets shorter than the grid, or than it was
+  const { was: [o], joint: J, kind } = drag, least = (len) => Math.min(p.free ? STEP / 2 : minLen(), len), [a, b] = kind === "resize" ? [o.len, J.len] : [J.len, o.len]; return clamp(snap(p.beat - drag.beat, p.free), least(a) - a, b - least(b));
+}
 function dragMove(e) { // also called while the view scrolls under a pointer held at its edge
   const p = at(e), wrap = $("rollWrap"); hoverAt = p;
   if (drag.kind === "pinch") {
@@ -1134,7 +1141,7 @@ function dragMove(e) { // also called while the view scrolls under a pointer hel
     selected = new Set(drag.base); for (const n of proj.notes) if (n.start < b1 && n.start + n.len > b0 && n.tone <= hi && n.tone >= lo) selected.add(n.id);
     draw();
   } else if (drag.was) {
-    const move = drag.kind === "move", db0 = snap(p.beat - drag.beat, p.free), dt0 = move ? p.tone - drag.tone : 0; drag.at = p;
+    const move = drag.kind === "move", J = drag.joint, db0 = J ? jointBy(p) : snap(p.beat - drag.beat, p.free), dt0 = move ? p.tone - drag.tone : 0; drag.at = p;
     if (!drag.did) {
       if ((db0 === 0 && dt0 === 0) || Math.hypot(p.x - drag.x, p.y - drag.y) < 3) return;
       remember(); drag.did = true;
@@ -1147,6 +1154,7 @@ function dragMove(e) { // also called while the view scrolls under a pointer hel
       if (move) { n.start = start + db; n.tone = tone + dt; } else if (drag.kind === "resize") n.len = Math.max(p.free ? STEP / 2 : least, len + db);
       else { n.start = Math.min(Math.max(0, start + db), start + len - (p.free ? STEP / 2 : least)); n.len = start + len - n.start; }
     }
+    if (J) { J.n.len = J.len + (drag.kind === "resize" ? -db : db); if (drag.kind === "resize") J.n.start = J.start + db; }
     if (move && dt !== drag.heard) { drag.heard = dt; beep(drag.was[0].tone + dt); }
     changed();
   }
@@ -1219,9 +1227,11 @@ function canBend(beat) { // the phrase under the pen has been sung as it stands
 }
 function beginBend(p, erase) {
   if (!canBend(p.beat)) return;
-  drag = { kind: "bend", erase, did: true, before: snapshot(), last: null }; hoverAt = p; bendTo(p);
+  drag = { kind: "bend", erase, did: true, before: snapshot(), last: null, first: p, own: { ...proj.curves.pitch } }; hoverAt = p; bendTo(p);
 }
 function bendTo(p) {
+  if (p.free) p = { ...p, fine: (drag.last || { v: p.fine }).v }; // Shift: level from here on
+  if (p.line && !drag.erase) { proj.curves.pitch = { ...drag.own }; drag.last = { i: Math.round(drag.first.beat / STEP), v: drag.first.fine }; } // Alt: a straight line from where it began
   const map = (proj.curves.pitch ||= {}), i = Math.round(p.beat / STEP), from = drag.last || { i, v: p.fine }, n = Math.abs(i - from.i);
   for (let k = 0; k <= n; k++) {
     const j = from.i + Math.sign(i - from.i) * k; if (j < 0) continue;
@@ -1381,10 +1391,11 @@ let exprErase = false; // the erase button: for touch, where there is no right b
 function exprAt(e) {
   const r = $("expr").getBoundingClientRect(), L = LANE[lane], [lo, hi] = laneRange(), i = Math.max(0, Math.round((e.clientX - r.left + $("rollWrap").scrollLeft) / ppb / STEP));
   let v = fromUnit(clamp(1 - (e.clientY - r.top - EXPR_PAD) / (r.height - 2 * EXPR_PAD), 0, 1), L, lo, hi); const q = 10 ** L.digits; v = Math.round(v * q) / q;
-  return { i, v, y: e.clientY };
+  return { i, v, y: e.clientY, line: e.altKey };
 }
 function exprPaint(p, erase) {
   if (erase && !proj.curves[lane]) { exprDrag.last = p; return; }
+  if (p.line && !erase && exprDrag.last) { proj.curves[lane] = { ...exprDrag.own }; exprDrag.last = exprDrag.from; curvesVersion++; } // Alt: a straight line from where it began
   const map = (proj.curves[lane] ||= {}), from = exprDrag.last || p, n = Math.abs(p.i - from.i), dir = Math.sign(p.i - from.i), wide = exprDrag.last ? 0 : Math.max(0, Math.round(2 / ppb / STEP)); // a click alone leaves something to see
   if (exprDrag.flat) p = { ...p, v: exprDrag.first };
   for (let k = -wide; k <= n + wide; k++) { const i = from.i + (dir || 1) * k; if (i < 0) continue; if (erase) delete map[i]; else map[i] = +(from.v + (p.v - from.v) * (n ? clamp(k / n, 0, 1) : 1)).toFixed(LANE[lane].digits + 1); }
@@ -1396,7 +1407,7 @@ function endExpr() {
   if (d.changed && !same(d.before, snapshot())) { remember(d.before); edited(d.first0 * STEP); changed(lane === "pitch" ? "pitch" : "curves");  } else draw(); // one undo step per stroke, none if nothing changed
 }
 $("expr").addEventListener("contextmenu", (e) => e.preventDefault());
-$("expr").addEventListener("pointerdown", (e) => { try { $("expr").setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } if (exprDrag || e.button === 1) return; const p = exprAt(e); exprDrag = { erase: e.button === 2 || exprErase, last: null, before: snapshot(), first: p.v, first0: p.i, flat: e.shiftKey }; hoverExpr = p; exprPaint(p, exprDrag.erase); });
+$("expr").addEventListener("pointerdown", (e) => { try { $("expr").setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ } if (exprDrag || e.button === 1) return; const p = exprAt(e); exprDrag = { erase: e.button === 2 || exprErase, last: null, before: snapshot(), first: p.v, first0: p.i, flat: e.shiftKey, from: p, own: { ...proj.curves[lane] } }; hoverExpr = p; exprPaint(p, exprDrag.erase); });
 $("expr").addEventListener("pointermove", (e) => { hoverExpr = exprAt(e); if (exprDrag) { exprDrag.flat = e.shiftKey; exprPaint(hoverExpr, exprDrag.erase); } else if (!playing) drawExpr(); });
 for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) $("expr").addEventListener(t, endExpr);
 $("expr").addEventListener("pointerleave", () => { hoverExpr = null; drawExpr(); });
@@ -1484,12 +1495,44 @@ function resizeSelected(d) {
 function selectNeighbour(dir) { // keyboard: the note before or after the selection, in time
   const order = byTime(); if (!order.length) return status("음표가 없습니다. N: 재생 위치에 음표 추가");
   const cur = order.findIndex((n) => selected.has(n.id)), next = cur < 0 ? order.find((n) => n.start + n.len > playhead) || order[0] : order[clamp(cur + dir, 0, order.length - 1)];
-  selected = new Set([next.id]); lastTone = next.tone; reveal(next); announce(next); draw();
+  selected = new Set([next.id]); anchor = head = next.id; lastTone = next.tone; reveal(next); announce(next); draw();
 }
 function insertNote() { // keyboard: a note at the playhead on the last used pitch, in the first free place (never over a note)
   let start = Math.max(0, snap(playhead)), m; while ((m = proj.notes.find((x) => x.start < start + STEP - NEAR && x.start + x.len > start + NEAR))) start = m.start + m.len;
   const next = Math.min(Infinity, ...proj.notes.filter((x) => x.start > start + NEAR).map((x) => x.start)), len = Math.min(Math.max(gridStep(), Math.min(1, next - start)), next - start);
   remember(); coachStep(0); const n = addNote(start, lastTone, len); selected = new Set([n.id]); playhead = start + n.len; edited(start); changed(); reveal(n); announce(n);
+}
+let anchor = 0, head = 0; // where a selection by range began, and its other end
+function selectTo(n) { // every note between the one picked first and this one
+  const order = byTime(), i = (id) => order.findIndex((x) => x.id === id), first = selected.has(anchor) ? i(anchor) : order.findIndex((x) => selected.has(x.id)), to = i(n.id);
+  anchor = order[first].id; head = n.id; selected = new Set(order.slice(Math.min(first, to), Math.max(first, to) + 1).map((x) => x.id)); reveal(n); status(`음표 ${selected.size}개 선택`); draw();
+}
+function extendSelection(dir) {
+  if (!selected.size) return selectNeighbour(dir); const order = byTime(), on = order.filter((n) => selected.has(n.id));
+  if (!selected.has(anchor) || !selected.has(head)) { anchor = (dir > 0 ? on[0] : on[on.length - 1]).id; head = (dir > 0 ? on[on.length - 1] : on[0]).id; }
+  selectTo(order[clamp(order.findIndex((n) => n.id === head) + dir, 0, order.length - 1)]);
+}
+function splitHere() { const p = hoverAt; if (!p || !splitAt(noteAt(p.beat, p.tone), snap(p.beat, p.free))) status("자를 위치에 마우스를 놓고 누르세요."); }
+function joinNotes() { // several notes as one: the pitch and the manner of the first, the words of all; a held ー says nothing more
+  const ns = selectedNotes().sort((a, b) => a.start - b.start), a = ns[0], z = ns[ns.length - 1]; if (ns.length < 2) return status("음표를 두 개 이상 선택하세요.");
+  const end = Math.max(...ns.map((n) => n.start + n.len)); if (staying().some((n) => n.start < end - NEAR && n.start + n.len > a.start + NEAR)) return status("사이에 선택하지 않은 음표가 있습니다.");
+  const words = ns.filter((n) => n.phonemes || !/^[ー〜~+*-]+$/.test(n.lyric)), w = words[0]; remember();
+  if (w) { a.lyric = words.map((n) => n.lyric).join(""); if (words.length > 1 || w !== a) { delete a.ph_len; if (words.length === 1 && w.phonemes) a.phonemes = w.phonemes; else delete a.phonemes; } }
+  setExpr(a, "fall", z.expr?.fall ?? null); a.len = end - a.start; removeNotes(new Set(ns.slice(1).map((n) => n.id))); edited(a.start); changed(); announce(a);
+}
+function fillGaps() { // each picked note sounds on until the next one; the last of several is left as it is
+  const order = byTime(), ns = order.filter((n) => selected.has(n.id)), before = snapshot(); let k = 0; if (!ns.length) return status(PICK);
+  for (const n of ns.length > 1 ? ns.slice(0, -1) : ns) { const next = order.find((m) => m.start > n.start + NEAR); if (next && Math.abs(n.start + n.len - next.start) > NEAR) { n.len = next.start - n.start; k++; } }
+  if (!k) return status("메울 빈틈이 없습니다."); remember(before); edited(ns[0].start); changed(); status(`음표 ${k}개를 다음 음표까지 늘였습니다.`);
+}
+function repeatNotes() { // the picked notes once more, right after: a motif on the next beat, a phrase at the same place of the next bar
+  const ns = selectedNotes(); if (!ns.length) return status(PICK); const a = Math.min(...ns.map((n) => n.start)), len = Math.max(...ns.map((n) => n.start + n.len)) - a, bar = barBeats(), unit = beatUnit();
+  const fits = [len <= unit / 2 + NEAR ? len : 0, unit, bar % (2 * unit) ? 0 : 2 * unit, bar * Math.ceil(len / bar - NEAR)].find((x) => x >= len - NEAR), kept = clipboard, head0 = playhead; copy(); const mine = clipboard; clipboard = kept;
+  place(mine, a + fits); playhead = head0; reveal(byTime().find((n) => selected.has(n.id))); draw(); status(`음표 ${ns.length}개를 이어서 복제했습니다.` + BLOCKED());
+}
+function pasteExpr() { // how the copied note is sung, on the picked ones
+  const e = clipboard && clipboard.notes[0].expr; if (!clipboard) return status("복사한 음표가 없습니다."); if (!selected.size) return status(PICK); if (!e) return status("복사한 음표에 표현이 없습니다.");
+  const before = snapshot(), ns = selectedNotes(); for (const n of ns) n.expr = { ...e }; if (same(before, snapshot())) return; remember(before); edited(Math.min(...ns.map((n) => n.start))); changed(); status(`음표 ${ns.length}개에 표현을 붙여넣었습니다.`);
 }
 function copy() {
   const ns = byTime().filter((n) => selected.has(n.id)); if (!ns.length) return;
@@ -1502,9 +1545,9 @@ function cut() {
   for (const [k, map] of Object.entries(proj.curves)) { const from = drawnOver(map, spans, rest); for (const [i, , over] of from) if (over !== null) delete map[i]; closeGaps(map, from); if (!Object.keys(map).length) delete proj.curves[k]; } curvesVersion++; changed(); // they went to the clipboard with the notes
   status(`음표 ${n}개를 잘라냈습니다. 재생 위치에 붙여넣습니다.`);
 }
-function paste() {
-  if (!clipboard) return status("복사한 음표가 없습니다.");
-  remember(); blocked = false; selected = new Set(); const base = Math.max(0, snap(playhead)); let end = base;
+function paste() { if (!clipboard) return status("복사한 음표가 없습니다."); place(clipboard, Math.max(0, snap(playhead))); }
+function place(clipboard, base) {
+  remember(); blocked = false; selected = new Set(); let end = base;
   const here = new Set(proj.notes.map((n) => n.id)), rest = [...proj.notes], own = [];
   for (const c of clipboard.notes) { const n = addNote(base + c.start, c.tone, c.len, c.lyric, c); if (c.take) own.push([n.id, c.take]); selected.add(n.id); end = Math.max(end, n.start + n.len); }
   for (const [k, pts] of Object.entries(clipboard.curves)) { if (!layCurve((proj.curves[k] ||= {}), pts.map(([b, v, over]) => [Math.round((base + b) / STEP), v, over]), rest)) blocked = true; curvesVersion++; }
@@ -1721,9 +1764,10 @@ function singerDialog() {
 function help() {
   const groups = [...(touchy ? [["터치", [["빈 칸 누르기", "음표 추가"], ["길게 누른 채 끌기", "긴 음표"], ["음표 한 번 더 누르기", "가사 입력"], ["두 손가락", "확대, 이동"]]]] : []),
     ["재생", [["Space", "재생 / 일시정지"], ["Shift+Space", "선택한 음표 재생"], ["E", "수정한 곳부터 재생"], ["R", "구간 반복"], ["Shift+눈금자 드래그", "반복 구간 지정"], ["Home / End", "처음 / 끝"], ["Page Up / Page Down", "한 마디 앞 / 뒤"], ["Ctrl+Enter", "합성"], ["T", "다르게 부르기"]]],
-    ["음표", [["1 – 5", "선택, 그리기, 지우개, 자르기, 피치 펜"], ["더블클릭, Enter", "가사 입력"], ["P", "세부 속성"], ["← →", "이전 / 다음 음표"], ["↑ ↓", "반음 (Ctrl: 옥타브)"], ["Ctrl+← →", "이동"], ["Shift+← →", "길이"], ["N", "재생 위치에 음표 추가"], ["Delete", "삭제"], ["오른쪽 클릭", "삭제 (그리기, 지우개)"], ["Alt+드래그", "복제"], ["드래그 중 Shift", "스냅 해제"]]],
+    ["음표", [["1 – 5", "선택, 그리기, 지우개, 자르기, 피치 펜"], ["더블클릭, Enter", "가사 입력"], ["P", "세부 속성"], ["← →", "이전 / 다음 음표"], ["↑ ↓", "반음 (Ctrl: 옥타브)"], ["Ctrl+← →", "이동"], ["Shift+← →", "길이"], ["Shift+클릭, Ctrl+Shift+← →", "범위 선택"], ["S", "마우스 위치에서 자르기"], ["Ctrl+U", "합치기"], ["G", "다음 음표까지 빈틈 메우기"], ["Ctrl+D", "이어서 복제"], ["N", "재생 위치에 음표 추가"], ["Delete", "삭제"], ["오른쪽 클릭", "삭제 (그리기, 지우개)"], ["Alt+드래그", "복제. 음표 끝에서는 맞닿은 두 음표의 경계 이동"], ["드래그 중 Shift", "스냅 해제"]]],
+    ["피치, 표현 곡선", [["Alt+드래그", "직선"], ["Shift+드래그", "수평선"], ["오른쪽 드래그", "지우기"], ["비브라토 손잡이 오른쪽 클릭", "자동으로"]]],
     ["보기", [["Ctrl+휠, + −", "가로 확대"], ["Alt+휠", "세로 확대"], ["0", "전체 보기"], ["휠 버튼 드래그", "이동"], ["I O L B", "피치, 음소, 표현, 반주 표시"]]],
-    ["편집", [["Ctrl+Z, Ctrl+Y", "되돌리기, 다시 하기"], ["Ctrl+C X V A", "복사, 잘라내기, 붙여넣기, 모두 선택"], ["Ctrl+L", "가사 입력"], ["Ctrl+S, Ctrl+O", "저장, 열기"]]]];
+    ["편집", [["Ctrl+Z, Ctrl+Y", "되돌리기, 다시 하기"], ["Ctrl+C X V A", "복사, 잘라내기, 붙여넣기, 모두 선택"], ["Ctrl+Shift+V", "표현만 붙여넣기"], ["Ctrl+L", "가사 입력"], ["Ctrl+S, Ctrl+O", "저장, 열기"]]]];
   dialog("단축키", groups.flatMap(([t, rows]) => [el("h3", { textContent: t }), el("dl", { className: "keys" }, ...rows.flatMap(([k, v]) => [el("dt", {}, el("kbd", { textContent: k })), el("dd", { textContent: v })]))]), null, "닫기", true);
 }
 function welcome() { $("welcomeLoad").hidden = haveVoice || !canSing; $("welcomeLoad").textContent = `음성 데이터 ${VOICE_MB} MB를 처음 한 번 받습니다.`; $("welcomeBad").hidden = canSing; $("welcomeGo").hidden = !canSing; $("welcome").showModal(); }
@@ -2007,8 +2051,8 @@ const NOTES = [hasNotes, "음표가 없습니다"], SEL = [hasSel, "음표를 �
 const MENUS = [ // [label, keys, what it does, [when it can, why it cannot]]
   ["파일", [["새로 만들기", "Ctrl+Alt+N", () => newProject(false)], ["열기…", "Ctrl+O", () => $("file").click()], ["가사로 새로 만들기…", "", () => songFromLyrics(true)], ["예제 열기", "", () => newProject(true)], ["이전 작업 열기", "", previousProject, [() => { try { return !!localStorage.getItem("toki-studio-prev"); } catch (e) { return false; } }, "이전 작업이 없습니다"]], null,
     ["저장", "Ctrl+S", () => exportProject("json"), NOTES], ["OpenUtau 프로젝트로 저장 (.ustx)", "", () => exportProject("ustx"), NOTES], ["hinase-toki 악보로 저장 (.yaml)", "", () => exportProject("toki.yaml"), NOTES], null, ["노래 내보내기 (WAV)", "", exportWav, NOTES], ["반주와 합쳐 내보내기 (WAV)", "", exportMix, BACK]]],
-  ["편집", [["되돌리기", "Ctrl+Z", doUndo, [() => undo.length > 0, "되돌릴 것이 없습니다"]], ["다시 하기", "Ctrl+Y", doRedo, [() => redo.length > 0, "다시 할 것이 없습니다"]], null, ["잘라내기", "Ctrl+X", cut, SEL], ["복사", "Ctrl+C", copy, SEL], ["붙여넣기", "Ctrl+V", paste, [() => !!clipboard, "먼저 복사하세요"]], ["삭제", "Delete", deleteSelected, SEL], ["모두 선택", "Ctrl+A", selectAll, NOTES], null,
-    ["재생 위치에 음표 추가", "N", insertNote], ["가사 입력…", "Ctrl+L", lyricsDialog], ["세부 속성…", "P", propsDialog, SEL], null, ["그리드에 맞추기", "", quantize, NOTES], ["겹친 음표 정리", "", fixOverlap, NOTES], ["한 옥타브 위로", "Ctrl+↑", () => transpose(12), SEL], ["한 옥타브 아래로", "Ctrl+↓", () => transpose(-12), SEL]]],
+  ["편집", [["되돌리기", "Ctrl+Z", doUndo, [() => undo.length > 0, "되돌릴 것이 없습니다"]], ["다시 하기", "Ctrl+Y", doRedo, [() => redo.length > 0, "다시 할 것이 없습니다"]], null, ["잘라내기", "Ctrl+X", cut, SEL], ["복사", "Ctrl+C", copy, SEL], ["붙여넣기", "Ctrl+V", paste, [() => !!clipboard, "먼저 복사하세요"]], ["표현만 붙여넣기", "Ctrl+Shift+V", pasteExpr, [() => !!clipboard && hasSel(), "음표를 복사한 뒤 붙여넣을 음표를 선택하세요"]], ["이어서 복제", "Ctrl+D", repeatNotes, SEL], ["삭제", "Delete", deleteSelected, SEL], ["모두 선택", "Ctrl+A", selectAll, NOTES], null,
+    ["재생 위치에 음표 추가", "N", insertNote], ["가사 입력…", "Ctrl+L", lyricsDialog], ["세부 속성…", "P", propsDialog, SEL], null, ["음표 합치기", "Ctrl+U", joinNotes, [() => selected.size > 1, "음표를 두 개 이상 선택하세요"]], ["빈틈 메우기", "G", fillGaps, SEL], ["그리드에 맞추기", "", quantize, NOTES], ["겹친 음표 정리", "", fixOverlap, NOTES], ["한 옥타브 위로", "Ctrl+↑", () => transpose(12), SEL], ["한 옥타브 아래로", "Ctrl+↓", () => transpose(-12), SEL]]],
   ["노래", [["재생", "Space", play], ["선택한 음표 재생", "Shift+Space", playSelection, SEL], ["수정한 곳부터 재생", "E", playEdited, NOTES], ["구간 반복", "R", toggleLoop, NOTES], null, [() => (busy ? "합성 중지" : "합성"), "Ctrl+Enter", () => (busy ? stopSinging() : render()), NOTES], ["다르게 부르기", "T", () => anotherTake(), NOTES], ["처음 부른 대로 되돌리기", "", () => anotherTake(true), [() => Object.keys(proj.takes).length > 0, "다르게 부른 구절이 없습니다"]], null, ["템포…", "", tempoDialog], ["박자…", "", sigDialog], ["노래 설정…", "", songDialog]]],
   ["표현", [["곡선 값 입력…", "", curveDialog], ["선택 구간의 곡선 지우기", "", clearCurveSpan], ["현재 곡선 모두 지우기", "", clearCurve, [() => !!proj.curves[lane], "곡선이 비어 있습니다"]]]],
   ["반주", [["반주 불러오기…", "", () => $("backFile").click()], ["자동 정렬", "", alignBacking, BACK], ["반주 삭제", "", removeBacking, [() => !!proj.backing, "반주가 없습니다"]]]],
@@ -2082,7 +2126,7 @@ document.addEventListener("keydown", (e) => {
     if (k === "y") return run(doRedo);
     if (e.key === "Enter") return run(() => render());
     if (!inEditor) return;
-    const f = { a: selectAll, c: copy, x: cut, v: paste, l: lyricsDialog, ArrowUp: () => transpose(12), ArrowDown: () => transpose(-12), ArrowLeft: () => nudge(-gridStep()), ArrowRight: () => nudge(gridStep()) }[k]; if (f) run(idle() ? f : () => {}); // not in the middle of a drag
+    const f = { a: selectAll, c: copy, x: cut, v: e.shiftKey ? pasteExpr : paste, d: repeatNotes, u: joinNotes, l: lyricsDialog, ArrowUp: () => transpose(12), ArrowDown: () => transpose(-12), ArrowLeft: () => (e.shiftKey ? extendSelection(-1) : nudge(-gridStep())), ArrowRight: () => (e.shiftKey ? extendSelection(1) : nudge(gridStep())) }[k]; if (f) run(idle() ? f : () => {}); // not in the middle of a drag
     return;
   }
   if (!inEditor || menuOpen()) return;
@@ -2104,7 +2148,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "-" || e.key === "_") return run(() => zoomX(0.8));
   if (e.key === "0") return run(zoomFit);
   if (e.key === "?") return run(help);
-  const f = { n: insertNote, p: propsDialog, e: playEdited, r: toggleLoop, t: () => anotherTake(e.shiftKey), i: () => toggle("showPitch"), o: () => toggle("showPhonemes"), l: () => toggle("showExpr"), b: () => toggle("showBacking") }[k]; if (f) run(f);
+  const f = { s: splitHere, g: fillGaps, n: insertNote, p: propsDialog, e: playEdited, r: toggleLoop, t: () => anotherTake(e.shiftKey), i: () => toggle("showPitch"), o: () => toggle("showPhonemes"), l: () => toggle("showExpr"), b: () => toggle("showBacking") }[k]; if (f) run(f);
 });
 function exportDialog() {
   const what = select([["mix", "노래와 반주"], ["vocal", "노래만"]], "mix"), off = [muted() && "노래", proj.backing.muted && "반주"].filter(Boolean), note = para(`음소거된 트랙은 들어가지 않습니다: ${off.join(", ")}`, "badText"); (what.onchange = () => { note.hidden = what.value !== "mix" || !off.length; })();
