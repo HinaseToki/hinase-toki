@@ -4,7 +4,7 @@ A singing editor for one voice, Hinase Toki, in the browser: draw notes, write l
 way OpenUtau lays out its window (menus, transport, a track header, the piano roll with its tools, a phoneme row,
 an expression panel) and sings with the `hinase-toki` engine. It shares no code or assets with OpenUtau.
 
-- `engine.mjs`: a worker. Pyodide loads `hinase-toki` 17.0 from PyPI unchanged; the voice's graphs run on
+- `engine.mjs`: a worker. Pyodide loads `hinase-toki` 17.4 from PyPI unchanged; the voice's graphs run on
   onnxruntime-web (wasm threads or WebGPU). What a graph computed is kept (in memory and in IndexedDB) by what went
   into it, so only a changed phrase is sung again, to the bit the same as singing it all. Phrases are posted as
   they are done, the one at the playhead first; a sing can be cancelled between phrases.

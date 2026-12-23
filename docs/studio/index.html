@@ -7,7 +7,7 @@
 <meta name="description" content="히나세 토키의 목소리로 노래를 만드는 웹 피아노롤 편집기">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <script src="coi-serviceworker.js"></script>
-<link rel="stylesheet" href="style.css?v=18">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body class="noBacking">
 <div id="head"><img id="logo" src="logo.svg" alt="토키 스튜디오" width="20" height="20"><nav id="menubar"></nav></div>
@@ -36,7 +36,7 @@
       <div class="row"><button class="singer" id="singer" title="히나세 토키 정보"><img src="logo.svg" alt="" width="22" height="22"><span><b>히나세 토키</b><small id="trackName" hidden></small></span></button>
         <button class="chip small" id="backAdd" title="WAV, MP3, OGG, FLAC, M4A">반주 추가</button>
         <button class="tiny" id="mute" title="노래 음소거" aria-label="노래 음소거" aria-pressed="false">M</button></div>
-      <div class="row"><button class="chip small" id="feelBtn" title="창법">창법: 자동</button>
+      <div class="row"><button class="chip small" id="feelBtn" title="창법">창법: 정확하게</button>
         <input id="volume" type="range" min="0" max="1.5" step="0.01" value="1" title="노래 볼륨" aria-label="노래 볼륨"></div>
     </div>
     <div id="backHead" class="head" hidden>
@@ -131,7 +131,7 @@
 
 <input type="file" id="file" hidden accept=".ustx,.ust,.mid,.midi,.yaml,.yml,.txt,.json,audio/*">
 <input type="file" id="backFile" hidden accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aac,.opus">
-<script type="module" src="app.js?v=18"></script>
+<script type="module" src="app.js?v=19"></script>
 <div id="dropHint" aria-hidden="true"><div>놓아서 열기</div></div>
 </body>
 </html>
