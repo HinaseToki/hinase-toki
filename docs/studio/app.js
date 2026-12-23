@@ -286,7 +286,7 @@ function startEngine() {
   if (playing) pause();
   engineReady = voiceReady = downloading = false; engineFailed = voiceFailed = ""; busy = false; job = null; again = null; setPending(null); sung = null; clearAlert("engine");
   progress(true); engineText("엔진 준비 중…"); syncRender();
-  worker = new Worker(`engine.mjs?v=17&device=${cfg.device}&threads=${cfg.threads}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
+  worker = new Worker(`engine.mjs?v=18&device=${cfg.device}&threads=${cfg.threads}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
   const me = worker;
   worker.onmessage = (e) => { if (me === worker) (HEAR[e.data.type] || (() => {}))(e.data); }; // not from an engine that was replaced
   worker.onerror = (e) => { if (me === worker) { e.preventDefault(); const why = e.message || "알 수 없는 오류"; HEAR.fatal({ text: why }); failCalls(engineFailed || why); } };
@@ -314,12 +314,13 @@ const HEAR = {
   download(m) {
     downloading = m.got < m.total; if (!downloading) haveVoice = true;
     const mb = (x) => Math.round(x / 1e6); progress(engineFailed || voiceFailed ? null : downloading ? m.got / m.total : busy || !voiceReady ? true : null);
-    const text = downloading ? `음성 데이터 받는 중 ${mb(m.got)} / ${mb(m.total)} MB (처음 한 번)` : "";
+    const text = downloading ? `음성 데이터 받는 중 ${mb(m.got)} / ${mb(m.total)} MB${once}` : "";
     if (busy ? job.intent !== "auto" : asked && !engineFailed && !voiceFailed) status(text || (busy ? "음성 데이터 여는 중…" : "음성 데이터를 받았습니다.")); else if (!engineFailed && !voiceFailed) engineText(text || (busy ? "합성 중" : "")); // unasked, it stays out of the way of what the editor says
     if (!downloading && !busy) scheduleAuto();
   },
   downloadfail(m) { downloading = false; if (busy || engineFailed || voiceFailed) return; progress(null); engineText(""); if (asked) voiceProblem(m.text, "play"); else noAhead = true; }, // while singing, the sing itself reports it
-  unkept() { status("브라우저 저장 공간이 부족해 음성 데이터를 보관하지 못했습니다. 다음에 다시 받습니다."); },
+  unkept() { once = ""; const text = "브라우저 저장 공간이 부족하거나 막혀 있어 음성 데이터를 보관하지 못합니다. 다음에 열 때 다시 받습니다."; if ($("banner").hidden) alertUser("voice", text); else status(text); },
+  nocache() { noAhead = true; downloading = false; if (!busy && voiceReady) progress(null); }, // nothing can be fetched ahead: each file comes when it is first needed
   opening(m) { if (busy && job.intent !== "auto") status(`음성 데이터 여는 중 ${m.n}/${m.total}`); },
   segments(m) { if (job && m.id === job.id) { job.take.segments = m.segments; mark(job.take); job.state = m.segments.map(() => 0); drawRoll(); } },
   stage(m) {
@@ -349,6 +350,7 @@ function call(msg, transfer = []) {
   if (!worker) return Promise.resolve({ type: "result", error: NO_BROWSER });
   return new Promise((resolve) => { const id = ++callId; calls.set(id, resolve); worker.postMessage({ ...msg, id }, transfer); });
 }
+let once = " (처음 한 번)"; // not said where the browser cannot keep the voice
 let asked = false, noAhead = false; // whether the user has asked to hear something; whether fetching ahead of that has failed
 function voiceAhead() { // someone who writes a song will want to hear it: the voice comes while they write
   if (haveVoice || downloading || noAhead || !canSing || !proj.notes.length || isExample() || navigator.connection?.saveData || navigator.connection?.type === "cellular") return; fetchVoice(true);
@@ -593,7 +595,8 @@ function play() {
   startOrSing();
 }
 function intoLoop() { if (loop.on && loop.b - loop.a > 1e-3 && (playhead < loop.a - 1e-6 || playhead >= loop.b - 1e-6)) playhead = playFrom = loop.a; }
-function startOrSing() { if (!playSpan) intoLoop(); if (fresh()) startPlayback(playSpan, true); else render("play"); }
+const pastWords = () => { if (/^재생(을 취소했습니다\.| 위치: )/.test($("statusText").textContent)) status(busy && !downloading && /^(play|render)$/.test(job.intent) ? "합성 중" : ""); }; // what they say has passed
+function startOrSing() { if (!playSpan) intoLoop(); if (fresh()) startPlayback(playSpan, true); else render("play"); pastWords(); } // last: by then it is known whether the sing under way is for this play
 function playRange(a, b) { // the selection, a phrase or the last edit, once
   const back = playSpan && (playing || pending === "play") ? playFrom : playhead; // where the playhead goes back to: not into the preview before this one
   if (playing) pause(); audio(); follow = true; stalled = rewind = false; playFrom = back; playhead = Math.max(0, a); playSpan = { a: playhead, b }; draw(); startOrSing();
@@ -656,16 +659,18 @@ function takeNow() { // where playback is, in seconds of the take
 }
 function halt() { playing = false; stopNodes(); playTake = null; setPending(pending); }
 function pause() { // also calls off a play that is waiting
-  playSpan = null; rewind = false; if (pending === "play") setPending(null);
+  playSpan = null; rewind = false; if (/^재생 위치: /.test($("statusText").textContent)) status(""); if (pending === "play") setPending(null);
   if (!playing) return;
   halt(); draw(); if (!fresh()) scheduleAuto();
 }
+setInterval(() => { if (document.hidden && playing) { cancelAnimationFrame(raf); tickPlay(); } }, 250); // a tab in the background is given no frames
 function tickPlay() {
   raf = 0; if (!playing) return;
   const t = takeNow(); playhead = Math.max(playFloor, ((t - clock.lead) * clock.tempo) / 60);
   if (playTake && !playTake.buffer) {
     const f = frontier(playTake, t);
     if (t >= f - 0.03 && f < playEnd) { // caught up with the singing: go on by itself once there is enough
+      playhead = Math.min(playhead, Math.max(playFloor, ((f - clock.lead) * clock.tempo) / 60)); // seen late, it still goes on from the gap
       halt(); if (busy && (!job.cancelled || again)) { stalled = true; setPending("play"); focusSing(); status("다음 구절을 합성하는 중입니다."); } draw(); return;
     }
   }
@@ -990,9 +995,10 @@ function layCurve(map, pts, rest) { // false where a note that stays has its own
   if (pts.some(([i, , over]) => over && map[i] !== undefined && under(rest, i))) return false;
   for (const [i, v, over] of pts) if (i >= 0 && (over || (map[i] === undefined && !under(rest, i)))) map[i] = v; return true;
 }
-function closeGaps(map, from) { // a line that ran on through the place they left still does: from what is now before it to what is after
+function closeGaps(map, from, shift = 0) { // a line that ran on through the place they left still does: from what is now before it to what is after; not where both are the moved line itself
+  const laid = new Set(shift ? from.map(([i]) => i + shift) : []);
   const gone = from.map(([i]) => i).filter((i) => map[i] === undefined).sort((x, y) => x - y);
-  for (let k = 0, e; k < gone.length; k = e + 1) { e = k; while (gone[e + 1] === gone[e] + 1) e++; const a = gone[k] - 1, b = gone[e] + 1, r = map[b], l = a < 0 ? r : map[a]; if (l !== undefined && r !== undefined) for (let i = a + 1; i < b; i++) map[i] = +(l + ((r - l) * (i - a)) / (b - a)).toFixed(3); }
+  for (let k = 0, e; k < gone.length; k = e + 1) { e = k; while (gone[e + 1] === gone[e] + 1) e++; const a = gone[k] - 1, b = gone[e] + 1, r = map[b], l = a < 0 ? r : map[a]; if (l !== undefined && r !== undefined && !(laid.has(b) && (a < 0 || laid.has(a)))) for (let i = a + 1; i < b; i++) map[i] = +(l + ((r - l) * (i - a)) / (b - a)).toFixed(3); }
 }
 function moveCurves(spans, db, copy = false) { // what is drawn over notes goes along with them, unless a note where they land has a curve; spans: [start, end] before the move
   const shift = Math.round(db / STEP); blocked = false; if (!shift) return false;
@@ -1000,7 +1006,7 @@ function moveCurves(spans, db, copy = false) { // what is drawn over notes goes 
   for (const map of Object.values(proj.curves)) {
     const from = drawnOver(map, spans, rest); if (!from.length) continue;
     if (!copy) for (const [i, , over] of from) if (over !== null) delete map[i];
-    if (layCurve(map, from.map(([i, v, over]) => [i + shift, v, over]), rest)) { moved = true; if (!copy) closeGaps(map, from); } else { blocked = true; for (const [i, v] of from) map[i] = v; }
+    if (layCurve(map, from.map(([i, v, over]) => [i + shift, v, over]), rest)) { moved = true; if (!copy) closeGaps(map, from, shift); } else { blocked = true; for (const [i, v] of from) map[i] = v; }
   }
   if (moved) curvesVersion++;
   return moved;
@@ -1192,7 +1198,7 @@ $("roll").addEventListener("pointerleave", () => { if (!drag && (hoverTone !== n
 $("roll").addEventListener("dblclick", (e) => { const p = at(e), hit = p.x >= KEYS && p.y >= RULER && tool !== "bend" && noteAt(p.beat, p.tone); if (hit) editLyric(hit); });
 $("rollWrap").addEventListener("scroll", () => {
   placeLyric(); if (playing && $("rollWrap").scrollLeft === selfX) return; // the playhead's own gliding: drawn with it
-  if (playing) { const x = playhead * ppb - $("rollWrap").scrollLeft; follow = x > 0 && x < $("rollWrap").clientWidth - KEYS && !drag; }
+  if (playing) { const x = playhead * ppb - $("rollWrap").scrollLeft; follow = x >= 0 && x < $("rollWrap").clientWidth - KEYS && !drag; }
   draw();
 });
 
@@ -1475,7 +1481,7 @@ function splitLyrics(text) {
   if (body.includes("\n")) { // one lyric per line; an empty line keeps the old. Verses (several to a line) are read through
     const rows = body.split("\n"); return rows.some((l) => /\S\s+\S/.test(l) || splitLyrics(l).length > 2) ? rows.flatMap((l) => splitLyrics(l)) : rows.map((l) => l.replace(/\s+/g, ""));
   }
-  const t = body.trim(); if (!t) return [];
+  const t = body.trim(); if (!t) return []; if (/^(\+[~*]|AP)$/.test(t)) return [t]; // OpenUtau's holds and a breath: one lyric each
   if (/\s/.test(t)) return t.split(/\s+/).flatMap((w) => { // kimi ga: by syllable; one syllable (san), or what is no romaji, stays whole
     if (!/^[A-Za-z+ー-]+$/.test(w)) return splitLyrics(w); const p = splitLyrics(w), C = "[bcdfghjklmnprstvwyz]{0,3}[aiueo]";
     return !new RegExp(`^${C}n$`, "i").test(w) && p.every((x) => new RegExp(`^(${C}っ?|n|[+ー-])$`, "i").test(x)) ? p : [w];
@@ -1902,7 +1908,7 @@ buildPanel();
 $("sWhisper").onchange = () => songSwitch("whisper", $("sWhisper").checked, "모음 무성화"); $("sVibrato").onchange = () => songSwitch("vibrato", $("sVibrato").checked, "긴 음에 비브라토");
 $("panelBtn").onclick = () => { showPanel($("panel").hidden); saveView(); }; $("panelClose").onclick = () => { showPanel(false); saveView(); (byPointer ? $("rollWrap") : $("panelBtn")).focus({ preventScroll: true }); };
 $("panel").addEventListener("keydown", (e) => { if (e.key !== "Escape") return; e.preventDefault(); e.stopPropagation(); if (matchMedia("(max-width: 999px)").matches) { showPanel(false); saveView(); } $("rollWrap").focus({ preventScroll: true }); });
-$("feelBtn").onclick = $("panelBack").onclick = () => { selected = new Set(); showPanel(true); saveView(); draw(); (byPointer ? $("rollWrap") : $("feels").querySelector("[aria-pressed=true]"))?.focus({ preventScroll: byPointer }); };
+$("feelBtn").onclick = $("panelBack").onclick = () => { if (!$("panel").hidden && !selected.size) { $("feels").classList.add("point"); setTimeout(() => $("feels").classList.remove("point"), 1500); } selected = new Set(); showPanel(true); saveView(); draw(); (byPointer ? $("rollWrap") : $("feels").querySelector("[aria-pressed=true]"))?.focus({ preventScroll: byPointer }); };
 $("hearBtn").onclick = () => hearPhrase(); $("panelTake").onclick = () => anotherTake(); $("panelMore").onclick = propsDialog; $("panelDelete").onclick = () => { deleteSelected(); $("rollWrap").focus({ preventScroll: true }); }; $("panelReset").onclick = () => applyPreset("초기화했습니다.", {}); $("hearNow").onchange = () => saveView();
 $("panelLyric").addEventListener("keydown", (e) => {
   if (saveKey(e)) return e.target.blur();
@@ -1994,8 +2000,8 @@ function buildLanes() {
   });
   $("expr").setAttribute("aria-labelledby", "lane-" + lane);
 }
-function seekTo(beat) { // by the keyboard: the playhead, kept in view and told
-  const b = clamp(beat, 0, songBeats()), w = $("rollWrap"), x = b * ppb; seek(b); if (x < w.scrollLeft || x > w.scrollLeft + w.clientWidth - beside() - KEYS - 20) w.scrollLeft = Math.max(0, x - 80); status(`재생 위치: ${position(b)}`);
+function seekTo(beat) { // by the keyboard: the playhead, kept in view and told; a loop that plays has its own start
+  seek(clamp(beat, 0, songBeats())); const b = playhead, w = $("rollWrap"), x = b * ppb; if (x < w.scrollLeft || x > w.scrollLeft + w.clientWidth - beside() - KEYS - 20) w.scrollLeft = Math.max(0, x - 80); status(`재생 위치: ${position(b)}`);
 }
 function toggle(id) { if (!full && id !== "showBacking") { setMode(true); $(id).checked = true; } else $(id).checked = !$(id).checked; $(id).dispatchEvent(new Event("change")); }
 const menuOpen = buildMenus(), EDITOR = new Set(["rollWrap", "roll", "expr", "overview", "phonemes"]);
@@ -2025,7 +2031,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown") return run(() => transpose(e.shiftKey ? -12 : -1));
   if (e.key === "ArrowLeft") return run(() => (e.shiftKey ? resizeSelected(-gridStep()) : selectNeighbour(-1)));
   if (e.key === "ArrowRight") return run(() => (e.shiftKey ? resizeSelected(gridStep()) : selectNeighbour(1)));
-  if (e.key === "Home") return run(toStart);
+  if (e.key === "Home") return run(() => seekTo(0));
   if (e.key === "End" || e.key === "PageUp" || e.key === "PageDown") return run(() => seekTo(e.key === "End" ? song().end : e.key === "PageUp" ? (Math.ceil(playhead / barBeats() - NEAR) - 1) * barBeats() : (Math.floor(playhead / barBeats() + NEAR) + 1) * barBeats()));
   if (e.key === "Insert") return run(insertNote);
   if (e.key === "Enter") { if (selected.size > 1) run(lyricsDialog); else if (selected.size) run(() => editLyric(selectedNotes()[0])); return; }

@@ -32,9 +32,9 @@ const CACHE = "toki-1.5@" + REVISION.slice(0, 8), PART = 64e6; // big files are 
 let cachePromise = null;
 const openCache = () => (cachePromise ||= (async () => { try { return await caches.open(CACHE); } catch (e) { return null; } })());
 const failed = (path, why) => new Error(`목소리 파일을 받지 못했습니다 (huggingface.co, ${path.split("/").pop()}): ${why}`);
-async function request(path) {
+async function request(path, from = 0) {
   let res;
-  try { res = await fetch(VOICE + path); } catch (e) { throw failed(path, e.message || e); }
+  try { res = await fetch(VOICE + path, from ? { headers: { Range: `bytes=${from}-` } } : {}); } catch (e) { throw failed(path, e.message || e); }
   if (!res.ok) throw failed(path, `HTTP ${res.status}`);
   return res;
 }
@@ -56,9 +56,11 @@ function tell(force) { // one figure for the whole voice, at most four times a s
   toldAt = now; post({ type: "download", got: Object.values(got).reduce((a, b) => a + b, 0), total: TOTAL });
 }
 async function download(path, keepBytes) { // streams a graph into the cache part by part, so it is never held whole; or returns its bytes
-  const cache = keepBytes ? null : await openCache(), size = GRAPHS[path], res = await request(path), reader = res.body.getReader();
+  const cache = keepBytes ? null : await openCache(), size = GRAPHS[path];
+  let n = 0; if (cache) while ((n + 1) * PART < size && (await cache.match(`${VOICE}${path}?part=${n}`))) n++; // the whole parts of a download that was cut
+  const res = await request(path, n * PART), reader = res.body.getReader(); if (res.status !== 206) n = 0;
   const whole = cache ? null : new Uint8Array(size);
-  let part = new Uint8Array(cache ? Math.min(PART, size) : 0), fill = 0, n = 0, at = 0;
+  let part = new Uint8Array(cache ? Math.min(PART, size) : 0), fill = 0, at = n * PART;
   const flush = async () => { await cache.put(`${VOICE}${path}?part=${n++}`, new Response(part.slice(0, fill))); fill = 0; };
   for (;;) {
     let r; try { r = await reader.read(); } catch (e) { throw failed(path, e.message || e); }
@@ -98,7 +100,7 @@ function prefetch(path) { // resolves once the graph is in the cache (null), or 
 let prefetching = null;
 function prefetchAll() { // three at a time, the largest first; without a cache each graph is fetched when it is opened instead
   return (prefetching ||= (async () => {
-    if (!(await openCache())) return;
+    if (!(await openCache())) { prefetching = null; post({ type: "nocache" }); return; }
     const queue = Object.keys(GRAPHS);
     let bad = null; await Promise.all([0, 1, 2].map(async () => { while (queue.length && !bad) try { await prefetch(queue.shift()); } catch (e) { bad ||= e; } })); if (bad) throw bad; // told once the others have ended
     tell(true);
@@ -604,6 +606,7 @@ def _tidy_ustx(data):
     curves = {str(c.get("abbr", "")).lower() for p in parts for c in p.get("curves") or [] if any(c.get("ys") or [])} - {*_ustx.LANES, "rpit"}
     if curves: lost.append("곡선 " + ", ".join(sorted(curves)).upper())
     if any(n.get("phoneme_expressions") for p in parts for n in p.get("notes") or []): lost.append("음소별 표현")
+    if any(n.get("tuning") for p in parts for n in p.get("notes") or []): lost.append("음표 미세 조율")
     if any(o.get("offset") for p in parts for n in p.get("notes") or [] for o in n.get("phoneme_overrides") or []): lost.append("음소 위치")
     for part in raw.get("voice_parts") or []:
         if int(part.get("track_no", 0)) != 0: continue
@@ -637,6 +640,52 @@ def _tidy_ustx(data):
     if odd: lost.append(f"다른 음원의 음소 {odd}개")
     return yaml.safe_dump(raw, allow_unicode=True, sort_keys=False).encode(), gone, lost
 
+def _pairs(events):
+    """One pitch's notes {start: end} from its (tick, whether it is struck): each note_off ends the strike that has sounded
+    longest, and a strike that is never ended is no note (as the package after 17.0 has it)."""
+    level, least, notes, i = 0, [], {}, 0
+    for _, on in events: level += 1 if on else -1; least.append(level)
+    levels = least[:]
+    for k in range(len(least) - 2, -1, -1): least[k] = min(least[k], least[k + 1])
+    while i < len(events):
+        sounding = [events[i][0]] if events[i][1] and least[i] < levels[i] else []
+        i += 1
+        while sounding:
+            at, on = events[i]; i += 1
+            if on: sounding.append(at)
+            else: a = sounding.pop(0); notes[a] = min(at, notes.get(a, at))
+    starts = sorted(notes)
+    return {a: min([notes[a], *starts[k + 1:k + 2]]) for k, a in enumerate(starts) if notes[a] > a}
+
+def _tidy_mid(path):
+    """A pitch struck again before its note_off (legato on one pitch), which the package loses or cuts to a sliver: the
+    file is written anew with the first note ending there, and only when it has such notes."""
+    import io, mido
+    try:
+        mid, found = mido.MidiFile(path), False
+        for track in mid.tracks:
+            at, struck, mixed = 0, {}, _score_io._mixed(track)
+            for m in track:
+                at += m.time; m.time = at
+                if m.type in ("note_on", "note_off") and not (mixed and m.channel == 9): struck.setdefault(m.note, []).append(m)
+            line = [(m.time, 1, m) for m in track]
+            for note, ms in struck.items():
+                events, read, on = [(m.time, m.type == "note_on" and m.velocity > 0) for m in ms], {}, None
+                for at, hit in events:   # as the package reads them
+                    if hit: on = at
+                    elif on is not None:
+                        if at > on: read.setdefault(on, at)
+                        on = None
+                want = _pairs(events)
+                if want == read: continue
+                found, gone = True, {id(m) for m in ms}
+                line = [x for x in line if id(x[2]) not in gone]
+                for a, b in want.items(): line += [(a, 2, mido.Message("note_on", note=note, channel=ms[0].channel, time=a)), (b, 0, mido.Message("note_off", note=note, channel=ms[0].channel, time=b))]
+            line.sort(key=lambda x: x[:2]); track[:] = [x[2] for x in line]; at = 0
+            for m in track: m.time, at = m.time - at, m.time
+        if found: out = io.BytesIO(); mid.save(file=out); Path(path).write_bytes(out.getvalue())
+    except Exception: pass   # the package says what is wrong with the file
+
 def _midi_sig(path, lost):
     """The time signature of a MIDI file, which the package does not read."""
     import mido
@@ -669,6 +718,7 @@ def load(name, data):
         data = data.removeprefix(b"\\xef\\xbb\\xbf"); enc = _score_io.text_encoding([data.decode("latin-1")])
         if enc: data = data.decode(enc).encode()
     Path(path).write_bytes(data)
+    if low.endswith((".mid", ".midi")): _tidy_mid(path)
     out = from_score(toki.Score.load(path))
     if low.endswith((".mid", ".midi")): out["sig"] = _midi_sig(path, out["lost"]); lost = _midi_lost(path)
     if low.endswith(".ust") and re.search(rb"^(VBR|PBS|PBY|Piches|PitchBend)=[ \\t]*[^\\s]", data, re.M): lost = ["피치·비브라토 조정"]

@@ -101,7 +101,7 @@ body.noBacking #tracks { height: 72px; }
 /* the panel: the manner of the song, or the settings of the picked notes */
 #panel { width: 280px; flex: none; overflow: auto; overscroll-behavior: contain; background: var(--panel); border-left: 1px solid var(--line); padding: 10px 12px 14px; scrollbar-width: thin; }
 #panel header { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; } #panel h2 { margin: 0; font-size: 13px; flex: 1; } #panelClose { font-size: 16px; margin-right: -6px; }
-#feels { margin: 6px -12px 10px; border: solid var(--line2); border-width: 1px 0; padding: 4px 0; }
+#feels.point { outline: 2px solid var(--accent2); outline-offset: -2px; } #feels { margin: 6px -12px 10px; border: solid var(--line2); border-width: 1px 0; padding: 4px 0; }
 .feel { display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left; padding: 4px 12px; border: 0; border-radius: 0; background: none; } .feel b { font-weight: 400; min-width: 54px; } .feel small { color: var(--muted); font-size: 12px; } .feel:focus-visible { outline-offset: -2px; }
 .feel[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 34%, var(--panel)); } .feel[aria-pressed=true] b { font-weight: 600; } .feel[aria-pressed=true] small { color: inherit; }
 .switch { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; cursor: pointer; } .switch input { margin: 2px 0 0; accent-color: var(--accent2); flex: none; } .switch small { display: block; color: var(--muted); font-size: 11px; }
@@ -113,7 +113,7 @@ body.noBacking #tracks { height: 72px; }
 .acts { display: flex; gap: 5px; margin: 0 -12px; padding: 8px 12px; position: sticky; bottom: -14px; background: var(--panel); border-top: 1px solid var(--line); } .acts .chip { flex: 1 1 auto; padding: 3px 6px; }
 body.simple :is([data-tool=knife], [data-tool=bend], label[for=snap], #snap, #takeBtn, .views, #timesig, #loop), body.simple:not(.singing) #render { display: none; } body.simple [data-tool=eraser] { border-radius: 0 3px 3px 0; }
 body.simple #snap + .sep, body.simple .views + .sep { display: none; }
-#coach { position: absolute; right: 16px; bottom: 16px; z-index: 6; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 100px); padding: 4px 4px 4px 12px; background: var(--panel); border: 1px solid var(--bar); border-radius: 3px; } #coachCount { color: var(--muted); font-variant-numeric: tabular-nums; } #coachClose { border: 0; background: none; font-size: 16px; }
+#coach { position: absolute; right: 16px; bottom: 16px; z-index: 6; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 100px); padding: 4px 4px 4px 12px; background: var(--panel); border: 1px solid var(--bar); border-radius: 3px; } #coachCount { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; } #coachClose { border: 0; background: none; font-size: 16px; }
 
 /* phonemes, expression, status */
 #phonemes { width: 100%; height: 26px; display: block; border-top: 1px solid var(--line); background: var(--panel); }
@@ -179,3 +179,7 @@ body.dropping #dropHint { display: grid; }
 @media (prefers-reduced-motion: reduce) { #progress.busy > i { animation: none; width: 100% !important; opacity: .5; } #play.armed .spin { animation: none; } }
 #dlgBody:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--accent2); }
 ::placeholder { color: var(--muted); opacity: 1; }
+@media (forced-colors: active) { /* a contrast theme takes the backgrounds away: what is on or chosen keeps one */
+  :is([aria-pressed=true], [aria-selected=true]):not(#_#_) { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border-color: Highlight !important; }
+  #progress { border: 1px solid CanvasText; height: 6px; } #progress > i { forced-color-adjust: none; background: Highlight; }
+}
