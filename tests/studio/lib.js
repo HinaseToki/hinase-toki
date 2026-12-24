@@ -11,6 +11,7 @@ exports.open = async (o = {}) => {
   // the module's own names, for looking inside
   await page.route("**/app.js*", (r) => r.fulfill({ body: app + "\n;window.T = { ev: (s) => eval(s) };", contentType: "text/javascript" }));
   if (!o.welcome) await ctx.addInitScript(() => { if (!localStorage.getItem("toki-welcome")) localStorage.setItem("toki-welcome", "1"); });
+  await ctx.addInitScript(() => { delete window.showSaveFilePicker; }); // the system's own dialog cannot be answered here: saving is a download, unless init puts a stand-in
   if (o.init) await ctx.addInitScript(o.init);
   await page.goto(URL0); await page.waitForTimeout(600);
   const T = (s) => page.evaluate((x) => window.T.ev(x), s);

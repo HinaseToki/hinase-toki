@@ -23,6 +23,8 @@ an expression panel) and sings with the `hinase-toki` engine. It shares no code 
 - Lyrics are kana, Hangul or romaji. Several syllables typed on one note go to the notes after it. A song can also
   start from its lyrics.
 - The panel on the right holds the manner of the song, or, with notes picked, what those notes do differently.
+- Kanji are read by furigana, 今日(きょう), 今日《きょう》 or ruby pasted from a page. Other words are asked once, used for
+  every same word and remembered in the browser; about 270 common words come with a suggestion. There is no dictionary.
 - One phrase can be sung another way until it is right.
 - Tempo and time signature may change inside a song: right click or double click in the ruler, or the song menu at the
   playhead. They are kept in every file the studio writes.
@@ -36,8 +38,12 @@ The voice, Toki 1.6 (574 MB; 370 MB where the page has been used with 1.5, whose
 Listening takes 10 steps by default, exports 40. With a graphics card, the page times one graph on it and on the
 processor, compares what they give, and keeps the card only where it is right and clearly faster. The project is
 saved in the browser (localStorage; the backing in IndexedDB) and nothing is uploaded. File > Open reads `.ustx`,
-`.ust`, `.mid`, `.toki.yaml` and `.txt` through the engine's own loaders and the studio's own `.json`; Ctrl+S
-writes `.json`; `.ustx`, `.toki.yaml` and `.wav` are in the menu, and a format that cannot hold something says so.
+`.ust`, `.mid`, `.toki.yaml` and `.txt` through the engine's own loaders, `.musicxml`, `.mxl` and `.xml` (MusicXML:
+ties, lyrics by verse, transposition, repeats, endings, D.C., D.S. and coda are played out) and the studio's own
+`.json`; a `.txt` that is no score is taken as lyrics. Where several tracks could be the melody it asks which; File >
+"다른 트랙 열기" changes it later. Ctrl+S writes `.json`, after the first time to the same file; `.ustx`, `.toki.yaml`,
+`.mid` (with lyrics) and `.wav` are in the menu, and `.m4a` where the browser encodes AAC (Chrome and Edge on Windows
+and macOS). A format that cannot hold something says so.
 `logo.svg` is the official mark of Hinase Toki.
 
 It needs WebAssembly JSPI: Chrome or Edge on a computer, with about 1.7 GB of memory free.
@@ -46,8 +52,7 @@ The voice is CC BY-NC-SA 4.0: not for commercial use, and what is published with
 
 ## Not there
 
-Several tracks or parts, a tempo that glides (a file's many small steps are kept as they are), kanji
-lyrics. The page carries patches the package should take over: `_rough._stft` on 32-bit wasm, a browser session
+Several tracks or parts, a tempo that glides (a file's many small steps are kept as they are). The page carries patches the package should take over: `_rough._stft` on 32-bit wasm, a browser session
 factory, and in `.ustx` files whole-number curve values (OpenUtau cannot open others), YAML 1.2 words (`no`), single
 phoneme overrides, phoneme hints, overlapping notes and rounding that adds up.
 

@@ -29,7 +29,7 @@
   <button class="chip" id="timesig" title="박자">4/4</button>
   <span class="grow"></span>
   <button class="chip" id="open" data-icon="open" title="열기 (Ctrl+O)"><span>열기</span></button>
-  <button class="chip" id="export" data-icon="save" title="WAV로 내보내기"><span>내보내기</span></button>
+  <button class="chip" id="export" data-icon="save" title="소리 파일로 내보내기"><span>내보내기</span></button>
 </header>
 
 <section id="tracks" aria-label="트랙">
@@ -84,7 +84,7 @@
 <div id="work"><div id="editor">
 <main id="rollBox"><div id="rollWrap" tabindex="0" role="application" aria-label="피아노롤" aria-describedby="rollHelp">
   <p id="rollHelp" class="sr">왼쪽, 오른쪽 화살표: 음표 선택. 위, 아래 화살표: 음높이. Shift와 왼쪽, 오른쪽 화살표: 길이. N: 음표 추가. Enter: 가사. P: 세부 속성. Delete: 삭제. Space: 재생. Page Up, Page Down: 한 마디 이동. 물음표: 단축키.</p>
-  <div id="emptyHint" hidden><b id="hintText">빈 칸을 드래그해 음표를 그리세요</b><p><button class="chip" id="hintLyrics">가사로 만들기</button><button class="chip" id="hintOpen" title="USTX, UST, MIDI. 창에 끌어다 놓아도 열립니다">파일 열기</button></p></div>
+  <div id="emptyHint" hidden><b id="hintText">빈 칸을 드래그해 음표를 그리세요</b><p><button class="chip" id="hintLyrics">가사로 만들기</button><button class="chip" id="hintOpen" title="USTX, UST, MIDI, MusicXML. 창에 끌어다 놓아도 열립니다">파일 열기</button></p></div>
   <canvas id="roll" aria-hidden="true"></canvas>
   <div id="spacer"></div>
   <input id="lyricBox" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" hidden aria-label="가사" aria-describedby="lyricInfo">
@@ -131,7 +131,7 @@
   <p class="muted small"><span id="welcomeLoad"></span><span>작업은 이 브라우저에만 저장됩니다.</span>음성 라이선스: CC BY-NC-SA 4.0 (비상업, "Hinase Toki" 표기)</p>
 </form></dialog>
 
-<input type="file" id="file" hidden accept=".ustx,.ust,.mid,.midi,.yaml,.yml,.txt,.json,audio/*">
+<input type="file" id="file" hidden accept=".ustx,.ust,.mid,.midi,.musicxml,.mxl,.xml,.yaml,.yml,.txt,.json,audio/*">
 <input type="file" id="backFile" hidden accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aac,.opus">
 <script type="module" src="app.js?v=20"></script>
 <div id="dropHint" aria-hidden="true"><div>놓아서 열기</div></div>

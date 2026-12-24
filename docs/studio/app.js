@@ -197,14 +197,15 @@ function cleanProject(raw) { // a project from storage or a file, with anything 
 let curvesKept = -1, curvesText = "{}";
 const curvesNow = () => { if (curvesKept !== curvesVersion) { curvesText = JSON.stringify(proj.curves); curvesKept = curvesVersion; } return curvesText; };
 const stored = () => ({ v: 2, ...proj, nextId });
+let whereKept = {}; // of this song: { handle: the file it was saved to, tracks: the file it came from where that holds more }; undo brings back the song's own
 const mixer = new Map(); let songNo = 0; // the backing's level and mute, kept while it is away; which song this is, so a take of another is not drawn over it
 function snapshot() { // one undo step: the notes, and the curves' text shared by every step that did not touch them
   const { curves, backing: b, ...head } = proj;
-  return { head: JSON.stringify({ ...head, backing: b && { name: b.name, id: b.id, offset: b.offset } }), curves: curvesNow() };
+  return { head: JSON.stringify({ ...head, backing: b && { name: b.name, id: b.id, offset: b.offset } }), curves: curvesNow(), whereKept };
 }
 const same = (a, b) => a.head === b.head && a.curves === b.curves;
 function restore(s) {
-  const before = proj, raw = JSON.parse(s.head);
+  const before = proj, raw = JSON.parse(s.head); whereKept = s.whereKept;
   proj = cleanProject({ v: 2, ...raw }); proj.curves = JSON.parse(s.curves); curvesVersion++; curvesText = s.curves; curvesKept = curvesVersion;
   if (before.backing) keepMixer(before.backing); if (proj.backing) Object.assign(proj.backing, mixer.get(tapeId(proj.backing))); // the mixer is not part of undo
   if (playing) pause();
@@ -475,7 +476,7 @@ async function checkLyrics(extra = []) {
   for (const [t, r] of Object.entries(m.result)) readings.set(t, r);
   placeLyric(); draw();
 }
-const WHY_UNREAD = (t) => (/^[っッ]+$/.test(t) ? `"${t}"는 단독으로 부를 수 없습니다. 앞 음표에 붙여 적으세요 (예: かっ).` : /[一-龯]/.test(t) ? `한자는 읽을 수 없습니다 (${t}). 히라가나나 한글 발음으로 적으세요.` : `읽을 수 없는 가사입니다 (${t}). 가나, 한글 발음, 로마자로 적으세요.`);
+const WHY_UNREAD = (t) => (/^[っッ]+$/.test(t) ? `"${t}"는 단독으로 부를 수 없습니다. 앞 음표에 붙여 적으세요 (예: かっ).` : HAS_KANJI.test(t) ? `한자는 읽을 수 없습니다 (${t}). 히라가나나 한글로 적거나, ${t}(읽는 법)처럼 괄호에 읽는 법을 적으세요.` : `읽을 수 없는 가사입니다 (${t}). 가나, 한글 발음, 로마자로 적으세요.`);
 
 // ---------------------------------------------------------------- singing
 let sung = null; // the last whole take: { key, steps, lead, tempo, segments, phrases, buffer, pcm, line, auto, whispered }
@@ -533,7 +534,7 @@ async function render(intent = "render") {
 }
 function cannotRead(bad, scroll = true) {
   badNotes = new Set(bad.map((n) => n.id)); if (scroll) reveal(bad[0]);
-  alertUser("sing", WHY_UNREAD(bad[0].lyric) + (bad.length > 1 ? ` (빨간 음표 ${bad.length}개)` : ""), ["가사 고치기", () => { const n = byId(bad[0].id); if (n) editLyric(n); }]); draw();
+  alertUser("sing", WHY_UNREAD(bad[0].lyric) + (bad.length > 1 ? ` (빨간 음표 ${bad.length}개)` : ""), bad.length > 1 && HAS_KANJI.test(bad[0].lyric) ? ["한자 읽는 법 적기", () => { selected = new Set(); lyricsDialog(); }] : ["가사 고치기", () => { const n = byId(bad[0].id); if (n) editLyric(n); }]); draw();
 }
 async function sing(intent) { // resolves to the whole take, or null
   clearTimeout(autoTimer);
@@ -1405,7 +1406,7 @@ for (const id of ["rollWrap", "expr", "phonemes", "overview"]) $(id).addEventLis
 const lyricText = (n) => (n.phonemes ? `${n.lyric}[${n.phonemes.join(" ")}]` : n.lyric);
 const written = (t) => t.replace(/[\uff01-\uff9f]+/g, (x) => x.normalize("NFKC")).normalize("NFC").replace(/[\p{Extended_Pictographic}\u{1f1e6}-\u{1f1ff}\u{1f3fb}-\u{1f3ff}\u200d\ufe0e\ufe0f]/gu, ""); // half and full width as usual, letters written in pieces as one, no emoji
 function readLyric(text) { // "か", "か[k a]" or "[k a]": a lyric, and the phonemes to sing instead of its reading
-  text = written(text); const m = /^([^[\]]*)\[([^\]]*)\]?\s*$/.exec(text.trim()); if (!m) return { lyric: text.replace(/[\s[\]]+/g, ""), phonemes: null };
+  text = readKanji(text); const m = /^([^[\]]*)\[([^\]]*)\]?\s*$/.exec(text.trim()); if (!m) return { lyric: text.replace(/[\s[\]]+/g, ""), phonemes: null };
   const phonemes = m[2].trim().split(/[\s,]+/).filter(Boolean); return { lyric: m[1].replace(/\s+/g, ""), phonemes: phonemes.length ? phonemes : null };
 }
 function placeLyric() { // and kept within the roll that can be seen
@@ -1444,7 +1445,7 @@ function closeLyric(keep, whole = false) {
   if (!fresh()) scheduleAuto();
 }
 const syllables = (text) => { // several typed on one note go to the notes after it; "かん", "あー" and "かっ" stay together
-  if (/\[/.test(text)) return [text]; const p = splitLyrics(text.trim()); return p.length > 1 && p.slice(1).every((t) => /^[んンーっッ]$/.test(t)) ? [text] : p;
+  text = readKanji(text); if (/\[/.test(text)) return [text]; const p = splitLyrics(text.trim()); return p.length > 1 && p.slice(1).every((t) => /^[んンーっッ]$/.test(t)) ? [text] : p;
 };
 function applyLyric(n, text, whole = false) { // one undo step; returns the last note written to, or null if nothing changed
   if (!text.trim() || text === lyricText(n)) return null;
@@ -1659,7 +1660,7 @@ function fixOverlap() {
 }
 function freshProject(p, text) { // New, Example and Open: the work before it can be brought back, by undo or from the File menu
   if ($("dlg").open) $("dlg").close("cancel"); // it is about the song before
-  keepPrevious(); remember(); pause(); clearAlert("sing"); if (proj.backing) keepMixer(proj.backing); songNo++; lastDrawn = 0; proj = p; if (ppb < PPB[0]) ppb = PPB[0]; curvesVersion++; selected = new Set(); playhead = playFrom = editedAt = 0; loop.on = false; loop.a = loop.b = 0; syncLoop(); autoFailed = "";
+  keepPrevious(); remember(); pause(); clearAlert("sing"); if (proj.backing) keepMixer(proj.backing); songNo++; whereKept = {}; lastDrawn = 0; proj = p; if (ppb < PPB[0]) ppb = PPB[0]; curvesVersion++; selected = new Set(); playhead = playFrom = editedAt = 0; loop.on = false; loop.a = loop.b = 0; syncLoop(); autoFailed = "";
   syncHeader(); changed(); saveNow(); restoreBacking(); $("rollWrap").scrollLeft = 0; const { lo, hi } = song(); if (proj.notes.length) $("rollWrap").scrollTop = Math.max(0, (TOP - (hi + lo) / 2) * KEY_H - ($("rollWrap").clientHeight - covered() - RULER) / 2);
   draw(); if (text) status(text);
 }
@@ -1671,6 +1672,55 @@ function newProject(example) {
 }
 function previousProject() {
   try { const raw = JSON.parse(localStorage.getItem("toki-studio-prev") || "null"); if (!raw) return status("이전 작업이 없습니다."); const p = cleanProject(raw); for (const n of p.notes) nextId = Math.max(nextId, n.id + 1); freshProject(p, `이전 작업을 열었습니다 (음표 ${p.notes.length}개).`); } catch (e) { status("이전 작업을 읽지 못했습니다.", true); }
+}
+// Kanji are read as the person says: 今日(きょう), 今日《きょう》 and ruby copied from a page as they are written; for the other words the
+// reading is asked once (kanjiFields), used for every same word, and kept in this browser. Common words come with a suggestion.
+const KANJI = "[\\u3400-\\u9fff\\uf900-\\ufaff々〆]", RUN = `[0-9]*${KANJI}(?:[0-9ヶヵ]|${KANJI})*`, YOMI = "[ぁ-ゖァ-ヺー가-힣]", HAS_KANJI = new RegExp(KANJI);
+const SUGGESTED = new Map(`君:きみ 僕:ぼく 私:わたし 俺:おれ 彼:かれ 彼女:かのじょ 誰:だれ 何:なに 自分:じぶん 貴方:あなた 人:ひと 友:とも 友達:ともだち 仲間:なかま 大人:おとな 子供:こども 一人:ひとり 二人:ふたり 独:ひと 一緒:いっしょ
+今:いま 今日:きょう 明日:あした 昨日:きのう 毎日:まいにち 日:ひ 日々:ひび 朝:あさ 昼:ひる 夜:よる 夜空:よぞら 夜中:よなか 夜明:よあ 夕日:ゆうひ 夕焼:ゆうや 夕暮:ゆうぐ 時:とき 時間:じかん 時代:じだい 瞬間:しゅんかん 季節:きせつ 春:はる 夏:なつ 秋:あき 冬:ふゆ 未来:みらい 過去:かこ 永遠:えいえん 何度:なんど 何処:どこ 何時:いつ 一度:いちど 一番:いちばん 一つ:ひと 二つ:ふた 最初:さいしょ 最後:さいご 最高:さいこう
+空:そら 海:うみ 星:ほし 月:つき 太陽:たいよう 光:ひかり 光る:ひか 光り:ひか 光っ:ひか 光れ:ひか 影:かげ 闇:やみ 風:かぜ 雨:あめ 雪:ゆき 虹:にじ 雲:くも 波:なみ 花:はな 花火:はなび 桜:さくら 鳥:とり 翼:つばさ 羽:はね 森:もり 川:かわ 山:やま 世界:せかい 街:まち 町:まち 道:みち 場所:ばしょ 部屋:へや 窓:まど 扉:とびら 鍵:かぎ 駅:えき 電車:でんしゃ 旅:たび 地図:ちず 家:いえ 色:いろ 白:しろ 黒:くろ 赤:あか 青:あお
+心:こころ 胸:むね 涙:なみだ 瞳:ひとみ 目:め 手:て 指:ゆび 腕:うで 背中:せなか 頬:ほほ 唇:くちびる 体:からだ 身体:からだ 命:いのち 魂:たましい 声:こえ 歌:うた 音:おと 音楽:おんがく 言葉:ことば 名前:なまえ 夢:ゆめ 希望:きぼう 奇跡:きせき 運命:うんめい 記憶:きおく 約束:やくそく 勇気:ゆうき 自由:じゆう 孤独:こどく 不安:ふあん 笑顔:えがお 気持:きも 幸:しあわ 愛:あい 恋:こい 本当:ほんとう 絶対:ぜったい 全部:ぜんぶ 全:すべ 大切:たいせつ 大事:だいじ 大丈夫:だいじょうぶ 大好:だいす 素敵:すてき 綺麗:きれい
+好:す 嫌:きら 強:つよ 弱:よわ 優:やさ 悲:かな 寂:さび 淋:さび 嬉:うれ 楽:たの 苦し:くる 痛:いた 辛:つら 怖:こわ 美:うつく 切な:せつ 眩:まぶ 近:ちか 遠:とお 高:たか 深:ふか 長:なが 新:あたら 上:うえ 下:した 中:なか 前:まえ 先:さき 隣:となり 側:そば 傍:そば 遥:はる 彼方:かなた
+見:み 聞:き 聴:き 言:い 話し:はな 話す:はな 思:おも 想:おも 願:ねが 祈:いの 信:しん 感:かん 考:かんが 忘:わす 覚え:おぼ 覚め:さ 知:し 教:おし 伝:つた 叫:さけ 囁:ささや 呼:よ 笑:わら 泣:な 歩:ある 走:はし 飛:と 立:た 待:ま 会:あ 逢:あ 出会:であ 別:わか 離:はな 抱:だ 握:にぎ 触:ふ 繋:つな 届:とど 探:さが 求:もと 守:まも 進:すす 戻:もど 帰:かえ 始:はじ 終:お 続:つづ 変:か 起:お 眠:ねむ 目覚:めざ 開:ひら 閉:と 生き:い 生ま:う 死:し 溢:あふ 流:なが 落:お 咲:さ 散:ち 揺:ゆ 輝:かがや 照:て 燃:も 染:そ 溶:と 響:ひび 鳴:な 消え:き 消し:け 消す:け 消さ:け 来る:く 来て:き 来た:き 来な:こ 来い:こ 出る:で 出て:で 出た:で 出し:だ 出す:だ 出せ:だ 行:い`.split(/\s+/).map((w) => w.split(":")));
+const learned = new Map(); try { for (const [k, v] of JSON.parse(localStorage.getItem("toki-kanji") || "[]")) if (typeof k === "string" && typeof v === "string") learned.set(k, v); } catch (e) { /* asked again */ }
+const kanjiKey = (run, tail) => run + (/^[ぁ-ゖ]/.test(tail) && !/^[はがのをにへともで]/.test(tail) ? tail[0] : ""); // 来る and 来た are read apart; the particles are no part of a word
+const yomiOf = (key, run) => learned.get(key) ?? learned.get(run) ?? SUGGESTED.get(key) ?? SUGGESTED.get(run) ?? "";
+function withRuby(text, told = new Map()) { // readings written beside the kanji put in their place; told: which they were, for the same words without one
+  let t = written(text).replace(new RegExp(`\\|([^|《\\n]{1,20})《(${YOMI}+)》`, "g"), "$2"), was = ""; const both = new RegExp(`(${RUN})[(《[](${YOMI}+)[)》\\]](${RUN})[(《[](${YOMI}+)[)》\\]]`, "g");
+  while (t !== was) { was = t; t = t.replace(both, "$1$3($2$4)"); } // 今(きょ)日(う)
+  return t.replace(new RegExp(`(${RUN})([ぁ-ゖ]*)[(《[](${YOMI}+)[)》\\]]([ぁ-ゖ]?)`, "g"), (m, run, okuri, yomi, next) => {
+    if (okuri && !(yomi.endsWith(okuri) && yomi.length > okuri.length)) return m; // (la la) after a word is sung, not read
+    const key = kanjiKey(run, okuri || next); if (!told.has(key)) told.set(key, okuri ? yomi.slice(0, -okuri.length) : yomi); return yomi + next;
+  });
+}
+function readKanji(text, field = () => undefined) { // field: what the dialog says of a word, before what is known of it
+  const told = new Map(), t = withRuby(text, told); return t.replace(new RegExp(`(${RUN})(?=([ぁ-ゖ]?))`, "g"), (m, run, next) => { const key = kanjiKey(run, next); return field(key, run) ?? told.get(key) ?? (yomiOf(key, run) || m); });
+}
+function rubyText(html) { // copied from a page: its ruby as 今日(きょう). The page is only read: nothing in it runs or loads
+  const doc = new DOMParser().parseFromString(html.replace(/\s*\n\s*/g, " "), "text/html"); doc.querySelectorAll("rp, script, style, rtc").forEach((e) => e.remove());
+  doc.querySelectorAll("rt").forEach((e) => { const t = e.textContent.replace(/\s+/g, ""); e.replaceWith(new RegExp(`^${YOMI}+$`).test(t) ? `(${t})` : ""); });
+  doc.querySelectorAll("br").forEach((e) => e.replaceWith("\n")); doc.querySelectorAll("p, div, li, tr, h1, h2, h3").forEach((e) => e.append("\n"));
+  return doc.body.textContent.replace(/\)\(/g, "").replace(/[ \t]*\n[ \t]*/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+function kanjiFields(area, changed) { // under the lyrics: a field for each word in kanji without a reading. read(text): the lyrics to be sung
+  const list = el("div"), box = el("div", { id: "kanji", hidden: true }, el("h3", { textContent: "한자 읽는 법" }), para("가나나 한글로 적으세요. 같은 낱말에 모두 쓰이고 다음에도 기억합니다. 한 곳만 다르면 가사에 生(う)まれる처럼 적으세요."), list), fields = new Map();
+  area.addEventListener("paste", (e) => { const html = e.clipboardData?.getData("text/html") || ""; if (!/<ruby/i.test(html)) return; e.preventDefault(); area.setRangeText(rubyText(html), area.selectionStart, area.selectionEnd, "end"); area.dispatchEvent(new Event("input")); });
+  const make = (key, run, tail) => {
+    const input = el("input", { type: "text", value: yomiOf(key, run), autocomplete: "off", spellcheck: false, maxLength: 30 }), row = field(run, input, tail); input.lang = "ja"; row.querySelector("label").lang = "ja"; const f = { run, row, input, own: false };
+    input.addEventListener("input", () => { f.own = true; for (const o of fields.values()) if (o.run === run && !o.own && (!o.input.value || o.follows)) { o.input.value = input.value; o.follows = true; } changed(); }); // 見る, 見た: mostly read alike
+    input.addEventListener("keydown", (e) => { if (e.key !== "Enter" || e.isComposing) return; const all = [...list.querySelectorAll("input")], next = all[all.indexOf(input) + 1]; if (next) { e.preventDefault(); next.focus(); } });
+    return f;
+  };
+  box.tell = () => {
+    const told = new Map(), seen = new Map(); for (const [, run, tail] of withRuby(area.value, told).matchAll(new RegExp(`(${RUN})([ぁ-ゖ]{0,3})`, "g"))) { const key = kanjiKey(run, tail); if (!told.has(key) && !seen.has(key)) seen.set(key, [run, tail]); }
+    const keys = [...seen.keys()]; if (box.keys === keys.join()) return; box.keys = keys.join(); box.hidden = !keys.length;
+    for (const k of keys) if (!fields.has(k)) fields.set(k, make(k, ...seen.get(k)));
+    box.now = keys.map((k) => fields.get(k)); list.replaceChildren(...[...box.now].sort((a, b) => !!a.input.value - !!b.input.value).map((f) => f.row)); // the unknown ones first
+  };
+  const typed = (k) => { const f = fields.get(k); return f && f.row.isConnected ? f.input.value.replace(/\s+/g, "") || undefined : undefined; }, blank = (k) => { const f = fields.get(k); return !!f && f.row.isConnected && !f.input.value.trim(); };
+  box.read = (text) => { const told = new Map(); withRuby(area.value, told); return readKanji(text, (k, run) => typed(k) ?? told.get(k) ?? (blank(k) ? run : undefined)); };
+  box.keep = () => { let n = 0; for (const [k, f] of fields) { const v = typed(k) || (f.input.value.trim() && f.input.value.replace(/\s+/g, "")); if (v && v !== SUGGESTED.get(k) && v !== learned.get(k) && box.now.includes(f)) { learned.delete(k); learned.set(k, v); n++; } } if (n) try { localStorage.setItem("toki-kanji", JSON.stringify([...learned].slice(-3000))); } catch (e) { /* for this visit */ } };
+  return box;
 }
 function splitLyrics(text) {
   const body = written(text).replace(/\s+$/, ""); // a trailing newline from a paste does not switch to one-per-line
@@ -1686,6 +1736,7 @@ function splitLyrics(text) {
   for (let i = 0; i < t.length; i++) { // written together: one note per kana or hangul syllable, a romaji syllable per note
     const ch = t[i], next = t[i + 1] || "", last = out[out.length - 1];
     if (/[、。，．,.!！?？…・「」『』()（）♪~〜"“”'‘’:;—–]/.test(ch) && ch !== "〜" && ch !== "~") continue; // punctuation is not sung
+    if (last !== undefined && HAS_KANJI.test(ch) && HAS_KANJI.test(last)) { out[out.length - 1] += ch; continue; } // a word whose reading is not known yet stays whole
     if (last !== undefined && /[ゃゅょぁぃぅぇぉゎャュョァィゥェォヮっッ]/.test(ch)) { out[out.length - 1] += ch; continue; }
     if (!/[A-Za-z]/.test(ch)) { out.push(ch); continue; }
     if (/m/i.test(ch) && /[bmp]/i.test(next) && last !== undefined && V.test(last.slice(-1))) { out.push("n"); continue; } // shimbun, sampo: the n is written m there
@@ -1746,41 +1797,41 @@ function lyricsDialog() {
   const start = target.map(lyricText).join("\n"), area = el("textarea", { value: start, id: "lyricsArea", spellcheck: false }), count = el("p", { id: "lyricsCount" }), chips = el("div", { className: "chips", id: "lyricsPreview" });
   const [more, moreRow] = check("남는 가사만큼 음표 추가", target[target.length - 1] === order[order.length - 1]), tail = target[target.length - 1], after = order[order.indexOf(tail) + 1], extraLen = Math.max(gridStep(), Math.min(1, tail.len)), room = after ? after.start - tail.start - tail.len : Infinity, warn = unreadLine(), rows0 = start.split("\n"); let timer = 0;
   area.setAttribute("aria-describedby", "lyricsHelp lyricsCount");
-  const byLine = () => { const rows = area.value.replace(/\s+$/, "").split("\n"); return rows.length === target.length && rows.some((r, i) => r === rows0[i]) ? rows.map((r) => (/\[/.test(r) ? r : r.replace(/\s+/g, ""))) : null; }; // the list as it was, with some lines changed: a long lyric stays on its note
-  const parts = () => byLine() || (/\[/.test(area.value) ? area.value.replace(/\s+$/, "").split("\n") : target.length === 1 && !/\s/.test(area.value.trim()) && splitLyrics(area.value).length <= 1 ? [area.value.trim()] : splitLyrics(area.value));
+  const byLine = () => { const rows = area.value.replace(/\s+$/, "").split("\n"); return rows.length === target.length && rows.some((r, i) => r === rows0[i]) ? rows.map((r) => kanji.read(r)).map((r) => (/\[/.test(r) ? r : r.replace(/\s+/g, ""))) : null; }; // the list as it was, with some lines changed: a long lyric stays on its note
+  const kanji = kanjiFields(area, () => show());
+  const parts = () => { const all = byLine(); if (all) return all; const t = kanji.read(area.value); return /\[/.test(t) ? t.replace(/\s+$/, "").split("\n") : target.length === 1 && !/\s/.test(t.trim()) && splitLyrics(t).length <= 1 ? [t.trim()] : splitLyrics(t); };
   const show = () => {
-    const p = parts(), n = p.filter(Boolean).length, over = p.length - target.length; count.textContent = `가사 ${n}개, 음표 ${target.length}개` + (over > 0 ? ` (가사 ${over}개 남음)` : ""); moreRow.hidden = over <= 0 || p.slice(target.length).filter(Boolean).length * extraLen > room + NEAR; if (moreRow.hidden && after) more.checked = false; warn.tell(p.slice(0, more.checked ? undefined : target.length).filter((t) => t && !/\[/.test(t)));
+    kanji.tell(); const p = parts(), n = p.filter(Boolean).length, over = p.length - target.length; count.textContent = `가사 ${n}개, 음표 ${target.length}개` + (over > 0 ? ` (가사 ${over}개 남음)` : ""); moreRow.hidden = over <= 0 || p.slice(target.length).filter(Boolean).length * extraLen > room + NEAR; if (moreRow.hidden && after) more.checked = false; warn.tell(p.slice(0, more.checked ? undefined : target.length).filter((t) => t && !/\[/.test(t)));
     chips.replaceChildren(...p.slice(0, 200).map((t, i) => { const c = el("span", { textContent: t || "·" }); if (i >= target.length) c.className = "over"; else if (t && !/\[/.test(t) && readings.get(t) === null) { c.className = "bad"; c.title = WHY_UNREAD(t); } return c; }));
     clearTimeout(timer); timer = setTimeout(async () => { const ask = p.filter((t) => t && !/\[/.test(t) && !readings.has(t)); if (ask.length && voiceReady) { await checkLyrics(ask); if (area.isConnected) show(); } }, 250);
   };
   area.addEventListener("input", show); show();
   dialog(`가사 입력 (${only >= 0 ? "선택한 음표부터" : selected.size ? "선택한 음표" : "음표"} ${target.length}개)`, [
     el("p", { className: "muted", id: "lyricsHelp", textContent: "한 글자씩 음표에 들어갑니다. 가나, 한글 발음, 로마자를 쓸 수 있습니다. 앞 소리를 이으려면 ー를 적으세요." }),
-    el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, moreRow], () => {
-    if (area.value === start) return;
-    const p = parts(); if (!p.some(Boolean)) return;
+    el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, kanji, moreRow], () => {
+    kanji.keep(); const p = parts(); if (area.value === start && kanji.hidden) return; if (!p.some(Boolean)) return;
     const before = snapshot(); let n = 0; target.forEach((note, i) => { if (p[i] && setLyric(byId(note.id) || note, p[i])) n++; });
     let made = 0; if (more.checked && p.length > target.length) { let b = tail.start + tail.len; for (const t of p.slice(target.length)) { if (!t) continue; const m = addNote(b, tail.tone, extraLen, t); setLyric(m, t); selected.add(m.id); b += extraLen; made++; } trimAround(new Set(selected)); }
-    if (!n && !made) return; const left = more.checked ? 0 : Math.max(0, p.length - target.length); remember(before); edited(target[0].start); changed(); coachStep(1); status(`가사 ${n}개를 바꿨습니다${made ? `. 음표 ${made}개를 추가했습니다` : ""}.${left ? ` 남은 가사 ${left}개는 넣지 않았습니다.` : ""}${redNotes()}`);
+    if (!n && !made) return void (redNotes() && status(redNotes().trim(), true)); const left = more.checked ? 0 : Math.max(0, p.length - target.length); remember(before); edited(target[0].start); changed(); coachStep(1); status(`가사 ${n}개를 바꿨습니다${made ? `. 음표 ${made}개를 추가했습니다` : ""}.${left ? ` 남은 가사 ${left}개는 넣지 않았습니다.` : ""}${redNotes()}`);
   });
   setTimeout(() => { area.focus(); area.select(); }, 0);
 }
 const redNotes = () => { const n = proj.notes.filter(unread).length; return n ? ` 빨간 음표 ${n}개는 가사를 고쳐야 합니다.` : ""; };
 function unreadLine() { // under the lyrics: what in them cannot be sung, and what to write
   const p = el("p", { className: "badText", hidden: true }); p.setAttribute("role", "status");
-  p.tell = (texts) => { const bad = [...new Set(texts.filter((t) => readings.get(t) === null))]; p.hidden = !bad.length; p.textContent = bad.length ? `읽을 수 없는 글자: ${bad.slice(0, 6).join(", ")}${bad.length > 6 ? " 등" : ""}.` + (bad.some((t) => /[一-龯]/.test(t)) ? " 한자는 히라가나나 한글 발음으로 적으세요." : "") : ""; }; return p;
+  p.tell = (texts) => { const bad = [...new Set(texts.filter((t) => readings.get(t) === null))]; p.hidden = !bad.length; p.textContent = bad.length ? `읽을 수 없는 글자: ${bad.slice(0, 6).join(", ")}${bad.length > 6 ? " 등" : ""}.` + (bad.some((t) => HAS_KANJI.test(t)) ? " 한자는 아래에 읽는 법을 적으세요." : "") : ""; }; return p;
 }
 const TUNE = [67, 69, 72, 69, 72, 74, 72, 69]; // a plain up and down on five notes, to be changed by dragging
-function songFromLyrics(anew = false) { // anew: in place of the song there is; an empty score: the lyrics first, the notes made for them
-  const area = el("textarea", { id: "lyricsArea", spellcheck: false, placeholder: "さくら さくら\nのやまも さとも" }), count = el("p", { id: "lyricsCount" }), chips = el("div", { className: "chips", id: "lyricsPreview" }), tune = select([["wave", "오르내리는 멜로디"], ["flat", "같은 높이"]], "wave"), warn = unreadLine(); let timer = 0;
-  const lines = () => area.value.split("\n").map((l) => splitLyrics(l)).filter((l) => l.length);
-  const show = () => { const L = lines(), all = L.flat(); count.textContent = all.length ? `${L.length}줄, 음표 ${all.length}개` : ""; warn.tell(all); $("dlgOk").disabled = !all.length; chips.replaceChildren(...all.slice(0, 200).map((t) => { const c = el("span", { textContent: t }); if (readings.get(t) === null) { c.className = "bad"; c.title = WHY_UNREAD(t); } return c; })); clearTimeout(timer); timer = setTimeout(async () => { const ask = all.filter((t) => !readings.has(t)); if (ask.length && voiceReady) { await checkLyrics(ask); if (area.isConnected) show(); } }, 250); };
+function songFromLyrics(anew = false, text = "") { // anew: in place of the song there is; an empty score: the lyrics first, the notes made for them
+  const area = el("textarea", { id: "lyricsArea", spellcheck: false, placeholder: "さくら さくら\nのやまも さとも" }), count = el("p", { id: "lyricsCount" }), chips = el("div", { className: "chips", id: "lyricsPreview" }), tune = select([["wave", "오르내리는 멜로디"], ["flat", "같은 높이"]], "wave"), warn = unreadLine(), kanji = kanjiFields(area, () => show()); let timer = 0;
+  const lines = () => kanji.read(area.value).split("\n").map((l) => splitLyrics(l)).filter((l) => l.length);
+  const show = () => { kanji.tell(); const L = lines(), all = L.flat(); count.textContent = all.length ? `${L.length}줄, 음표 ${all.length}개` : ""; warn.tell(all); $("dlgOk").disabled = !all.length; chips.replaceChildren(...all.slice(0, 200).map((t) => { const c = el("span", { textContent: t }); if (readings.get(t) === null) { c.className = "bad"; c.title = WHY_UNREAD(t); } return c; })); clearTimeout(timer); timer = setTimeout(async () => { const ask = all.filter((t) => !readings.has(t)); if (ask.length && voiceReady) { await checkLyrics(ask); if (area.isConnected) show(); } }, 250); };
   area.addEventListener("input", show);
-  dialog("가사로 음표 만들기", [para("한 글자가 음표 하나, 한 줄이 한 구절이 됩니다. 가나, 한글 발음, 로마자를 쓸 수 있습니다."), el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, field("음높이", tune)], () => {
-    const L = lines(); if (!L.length) return; if (anew) newProject(false); else { remember(); songNo++; } let b = 0; const base = selected = new Set();
+  dialog("가사로 음표 만들기", [para("한 글자가 음표 하나, 한 줄이 한 구절이 됩니다. 가나, 한글 발음, 로마자를 쓸 수 있습니다."), el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, kanji, field("음높이", tune)], () => {
+    kanji.keep(); const L = lines(); if (!L.length) return; if (anew) newProject(false); else { remember(); songNo++; } let b = 0; const base = selected = new Set();
     for (const row of L) { row.forEach((t, i) => { const last = i === row.length - 1; addNote(b, tune.value === "flat" ? 69 : last ? 67 : TUNE[i % TUNE.length], last ? 2 : 1, t); b += last ? 2 : 1; }); b = barAfter(b + 1); }
     selected = base; playhead = 0; edited(0); changed(); zoomFit(); coachStep(0); coachStep(1); status(`음표 ${proj.notes.length}개를 만들었습니다.${redNotes()}`);
-  }, "음표 만들기"); show(); setTimeout(() => area.focus(), 0);
+  }, "음표 만들기"); area.value = text; show(); setTimeout(() => area.focus(), 0);
 }
 // tempo and metre: at the start of the song, and where they change after it (a beat; for the metre a bar, from 0)
 function setChange(kind, at, value) { // value null: the change goes
@@ -1909,15 +1960,50 @@ function wav(channels, sr) { // 16-bit
   for (let k = 0; k < c; k++) { const d = channels[k]; for (let i = 0, o = k; i < n; i++, o += c) out[o] = Math.round(clamp(d[i], -1, 1) * 32767); }
   return buf;
 }
+// M4A: AAC as the browser encodes it (Chrome and Edge on Windows and macOS), in an MP4 container; plays on phones and in messengers, a tenth of the size
+const AAC = (channels) => ({ codec: "mp4a.40.2", sampleRate: 44100, numberOfChannels: channels, bitrate: 192000 }); let aac = false;
+(async () => { try { aac = (await AudioEncoder.isConfigSupported(AAC(1))).supported && (await AudioEncoder.isConfigSupported(AAC(2))).supported; } catch (e) { /* no encoder here: WAV only */ } })();
+async function encodeAac(channels, sr) { // [the packets of 1024 samples, the decoder's two bytes]
+  const n = channels[0].length, packets = []; let head = null, wrong = null;
+  const enc = new AudioEncoder({ error: (e) => { wrong = e; }, output: (c, meta) => { const b = new Uint8Array(c.byteLength); c.copyTo(b); packets.push(b); const d = meta?.decoderConfig?.description; if (d) head = new Uint8Array(ArrayBuffer.isView(d) ? d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) : d.slice(0)); } });
+  enc.configure(AAC(channels.length));
+  for (let i = 0; i < n && !wrong; i += 8192) {
+    const size = Math.min(8192, n - i), data = new Float32Array(size * channels.length); channels.forEach((c, k) => data.set(c.subarray(i, i + size), k * size));
+    const a = new AudioData({ format: "f32-planar", sampleRate: sr, numberOfFrames: size, numberOfChannels: channels.length, timestamp: Math.round((i / sr) * 1e6), data }); enc.encode(a); a.close();
+    while (enc.encodeQueueSize > 16 && !wrong) await new Promise((r) => setTimeout(r, 4));
+  }
+  if (!wrong) await enc.flush(); if (wrong) throw wrong; enc.close(); if (!packets.length) throw new Error("no packets");
+  return [packets, head || new Uint8Array([0x12, channels.length << 3])]; // AAC-LC, 44.1 kHz
+}
+function m4a(packets, head, channels, sr) { // the boxes an MP4 file with one sound track needs, the table before the sound
+  const u16 = (x) => [(x >> 8) & 255, x & 255], u32 = (x) => [...u16(x >>> 16), ...u16(x & 65535)], str = (t) => [...t].map((c) => c.charCodeAt(0)), zero = (k) => new Array(k).fill(0);
+  const box = (name, ...parts) => { const b = parts.flat(); return [...u32(b.length + 8), ...str(name), ...b]; }, full = (name, flags, ...parts) => box(name, u32(flags), ...parts);
+  const n = packets.length, long = n * 1024, PER = 43, chunks = Math.ceil(n / PER), rest = n - (chunks - 1) * PER, matrix = [1, 0, 0, 0, 1, 0, 0, 0, 0x4000].flatMap((x, i) => u32(i === 8 ? 0x40000000 : x * 65536)); // a chunk is about a second
+  const starts = []; let size = 0; packets.forEach((p, i) => { if (i % PER === 0) starts.push(size); size += p.length; });
+  const config = [5, head.length, ...head], decoder = [4, 13 + config.length, 0x40, 0x15, 0, 0, 0, ...u32(192000), ...u32(192000), ...config], es = [3, 3 + decoder.length + 3, 0, 1, 0, ...decoder, 6, 1, 2];
+  const moov = (from) => box("moov", full("mvhd", 0, zero(8), u32(sr), u32(long), u32(0x10000), u16(0x100), zero(10), matrix, zero(24), u32(2)), box("trak",
+    full("tkhd", 7, zero(8), u32(1), zero(4), u32(long), zero(8), zero(4), u16(0x100), zero(2), matrix, zero(8)), box("mdia", full("mdhd", 0, zero(8), u32(sr), u32(long), u16(0x55c4), zero(2)), full("hdlr", 0, zero(4), str("soun"), zero(12), str("Sound"), [0]),
+      box("minf", full("smhd", 0, zero(4)), box("dinf", full("dref", 0, u32(1), full("url ", 1))), box("stbl",
+        full("stsd", 0, u32(1), box("mp4a", zero(6), u16(1), zero(8), u16(channels), u16(16), zero(4), u32(sr * 65536), full("esds", 0, es))), full("stts", 0, u32(1), u32(n), u32(1024)),
+        full("stsc", 0, rest < PER && chunks > 1 ? [...u32(2), ...u32(1), ...u32(PER), ...u32(1), ...u32(chunks), ...u32(rest), ...u32(1)] : [...u32(1), ...u32(1), ...u32(Math.min(n, PER)), ...u32(1)]),
+        full("stsz", 0, u32(0), u32(n), packets.flatMap((p) => u32(p.length))), full("stco", 0, u32(chunks), starts.flatMap((x) => u32(from + x))))))));
+  const type = box("ftyp", str("M4A "), u32(0), str("M4A mp42isom")), first = type.length + moov(0).length + 8;
+  return new Blob([new Uint8Array(type), new Uint8Array(moov(first)), new Uint8Array([...u32(size + 8), ...str("mdat")]), ...packets]);
+}
+async function saveSound(name, channels, sr) { // by the name's ending; false when it could not be made
+  if (!/\.m4a$/.test(name)) { download(name, wav(channels, sr), "audio/wav"); return true; }
+  try { status("M4A로 바꾸는 중"); progress(true); download(name, m4a(...(await encodeAac(channels, sr)), channels.length, sr), "audio/mp4"); return true; }
+  catch (e) { const w = name.replace(/m4a$/, "wav"); alertUser("file", "M4A로 만들지 못했습니다.", ["WAV로 저장", () => saveSound(w, channels, sr)], String(e.message || e)); return false; } finally { progress(busy ? true : null); }
+}
 const early = (t) => t.segments.length > 0 && t.segments[0].start < t.lead - 1e-6; // the first consonant sounds before beat 0: the file then begins one beat early
 const fromBar1 = (t) => (early(t) ? t.pcm : t.pcm.subarray(Math.min(t.pcm.length, Math.round(t.lead * t.buffer.sampleRate)))); // beat 0 at the file's start
-async function exportWav() {
-  const name = fileName("wav"), t = await whileExporting(fullTake); if (!t) return; // named before the wait: another song may be open by then
-  download(name, wav([fromBar1(t)], t.buffer.sampleRate), "audio/wav"); status(`내보냈습니다: ${name}${early(t) ? " (첫 자음이 잘리지 않도록 한 박 앞에서 시작)" : ""}`); coachStep(4);
+async function exportWav(kind = "wav") {
+  const name = fileName(kind), t = await whileExporting(fullTake); if (!t) return; // named before the wait: another song may be open by then
+  if (await saveSound(name, [fromBar1(t)], t.buffer.sampleRate)) { status(`내보냈습니다: ${name}${early(t) ? " (첫 자음이 잘리지 않도록 한 박 앞에서 시작)" : ""}`); coachStep(4); }
 }
-async function exportMix() {
+async function exportMix(kind = "wav") {
   if (!backing || !proj.backing) return status("반주가 없습니다.");
-  const name = fileName("wav", "_mix"), b = { ...proj.backing }, tape = backing, volume = Number($("volume").value), quiet = muted(), sings = proj.notes.length > 0 && !quiet, t = sings ? await whileExporting(fullTake) : null; if (sings && !t) return;
+  const name = fileName(kind, "_mix"), b = { ...proj.backing }, tape = backing, volume = Number($("volume").value), quiet = muted(), sings = proj.notes.length > 0 && !quiet, t = sings ? await whileExporting(fullTake) : null; if (sings && !t) return;
   const sr = 44100, vocal = t ? fromBar1(t) : new Float32Array(0), pre = t && early(t) ? t.lead : 0, start = Math.min(-pre, -b.offset), len = Math.ceil((Math.max(vocal.length / sr - pre, tape.buffer.duration - b.offset) - start) * sr); // the mix starts where the earlier of the two does
   const off = new OfflineAudioContext(2, Math.max(1, len), sr), put = (buffer, level, when, from) => { const s = off.createBufferSource(), g = off.createGain(); s.buffer = buffer; g.gain.value = level; s.connect(g).connect(off.destination); s.start(when, from); };
   if (vocal.length) put(bufferOf(vocal, sr), volume, -pre - start, 0);
@@ -1925,16 +2011,41 @@ async function exportMix() {
   status("반주와 합치는 중"); progress(true); const out = await off.startRendering(); progress(busy ? true : null);
   const L = out.getChannelData(0), R = out.getChannelData(1); let peak = 0; for (let i = 0; i < L.length; i++) peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i]));
   const k = peak > 0.99 ? 0.99 / peak : 1; if (k < 1) for (let i = 0; i < L.length; i++) { L[i] *= k; R[i] *= k; }
-  download(name, wav([L, R], sr), "audio/wav");
+  if (!(await saveSound(name, [L, R], sr))) return;
   const silent = [quiet && "노래", b.muted && "반주"].filter(Boolean);
   status(`내보냈습니다: ${name}${k < 1 ? ` (클리핑 방지를 위해 ${(20 * Math.log10(k)).toFixed(1)} dB 조정)` : ""}${silent.length ? ` (음소거되어 제외: ${silent.join(", ")})` : ""}`, silent.length > 0); coachStep(4);
 }
-async function exportProject(ext) {
+const HOLDS = /^(\+[~*]?|[-ー〜~])$/;
+function midi() { // a standard MIDI file: tempo and metre on the first track, the notes with their lyrics (UTF-8) on the second
+  const be = (n, k) => Array.from({ length: k }, (_, i) => Math.floor(n / 256 ** (k - 1 - i)) % 256), utf = (t) => [...new TextEncoder().encode(t)], long = (n) => { const o = [n % 128]; while ((n = Math.floor(n / 128))) o.unshift((n % 128) + 128); return o; };
+  const meta = (type, data) => [255, type, ...long(data.length), ...data], track = (events) => { let at = 0; const out = events.sort((a, b) => a[0] - b[0] || a[1] - b[1]).flatMap(([t, , d]) => { const wait = long(t - at); at = t; return [...wait, ...d]; }); return [...utf("MTrk"), ...be(out.length + 4, 4), ...out, 0, 255, 47, 0]; };
+  const head = [[0, 0, meta(3, utf(proj.title || "Toki Studio"))], ...[[0, proj.tempo], ...(proj.tempos || [])].map(([b, v]) => [Math.round(b * 480), 1, meta(0x51, be(Math.min(0xffffff, Math.round(6e7 / v)), 3))]), ...metres().map((m) => [Math.round(m.at * 480), 2, meta(0x58, [m.n, Math.log2(m.d), 24, 8])])];
+  const notes = byTime(), voice = [[0, 0, meta(3, utf("Hinase Toki"))]], dropped = []; let breaths = 0;
+  notes.forEach((n, i) => {
+    if (/^(R|r|SP|AP)$/.test(n.lyric) && !n.phonemes) { breaths += n.lyric === "AP"; return; } // a rest
+    const a = Math.round(n.start * 480), b = Math.round(Math.min(n.start + n.len, i + 1 < notes.length ? notes[i + 1].start : Infinity) * 480); if (b <= a) return dropped.push(n.id); // where two overlap the first ends, as it is sung
+    voice.push([a, 1, meta(5, utf(HOLDS.test(n.lyric) ? "-" : n.lyric))], [a, 2, [0x90, n.tone, 100]], [b, 0, [0x80, n.tone, 0]]);
+  });
+  const lost = [breaths && `숨 음표 ${breaths}개`, notes.some((n) => n.phonemes || n.ph_len) && "음소 설정", (notes.some((n) => n.expr) || Object.keys(proj.curves).length) && "표현", Object.keys(proj.takes).length && "다르게 부르기 설정"].filter(Boolean);
+  return { bytes: new Uint8Array([...utf("MThd"), ...be(6, 4), ...be(1, 2), ...be(2, 2), ...be(480, 2), ...track(head), ...track(voice)]), dropped, lost };
+}
+let choosing = false;
+async function saveWork(name, anew) { // the first save asks where; the next ones write to that file. Where the browser has no such dialog each is a download
+  const text = JSON.stringify({ format: "toki-studio", v: 2, ...proj }, null, 1), told = proj.backing ? " (반주 파일은 포함되지 않습니다)" : "", here = whereKept;
+  if (choosing) return; if (window.showSaveFilePicker) {
+    let to = anew ? null : here.handle;
+    choosing = true; try { to ||= await showSaveFilePicker({ suggestedName: `${name.replace(/_\d{8}-\d{4}\.toki\.json$/, "")}.toki.json`, types: [{ description: "토키 스튜디오 작업 파일", accept: { "application/json": [".json"] } }] }); }
+    catch (e) { if (e.name === "AbortError") return status("저장하지 않았습니다."); } finally { choosing = false; } // refused where no click asked for it: a download, as ever
+    if (to) try { const w = await to.createWritable(); await w.write(text); await w.close(); here.handle = to; return status(`저장했습니다: ${to.name}${told}`); }
+    catch (e) { delete here.handle; return alertUser("file", `저장하지 못했습니다: ${to.name}`, ["다른 이름으로 저장", () => exportProject("json", true)], String(e.message || e)); }
+  }
+  download(name, text, "application/json"); status(`저장했습니다: ${name}${told}`);
+}
+async function exportProject(ext, anew = false) {
   const name = fileName(ext === "json" ? "toki.json" : ext), project = engineProject(), { feel, whisper, vibrato, backing: back } = proj, no = songNo;
-  if (ext === "json") { download(name, JSON.stringify({ format: "toki-studio", v: 2, ...proj }, null, 1), "application/json"); return status(`저장했습니다: ${name}${proj.backing ? " (반주 파일은 포함되지 않습니다)" : ""}`); }
-  if (!canSing) return alertUser("file", ONLY_JSON, ["작업 파일로 저장", () => exportProject("json")]);
-  if (engineFailed) return void engineAlert(); if (!engineReady) { status("엔진 준비 중…"); if (!(await up)) return; } // reading and writing files needs no voice
-  const m = await call({ cmd: "save", project, ext }); if (m.error) return alertUser("file", "저장하지 못했습니다.", ["작업 파일로 저장", () => exportProject("json")], m.detail || m.error);
+  if (ext === "json") return saveWork(name, anew);
+  if (ext !== "mid") { if (!canSing) return alertUser("file", ONLY_JSON, ["작업 파일로 저장", () => exportProject("json")]); if (engineFailed) return void engineAlert(); if (!engineReady) { status("엔진 준비 중…"); if (!(await up)) return; } } // reading and writing files needs no voice
+  const m = ext === "mid" ? midi() : await call({ cmd: "save", project, ext }); if (m.error) return alertUser("file", "저장하지 못했습니다.", ["작업 파일로 저장", () => exportProject("json")], m.detail || m.error);
   download(name, m.bytes, "application/octet-stream"); const lost = [...(m.lost || [])]; if (feel !== DEFAULT_FEEL) lost.push("창법"); if (!whisper || !vibrato) lost.push("노래 설정"); if (back) lost.push("반주");
   if (m.dropped && m.dropped.length) { if (no === songNo) { badNotes = new Set(m.dropped); draw(); } lost.unshift(`시작 위치가 겹친 음표 ${m.dropped.length}개(빨간색)`); }
   status(`저장했습니다: ${name}` + (lost.length ? ` (제외된 항목: ${lost.join(", ")})` : ""), !!(m.dropped && m.dropped.length));
@@ -1964,13 +2075,20 @@ function loadProject(p, name, text) {
   if (!next.title) next.title = name.replace(/\.[^.]+$/, "").replace(/_\d{8}-\d{4}(\.toki)?( ?\(\d+\))?$/, "").replace(/\.toki$/, "");
   freshProject(next, text);
 }
-const ONLY_JSON = "이 브라우저에서는 작업 파일(.json)만 열고 저장할 수 있습니다. 다른 형식은 PC의 최신 Chrome이나 Edge를 쓰세요.";
-const OPENABLE = /\.(ustx|ust|mid|midi|ya?ml|txt|json)$/i, AUDIO = /\.(wav|mp3|ogg|oga|opus|flac|m4a|aac|webm)$/i;
+const ONLY_JSON = "이 브라우저에서는 작업 파일(.json)을 열고 저장하거나 MIDI로 저장할 수만 있습니다. 다른 형식은 PC의 최신 Chrome이나 Edge를 쓰세요.";
+const OPENABLE = /\.(ustx|ust|mid|midi|musicxml|mxl|xml|ya?ml|txt|json)$/i, AUDIO = /\.(wav|mp3|ogg|oga|opus|flac|m4a|aac|webm)$/i;
 const handsOff = async () => { while (!idle()) await new Promise((r) => setTimeout(r, 50)); }; // what arrives in the middle of a drag waits for its end
 let opening = 0; // only the file chosen last is opened
-async function openFile(f) { // the engine reads score files with its own loaders; a file chosen early waits for it
+async function pickTrack(tracks, now) { // which track to sing; null: none, the song stays as it is
+  await handsOff(); if ($("dlg").open) await new Promise((r) => { $("dlg").addEventListener("close", () => setTimeout(r, 0), { once: true }); $("dlg").close("cancel"); });
+  const rows = tracks.map((t) => { const input = el("input", { type: "radio", name: "track", value: String(t.id), checked: t.id === now, id: "field" + ++fieldId }); return el("p", { className: "check" }, input, el("label", { htmlFor: input.id }, t.name, el("small", { textContent: `음표 ${t.notes}개, ${toneName(t.low)}–${toneName(t.high)}${t.words ? ", 가사 있음" : ""}` }))); });
+  return new Promise((r) => { let id = null; dialog("부를 트랙", [para("한 번에 한 트랙만 부릅니다."), el("div", { id: "trackList" }, ...rows)], () => { id = Number($("trackList").querySelector("input:checked").value); }, "열기"); $("trackList").querySelector("input:checked").focus(); $("dlg").addEventListener("close", () => r(id), { once: true }); });
+}
+async function plainText(f) { const b = await f.arrayBuffer(); for (const code of ["utf-8", "shift_jis", "euc-kr"]) try { return new TextDecoder(code, { fatal: true }).decode(b); } catch (e) { /* the next */ } return ""; }
+const HOW = [[/\.(mscz|mscx|sib|musx|dorico|gp\w?|ove)$/i, "악보 프로그램에서 MusicXML로 내보내면 열 수 있습니다."], [/\.(vsqx?|vpr|svp|s5p|ccs)$/i, "그 프로그램에서 MIDI로 내보내면 열 수 있습니다."]];
+async function openFile(f, ask = false) { // the engine reads score files with its own loaders; a file chosen early waits for it
   if (!f) return;
-  if (!OPENABLE.test(f.name)) { if (AUDIO.test(f.name) || (f.type || "").startsWith("audio/")) return loadBacking(f); return alertUser("file", `지원하지 않는 파일입니다: ${f.name}`); }
+  if (!OPENABLE.test(f.name)) { if (AUDIO.test(f.name) || (f.type || "").startsWith("audio/")) return loadBacking(f); return alertUser("file", `지원하지 않는 파일입니다: ${f.name}. ${HOW.find(([r]) => r.test(f.name))?.[1] || ""}`.trim()); }
   clearAlert("file"); const mine = ++opening;
   if (/\.json$/i.test(f.name)) {
     try { const p = JSON.parse(await f.text()); if (!isObj(p) || !Array.isArray(p.notes)) throw new Error("notes가 없습니다"); await handsOff(); if (mine !== opening) return; loadProject(p, f.name); return status(`열었습니다: ${f.name} (음표 ${proj.notes.length}개)`); }
@@ -1979,16 +2097,25 @@ async function openFile(f) { // the engine reads score files with its own loader
   if (!canSing) return alertUser("file", ONLY_JSON, ["주소 복사", copyAddress]);
   if (engineFailed) return void engineAlert(); status(`여는 중: ${f.name}`);
   if ((!engineReady && !(await up)) || mine !== opening) return;
-  const bytes = new Uint8Array(await f.arrayBuffer()), m = await call({ cmd: "load", name: f.name, bytes }, [bytes.buffer]); if (mine !== opening) return;
+  if (f.size > 64e6) return alertUser("file", `파일이 너무 큽니다: ${f.name}`);
+  const read = async (track) => { try { const bytes = new Uint8Array(await f.arrayBuffer()); return await call({ cmd: "load", name: f.name, bytes, track }, [bytes.buffer]); } catch (e) { return { error: String(e.message) }; } }; // a file moved or deleted meanwhile
+  let m = await read(ask ? whereKept.tracks.now : undefined), picked = false; if (mine !== opening) return;
+  const tracks = m.project?.tracks || [], able = ask ? tracks : tracks.filter((t) => t.can);
+  if (!m.error && able.length > 1) { // which one is the melody only the person knows
+    status(""); const id = await pickTrack(able, m.project.track); if (mine !== opening) return; if (id === null) return status("열지 않았습니다."); picked = true;
+    if (id !== m.project.track) { m = await read(id); if (mine !== opening) return; }
+  }
+  if (m.error && /\.txt$/i.test(f.name)) { const text = await plainText(f); if (text.trim() && !/^\S+[ \t]+[A-G][#b]?\d[ \t]+[\d.]/m.test(text)) { await handsOff(); status(""); if ($("dlg").open) return; return songFromLyrics(proj.notes.length > 0, text.slice(0, 20000)); } } // no score: words
   if (m.error) return alertUser("file", `열지 못했습니다: ${f.name}. 파일이 손상되었거나 지원하지 않는 형식입니다.`, null, m.detail || m.error);
   if (!m.project.notes.length) return alertUser("file", `음표가 없는 파일입니다: ${f.name}`);
-  await handsOff(); if (mine !== opening) return; loadProject(m.project, f.name); const lost = [...(m.project.lost || [])];
+  await handsOff(); if (mine !== opening) return; loadProject(m.project, f.name); const lost = [...(m.project.lost || [])], mineIs = tracks.find((t) => t.id === m.project.track); if (tracks.length > 1) whereKept.tracks = { file: f, now: m.project.track };
+  if (whereKept.tracks && !picked) lost.push(`다른 트랙 ${tracks.length - 1}개('${mineIs.name}'만 열었습니다. 파일 > 다른 트랙 열기)`);
   if (Math.abs(proj.tempo - m.project.tempo) > 1e-9) lost.push(`템포(${proj.tempo} BPM)`);
   const gone = ["tempos", "sigs"].map((k) => (m.project[k] || []).length - (proj[k] || []).length), past = (m.project.tempos || []).some(([, v]) => v < 10 || v > 1000); if (gone[0] > 0 || past) lost.push("일부 템포 변경"); if (gone[1] > 0) lost.push(`박자 변경 ${gone[1]}곳`);
   if (proj.notes.length < m.project.notes.length) lost.push(`음역 밖의 음표 ${m.project.notes.length - proj.notes.length}개 제외`);
   const cut = LANES.filter((L) => (m.project.curves[L.id]?.points || []).some(([, v]) => v < L.min - 0.01 || v > L.max + 0.01)); if (cut.length) lost.push(`${cut.map((L) => `${L.name} ${L.min}–${L.max} ${L.unit}`.trim()).join(", ")} 밖의 값`);
   const own = Object.keys(proj.curves).length || proj.notes.some((n) => n.expr);
-  status(`열었습니다: ${f.name} (음표 ${proj.notes.length}개, ${+proj.tempo.toFixed(2)} BPM${proj.tempos ? `, 템포 변경 ${proj.tempos.length}곳` : ""}${proj.sigs ? `, 박자 변경 ${proj.sigs.length}곳` : ""})` + (lost.length ? ` 변경된 항목: ${lost.join(", ")}.` : "") + (own ? " 파일의 표현만 쓰려면 창법을 '기본'으로 바꾸세요." : ""), !!(m.project.lost || []).length);
+  status(`열었습니다: ${f.name} (음표 ${proj.notes.length}개, ${+proj.tempo.toFixed(2)} BPM${proj.tempos ? `, 템포 변경 ${proj.tempos.length}곳` : ""}${proj.sigs ? `, 박자 변경 ${proj.sigs.length}곳` : ""})` + (lost.length ? ` 변경된 항목: ${lost.join(", ")}.` : "") + (proj.notes.some((n) => HAS_KANJI.test(n.lyric)) ? " 한자 가사는 '가사'에서 읽는 법을 적으세요." : "") + (own ? " 파일의 표현만 쓰려면 창법을 '기본'으로 바꾸세요." : ""), !!(m.project.lost || []).length);
 }
 $("file").addEventListener("change", () => { const f = $("file").files[0]; $("file").value = ""; openFile(f); });
 $("open").onclick = () => $("file").click();
@@ -1997,7 +2124,7 @@ const hasFiles = (e) => [...e.dataTransfer.types].includes("Files");
 window.addEventListener("dragenter", (e) => { if (hasFiles(e)) { e.preventDefault(); dragDepth++; document.body.classList.add("dropping"); } });
 window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
 window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dropping"); } });
-window.addEventListener("drop", async (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth = 0; document.body.classList.remove("dropping"); if ($("welcome").open) $("welcome").close(""); const fs = [...e.dataTransfer.files], score = fs.find((f) => OPENABLE.test(f.name)), rest = fs.filter((f) => f !== score && !OPENABLE.test(f.name)); if (score) await openFile(score); if (rest[0]) await openFile(rest[0]); });
+window.addEventListener("drop", async (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth = 0; document.body.classList.remove("dropping"); if ($("welcome").open) $("welcome").close(""); const fs = [...e.dataTransfer.files], score = fs.find((f) => OPENABLE.test(f.name)), rest = fs.filter((f) => f !== score && !OPENABLE.test(f.name)), more = fs.length - !!score - !!rest[0]; if (score) await openFile(score); if (rest[0]) await openFile(rest[0]); if (more > 0) status(`${$("statusText").textContent} 나머지 파일 ${more}개는 열지 않았습니다.`.trim(), true); });
 
 // ---------------------------------------------------------------- the backing track
 let backing = null; // { id, buffer: AudioBuffer, peaks: Float32Array (loudest sample per 10 ms) }
@@ -2170,8 +2297,8 @@ $("coachClose").onclick = () => { coachDone = null; drawCoach(); keepCoach(); $(
 const hasNotes = () => proj.notes.length > 0, hasSel = () => selected.size > 0, hasBack = () => !!(backing && proj.backing);
 const NOTES = [hasNotes, "음표가 없습니다"], SEL = [hasSel, "음표를 먼저 선택하세요"], BACK = [hasBack, "반주가 없습니다"];
 const MENUS = [ // [label, keys, what it does, [when it can, why it cannot], 1: in the full view only]
-  ["파일", [["새로 만들기", "Ctrl+Alt+N", () => newProject(false)], ["열기…", "Ctrl+O", () => $("file").click()], ["가사로 새로 만들기…", "", () => songFromLyrics(true)], ["예제 열기", "", () => newProject(true)], ["이전 작업 열기", "", previousProject, [() => { try { return !!localStorage.getItem("toki-studio-prev"); } catch (e) { return false; } }, "이전 작업이 없습니다"]], null,
-    ["저장", "Ctrl+S", () => exportProject("json"), NOTES], ["OpenUtau 프로젝트로 저장 (.ustx)", "", () => exportProject("ustx"), NOTES], ["hinase-toki 악보로 저장 (.yaml)", "", () => exportProject("toki.yaml"), NOTES], null, ["노래 내보내기 (WAV)", "", exportWav, NOTES], ["반주와 합쳐 내보내기 (WAV)", "", exportMix, BACK]]],
+  ["파일", [["새로 만들기", "Ctrl+Alt+N", () => newProject(false)], ["열기…", "Ctrl+O", () => $("file").click()], ["다른 트랙 열기…", "", () => openFile(whereKept.tracks.file, true), [() => !!whereKept.tracks, "연 파일에 다른 트랙이 없습니다"]], ["가사로 새로 만들기…", "", () => songFromLyrics(true)], ["예제 열기", "", () => newProject(true)], ["이전 작업 열기", "", previousProject, [() => { try { return !!localStorage.getItem("toki-studio-prev"); } catch (e) { return false; } }, "이전 작업이 없습니다"]], null,
+    ["저장", "Ctrl+S", () => exportProject("json"), NOTES], ...(window.showSaveFilePicker ? [["다른 이름으로 저장…", "", () => exportProject("json", true), NOTES]] : []), ["OpenUtau 프로젝트로 저장 (.ustx)", "", () => exportProject("ustx"), NOTES], ["hinase-toki 악보로 저장 (.yaml)", "", () => exportProject("toki.yaml"), NOTES], ["MIDI로 저장 (.mid)", "", () => exportProject("mid"), NOTES], null, ["노래 내보내기 (WAV)", "", exportWav, NOTES], ["반주와 합쳐 내보내기 (WAV)", "", exportMix, BACK], ["공유용으로 내보내기 (M4A)…", "", () => exportDialog("m4a"), [() => aac && (hasNotes() || hasBack()), "음표가 없거나 이 브라우저가 M4A를 만들지 못합니다"]]]],
   ["편집", [["되돌리기", "Ctrl+Z", doUndo, [() => undo.length > 0, "되돌릴 것이 없습니다"]], ["다시 하기", "Ctrl+Y", doRedo, [() => redo.length > 0, "다시 할 것이 없습니다"]], null, ["잘라내기", "Ctrl+X", cut, SEL], ["복사", "Ctrl+C", copy, SEL], ["붙여넣기", "Ctrl+V", paste, [() => !!clipboard, "먼저 복사하세요"]], ["표현만 붙여넣기", "Ctrl+Shift+V", pasteExpr, [() => !!clipboard && hasSel(), "음표를 복사한 뒤 붙여넣을 음표를 선택하세요"], 1], ["이어서 복제", "Ctrl+D", repeatNotes, SEL, 1], ["삭제", "Delete", deleteSelected, SEL], ["모두 선택", "Ctrl+A", selectAll, NOTES], null,
     ["재생 위치에 음표 추가", "N", insertNote], ["가사 입력…", "Ctrl+L", lyricsDialog], ["세부 속성…", "P", propsDialog, SEL], null, ["음표 합치기", "Ctrl+U", joinNotes, [() => selected.size > 1, "음표를 두 개 이상 선택하세요"], 1], ["빈틈 메우기", "G", fillGaps, SEL, 1], ["그리드에 맞추기", "", quantize, NOTES], ["겹친 음표 정리", "", fixOverlap, NOTES], ["한 옥타브 위로", "Ctrl+↑", () => transpose(12), SEL], ["한 옥타브 아래로", "Ctrl+↓", () => transpose(-12), SEL]]],
   ["노래", [["재생", "Space", play], ["선택한 음표 재생", "Shift+Space", playSelection, SEL], ["수정한 곳부터 재생", "E", playEdited, NOTES], ["구간 반복", "R", toggleLoop, NOTES], null, [() => (busy ? "합성 중지" : "합성"), "Ctrl+Enter", () => (busy ? stopSinging() : render()), NOTES], ["다르게 부르기", "T", () => anotherTake(), NOTES], ["처음 부른 대로 되돌리기", "", () => anotherTake(true), [() => Object.keys(proj.takes).length > 0, "다르게 부른 구절이 없습니다"]], null, ["템포…", "", () => tempoDialog()], ["박자…", "", () => sigDialog()], ["재생 위치부터 템포 바꾸기…", "", () => tempoDialog(playhead, true), null, 1], ["재생 위치부터 박자 바꾸기…", "", () => sigDialog(playhead, true), null, 1], ["노래 설정…", "", songDialog]]],
@@ -2287,14 +2414,15 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "?") return run(help);
   const f = { s: splitHere, g: fillGaps, n: insertNote, p: propsDialog, e: playEdited, r: toggleLoop, t: () => anotherTake(e.shiftKey), i: () => toggle("showPitch"), o: () => toggle("showPhonemes"), l: () => toggle("showExpr"), b: () => toggle("showBacking") }[k]; if (f) run(f);
 });
-function exportDialog() {
-  const what = select([["mix", "노래와 반주"], ["vocal", "노래만"]], "mix"), off = [muted() && "노래", proj.backing.muted && "반주"].filter(Boolean), note = para(`음소거된 트랙은 들어가지 않습니다: ${off.join(", ")}`, "badText"); (what.onchange = () => { note.hidden = what.value !== "mix" || !off.length; })();
-  dialog("내보내기 (WAV)", [field("내용", what), note], () => (what.value === "mix" ? exportMix() : exportWav()), "내보내기");
+let soundKind = "wav"; try { if (localStorage.getItem("toki-export") === "m4a") soundKind = "m4a"; } catch (e) { /* only for this visit */ }
+function exportDialog(kind = soundKind) {
+  const back = hasBack(), what = select([["mix", "노래와 반주"], ["vocal", "노래만"]], "mix"), as = select([["wav", "WAV (원본 음질)"], ["m4a", "M4A (작은 파일, 공유용)"]], aac ? kind : "wav"), off = back ? [muted() && "노래", proj.backing.muted && "반주"].filter(Boolean) : [], note = para(`음소거된 트랙은 들어가지 않습니다: ${off.join(", ")}`, "badText"); (what.onchange = () => { note.hidden = what.value !== "mix" || !off.length; })();
+  dialog(aac ? "내보내기" : "내보내기 (WAV)", [back ? field("내용", what) : null, aac ? field("형식", as) : null, note].filter(Boolean), () => { if (aac) { soundKind = as.value; try { localStorage.setItem("toki-export", soundKind); } catch (e) { /* only for this visit */ } } back && what.value === "mix" ? exportMix(as.value) : exportWav(as.value); }, "내보내기");
 }
 document.querySelectorAll(".tool").forEach((b) => { b.onclick = () => { setTool(b.dataset.tool); if (b.dataset.tool === "bend" && !shownPhrases().length) status(FIRST_SING); }; });
 $("play").onclick = play; $("stop").onclick = stop; $("render").onclick = () => (busy ? stopSinging() : render()); $("toStart").onclick = toStart; $("loop").onclick = toggleLoop;
 $("bpm").onclick = () => tempoDialog(); $("timesig").onclick = () => sigDialog(); $("singer").onclick = singerDialog; $("lyricsBtn").onclick = lyricsDialog; $("takeBtn").onclick = () => anotherTake();
-$("undoBtn").onclick = doUndo; $("redoBtn").onclick = doRedo; $("export").onclick = () => (hasBack() ? exportDialog() : exportWav());
+$("undoBtn").onclick = doUndo; $("redoBtn").onclick = doRedo; $("export").onclick = () => (hasBack() || (aac && hasNotes()) ? exportDialog() : exportWav());
 $("zoomIn").onclick = () => zoomX(1.25); $("zoomOut").onclick = () => zoomX(0.8); $("zoomFit").onclick = zoomFit;
 $("exprErase").onclick = () => { exprErase = !exprErase; $("exprErase").setAttribute("aria-pressed", String(exprErase)); drawExpr(); };
 $("exprValue").onclick = curveDialog;
