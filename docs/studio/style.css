@@ -51,12 +51,13 @@ svg .fill { fill: currentColor; stroke: none; }
 #menubar > div { position: relative; }
 #menubar > div > button { border: 0; background: none; border-radius: 0; padding: 5px 11px; height: 100%; white-space: nowrap; }
 #menubar > div > button[aria-expanded=true], #menubar > div > button:hover { background: var(--panel2); }
-#menubar ul { position: absolute; left: 0; top: 100%; margin: 0; padding: 4px; list-style: none; min-width: 230px; max-width: calc(100vw - 8px); max-height: calc(100dvh - 40px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 0 0 4px 4px; box-shadow: 0 6px 16px #0005; }
-#menubar li button { display: flex; width: 100%; border: 0; border-radius: 2px; background: none; padding: 5px 10px; text-align: left; gap: 28px; white-space: nowrap; }
-#menubar li button:hover, #menubar li button:focus-visible { background: var(--accent); color: #fff; }
-#menubar li button kbd { margin-left: auto; color: var(--muted); font-family: inherit; } #menubar li button:is(:hover, :focus-visible) kbd { color: inherit; }
-#menubar li button[aria-disabled=true] { opacity: .45; cursor: default; } #menubar li button[aria-disabled=true]:hover { background: var(--panel2); color: inherit; }
-#menubar li.rule { height: 1px; background: var(--line); margin: 4px 6px; }
+:is(#menubar, #noteMenu) ul { position: absolute; left: 0; top: 100%; margin: 0; padding: 4px; list-style: none; min-width: 230px; max-width: calc(100vw - 8px); max-height: calc(100dvh - 40px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 0 0 4px 4px; box-shadow: 0 6px 16px #0005; }
+:is(#menubar, #noteMenu) li button { display: flex; width: 100%; border: 0; border-radius: 2px; background: none; padding: 5px 10px; text-align: left; gap: 28px; white-space: nowrap; }
+:is(#menubar, #noteMenu) li button:hover, :is(#menubar, #noteMenu) li button:focus-visible { background: var(--accent); color: #fff; }
+:is(#menubar, #noteMenu) li button kbd { margin-left: auto; color: var(--muted); font-family: inherit; } :is(#menubar, #noteMenu) li button:is(:hover, :focus-visible) kbd { color: inherit; }
+:is(#menubar, #noteMenu) li button[aria-disabled=true] { opacity: .45; cursor: default; } :is(#menubar, #noteMenu) li button[aria-disabled=true]:hover { background: var(--panel2); color: inherit; }
+#noteMenu { display: contents; } #noteMenu ul { position: fixed; border-radius: 4px; z-index: 30; outline: none; } body.simple .fullOnly { display: none; }
+:is(#menubar, #noteMenu) li.rule { height: 1px; background: var(--line); margin: 4px 6px; }
 
 /* bars */
 #topbar, #tools { display: flex; align-items: center; gap: 5px; min-height: 40px; padding: 5px 8px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
@@ -173,7 +174,7 @@ body.dropping #dropHint { display: grid; }
   dialog { padding: 14px; } .field { grid-template-columns: 1fr auto; } dl.keys { grid-template-columns: 136px 1fr; }
 }
 @media (pointer: coarse) {
-  button, select, .chip, .icon, .tool { min-height: 38px; } .icon { width: 40px; height: 38px; } .chip.small, .tiny { min-height: 30px; } .tiny { width: 32px; } #exprSel button { min-height: 0; } #menubar li button { min-height: 42px; } .zoom .icon { width: 40px; } .views label { min-height: 38px; } .views input { width: 20px; height: 20px; } .slider { min-height: 38px; } .slider .auto { height: 36px; width: 26px; } .slider { grid-template-columns: 76px 1fr 58px 26px; }
+  button, select, .chip, .icon, .tool { min-height: 38px; } .icon { width: 40px; height: 38px; } .chip.small, .tiny { min-height: 30px; } .tiny { width: 32px; } #exprSel button { min-height: 0; } :is(#menubar, #noteMenu) li button { min-height: 42px; } .zoom .icon { width: 40px; } .views label { min-height: 38px; } .views input { width: 20px; height: 20px; } .slider { min-height: 38px; } .slider .auto { height: 36px; width: 26px; } .slider { grid-template-columns: 76px 1fr 58px 26px; }
   .head { grid-template-rows: 32px 30px; padding: 3px 8px; } .head select { min-height: 30px; }
 }
 @media (prefers-reduced-motion: reduce) { #progress.busy > i { animation: none; width: 100% !important; opacity: .5; } #play.armed .spin { animation: none; } }

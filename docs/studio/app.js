@@ -1036,7 +1036,8 @@ function at(e) {
 }
 const edgeZone = (n, touch) => Math.min(touch ? 16 : 7, (n.len * ppb) / 3);
 const atEdge = (n, beat, touch) => ((n.start + n.len - beat) * ppb < edgeZone(n, touch) ? "resize" : (beat - n.start) * ppb < edgeZone(n, touch) && n.len * ppb > 16 ? "resizeStart" : "move");
-$("roll").addEventListener("contextmenu", (e) => e.preventDefault());
+$("roll").addEventListener("contextmenu", (e) => { e.preventDefault(); if (e.pointerType === "touch" || tool !== "select" || drag) return; const p = at(e), hit = p.x >= KEYS && p.y >= RULER && !vibAt(p) && noteAt(p.beat, p.tone); if (hit) noteMenu(hit, e.clientX, e.clientY); });
+$("rollWrap").addEventListener("contextmenu", (e) => { if (e.target !== $("rollWrap")) return; e.preventDefault(); const n = byTime().find((x) => selected.has(x.id)), r = $("roll").getBoundingClientRect(); if (n) { reveal(n); readView(); noteMenu(n, r.left + Math.max(KEYS, xOf(n.start)), r.top + yOf(n.tone) + KEY_H, true); } }); // the menu key
 const touches = new Map();
 function touchView() { const v = [...touches.values()], x = v.reduce((s, q) => s + q.x, 0) / v.length, y = v.reduce((s, q) => s + q.y, 0) / v.length; return { x, y, w: v.length > 1 ? Math.abs(v[0].x - v[1].x) : 0, h: v.length > 1 ? Math.abs(v[0].y - v[1].y) : 0 }; }
 function abandonDrag() { // a second finger, or Escape: what the drag did so far is taken back
@@ -1247,7 +1248,7 @@ function endBend(d) {
 }
 
 // ---- vibrato on the picked note: its shape under the note, with a handle for each of the engine's own fields
-const VIB_IN = 0.35, VIB_OUT = 0.12, VIB_RATE = 5.3; // what the engine takes where a note does not say (hinase_toki._pitch)
+const VIB_IN = 0.35, VIB_OUT = 0.12, VIB_RATE = 5.3; // what the engine takes where a note does not say (hinase_toki._pitch; the speed a little off, by where the note is: a note shaped here says its own)
 function vibOf(n) {
   const e = n.expr || {}, dur = secs(n.len), late = Math.min(e.vib_delay ?? Math.min(0.28, dur * 0.3), dur);
   return { dur, late, depth: e.vib || 0, rate: e.vib_rate ?? VIB_RATE, up: Math.min(e.vib_in ?? VIB_IN, dur - late), down: Math.min(e.vib_out ?? VIB_OUT, dur - late) };
@@ -1283,7 +1284,7 @@ function drawVib(g) {
   g.restore();
 }
 function vibSwitch(n) { // on: as deep as the panel's slider begins, in the shape the note had; the fades never longer than the note
-  const on = !(n.expr && n.expr.vib); remember(); setExpr(n, "vib", on ? 0.3 : 0); if (on) vibFit(n); edited(n.start); changed(); status(on ? "비브라토를 켰습니다." : "비브라토를 껐습니다.");
+  const on = !(n.expr && n.expr.vib); remember(); setExpr(n, "vib", on ? 0.3 : 0); if (on) { n.expr.vib_rate ??= VIB_RATE; vibFit(n); } edited(n.start); changed(); status(on ? "비브라토를 켰습니다." : "비브라토를 껐습니다.");
 }
 function vibFit(n, keep = "") { // the fades together no longer than the vibrato; keep: the one under the hand
   const v = vibOf(n), e = n.expr, L = v.dur - v.late, up = e.vib_in ?? VIB_IN, down = e.vib_out ?? VIB_OUT; if (up + down <= L + 1e-6) return; const put = (k, x) => { e[k] = Math.max(0.01, Math.floor(x * 100 + 1e-6) / 100); };
@@ -1298,7 +1299,7 @@ function vibTo(p) {
   const { key, note: n, v } = drag, dt = ((p.x - drag.x) / ppb / n.len) * v.dur, L = v.dur - v.late, two = (x) => +x.toFixed(2); if (!drag.did) { if (Math.hypot(p.x - drag.x, p.y - drag.y) < 2) return; remember(); drag.did = true; }
   const to = { vib: () => clamp(two(v.depth + ((p.y - drag.y) * (drag.below ? 1 : -1)) / 36), 0.05, PROP.vib.max), vib_rate: () => clamp(+(drag.waves / Math.max(0.01, drag.waves / v.rate + dt)).toFixed(1), PROP.vib_rate.min, PROP.vib_rate.max),
     vib_delay: () => two(clamp(v.late + dt, 0, Math.min(PROP.vib_delay.max, v.dur - 0.1))), vib_in: () => two(clamp(v.up + dt, 0.01, L - 0.01)), vib_out: () => two(clamp(v.down - dt, 0.01, L - 0.01)) }[key]();
-  n.expr = { ...drag.expr, [key]: to }; if (/^vib_(delay|in|out)$/.test(key)) vibFit(n, key); changed();
+  n.expr = { vib_rate: v.rate, ...drag.expr, [key]: to }; if (/^vib_(delay|in|out)$/.test(key)) vibFit(n, key); changed();
 }
 
 // ---- zoom
@@ -1528,7 +1529,8 @@ function fillGaps() { // each picked note sounds on until the next one; the last
 function repeatNotes() { // the picked notes once more, right after: a motif on the next beat, a phrase at the same place of the next bar
   const ns = selectedNotes(); if (!ns.length) return status(PICK); const a = Math.min(...ns.map((n) => n.start)), len = Math.max(...ns.map((n) => n.start + n.len)) - a, bar = barBeats(), unit = beatUnit();
   const fits = [len <= unit / 2 + NEAR ? len : 0, unit, bar % (2 * unit) ? 0 : 2 * unit, bar * Math.ceil(len / bar - NEAR)].find((x) => x >= len - NEAR), kept = clipboard, head0 = playhead; copy(); const mine = clipboard; clipboard = kept;
-  place(mine, a + fits); playhead = head0; reveal(byTime().find((n) => selected.has(n.id))); draw(); status(`음표 ${ns.length}개를 이어서 복제했습니다.` + BLOCKED());
+  place(mine, a + fits); playhead = head0; reveal(byTime().find((n) => selected.has(n.id))); draw();
+  const own = selectedNotes(), over = staying().some((m) => own.some((n) => m.start < n.start + n.len - NEAR && m.start + m.len > n.start + NEAR)); status(`음표 ${ns.length}개를 이어서 복제했습니다.${over ? " 그 자리에 있던 음표와 겹칩니다." : ""}` + BLOCKED());
 }
 function pasteExpr() { // how the copied note is sung, on the picked ones
   const e = clipboard && clipboard.notes[0].expr; if (!clipboard) return status("복사한 음표가 없습니다."); if (!selected.size) return status(PICK); if (!e) return status("복사한 음표에 표현이 없습니다.");
@@ -1764,8 +1766,8 @@ function singerDialog() {
 function help() {
   const groups = [...(touchy ? [["터치", [["빈 칸 누르기", "음표 추가"], ["길게 누른 채 끌기", "긴 음표"], ["음표 한 번 더 누르기", "가사 입력"], ["두 손가락", "확대, 이동"]]]] : []),
     ["재생", [["Space", "재생 / 일시정지"], ["Shift+Space", "선택한 음표 재생"], ["E", "수정한 곳부터 재생"], ["R", "구간 반복"], ["Shift+눈금자 드래그", "반복 구간 지정"], ["Home / End", "처음 / 끝"], ["Page Up / Page Down", "한 마디 앞 / 뒤"], ["Ctrl+Enter", "합성"], ["T", "다르게 부르기"]]],
-    ["음표", [["1 – 5", "선택, 그리기, 지우개, 자르기, 피치 펜"], ["더블클릭, Enter", "가사 입력"], ["P", "세부 속성"], ["← →", "이전 / 다음 음표"], ["↑ ↓", "반음 (Ctrl: 옥타브)"], ["Ctrl+← →", "이동"], ["Shift+← →", "길이"], ["Shift+클릭, Ctrl+Shift+← →", "범위 선택"], ["S", "마우스 위치에서 자르기"], ["Ctrl+U", "합치기"], ["G", "다음 음표까지 빈틈 메우기"], ["Ctrl+D", "이어서 복제"], ["N", "재생 위치에 음표 추가"], ["Delete", "삭제"], ["오른쪽 클릭", "삭제 (그리기, 지우개)"], ["Alt+드래그", "복제. 음표 끝에서는 맞닿은 두 음표의 경계 이동"], ["드래그 중 Shift", "스냅 해제"]]],
-    ["피치, 표현 곡선", [["Alt+드래그", "직선"], ["Shift+드래그", "수평선"], ["오른쪽 드래그", "지우기"], ["비브라토 손잡이 오른쪽 클릭", "자동으로"]]],
+    ["음표", [["1 – 5", "선택, 그리기, 지우개, 자르기, 피치 펜"], ["더블클릭, Enter", "가사 입력"], ["P", "세부 속성"], ["← →", "이전 / 다음 음표"], ["↑ ↓", "반음 (Ctrl: 옥타브)"], ["Ctrl+← →", "이동"], ["Shift+← →", "길이"], ["Shift+클릭", "범위 선택"], ["Ctrl+Shift+← →", "선택 늘리기 / 줄이기"], ["S", "마우스 위치에서 자르기"], ["Ctrl+U", "합치기"], ["G", "다음 음표까지 빈틈 메우기"], ["Ctrl+D", "이어서 복제"], ["N", "재생 위치에 음표 추가"], ["Delete", "삭제"], ["오른쪽 클릭", "삭제 (그리기, 지우개), 메뉴 (선택)"], ["Alt+드래그", "복제"], ["Alt+음표 끝 드래그", "이웃 음표와의 경계 이동"], ["드래그 중 Shift", "스냅 해제"]]],
+    ["피치, 표현 곡선", [["Alt+드래그", "직선"], ["Shift+드래그", "수평선"], ["오른쪽 드래그", "지우기"], ["오른쪽 클릭", "비브라토 자동 (손잡이에서)"]]],
     ["보기", [["Ctrl+휠, + −", "가로 확대"], ["Alt+휠", "세로 확대"], ["0", "전체 보기"], ["휠 버튼 드래그", "이동"], ["I O L B", "피치, 음소, 표현, 반주 표시"]]],
     ["편집", [["Ctrl+Z, Ctrl+Y", "되돌리기, 다시 하기"], ["Ctrl+C X V A", "복사, 잘라내기, 붙여넣기, 모두 선택"], ["Ctrl+Shift+V", "표현만 붙여넣기"], ["Ctrl+L", "가사 입력"], ["Ctrl+S, Ctrl+O", "저장, 열기"]]]];
   dialog("단축키", groups.flatMap(([t, rows]) => [el("h3", { textContent: t }), el("dl", { className: "keys" }, ...rows.flatMap(([k, v]) => [el("dt", {}, el("kbd", { textContent: k })), el("dd", { textContent: v })]))]), null, "닫기", true);
@@ -2048,11 +2050,11 @@ $("coachClose").onclick = () => { coachDone = null; drawCoach(); keepCoach(); $(
 // ---------------------------------------------------------------- menus, toolbar, keys
 const hasNotes = () => proj.notes.length > 0, hasSel = () => selected.size > 0, hasBack = () => !!(backing && proj.backing);
 const NOTES = [hasNotes, "음표가 없습니다"], SEL = [hasSel, "음표를 먼저 선택하세요"], BACK = [hasBack, "반주가 없습니다"];
-const MENUS = [ // [label, keys, what it does, [when it can, why it cannot]]
+const MENUS = [ // [label, keys, what it does, [when it can, why it cannot], 1: in the full view only]
   ["파일", [["새로 만들기", "Ctrl+Alt+N", () => newProject(false)], ["열기…", "Ctrl+O", () => $("file").click()], ["가사로 새로 만들기…", "", () => songFromLyrics(true)], ["예제 열기", "", () => newProject(true)], ["이전 작업 열기", "", previousProject, [() => { try { return !!localStorage.getItem("toki-studio-prev"); } catch (e) { return false; } }, "이전 작업이 없습니다"]], null,
     ["저장", "Ctrl+S", () => exportProject("json"), NOTES], ["OpenUtau 프로젝트로 저장 (.ustx)", "", () => exportProject("ustx"), NOTES], ["hinase-toki 악보로 저장 (.yaml)", "", () => exportProject("toki.yaml"), NOTES], null, ["노래 내보내기 (WAV)", "", exportWav, NOTES], ["반주와 합쳐 내보내기 (WAV)", "", exportMix, BACK]]],
-  ["편집", [["되돌리기", "Ctrl+Z", doUndo, [() => undo.length > 0, "되돌릴 것이 없습니다"]], ["다시 하기", "Ctrl+Y", doRedo, [() => redo.length > 0, "다시 할 것이 없습니다"]], null, ["잘라내기", "Ctrl+X", cut, SEL], ["복사", "Ctrl+C", copy, SEL], ["붙여넣기", "Ctrl+V", paste, [() => !!clipboard, "먼저 복사하세요"]], ["표현만 붙여넣기", "Ctrl+Shift+V", pasteExpr, [() => !!clipboard && hasSel(), "음표를 복사한 뒤 붙여넣을 음표를 선택하세요"]], ["이어서 복제", "Ctrl+D", repeatNotes, SEL], ["삭제", "Delete", deleteSelected, SEL], ["모두 선택", "Ctrl+A", selectAll, NOTES], null,
-    ["재생 위치에 음표 추가", "N", insertNote], ["가사 입력…", "Ctrl+L", lyricsDialog], ["세부 속성…", "P", propsDialog, SEL], null, ["음표 합치기", "Ctrl+U", joinNotes, [() => selected.size > 1, "음표를 두 개 이상 선택하세요"]], ["빈틈 메우기", "G", fillGaps, SEL], ["그리드에 맞추기", "", quantize, NOTES], ["겹친 음표 정리", "", fixOverlap, NOTES], ["한 옥타브 위로", "Ctrl+↑", () => transpose(12), SEL], ["한 옥타브 아래로", "Ctrl+↓", () => transpose(-12), SEL]]],
+  ["편집", [["되돌리기", "Ctrl+Z", doUndo, [() => undo.length > 0, "되돌릴 것이 없습니다"]], ["다시 하기", "Ctrl+Y", doRedo, [() => redo.length > 0, "다시 할 것이 없습니다"]], null, ["잘라내기", "Ctrl+X", cut, SEL], ["복사", "Ctrl+C", copy, SEL], ["붙여넣기", "Ctrl+V", paste, [() => !!clipboard, "먼저 복사하세요"]], ["표현만 붙여넣기", "Ctrl+Shift+V", pasteExpr, [() => !!clipboard && hasSel(), "음표를 복사한 뒤 붙여넣을 음표를 선택하세요"], 1], ["이어서 복제", "Ctrl+D", repeatNotes, SEL, 1], ["삭제", "Delete", deleteSelected, SEL], ["모두 선택", "Ctrl+A", selectAll, NOTES], null,
+    ["재생 위치에 음표 추가", "N", insertNote], ["가사 입력…", "Ctrl+L", lyricsDialog], ["세부 속성…", "P", propsDialog, SEL], null, ["음표 합치기", "Ctrl+U", joinNotes, [() => selected.size > 1, "음표를 두 개 이상 선택하세요"], 1], ["빈틈 메우기", "G", fillGaps, SEL, 1], ["그리드에 맞추기", "", quantize, NOTES], ["겹친 음표 정리", "", fixOverlap, NOTES], ["한 옥타브 위로", "Ctrl+↑", () => transpose(12), SEL], ["한 옥타브 아래로", "Ctrl+↓", () => transpose(-12), SEL]]],
   ["노래", [["재생", "Space", play], ["선택한 음표 재생", "Shift+Space", playSelection, SEL], ["수정한 곳부터 재생", "E", playEdited, NOTES], ["구간 반복", "R", toggleLoop, NOTES], null, [() => (busy ? "합성 중지" : "합성"), "Ctrl+Enter", () => (busy ? stopSinging() : render()), NOTES], ["다르게 부르기", "T", () => anotherTake(), NOTES], ["처음 부른 대로 되돌리기", "", () => anotherTake(true), [() => Object.keys(proj.takes).length > 0, "다르게 부른 구절이 없습니다"]], null, ["템포…", "", tempoDialog], ["박자…", "", sigDialog], ["노래 설정…", "", songDialog]]],
   ["표현", [["곡선 값 입력…", "", curveDialog], ["선택 구간의 곡선 지우기", "", clearCurveSpan], ["현재 곡선 모두 지우기", "", clearCurve, [() => !!proj.curves[lane], "곡선이 비어 있습니다"]]]],
   ["반주", [["반주 불러오기…", "", () => $("backFile").click()], ["자동 정렬", "", alignBacking, BACK], ["반주 삭제", "", removeBacking, [() => !!proj.backing, "반주가 없습니다"]]]],
@@ -2062,7 +2064,7 @@ const MENUS = [ // [label, keys, what it does, [when it can, why it cannot]]
 let stops = 0;
 function stopSinging() { stops++; cancelJob(null); setPending(null); autoFailed = keyNow(); } // and it does not start again by itself until something changes
 function buildMenus() {
-  const bar = $("menubar"), heads = [], lists = [], checks = [], items = (ul) => [...ul.querySelectorAll("button[role=menuitem]")];
+  const bar = $("menubar"), heads = [], lists = [], checks = [], items = (ul) => [...ul.querySelectorAll("button[role=menuitem]")].filter((b) => b.offsetParent);
   const close = (focusHead) => lists.forEach((u, i) => { if (!u.hidden) { u.hidden = true; heads[i].setAttribute("aria-expanded", "false"); if (focusHead) heads[i].focus(); } });
   const open = (i, focus) => {
     close(false); const u = lists[i]; for (const f of checks[i]) f(); u.hidden = false; heads[i].setAttribute("aria-expanded", "true"); u.style.marginLeft = "0"; const over = u.getBoundingClientRect().right - document.documentElement.clientWidth + 4; if (over > 0) u.style.marginLeft = -over + "px";
@@ -2078,7 +2080,7 @@ function buildMenus() {
       b.setAttribute("role", "menuitem"); if (it[1]) b.setAttribute("aria-keyshortcuts", it[1].replace("Ctrl", "Control").replace("↑", "ArrowUp").replace("↓", "ArrowDown"));
       if (can) mine.push(() => { const ok = can[0](); b.setAttribute("aria-disabled", String(!ok)); b.title = ok ? "" : can[1]; });
       b.onclick = () => { if (can && !can[0]()) return status(can[1] + "."); close(false); $("rollWrap").focus({ preventScroll: true }); it[2](); };
-      const li = el("li", {}, b); li.setAttribute("role", "none"); ul.append(li);
+      const li = el("li", { className: it[4] ? "fullOnly" : "" }, b); li.setAttribute("role", "none"); ul.append(li);
     }
     head.onclick = (e) => { e.stopPropagation(); ul.hidden ? open(i, false) : close(false); };
     head.onpointerenter = (e) => { if (e.pointerType === "mouse" && lists.some((u) => !u.hidden) && ul.hidden) { open(i, false); head.focus(); } }; // a tap also enters: that is the click's
@@ -2098,6 +2100,21 @@ function buildMenus() {
   document.addEventListener("pointerdown", (e) => { if (lists.every((u) => u.hidden) || e.target.closest("#menubar")) return; close(false); if (e.target.closest("canvas, #rollWrap")) e.stopPropagation(); }, true); // beside an open menu a click only closes it
   return () => lists.some((u) => !u.hidden);
 }
+const NOTE_MENU = ["가사 입력…", "세부 속성…", null, "잘라내기", "복사", "표현만 붙여넣기", "이어서 복제", "삭제", null, "음표 합치기", "빈틈 메우기"]; // taken from the menus above, for the notes under the hand
+let noteMenuUl = null;
+function closeNoteMenu(back = false) { if (!noteMenuUl) return; noteMenuUl.parentNode.remove(); noteMenuUl = null; if (back) $("rollWrap").focus({ preventScroll: true }); }
+function noteMenu(n, x, y, byKey = false) {
+  closeNoteMenu(); if (!full) return; if (!selected.has(n.id)) selected = new Set([n.id]); anchor = head = n.id; draw(); const all = MENUS.flatMap(([, l]) => l).filter(Boolean), ul = el("ul", { tabIndex: -1 }); ul.setAttribute("role", "menu"); ul.setAttribute("aria-label", "음표");
+  for (const name of NOTE_MENU) {
+    if (!name) { const r = el("li", { className: "rule" }); r.setAttribute("role", "separator"); ul.append(r); continue; }
+    const [text, key, f, can] = all.find((it) => it[0] === name), keys = f === lyricsDialog && selected.size === 1 ? "Enter" : key, ok = !can || can[0](), b = el("button", { type: "button", tabIndex: -1, title: ok ? "" : can[1] }, el("span", { textContent: text }), el("kbd", { textContent: keys })), li = el("li", {}, b);
+    b.setAttribute("role", "menuitem"); b.setAttribute("aria-disabled", String(!ok)); li.setAttribute("role", "none"); b.onclick = () => { if (!ok) return status(can[1] + "."); closeNoteMenu(true); keys === "Enter" ? editLyric(n) : f(); }; ul.append(li);
+  }
+  ul.onkeydown = (e) => { const list = [...ul.querySelectorAll("button")], k = list.indexOf(document.activeElement), go = { ArrowDown: (k + 1) % list.length, ArrowUp: (k < 1 ? list.length : k) - 1, Home: 0, End: list.length - 1 }[e.key]; if (go !== undefined) { e.preventDefault(); list[go].focus(); } else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); closeNoteMenu(true); } };
+  document.body.append(el("div", { id: "noteMenu" }, ul)); noteMenuUl = ul; const r = ul.getBoundingClientRect(); ul.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px"; ul.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + "px"; (byKey ? ul.querySelector("button") : ul).focus({ preventScroll: true });
+}
+document.addEventListener("pointerdown", (e) => { if (!noteMenuUl || e.target.closest("#noteMenu")) return; closeNoteMenu(true); if (e.target.closest("#rollWrap")) e.stopPropagation(); }, true); // beside it a click only closes it
+for (const t of ["wheel", "resize", "blur"]) window.addEventListener(t, (e) => { if (!(e.target.closest && e.target.closest("#noteMenu"))) closeNoteMenu(); }, { passive: true });
 function buildLanes() {
   const tabs = LANES.map((L, i) => {
     const b = el("button", { type: "button", id: "lane-" + L.id, textContent: L.short, title: `${L.name}${L.unit ? ` (${L.unit})` : ""}, OpenUtau ${L.abbr}` }); b.setAttribute("role", "tab"); b.setAttribute("aria-label", `${L.name} (${L.abbr})`); b.setAttribute("aria-controls", "expr");
