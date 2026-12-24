@@ -56,6 +56,9 @@ svg .fill { fill: currentColor; stroke: none; }
 #menubar li button:hover, #menubar li button:focus-visible { background: var(--accent); color: #fff; }
 #menubar li button kbd { margin-left: auto; color: var(--muted); font-family: inherit; } #menubar li button:is(:hover, :focus-visible) kbd { color: inherit; }
 #menubar li button[aria-disabled=true] { opacity: .45; cursor: default; } #menubar li button[aria-disabled=true]:hover { background: var(--panel2); color: inherit; }
+body.simple #menubar li.more { display: none; }
+#popup { position: fixed; z-index: 30; margin: 0; padding: 4px; list-style: none; min-width: 150px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 6px 16px #0005; } #popup .muted { padding: 3px 10px; font-size: 12px; color: var(--muted); }
+#popup button { width: 100%; border: 0; border-radius: 2px; background: none; padding: 5px 10px; text-align: left; } #popup button:hover, #popup button:focus-visible { background: var(--accent); color: #fff; }
 #menubar li.rule { height: 1px; background: var(--line); margin: 4px 6px; }
 
 /* bars */

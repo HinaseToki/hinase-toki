@@ -83,10 +83,30 @@ const dragging = () => !!(drag && drag.did) || !!exprDrag || !!phDrag || !!laneD
 const snapDiv = () => Number($("snap").value); // 0: off
 const gridStep = () => (snapDiv() ? 1 / snapDiv() : 0.25);
 const tick = (b) => Math.round(b * 480) / 480;
-const snap = (b, free = false) => (free || !snapDiv() ? tick(b) : Math.round(b * snapDiv()) / snapDiv());
+const snapBy = (d, free = false) => (free || !snapDiv() ? tick(d) : Math.round(d * snapDiv()) / snapDiv()); // a distance
+const snap = (b, free = false) => { if (free || !snapDiv()) return tick(b); const m = metreAt(b); return Math.min(m.end, m.at + snapBy(b - m.at)); }; // a place: the grid begins anew where the metre changes
 const minLen = () => (snapDiv() ? gridStep() : STEP);
-const barBeats = () => (proj.sig[0] * 4) / proj.sig[1];
-const beatUnit = () => 4 / proj.sig[1];
+// time: one tempo and metre from the start, and after it only where they change: tempos [[beat, BPM], ...], sigs [[bar, n, d], ...]
+const rowsOf = new WeakMap(); // what a list of changes comes to, worked out once: a list is replaced, never written into
+function rowsFor(list, head, make) { let r = rowsOf.get(list); if (!r || r.head !== head) { r = make(); r.head = head; rowsOf.set(list, r); } return r; }
+const rowAt = (rows, x, k) => { let a = 0, b = rows.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (rows[m][k] <= x) a = m; else b = m - 1; } return rows[a]; };
+const paces = (p) => rowsFor(p.tempos, p.tempo, () => { const out = [[0, 0, p.tempo]]; for (const [b, v] of p.tempos) { const [b0, s0, v0] = out[out.length - 1]; out.push([b, s0 + ((b - b0) * 60) / v0, v]); } return out; }); // [beat, its second, BPM from there]
+const secs = (b, p = proj) => { if (!p.tempos) return (b * 60) / p.tempo; const [b0, s0, v] = rowAt(paces(p), b, 0); return s0 + ((b - b0) * 60) / v; }; // beat -> second; p: the project, or a take with the tempo it was sung at
+const beatsAt = (s, p = proj) => { if (!p.tempos) return (s * p.tempo) / 60; const [b0, s0, v] = rowAt(paces(p), s, 1); return b0 + ((s - s0) * v) / 60; }; // and back
+const lasts = (b, d) => (proj.tempos ? secs(b + d) - secs(b) : secs(d)); // the seconds d beats take from beat b on
+const tempoAt = (b, p = proj) => (p.tempos ? rowAt(paces(p), b + 1e-6, 0)[2] : p.tempo);
+const apart = (a, b, p = proj) => (p.tempos ? ((secs(b, p) - secs(a, p)) * p.tempo) / 60 : b - a); // from a to b in beats of the first tempo, which the engine parts phrases by
+const metreRow = (bar, at, n, d) => ({ bar, at, n, d, len: (n * 4) / d, unit: 4 / d, end: Infinity });
+const metres = () => { // the stretches of one metre: first bar (from 0) and beat, the beats of a bar and of a unit
+  const s = proj.sig; if (!proj.sigs) return [metreRow(0, 0, s[0], s[1])];
+  return rowsFor(proj.sigs, s.join(), () => { const out = [metreRow(0, 0, s[0], s[1])]; for (const [bar, n, d] of proj.sigs) { const m = out[out.length - 1]; m.end = m.at + (bar - m.bar) * m.len; out.push(metreRow(bar, m.end, n, d)); } return out; });
+};
+const metreAt = (b) => { const M = metres(); return M.length > 1 ? rowAt(M, b + 1e-6, "at") : M[0]; };
+const barBeats = (b = 0) => metreAt(b).len;
+const beatUnit = (b = 0) => metreAt(b).unit;
+const barNo = (b) => { const m = metreAt(b); return m.bar + Math.floor((b - m.at) / m.len + 1e-6); }; // the bar a beat is in, from 0
+const barStart = (i) => { const M = metres(), m = M.length > 1 ? rowAt(M, i, "bar") : M[0]; return m.at + (i - m.bar) * m.len; };
+const barAfter = (b, near = 1e-6) => { const m = metreAt(b); return m.at + Math.ceil((b - m.at) / m.len - near) * m.len; }; // the first bar line from here on
 let factsAt = -1, facts = null;
 function song() { // what several drawings need of all the notes, worked out once per edit
   if (factsAt === version && facts) return facts;
@@ -95,11 +115,10 @@ function song() { // what several drawings need of all the notes, worked out onc
   factsAt = version; return (facts = { end, lo, hi, beats: Math.max(64, Math.ceil((end + 16) / 4) * 4) });
 }
 const songBeats = () => song().beats;
-const secs = (beats) => (beats * 60) / proj.tempo;
 const noteAt = (beat, tone) => { for (let i = proj.notes.length - 1; i >= 0; i--) { const n = proj.notes[i]; if (n.tone === tone && beat >= n.start && beat < n.start + n.len) return n; } return null; };
 const byTime = () => [...proj.notes].sort((a, b) => a.start - b.start || a.id - b.id);
 const byId = (id) => proj.notes.find((n) => n.id === id);
-const position = (b) => { const bar = Math.floor(b / barBeats() + 1e-6); return `${bar + 1}마디 ${+((b - bar * barBeats()) / beatUnit() + 1).toFixed(2)}박`; };
+const position = (b) => { const bar = barNo(b); return `${bar + 1}마디 ${+((b - barStart(bar)) / beatUnit(b) + 1).toFixed(2)}박`; };
 
 function progress(f) { // null hides the bar, a number in 0..1 fills it, true runs it without an end
   const bar = $("progress"); bar.hidden = f === null; bar.classList.toggle("busy", f === true);
@@ -144,6 +163,9 @@ function cleanProject(raw) { // a project from storage or a file, with anything 
   }
   if (Number.isFinite(raw.tempo) && raw.tempo > 0) out.tempo = clamp(raw.tempo, 10, 1000);
   if (Array.isArray(raw.sig) && Number.isInteger(raw.sig[0]) && raw.sig[0] >= 1 && raw.sig[0] <= 32 && [1, 2, 4, 8, 16, 32].includes(raw.sig[1])) out.sig = [raw.sig[0], raw.sig[1]];
+  const changes = (list, key, ok) => { const m = new Map(); for (const x of Array.isArray(list) ? list : []) if (Array.isArray(x) && ok(x)) m.set(key(x[0]), x.slice(1)); return [...m].sort((a, b) => a[0] - b[0]); }; // two in one place: the later one
+  const tempos = changes(raw.tempos, tick, ([b, v]) => Number.isFinite(b) && tick(b) > 0 && b <= 1e5 && Number.isFinite(v) && v > 0).map(([b, [v]]) => [b, clamp(v, 10, 1000)]); if (tempos.length) out.tempos = tempos;
+  const sigs = changes(raw.sigs, Number, ([b, n, d]) => Number.isInteger(b) && b > 0 && b <= 1e5 && Number.isInteger(n) && n >= 1 && n <= 32 && [1, 2, 4, 8, 16, 32].includes(d)).map(([b, [n, d]]) => [b, n, d]); if (sigs.length) out.sigs = sigs;
   if (typeof raw.feel === "string" && (raw.feel === "" || FEELS[raw.feel])) out.feel = raw.feel;
   if (typeof raw.title === "string") out.title = raw.title.slice(0, 120);
   if (raw.whisper === false) out.whisper = false;
@@ -235,7 +257,7 @@ function keepPrevious() { // one step back from New, Example and Open, also afte
   if (!proj.notes.length || isExample()) return;
   try { localStorage.setItem("toki-studio-prev", JSON.stringify(stored())); } catch (e) { /* undo still has it for this visit */ }
 }
-const isExample = () => { let b = 0; const e = emptyProject(); return proj.notes.length === EXAMPLE.length && !Object.keys(proj.curves).length && !Object.keys(proj.takes).length && !proj.backing && ["tempo", "title", "feel", "whisper", "vibrato"].every((k) => proj[k] === e[k]) && proj.sig.join() === e.sig.join()
+const isExample = () => { let b = 0; const e = emptyProject(); return proj.notes.length === EXAMPLE.length && !Object.keys(proj.curves).length && !Object.keys(proj.takes).length && !proj.backing && !proj.tempos && !proj.sigs && ["tempo", "title", "feel", "whisper", "vibrato"].every((k) => proj[k] === e[k]) && proj.sig.join() === e.sig.join()
   && proj.notes.every((n, i) => { const at = b; b += EXAMPLE[i][2]; return n.start === at && n.lyric === EXAMPLE[i][0] && n.tone === EXAMPLE[i][1] && n.len === EXAMPLE[i][2] && !n.expr && !n.phonemes && !n.ph_len; }); };
 function changed(what = "all") { // what: "pitch" when only the pitch curve changed, "curves" when another curve did, "all" otherwise
   version++; if (what !== "pitch") notesVersion++; if (what === "pitch" || what === "curves") curvesVersion++;
@@ -381,11 +403,11 @@ function curvePoints(map, L) { // the samples as points: neutral just before and
 function engineProject(steps = FULL_STEPS, withPitch = true) {
   const curves = {};
   for (const L of LANES) { const map = proj.curves[L.id]; if (!map || (L.id === "pitch" && !withPitch)) continue; const pts = curvePoints(map, L); if (pts.length) curves[L.id] = pts; }
-  return { tempo: proj.tempo, sig: proj.sig, notes: proj.notes, curves, feel: proj.feel, takes: proj.takes, whisper: proj.whisper, vibrato: proj.vibrato, steps };
+  return { tempo: proj.tempo, tempos: proj.tempos, sig: proj.sig, sigs: proj.sigs, notes: proj.notes, curves, feel: proj.feel, takes: proj.takes, whisper: proj.whisper, vibrato: proj.vibrato, steps };
 }
 const keyCache = { full: "", fullAt: -1, notes: "", notesAt: -1 };
-function keyNow() { if (keyCache.fullAt !== version) { const p = engineProject(0); delete p.sig; keyCache.full = JSON.stringify(p); keyCache.fullAt = version; } return keyCache.full; }
-function notesKey() { if (keyCache.notesAt !== notesVersion) { const p = engineProject(0, false); delete p.sig; keyCache.notes = JSON.stringify(p); keyCache.notesAt = notesVersion; } return keyCache.notes; }
+function keyNow() { if (keyCache.fullAt !== version) { const p = engineProject(0); delete p.sig; delete p.sigs; keyCache.full = JSON.stringify(p); keyCache.fullAt = version; } return keyCache.full; }
+function notesKey() { if (keyCache.notesAt !== notesVersion) { const p = engineProject(0, false); delete p.sig; delete p.sigs; keyCache.notes = JSON.stringify(p); keyCache.notesAt = notesVersion; } return keyCache.notes; }
 function current(t) { // the take is of the project as it stands (also after an undo back to it)
   if (!t) return false; if (t.seen !== version) { if (dragging()) return false; t.seen = version; t.ok = t.key === keyNow(); } return t.ok;
 }
@@ -400,22 +422,24 @@ function lineAt(P, b, neutral) { // the value at a beat of points joined by stra
   let k = 0; while (P[k + 1][0] < b) k++; const [b0, v0] = P[k], [b1, v1] = P[k + 1]; return b1 > b0 ? v0 + ((v1 - v0) * (b - b0)) / (b1 - b0) : v1;
 }
 function partKey(src, a, b) { // all that bears on what is sung between two beats, with the notes near enough to join it
-  const notes = src.notes.filter((n) => n.start < b + 1 && n.start + n.len > a - 1).sort((x, y) => x.start - y.start), seed = notes.filter((n) => n.start > a - 0.01 && n.start < b).map((n) => src.takes[n.id]).find((x) => x) || 0;
+  const notes = src.notes.filter((n) => apart(b, n.start, src) < 1 && apart(n.start + n.len, a, src) < 1).sort((x, y) => x.start - y.start), seed = notes.filter((n) => n.start > a - 0.01 && n.start < b).map((n) => src.takes[n.id]).find((x) => x) || 0;
   const curves = Object.entries(src.curves).filter(([k]) => k !== "pitch").map(([k, P]) => [k, +lineAt(P, a, LANE[k].neutral).toFixed(4), +lineAt(P, b, LANE[k].neutral).toFixed(4), P.filter((p) => p[0] > a && p[0] < b)]).filter((c) => c[1] !== LANE[c[0]].neutral || c[2] !== LANE[c[0]].neutral || c[3].length);
-  return JSON.stringify([src.tempo, src.feel, src.whisper, src.vibrato, seed, notes.map((n) => [n.start, n.len, n.tone, n.lyric, n.phonemes, n.ph_len, n.expr]), curves]);
+  const lo = Math.min(a, ...notes.map((n) => n.start)), hi = Math.max(b, ...notes.map((n) => n.start + n.len)), tempo = src.tempos ? [src.tempo, tempoAt(lo, src), src.tempos.filter(([x]) => x > lo + 1e-6 && x < hi - 1e-6)] : src.tempo; // the changes among them, not those elsewhere
+  return JSON.stringify([tempo, src.feel, src.whisper, src.vibrato, seed, notes.map((n) => [n.start, n.len, n.tone, n.lyric, n.phonemes, n.ph_len, n.expr]), curves]);
 }
-const spanOf = (t, s) => [((s.start - t.lead) * t.tempo) / 60, ((s.end - t.lead) * t.tempo) / 60];
+const takeBeat = (t, s) => beatsAt(s - t.lead, t); // a second of a take -> the beat it was sung for
+const spanOf = (t, s) => [takeBeat(t, s.start), takeBeat(t, s.end)];
 function mark(t) { t.marks = t.segments.map((s) => partKey(t.src, ...spanOf(t, s))); t.oksAt = -1; }
 function holds(t, i) { // phrase i of the take still says what the score says there
   if (!t || !t.marks || t.marks[i] === undefined) return false;
   if (dragging() && !(drag && drag.kind === "bend")) { // under a drag: as before it, but for the phrases near what moves
     const [a, b] = spanOf(t, t.segments[i]), moving = laneDrag || exprDrag ? [] : drag && drag.note ? [drag.note] : phDrag ? [phDrag.note] : selectedNotes();
-    return !!(t.oks && t.oks[i]) && !moving.some((n) => n.start < b + 1 && n.start + n.len > a - 1);
+    return !!(t.oks && t.oks[i]) && !moving.some((n) => apart(b, n.start) < 1 && apart(n.start + n.len, a) < 1);
   }
   if (t.oksAt !== notesVersion) { const src = source(); t.oks = t.marks.map((m, k) => m === partKey(src, ...spanOf(t, t.segments[k]))); t.oksAt = notesVersion; }
   return t.oks[i];
 }
-const timing = () => JSON.stringify([proj.tempo, proj.notes.map((n) => [n.id, n.start, n.len])]); // where phrases are parted depends on this alone
+const timing = () => JSON.stringify([proj.tempo, proj.tempos, proj.notes.map((n) => [n.id, n.start, n.len])]); // where phrases are parted depends on this alone
 const previewSteps = () => readEngineConfig().preview;
 const fresh = () => current(sung) && sung.steps >= previewSteps();
 
@@ -490,7 +514,7 @@ function cannotRead(bad, scroll = true) {
 async function sing(intent) { // resolves to the whole take, or null
   clearTimeout(autoTimer);
   const steps = intent === "export" ? FULL_STEPS : previewSteps(), project = engineProject(steps), key = keyNow(), me = worker, began = performance.now();
-  const take = { key, key2: notesKey(), steps, lead: 60 / proj.tempo, tempo: proj.tempo, segments: [], phrases: [], audio: [], peak: 0, buffer: null, whispered: new Set(), src: JSON.parse(key), when: timing(), no: songNo };
+  const take = { key, key2: notesKey(), steps, lead: 60 / proj.tempo, tempo: proj.tempo, tempos: proj.tempos, segments: [], phrases: [], audio: [], peak: 0, buffer: null, whispered: new Set(), src: JSON.parse(key), when: timing(), no: songNo };
   busy = true; let done; const mine = (job = { id: callId + 1, key, intent, take, state: [], spent: 0, made: 0, began, cancelled: false });
   mine.ended = new Promise((r) => { done = r; });
   if (intent === "auto") engineText("합성 중"); else if (!downloading) status(intent === "export" ? "내보내는 중 (최고 음질)" : "합성 중");
@@ -595,7 +619,7 @@ function play() {
   if (pending === "play") { setPending(null); status("재생을 취소했습니다."); return; }
   audio(); follow = true; stalled = rewind = false; playSpan = null; playFrom = playhead;
   if (!proj.notes.length) { if (backing && proj.backing) return startPlayback(null, true); status("음표가 없습니다."); return; }
-  const tail = backing && proj.backing ? ((backing.buffer.duration - proj.backing.offset) * proj.tempo) / 60 : 0;
+  const tail = backing && proj.backing ? beatsAt(backing.buffer.duration - proj.backing.offset) : 0;
   if (!loop.on && !proj.notes.some(unread) && playhead >= Math.max(song().end, tail) - NEAR) rewind = true; // at the end, as after writing notes one by one: from the start again; it goes back to the end afterwards, where the next note goes
   startOrSing();
 }
@@ -622,10 +646,10 @@ function onset(t, from, beat = playhead) { // a stretch that begins with a note 
 function startPlayback(span = null, first = true) {
   const c = audio(); stopNodes(); setPending(null); if (rewind) { rewind = false; playFrom = playhead; playhead = 0; }
   const t = (playTake = proj.notes.length ? takeToPlay() : null), T = c.currentTime + 0.06; fed = new Set();
-  clock = t ? { lead: t.lead, tempo: t.tempo } : { lead: 0, tempo: proj.tempo };
+  clock = t ? { lead: t.lead, tempo: t.tempo, tempos: t.tempos } : { lead: 0, tempo: proj.tempo, tempos: proj.tempos };
   if (!span) intoLoop();
   const looped = !span && loop.on && loop.b - loop.a > 1e-3 && playhead < loop.b - 1e-6 ? loop : null;
-  const at = (b) => clock.lead + (b * 60) / clock.tempo, back = backing && proj.backing ? proj.backing.offset - clock.lead : null; // take seconds + back = seconds into the backing
+  const at = (b) => clock.lead + secs(b, clock), back = backing && proj.backing ? proj.backing.offset - clock.lead : null; // take seconds + back = seconds into the backing
   let from = playhead < 1e-6 && !looped && t && t.segments.length ? clamp(t.segments[0].start, 0, clock.lead) : onset(t, at(playhead)); playFloor = looped ? looped.a : playhead;
   const vocalEnd = t ? (t.buffer ? t.buffer.duration : t.segments.length ? t.segments[t.segments.length - 1].end + 1 : from + 1) : 0, backEnd = back !== null ? backing.buffer.duration - back : 0;
   playEnd = span ? at(span.b) : looped ? at(looped.b) : Math.max(vocalEnd, backEnd); playLoop = null;
@@ -671,11 +695,11 @@ function pause() { // also calls off a play that is waiting
 setInterval(() => { if (document.hidden && playing) { cancelAnimationFrame(raf); tickPlay(); } }, 250); // a tab in the background is given no frames
 function tickPlay() {
   raf = 0; if (!playing) return;
-  const t = takeNow(); playhead = Math.max(playFloor, ((t - clock.lead) * clock.tempo) / 60);
+  const t = takeNow(); playhead = Math.max(playFloor, takeBeat(clock, t));
   if (playTake && !playTake.buffer) {
     const f = frontier(playTake, t);
     if (t >= f - 0.03 && f < playEnd) { // caught up with the singing: go on by itself once there is enough
-      playhead = Math.min(playhead, Math.max(playFloor, ((f - clock.lead) * clock.tempo) / 60)); // seen late, it still goes on from the gap
+      playhead = Math.min(playhead, Math.max(playFloor, takeBeat(clock, f))); // seen late, it still goes on from the gap
       halt(); if (busy && (!job.cancelled || again)) { stalled = true; setPending("play"); focusSing(); status("다음 구절을 합성하는 중입니다."); } draw(); return;
     }
   }
@@ -723,25 +747,28 @@ const isBlack = (tone) => [1, 3, 6, 8, 10].includes(((tone % 12) + 12) % 12);
 const line = (g, x0, y0, x1, y1) => { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
 
 function drawGrid(g, w, top, bottom) { // beat and bar lines shared by the three time-aligned canvases
-  const bar = barBeats(), unit = beatUnit(), b0 = SL / ppb, b1 = (SL + w) / ppb;
-  const rows = [[gridStep(), "--line2", 0.55, 7], [unit, "--line2", 1, 7], [bar, "--bar", 1, 5]]; // the finest first, so a bar line lies on top
-  for (const [step, colour, alpha, least] of rows) {
-    let s = step; while (s * ppb < least) s *= 2;
-    if (s !== step && step !== bar) continue; // too close together to tell apart
-    g.strokeStyle = css(colour); g.globalAlpha = alpha; g.beginPath();
-    for (let i = Math.floor(b0 / s); i * s <= b1; i++) { const x = Math.round(xOf(i * s)) + 0.5; if (x >= KEYS) { g.moveTo(x, top); g.lineTo(x, bottom); } }
-    g.stroke();
+  const b0 = SL / ppb, b1 = (SL + w) / ppb;
+  for (const m of metres()) {
+    if (m.end < b0 || m.at > b1) continue;
+    const rows = [[gridStep(), "--line2", 0.55, 7], [m.unit, "--line2", 1, 7], [m.len, "--bar", 1, 5]]; // the finest first, so a bar line lies on top
+    for (const [step, colour, alpha, least] of rows) {
+      let s = step; while (s * ppb < least) s *= 2;
+      if (s !== step && step !== m.len) continue; // too close together to tell apart
+      g.strokeStyle = css(colour); g.globalAlpha = alpha; g.beginPath();
+      for (let i = Math.max(0, Math.floor((b0 - m.at) / s)), b; (b = m.at + i * s) <= b1 && b < m.end - 1e-6; i++) { const x = Math.round(xOf(b)) + 0.5; if (x >= KEYS) { g.moveTo(x, top); g.lineTo(x, bottom); } }
+      g.stroke();
+    }
   }
   g.globalAlpha = 1;
 }
-const inView = (t, a, b) => ((b - t.lead) * t.tempo) / 60 * ppb >= SL - 40 && ((a - t.lead) * t.tempo) / 60 * ppb <= SL + VW;
+const inView = (t, a, b) => takeBeat(t, b) * ppb >= SL - 40 && takeBeat(t, a) * ppb <= SL + VW;
 function shownPhrases() { // the phrases to draw: those just sung over those of the take before, [phrase, take, still true]
-  const out = [], live = job && job.take, now = live ? live.segments.map((s, i) => live.phrases[i] && [((s.start - live.lead) * live.tempo) / 60, ((s.end - live.lead) * live.tempo) / 60]).filter(Boolean) : [];
+  const out = [], live = job && job.take, now = live ? live.segments.map((s, i) => live.phrases[i] && spanOf(live, s)).filter(Boolean) : [];
   if (!proj.notes.length) return out;
   const mine = (t) => t.no === songNo || sameNotes(t); // not the lines of a song that was here before
   if (sung && sung !== live && mine(sung)) {
     for (const [i, p] of sung.phrases.entries()) {
-      const a = ((p.t0 + PAD - sung.lead) * sung.tempo) / 60, b = a + ((p.pitch.length * 2 * p.ft - 2 * PAD) * sung.tempo) / 60;
+      const a = takeBeat(sung, p.t0 + PAD), b = takeBeat(sung, p.t0 + p.pitch.length * 2 * p.ft - PAD);
       if (!now.some(([x, y]) => x < b - 0.05 && y > a + 0.05)) out.push([p, sung, holds(sung, i)]);
     }
   }
@@ -754,7 +781,7 @@ function valueAt(id, beat) { // a curve's value between its samples
 }
 function pitchAt(beat) { // [the pitch that will be sung (MIDI), the voice's own without the drawn curve, still true], or null in a rest
   for (const [p, t, ok] of shownPhrases()) {
-    const i = Math.round((t.lead + (beat * 60) / t.tempo - p.t0) / (2 * p.ft)), skip = Math.round((PAD - 0.02) / (p.ft * 2));
+    const i = Math.round((t.lead + secs(beat, t) - p.t0) / (2 * p.ft)), skip = Math.round((PAD - 0.02) / (p.ft * 2));
     if (i < skip || i >= p.pitch.length - skip) continue;
     const own = (p.own || p.pitch)[i]; return [own + valueAt("pitch", beat) / 100, own, ok];
   }
@@ -764,10 +791,10 @@ function drawPitch(g, w) {
   g.lineJoin = "round"; g.lineWidth = 1.8; g.strokeStyle = css("--pitch");
   for (const [p, t, ok] of shownPhrases()) {
     if (!inView(t, p.t0, p.t0 + p.pitch.length * 2 * p.ft)) continue;
-    const skip = Math.round((PAD - 0.02) / (p.ft * 2)), src = p.own || p.pitch, beats = (2 * p.ft * t.tempo) / 60, b0 = ((p.t0 - t.lead) * t.tempo) / 60;
-    const i0 = Math.max(skip, Math.floor((SL / ppb - b0) / beats) - 1), i1 = Math.min(src.length - skip, Math.ceil(((SL + w) / ppb - b0) / beats) + 1);
+    const skip = Math.round((PAD - 0.02) / (p.ft * 2)), src = p.own || p.pitch, beats = (2 * p.ft * t.tempo) / 60, b0 = takeBeat(t, p.t0), beat = t.tempos ? (i) => takeBeat(t, p.t0 + i * 2 * p.ft) : (i) => b0 + i * beats, near = (x) => (t.lead + secs(x / ppb, t) - p.t0) / (2 * p.ft);
+    const i0 = Math.max(skip, Math.floor(near(SL)) - 1), i1 = Math.min(src.length - skip, Math.ceil(near(SL + w)) + 1);
     g.globalAlpha = ok ? 1 : 0.35; g.beginPath(); // with the curve as it stands: a stroke shows at once, before it is sung
-    for (let i = i0; i < i1; i++) { const b = b0 + i * beats, x = xOf(b), y = RULER + (TOP - src[i] - valueAt("pitch", b) / 100 + 0.5) * KEY_H - ST; if (i === i0) g.moveTo(x, y); else g.lineTo(x, y); }
+    for (let i = i0; i < i1; i++) { const b = beat(i), x = xOf(b), y = RULER + (TOP - src[i] - valueAt("pitch", b) / 100 + 0.5) * KEY_H - ST; if (i === i0) g.moveTo(x, y); else g.lineTo(x, y); }
     g.stroke();
   }
   g.globalAlpha = 1; g.lineWidth = 1;
@@ -792,7 +819,7 @@ function drawRoll() {
   if (backing && proj.backing && $("showBacking").checked) { // the backing's loudness along the bottom of the roll, to line beats up by eye
     const band = Math.min(56, (h - RULER) / 3), base = h - 2, spb = 60 / proj.tempo;
     g.fillStyle = css("--wave"); g.globalAlpha = 0.5; g.beginPath(); g.moveTo(KEYS, base);
-    for (let x = KEYS; x <= w; x += 2) { const t0 = proj.backing.offset + ((x - KEYS + SL) / ppb) * spb; g.lineTo(x, base - peakAt(t0, t0 + (2 / ppb) * spb) * band); }
+    for (let x = KEYS; x <= w; x += 2) { const b = (x - KEYS + SL) / ppb, t0 = proj.backing.offset + (proj.tempos ? secs(b) : b * spb); g.lineTo(x, base - peakAt(t0, t0 + (proj.tempos ? lasts(b, 2 / ppb) : (2 / ppb) * spb)) * band); }
     g.lineTo(w, base); g.closePath(); g.fill(); g.globalAlpha = 1;
   }
   // notes, in three passes: the bars, the pitch line over them, the lyrics on top of both
@@ -827,24 +854,44 @@ function drawRoll() {
   const at = Math.round(xOf(playhead)) + 0.5;
   if (at >= KEYS && at <= w) { g.strokeStyle = css("--playhead"); g.lineWidth = 1.5; line(g, at, RULER, at, h); g.lineWidth = 1; }
   if (drag && drag.at && drag.did && /^(new|move|resize)/.test(drag.kind)) { // what the drag is doing, in numbers
-    const n = drag.note || drag.was[0].n; label(g, `${toneName(n.tone)}  ${position(n.start)}  길이 ${+(n.len / beatUnit()).toFixed(3)}${drag.was && drag.was.length > 1 ? `  (${drag.was.length}개)` : ""}`, drag.at.x + 14, drag.at.y - 18, w, h);
+    const n = drag.note || drag.was[0].n; label(g, `${toneName(n.tone)}  ${position(n.start)}  길이 ${+(n.len / beatUnit(n.start)).toFixed(3)}${drag.was && drag.was.length > 1 ? `  (${drag.was.length}개)` : ""}`, drag.at.x + 14, drag.at.y - 18, w, h);
   } else if (hoverAt && (tool === "bend" || (drag && drag.kind === "bend"))) {
     const q = pitchAt(hoverAt.beat); if (q) { const t = Math.round(q[0]), c = Math.round((q[0] - t) * 100); label(g, `${toneName(t)} ${c >= 0 ? "+" : "−"}${Math.abs(c)} cent${q[2] ? "" : " (수정 전)"}`, hoverAt.x + 14, hoverAt.y - 18, w, h); }
   }
   drawRuler(g, w); drawKeys(g, h, first, last);
 }
+let flags = []; // the changes as the ruler shows them: { kind, beat, bar, text, at: its line, x, w: 0 where there is no room }
+function placeFlags(g, w) {
+  if (!proj.tempos && !proj.sigs) return []; const out = [], all = [];
+  if (proj.tempos) for (const [b, , v] of paces(proj)) all.push({ kind: "tempo", beat: b, text: `${+v.toFixed(2)} BPM` });
+  if (proj.sigs) for (const m of metres()) all.push({ kind: "sig", beat: m.at, bar: m.bar, text: `${m.n}/${m.d}` });
+  all.sort((a, b) => a.beat - b.beat || (a.kind < b.kind ? -1 : 1)); let last = -Infinity;
+  for (const f of all) {
+    f.at = Math.round(xOf(f.beat)) + 0.5; if (f.at > w) break; const no = barNo(f.beat), own = Math.abs(barStart(no) - f.beat) < 1e-6 ? g.measureText(String(no + 1)).width + 10 : 4; // after the bar's own number
+    f.x = f.at + own; f.w = g.measureText(f.text).width + 8; const twin = out[out.length - 1]; if (twin && twin.beat === f.beat && twin.w) f.x = last + 2;
+    if (f.x < last + 2) f.w = 0; else last = f.x + f.w; if (f.at >= KEYS || f.x + f.w > KEYS) out.push(f);
+  }
+  return out;
+}
 function drawRuler(g, w) { // bars numbered, beats ticked, the loop, and under them how far the singing is
   g.fillStyle = css("--panel"); g.fillRect(0, 0, w, RULER); g.strokeStyle = css("--line"); line(g, 0, RULER + 0.5, w, RULER + 0.5);
   if (loop.b > loop.a) { g.fillStyle = css("--playhead"); g.globalAlpha = loop.on ? 0.55 : 0.22; const x = Math.max(KEYS, xOf(loop.a)); g.fillRect(x, 0, Math.max(0, xOf(loop.b) - x), 6); g.globalAlpha = 1; }
-  const bar = barBeats(), unit = beatUnit(); let every = 1; while (every * bar * ppb < 46) every *= 2;
-  g.font = `11px ${FONT}`; g.fillStyle = css("--muted"); g.strokeStyle = css("--bar"); g.textBaseline = "middle";
-  for (let i = Math.floor(SL / ppb / bar); i * bar * ppb < SL + w; i++) {
-    const x = Math.round(xOf(i * bar)) + 0.5;
-    if (i % every === 0 && x >= KEYS) { line(g, x, 4, x, RULER); g.fillText(String(i + 1), x + 5, RULER / 2 + 1); }
-    if (unit * ppb >= 14) for (let k = 1; k * unit < bar - 1e-6; k++) { const bx = Math.round(xOf(i * bar + k * unit)) + 0.5; if (bx < KEYS) continue; line(g, bx, RULER - 6, bx, RULER); if (unit * ppb >= 64) g.fillText(`${i + 1}.${k + 1}`, bx + 4, RULER / 2 + 1); }
+  g.font = `11px ${FONT}`; flags = placeFlags(g, w); const clear = (x, text) => !flags.length || !flags.some((f) => f.x < x + g.measureText(text).width + 3 && f.x + f.w > x - 3), num = (text, x) => { if (clear(x, text)) g.fillText(text, x, RULER / 2 + 1); }; // a number gives way to a change
+  g.fillStyle = css("--muted"); g.strokeStyle = css("--bar"); g.textBaseline = "middle";
+  for (const { bar: b0, at: from, end, len: bar, unit } of metres()) {
+    if (end * ppb < SL || from * ppb > SL + w) continue; let every = 1; while (every * bar * ppb < 46) every *= 2;
+    for (let i = Math.max(0, Math.floor((SL / ppb - from) / bar)), b; (b = from + i * bar) * ppb < SL + w && b < end - 1e-6; i++) {
+      const x = Math.round(xOf(b)) + 0.5, no = b0 + i + 1;
+      if (i % every === 0 && x >= KEYS) { line(g, x, 4, x, RULER); num(String(no), x + 5); }
+      if (unit * ppb >= 14) for (let k = 1; k * unit < bar - 1e-6; k++) { const bx = Math.round(xOf(b + k * unit)) + 0.5; if (bx < KEYS) continue; line(g, bx, RULER - 6, bx, RULER); if (unit * ppb >= 64) num(`${no}.${k + 1}`, bx + 4); }
+    }
+  }
+  for (const f of flags) { // tempo and metre where they change
+    g.strokeStyle = css("--accent2"); line(g, f.at, 7, f.at, RULER); if (!f.w) continue;
+    g.fillStyle = css("--panel2"); g.strokeStyle = css("--bar"); g.beginPath(); g.roundRect(f.x, 5.5, f.w, 14, 3); g.fill(); g.stroke(); g.fillStyle = css("--text"); g.fillText(f.text, f.x + 4, RULER / 2 + 1);
   }
   if (job && job.take.segments.length) job.take.segments.forEach((s, i) => {
-    const b = (t) => ((t - job.take.lead) * job.take.tempo) / 60, x0 = Math.max(KEYS, xOf(Math.max(0, b(s.start)))), x1 = xOf(b(s.end)); if (x1 < KEYS || x0 > w) return;
+    const b = (t) => takeBeat(job.take, t), x0 = Math.max(KEYS, xOf(Math.max(0, b(s.start)))), x1 = xOf(b(s.end)); if (x1 < KEYS || x0 > w) return;
     g.fillStyle = css(["--bar", "--pitch", "--accent2"][job.state[i]]); g.fillRect(x0, RULER - 3, Math.max(2, x1 - x0 - 2), 3);
   });
   const x = Math.round(xOf(playhead)) + 0.5; if (x >= KEYS && x <= w) { g.fillStyle = css("--playhead"); g.beginPath(); g.moveTo(x - 6, RULER - 10); g.lineTo(x + 6, RULER - 10); g.lineTo(x, RULER); g.closePath(); g.fill(); }
@@ -870,8 +917,8 @@ function drawPhonemes() {
   g.font = "11px ui-monospace, Menlo, Consolas, monospace";
   for (const [p, t, ok] of list) for (const [name, at, d, id, nth] of p.phonemes) {
     if (name === "SP" || !inView(t, at, at + d)) continue;
-    let x = xOf(((at - t.lead) * t.tempo) / 60), pw = ((d * t.tempo) / 60) * ppb;
-    if (phDrag && phDrag.id === id && phDrag.nth === nth) { const nw = ((phDrag.sec * t.tempo) / 60) * ppb; x += pw - nw; pw = nw; }
+    const wide = (s) => (t.tempos ? takeBeat(t, at + d) - takeBeat(t, at + d - s) : (s * t.tempo) / 60) * ppb; let x = xOf(takeBeat(t, at)), pw = wide(d); // s seconds before its end
+    if (phDrag && phDrag.id === id && phDrag.nth === nth) { const nw = wide(phDrag.sec); x += pw - nw; pw = nw; }
     const vowel = VOWEL.test(name), breath = name === "AP", n = id && (phDrag && phDrag.id === id ? phDrag.note : null), mine = n && phDrag.nth === nth;
     g.globalAlpha = ok ? 1 : 0.4; g.fillStyle = mine ? css("--noteSel") : breath ? css("--ph-breath") : vowel ? css("--ph-vowel") : css("--ph-cons");
     g.beginPath(); g.roundRect(x + 0.5, 4, Math.max(1, pw - 1), h - 8, Math.min(3, pw / 3)); g.fill();
@@ -928,24 +975,24 @@ function drawOverview() { // the track lanes: one part per track, like the arran
 }
 const backHeight = () => ($("backHead").hidden ? 0 : $("backHead").offsetHeight);
 function paintOverview(g, w, h, total, sx) {
-  const split = h - backHeight(), bar = barBeats();
+  const split = h - backHeight();
   g.fillStyle = css("--white-row"); g.fillRect(0, 0, w, h); g.font = `10px ${FONT}`; g.textBaseline = "middle"; g.fillStyle = css("--panel"); g.fillRect(0, 0, w, 16);
-  let every = 1; while (sx(every * bar) < 44) every *= 2;
-  for (let i = 0; i * bar < total; i += every) { const x = Math.round(sx(i * bar)) + 0.5; g.strokeStyle = css("--line2"); line(g, x, 16, x, h); g.fillStyle = css("--muted"); g.fillText(String(i + 1), x + 3, 8); }
+  let room = -Infinity; for (const m of metres()) { let every = 1; while (sx(every * m.len) < 44) every *= 2;
+  for (let i = 0, b; (b = m.at + i * m.len) < total && b < m.end - 1e-6; i += every) { const x = Math.round(sx(b)) + 0.5; if (x < room) continue; room = x + 30; g.strokeStyle = css("--line2"); line(g, x, 16, x, h); g.fillStyle = css("--muted"); g.fillText(String(m.bar + i + 1), x + 3, 8); } }
   g.strokeStyle = css("--line"); line(g, 0, 16.5, w, 16.5); if (split < h) line(g, 0, split + 0.5, w, split + 0.5);
-  const { end, lo: l, hi: u } = song(), pw = Math.max(40, sx(Math.ceil(Math.max(4, end) / bar) * bar)), top = 19, bottom = split - 3; // the vocal part
+  const { end, lo: l, hi: u } = song(), pw = Math.max(40, sx(barAfter(Math.max(4, end), 0))), top = 19, bottom = split - 3; // the vocal part
   g.fillStyle = css("--part"); g.beginPath(); g.roundRect(1, top, pw - 2, bottom - top, 2); g.fill(); g.strokeStyle = css("--note"); g.stroke();
   g.fillStyle = css("--note"); g.beginPath(); g.roundRect(1, top, pw - 2, 13, [2, 2, 0, 0]); g.fill(); g.fillStyle = "#fff"; g.font = `600 10px ${FONT}`; g.save(); g.beginPath(); g.rect(1, top, pw - 4, 13); g.clip(); g.fillText(proj.title || "토키", 7, top + 7); g.restore();
   const lo = Math.min(60, l) - 2, hi = Math.max(72, u) + 2; g.fillStyle = css("--text");
   for (const n of proj.notes) g.fillRect(sx(n.start), top + 16 + (1 - (n.tone - lo) / (hi - lo)) * (bottom - top - 20), Math.max(1.5, sx(n.len) - 0.5), 2);
   if (!backHeight()) return;
   if (!backing || !proj.backing) { g.fillStyle = css("--muted"); g.font = `11px ${FONT}`; g.fillText("반주 파일이 없습니다", 8, (split + h) / 2); return; }
-  const tempo = proj.tempo, x0 = sx((-proj.backing.offset * tempo) / 60), x1 = sx(((backing.buffer.duration - proj.backing.offset) * tempo) / 60), bt = split + 3, bb = h - 3, mid = (bt + 13 + bb) / 2, half = (bb - bt - 15) / 2;
+  const x0 = sx(beatsAt(-proj.backing.offset)), x1 = sx(beatsAt(backing.buffer.duration - proj.backing.offset)), bt = split + 3, bb = h - 3, mid = (bt + 13 + bb) / 2, half = (bb - bt - 15) / 2;
   g.fillStyle = css("--wavePart"); g.beginPath(); g.roundRect(x0, bt, Math.max(4, x1 - x0), bb - bt, 2); g.fill(); g.strokeStyle = css("--wave"); g.stroke();
   g.fillStyle = css("--waveName"); g.beginPath(); g.roundRect(x0, bt, Math.max(4, x1 - x0), 13, [2, 2, 0, 0]); g.fill();
   g.fillStyle = "#fff"; g.font = `600 10px ${FONT}`; g.save(); g.beginPath(); g.rect(x0, bt, Math.max(0, x1 - x0), 13); g.clip(); g.fillText(proj.backing.name, Math.max(4, x0 + 6), bt + 7); g.restore();
   g.fillStyle = css("--wave");
-  for (let x = Math.max(0, Math.floor(x0)); x < Math.min(w, x1); x++) { const t0 = proj.backing.offset + ((x / w) * total * 60) / tempo, p = peakAt(t0, t0 + ((total / w) * 60) / tempo); g.fillRect(x, mid - p * half, 1, Math.max(1, 2 * p * half)); }
+  for (let x = Math.max(0, Math.floor(x0)); x < Math.min(w, x1); x++) { const b = (x / w) * total, t0 = proj.backing.offset + secs(b), p = peakAt(t0, t0 + lasts(b, total / w)); g.fillRect(x, mid - p * half, 1, Math.max(1, 2 * p * half)); }
 }
 const setText = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
 function draw() {
@@ -953,7 +1000,7 @@ function draw() {
   const hint = $("emptyHint"), aside = beside(), below = covered(), rim = narrow.matches ? 8 : 16; px("coach", "right", aside + rim); px("coach", "bottom", below + rim); // clear of the panel
   if (!hint.hidden) { const w = VW - KEYS - aside; px("emptyHint", "left", SL + KEYS + w / 2); px("emptyHint", "top", ST + RULER + (VH - below - RULER) / 2); px("emptyHint", "maxWidth", w - 16); setText("hintText", (tool === "pen" ? "" : "그리기를 고른 뒤 ") + COACH[0]); }
   const s = secs(playhead), mm = Math.floor(s / 60);
-  setText("clock", `${String(mm).padStart(2, "0")}:${(s % 60).toFixed(3).padStart(6, "0")}`); setText("bpm", `${+proj.tempo.toFixed(2)} BPM`); setText("timesig", proj.sig.join("/"));
+  setText("clock", `${String(mm).padStart(2, "0")}:${(s % 60).toFixed(3).padStart(6, "0")}`); const m = metreAt(playhead); setText("bpm", `${+tempoAt(playhead).toFixed(2)} BPM`); setText("timesig", `${m.n}/${m.d}`); // where the playhead is
 }
 
 // ---------------------------------------------------------------- note edits shared by mouse and keyboard
@@ -966,7 +1013,7 @@ function addNote(start, tone, len, lyric = "あ", from = null) {
 function removeNotes(ids) {
   for (const id of ids) if (proj.takes[id]) { // the chosen take goes on to the next note that stays in the phrase
     const was = byId(id); let end = was ? was.start + was.len : 0;
-    if (was) for (const n of byTime()) { if (n === was || n.start < was.start - NEAR) continue; if (n.start - end >= 1 - NEAR) break; if (!ids.has(n.id)) { proj.takes[n.id] ??= proj.takes[id]; break; } end = Math.max(end, n.start + n.len); }
+    if (was) for (const n of byTime()) { if (n === was || n.start < was.start - NEAR) continue; if (apart(end, n.start) >= 1 - NEAR) break; if (!ids.has(n.id)) { proj.takes[n.id] ??= proj.takes[id]; break; } end = Math.max(end, n.start + n.len); }
   }
   proj.notes = proj.notes.filter((n) => !ids.has(n.id)); ids.forEach((i) => { selected.delete(i); delete proj.takes[i]; });
 }
@@ -1019,7 +1066,7 @@ function moveCurves(spans, db, copy = false) { // what is drawn over notes goes 
 const spansOf = (notes) => notes.map((n) => [n.start, n.start + n.len]);
 function announce(n) {
   if (!n) return;
-  status(`"${n.lyric}" ${toneName(n.tone)}, ${position(n.start)}, 길이 ${+(n.len / beatUnit()).toFixed(3)}박` + (selected.size > 1 ? ` 외 ${selected.size - 1}개` : ""));
+  status(`"${n.lyric}" ${toneName(n.tone)}, ${position(n.start)}, 길이 ${+(n.len / beatUnit(n.start)).toFixed(3)}박` + (selected.size > 1 ? ` 외 ${selected.size - 1}개` : ""));
 }
 function reveal(n) { // scroll so the note is in view
   const wrap = $("rollWrap"), x = n.start * ppb, y = (TOP - n.tone) * KEY_H, h = wrap.clientHeight - covered();
@@ -1045,7 +1092,7 @@ let holdTimer = 0, lastMove = null, pressed = null; // pressed: where the drag b
 function eraseAt(p) { const hit = noteAt(p.beat, p.tone); if (!hit) return; if (!drag.did) { remember(); drag.did = true; } edited(hit.start); removeNotes(new Set([hit.id])); changed(); }
 function beginNote(p) {
   remember();
-  const div = snapDiv(), start = Math.max(0, p.free || !div ? tick(p.beat) : Math.floor(p.beat * div + NEAR) / div), n = addNote(start, p.tone, gridStep());
+  const div = snapDiv(), o = metreAt(p.beat).at, start = Math.max(0, p.free || !div ? tick(p.beat) : o + Math.floor((p.beat - o) * div + NEAR) / div), n = addNote(start, p.tone, gridStep());
   selected = new Set([n.id]); lastTone = p.tone; edited(start); drag = { kind: "new", note: n, did: true, at: p }; beep(p.tone); changed();
 }
 function beginMarquee(p, e) { if (!(e.ctrlKey || e.metaKey || e.shiftKey)) selected = new Set(); drag = { kind: "marquee", b0: p.beat, y0: p.down, b1: p.beat, y1: p.down, base: new Set(selected) }; draw(); }
@@ -1132,7 +1179,7 @@ function dragMove(e) { // also called while the view scrolls under a pointer hel
     selected = new Set(drag.base); for (const n of proj.notes) if (n.start < b1 && n.start + n.len > b0 && n.tone <= hi && n.tone >= lo) selected.add(n.id);
     draw();
   } else if (drag.was) {
-    const move = drag.kind === "move", db0 = snap(p.beat - drag.beat, p.free), dt0 = move ? p.tone - drag.tone : 0; drag.at = p;
+    const move = drag.kind === "move", db0 = snapBy(p.beat - drag.beat, p.free), dt0 = move ? p.tone - drag.tone : 0; drag.at = p;
     if (!drag.did) {
       if ((db0 === 0 && dt0 === 0) || Math.hypot(p.x - drag.x, p.y - drag.y) < 3) return;
       remember(); drag.did = true;
@@ -1183,10 +1230,11 @@ function endDrag(e) {
   if (!drag) return;
   const d = drag; drag = null; hoverAt = null;
   if (d.kind === "scrub") { if (d.was) { playFrom = playhead; startOrSing(); } else focusSing(); }
+  else if (d.kind === "loop" && full && pressed.button === 2 && e && e.type === "pointerup" && Math.hypot(e.clientX - pressed.clientX, e.clientY - pressed.clientY) < 4) { Object.assign(loop, d.was); syncLoop(); rulerMenu(at(pressed), e); }
   else if (d.kind === "loop") { if (!(loop.b > loop.a)) Object.assign(loop, d.was, { on: false }); syncLoop(); if (loop.on) status(`반복 구간: ${position(loop.a)} – ${position(loop.b)}`); if (playing && !playSpan && (loop.on !== d.was.on || loop.a !== d.was.a || loop.b !== d.was.b)) { const p = playhead; pause(); playhead = p; play(); } }
   else if (d.kind === "newWait") selected = new Set();
   else if (d.kind === "erase") { if (d.did) changed(); }
-  else if (d.kind === "new") { coachStep(0); const gone = trimAround(new Set([d.note.id])); const cut = [...shortened]; changed(); lastDrawn = d.note.id; status(gone ? `겹친 음표 ${gone}개를 새 음표로 바꿨습니다.` : cut.length ? `겹친 음표 "${cut[0].lyric}"의 길이를 ${+(cut[0].len / beatUnit()).toFixed(3)}박으로 줄였습니다.` : touchy ? "가사: 음표를 한 번 더 누르기" : "가사: 더블클릭 또는 Enter"); }
+  else if (d.kind === "new") { coachStep(0); const gone = trimAround(new Set([d.note.id])); const cut = [...shortened]; changed(); lastDrawn = d.note.id; status(gone ? `겹친 음표 ${gone}개를 새 음표로 바꿨습니다.` : cut.length ? `겹친 음표 "${cut[0].lyric}"의 길이를 ${+(cut[0].len / beatUnit(cut[0].start)).toFixed(3)}박으로 줄였습니다.` : touchy ? "가사: 음표를 한 번 더 누르기" : "가사: 더블클릭 또는 Enter"); }
   else if (d.kind === "marquee" && selected.size) announce(byTime().find((n) => selected.has(n.id)));
   else if (d.kind === "bend") endBend(d);
   else if (d.was) {
@@ -1200,7 +1248,7 @@ function endDrag(e) {
 }
 for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) $("roll").addEventListener(t, endDrag);
 $("roll").addEventListener("pointerleave", () => { if (!drag && (hoverTone !== null || hoverAt)) { hoverTone = hoverAt = null; draw(); } });
-$("roll").addEventListener("dblclick", (e) => { const p = at(e), hit = p.x >= KEYS && p.y >= RULER && tool !== "bend" && noteAt(p.beat, p.tone); if (hit) editLyric(hit); });
+$("roll").addEventListener("dblclick", (e) => { const p = at(e); if (p.y < RULER) { const f = flagAt(p); if (full && p.x >= KEYS) f ? editFlag(f) : rulerMenu(p, e); return; } const hit = p.x >= KEYS && p.y >= RULER && tool !== "bend" && noteAt(p.beat, p.tone); if (hit) editLyric(hit); });
 $("rollWrap").addEventListener("scroll", () => {
   placeLyric(); if (playing && $("rollWrap").scrollLeft === selfX) return; // the playhead's own gliding: drawn with it
   if (playing) { const x = playhead * ppb - $("rollWrap").scrollLeft; follow = x >= 0 && x < $("rollWrap").clientWidth - KEYS && !drag; }
@@ -1355,7 +1403,7 @@ function clearCurveSpan() { const s = spanChosen(); if (!s) return status(NEED_S
 function phonemeAt(e) {
   const x = e.clientX - $("phonemes").getBoundingClientRect().left;
   for (const [p, t, ok] of shownPhrases()) if (ok) for (const [name, at0, d, id, nth] of p.phonemes) {
-    if (!id || VOWEL.test(name) || name === "AP") continue; const a = xOf(((at0 - t.lead) * t.tempo) / 60), b = xOf(((at0 + d - t.lead) * t.tempo) / 60);
+    if (!id || VOWEL.test(name) || name === "AP") continue; const a = xOf(takeBeat(t, at0)), b = xOf(takeBeat(t, at0 + d));
     if (x > a - 5 && x < b) return { id, nth, name, sec: d, end: at0 + d, t, edge: x < a + 6 || b - a < 14 };
   }
   return null;
@@ -1368,7 +1416,7 @@ $("phonemes").addEventListener("pointerdown", (e) => {
 });
 $("phonemes").addEventListener("pointermove", (e) => {
   if (!phDrag) { const q = phonemeAt(e); $("phonemes").style.cursor = q ? "ew-resize" : "default"; $("phonemes").title = q ? `${q.name} ${Math.round(q.sec * 1000)} ms (드래그: 길이 조절, 오른쪽 클릭: 자동)` : ""; return; }
-  phDrag.sec = clamp(phDrag.from - ((e.clientX - phDrag.x) / ppb) * (60 / proj.tempo), 0.012, 0.6); drawPhonemes();
+  const { t, from, end } = phDrag, by = (e.clientX - phDrag.x) / ppb; phDrag.sec = clamp(t.tempos ? end - t.lead - secs(takeBeat(t, end - from) + by, t) : from - by * (60 / proj.tempo), 0.012, 0.6); drawPhonemes();
 });
 function endPh() {
   if (!phDrag) return; const d = phDrag; phDrag = null; if (Math.abs(d.sec - d.from) < 0.002) return draw();
@@ -1386,14 +1434,14 @@ function overBacking(e) { // the pointer is on the backing's own part
 function viewTo(e) { const r = $("overview").getBoundingClientRect(), beat = ((e.clientX - r.left) / r.width) * songBeats(); follow = false; $("rollWrap").scrollLeft = Math.max(0, beat * ppb - ($("rollWrap").clientWidth - KEYS) / 2); }
 $("overview").addEventListener("pointerdown", (e) => {
   if (e.button) return; try { $("overview").setPointerCapture(e.pointerId); } catch (err) { /* synthetic */ }
-  if (overBacking(e)) { laneDrag = { x: e.clientX, offset: proj.backing.offset, before: snapshot(), was: playing }; pause(); return; }
+  if (overBacking(e)) { const r = $("overview").getBoundingClientRect(); laneDrag = { x: e.clientX, at: ((e.clientX - r.left) / r.width) * songBeats(), offset: proj.backing.offset, before: snapshot(), was: playing }; pause(); return; }
   viewDrag = true; viewTo(e);
 });
 $("overview").addEventListener("pointermove", (e) => {
   if (viewDrag) return viewTo(e);
   if (!laneDrag) { $("overview").style.cursor = overBacking(e) ? "ew-resize" : "pointer"; return; }
   const beats = ((e.clientX - laneDrag.x) / $("overview").clientWidth) * songBeats(), step = e.shiftKey ? 0.001 : 0.01;
-  setOffset(Math.round((laneDrag.offset - secs(beats)) / step) * step, false); status(`반주 시작: ${proj.backing.offset.toFixed(3)}초`);
+  setOffset(Math.round((laneDrag.offset - lasts(laneDrag.at, beats)) / step) * step, false); status(`반주 시작: ${proj.backing.offset.toFixed(3)}초`);
 });
 function endLaneDrag() {
   viewDrag = false; if (!laneDrag) return;
@@ -1451,7 +1499,7 @@ function paste() {
   for (const c of clipboard.notes) { const n = addNote(base + c.start, c.tone, c.len, c.lyric, c); if (c.take) own.push([n.id, c.take]); selected.add(n.id); end = Math.max(end, n.start + n.len); }
   for (const [k, pts] of Object.entries(clipboard.curves)) { if (!layCurve((proj.curves[k] ||= {}), pts.map(([b, v, over]) => [Math.round((base + b) / STEP), v, over]), rest)) blocked = true; curvesVersion++; }
   trimAround(selected);
-  const run = new Map(); let r = null, stop = 0; for (const n of byTime()) { if (!r || n.start - stop >= 1 - NEAR) r = { old: false }; run.set(n.id, r); if (here.has(n.id)) r.old = true; stop = Math.max(stop, n.start + n.len); }
+  const run = new Map(); let r = null, stop = 0; for (const n of byTime()) { if (!r || apart(stop, n.start) >= 1 - NEAR) r = { old: false }; run.set(n.id, r); if (here.has(n.id)) r.old = true; stop = Math.max(stop, n.start + n.len); }
   for (const [id, take] of own) if (!run.get(id)?.old) proj.takes[id] = take; // joined to a phrase that is there, the notes take on its take
   playhead = end; edited(base); changed(); status(`음표 ${clipboard.notes.length}개를 붙여넣었습니다.` + BLOCKED());
 }
@@ -1506,10 +1554,10 @@ function splitLyrics(text) {
 }
 function phraseAround(beat) { // the phrase the voice sings around this beat: its first note and its stretch
   const now = timing(), t = [sung, job && job.take].find((x) => x && x.segments.length && x.when === now), inside = (a, b) => byTime().filter((n) => n.start > a - 0.01 && n.start < b).map((n) => n.id);
-  if (t) for (const s of t.segments) { const a = ((s.start - t.lead) * t.tempo) / 60, b = ((s.end - t.lead) * t.tempo) / 60; if (beat >= a - NEAR && beat < b + 0.5 && byId(s.first)) return { first: s.first, ids: inside(a, b), a: Math.max(0, a), b }; }
+  if (t) for (const s of t.segments) { const [a, b] = spanOf(t, s); if (beat >= a - NEAR && beat < b + 0.5 && byId(s.first)) return { first: s.first, ids: inside(a, b), a: Math.max(0, a), b }; }
   const order = byTime(); let run = []; // not sung yet: rests of a beat or more part the phrases
-  for (const n of order) { if (run.length && n.start - (run[run.length - 1].start + run[run.length - 1].len) >= 1 - NEAR) { if (beat < n.start) break; run = []; } run.push(n); }
-  const last = run[run.length - 1]; if (run.length && sung && sung.no === songNo && ((last.start + last.len - run[0].start) * 60) / proj.tempo > 11.5) { // the voice cuts a long passage in two: where it did the last time
+  for (const n of order) { if (run.length && apart(run[run.length - 1].start + run[run.length - 1].len, n.start) >= 1 - NEAR) { if (beat < n.start) break; run = []; } run.push(n); }
+  const last = run[run.length - 1]; if (run.length && sung && sung.no === songNo && lasts(run[0].start, last.start + last.len - run[0].start) > 11.5) { // the voice cuts a long passage in two: where it did the last time
     const starts = new Set(sung.segments.map((x) => x.first)); let i = 0, j = run.length;
     for (let k = 1; k < run.length; k++) if (starts.has(run[k].id) && run[k].start - run[k - 1].start - run[k - 1].len > NEAR) { if (run[k].start <= beat + NEAR) i = k; else { j = k; break; } }
     run = run.slice(i, j);
@@ -1585,23 +1633,50 @@ function songFromLyrics(anew = false) { // anew: in place of the song there is; 
   const show = () => { const L = lines(), all = L.flat(); count.textContent = all.length ? `${L.length}줄, 음표 ${all.length}개` : ""; warn.tell(all); $("dlgOk").disabled = !all.length; chips.replaceChildren(...all.slice(0, 200).map((t) => { const c = el("span", { textContent: t }); if (readings.get(t) === null) { c.className = "bad"; c.title = WHY_UNREAD(t); } return c; })); clearTimeout(timer); timer = setTimeout(async () => { const ask = all.filter((t) => !readings.has(t)); if (ask.length && voiceReady) { await checkLyrics(ask); if (area.isConnected) show(); } }, 250); };
   area.addEventListener("input", show);
   dialog("가사로 음표 만들기", [para("한 글자가 음표 하나, 한 줄이 한 구절이 됩니다. 가나, 한글 발음, 로마자를 쓸 수 있습니다."), el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, field("음높이", tune)], () => {
-    const L = lines(); if (!L.length) return; if (anew) newProject(false); else remember(); let b = 0; const bar = barBeats(), base = selected = new Set();
-    for (const row of L) { row.forEach((t, i) => { const last = i === row.length - 1; addNote(b, tune.value === "flat" ? 69 : last ? 67 : TUNE[i % TUNE.length], last ? 2 : 1, t); b += last ? 2 : 1; }); b = Math.ceil((b + 1) / bar - NEAR) * bar; }
+    const L = lines(); if (!L.length) return; if (anew) newProject(false); else remember(); let b = 0; const base = selected = new Set();
+    for (const row of L) { row.forEach((t, i) => { const last = i === row.length - 1; addNote(b, tune.value === "flat" ? 69 : last ? 67 : TUNE[i % TUNE.length], last ? 2 : 1, t); b += last ? 2 : 1; }); b = barAfter(b + 1); }
     selected = base; playhead = 0; edited(0); changed(); zoomFit(); coachStep(0); coachStep(1); status(`음표 ${proj.notes.length}개를 만들었습니다.${redNotes()}`);
   }, "음표 만들기"); show(); setTimeout(() => area.focus(), 0);
 }
-function tempoDialog() {
-  const input = el("input", { type: "number", min: 30, max: 300, step: "any", value: +proj.tempo.toFixed(3) }), taps = [], tap = el("button", { type: "button", className: "chip", textContent: "탭 템포" });
-  tap.onclick = () => { const t = performance.now(); if (taps.length && t - taps[taps.length - 1] > 2500) taps.length = 0; taps.push(t); if (taps.length > 2) input.value = clamp((60000 * (taps.length - 1)) / (t - taps[0]), 30, 300).toFixed(1); };
-  dialog("템포", [field("템포", input, "BPM"), tap], () => {
-    const v = Number(input.value); if (!(v >= 30 && v <= 300)) return status("템포는 30–300 BPM으로 입력하세요.", true); if (Math.abs(v - proj.tempo) < 1e-6) return;
-    remember(); if (playing) pause(); proj.tempo = v; edited(0); changed(); status(`템포 ${+v.toFixed(2)} BPM`);
-  });
-  setTimeout(() => input.select(), 0);
+// tempo and metre: at the start of the song, and where they change after it (a beat; for the metre a bar, from 0)
+function setChange(kind, at, value) { // value null: the change goes
+  remember(); const sig = kind === "sig", key = sig ? "sigs" : "tempos"; if (playing && !sig) pause(); // the metre is not heard
+  if (at < NEAR) { proj[kind] = value; if (!sig && proj.tempos) proj.tempos = [...proj.tempos]; }
+  else { const l = (proj[key] || []).filter(([x]) => Math.abs(x - at) > NEAR); if (value) l.push([at, ...[value].flat()]); l.sort((a, b) => a[0] - b[0]); if (l.length) proj[key] = l; else delete proj[key]; }
+  if (!sig) edited(at); changed(); status(value ? (sig ? `박자 ${value.join("/")}` : `템포 ${+value.toFixed(2)} BPM`) + (at < NEAR ? "" : ` (${sig ? `${at + 1}마디` : position(at)}부터)`) : `${sig ? "박자" : "템포"} 변경을 지웠습니다.`);
 }
-function sigDialog() {
-  const n = el("input", { type: "number", min: 1, max: 32, step: 1, value: proj.sig[0] }), u = select([1, 2, 4, 8, 16, 32].map((x) => [String(x), String(x)]), String(proj.sig[1]));
-  dialog("박자", [field("마디당 박 수", n), field("박 단위", u), para("곡 전체에 적용됩니다. 소리는 바뀌지 않습니다.")], () => { const v = Math.round(Number(n.value)); if (!(v >= 1 && v <= 32)) return status("마디당 박 수는 1–32로 입력하세요.", true); if (v === proj.sig[0] && Number(u.value) === proj.sig[1]) return; remember(); proj.sig = [v, Number(u.value)]; changed(); status(`박자 ${proj.sig.join("/")}`); });
+function dropButton(kind, at) { if (!(proj[kind + "s"] || []).some(([x]) => Math.abs(x - at) < NEAR)) return; const b = el("button", { type: "button", textContent: "변경 지우기" }); b.onclick = () => { $("dlg").close("cancel"); setChange(kind, at, null); }; $("dlgExtra").replaceChildren(b); }
+function tempoDialog(at = playhead, add = false) { // the stretch this beat is in; add: a change here
+  const from = add ? tick(at) : proj.tempos ? rowAt(paces(proj), at + NEAR, 0)[0] : 0, was = tempoAt(from);
+  const input = el("input", { type: "number", min: 30, max: 300, step: "any", value: +was.toFixed(3) }), taps = [], tap = el("button", { type: "button", className: "chip", textContent: "탭 템포" });
+  tap.onclick = () => { const t = performance.now(); if (taps.length && t - taps[taps.length - 1] > 2500) taps.length = 0; taps.push(t); if (taps.length > 2) input.value = clamp((60000 * (taps.length - 1)) / (t - taps[0]), 30, 300).toFixed(1); };
+  dialog("템포", [field("템포", input, "BPM"), tap, from || proj.tempos ? para(`${position(from)}부터 적용됩니다.`) : null].filter(Boolean), () => {
+    const v = Number(input.value); if (!(v >= 30 && v <= 300)) return status("템포는 30–300 BPM으로 입력하세요.", true); if (Math.abs(v - was) < 1e-6) return add && status("앞과 같은 템포입니다."); setChange("tempo", from, v);
+  });
+  dropButton("tempo", from); setTimeout(() => input.select(), 0);
+}
+function sigDialog(at = playhead, add = false) { // a metre changes at a bar line only
+  const from = add ? barNo(at) : metreAt(at).bar, { n: n0, d: d0 } = metreAt(barStart(from));
+  const n = el("input", { type: "number", min: 1, max: 32, step: 1, value: n0 }), u = select([1, 2, 4, 8, 16, 32].map((x) => [String(x), String(x)]), String(d0));
+  dialog("박자", [field("마디당 박 수", n), field("박 단위", u), para(`${from || proj.sigs ? `${from + 1}마디부터` : "곡 전체에"} 적용됩니다. 소리는 바뀌지 않습니다.`)], () => { const v = Math.round(Number(n.value)); if (!(v >= 1 && v <= 32)) return status("마디당 박 수는 1–32로 입력하세요.", true); if (v === n0 && Number(u.value) === d0) return add && status("앞과 같은 박자입니다."); setChange("sig", from, [v, Number(u.value)]); });
+  dropButton("sig", from);
+}
+const flagAt = (p) => flags.find((f) => f.w && p.x >= f.x - 2 && p.x <= f.x + f.w + 2) || flags.find((f) => Math.abs(p.x - f.at) < 4);
+const editFlag = (f) => (f.kind === "sig" ? sigDialog(f.beat) : tempoDialog(f.beat));
+function rulerMenu(p, e) { // right click or double click in the ruler; on the nearest beat (Shift: right there)
+  const f = flagAt(p), m = metreAt(p.beat), b = Math.max(0, p.free ? snap(p.beat, true) : Math.min(m.end, m.at + Math.round((p.beat - m.at) / m.unit) * m.unit)), what = f && (f.kind === "sig" ? "박자" : "템포"), where = f ? f.beat : b;
+  popup(f ? `${position(f.beat)}, ${f.text}` : position(b), [...(f ? [[`${what} 고치기…`, () => editFlag(f)], ...(f.beat ? [[`${what} 변경 지우기`, () => setChange(f.kind, f.kind === "sig" ? f.bar : f.beat, null)]] : [])] : []),
+    ...(f && f.kind === "tempo" ? [] : [["템포 바꾸기…", () => tempoDialog(where, true)]]), ...(f && f.kind === "sig" ? [] : [["박자 바꾸기…", () => sigDialog(f ? where : p.beat, true)]])], e.clientX, e.clientY);
+}
+function popup(title, items, x, y) { // a small menu at the pointer
+  $("popup")?.close(false); const ul = el("ul", { id: "popup" }, el("li", { className: "muted", textContent: title })), out = (e) => { if (ul.contains(e.target)) return; ul.close(false); if (e.target.closest("canvas, #rollWrap")) e.stopPropagation(); };
+  ul.close = (back = true) => { document.removeEventListener("pointerdown", out, true); window.removeEventListener("blur", ul.close); ul.remove(); if (back === true) $("rollWrap").focus({ preventScroll: true }); };
+  ul.setAttribute("role", "menu"); ul.setAttribute("aria-label", title);
+  const all = items.map(([text, f]) => { const b = el("button", { type: "button", tabIndex: -1, textContent: text }), li = el("li", {}, b); b.setAttribute("role", "menuitem"); li.setAttribute("role", "none"); b.onclick = () => { ul.close(); f(); }; ul.append(li); return b; });
+  ul.oncontextmenu = (e) => e.preventDefault();
+  ul.onkeydown = (e) => { const k = all.indexOf(document.activeElement), go = { ArrowDown: (k + 1) % all.length, ArrowUp: (k - 1 + all.length) % all.length, Home: 0, End: all.length - 1 }[e.key]; if (go !== undefined) all[go].focus(); else if (e.key === "Escape" || e.key === "Tab") ul.close(); else return; e.preventDefault(); e.stopPropagation(); };
+  document.body.append(ul); ul.style.left = Math.max(4, Math.min(x, innerWidth - ul.offsetWidth - 4)) + "px"; ul.style.top = Math.max(4, Math.min(y, innerHeight - ul.offsetHeight - 4)) + "px";
+  document.addEventListener("pointerdown", out, true); window.addEventListener("blur", ul.close); all[0].focus({ preventScroll: true });
 }
 function propsDialog() { // one note or many: only what is typed over is changed
   const ns = selectedNotes().sort((a, b) => a.start - b.start); if (!ns.length) return status(PICK);
@@ -1610,8 +1685,8 @@ function propsDialog() { // one note or many: only what is typed over is changed
     const vals = ns.map(get), mixed = vals.some((v) => v !== vals[0]), v0 = mixed || vals[0] === undefined || vals[0] === null ? "" : String(+f(vals[0]).toFixed(4));
     const input = el("input", { type: "number", step: "any", value: v0, placeholder: mixed ? "여러 값" : o.auto || "자동", title: o.tip || "" }); if (o.min !== undefined) { input.min = o.min; input.max = o.max; } inputs.push({ input, v0, set, o }); return field(o.name, input, o.unit);
   };
-  const tone = el("input", { type: "text", value: ns.every((n) => n.tone === first.tone) ? toneName(first.tone) : "", placeholder: "여러 값", size: 6 }), tone0 = tone.value, bar = barBeats(), unit = beatUnit();
-  const start = one && el("input", { type: "number", min: 1, step: 1, value: Math.floor(one.start / bar + NEAR) + 1 }), beat = one && el("input", { type: "number", min: 1, step: "any", value: +((one.start - Math.floor(one.start / bar + NEAR) * bar) / unit + 1).toFixed(4) }), pos0 = one && start.value + "/" + beat.value; if (one) { start.setAttribute("aria-label", "마디"); beat.setAttribute("aria-label", "박"); }
+  const tone = el("input", { type: "text", value: ns.every((n) => n.tone === first.tone) ? toneName(first.tone) : "", placeholder: "여러 값", size: 6 }), tone0 = tone.value, unit = beatUnit(first.start), bar0 = barNo(first.start);
+  const start = one && el("input", { type: "number", min: 1, step: 1, value: bar0 + 1 }), beat = one && el("input", { type: "number", min: 1, step: "any", value: +((one.start - barStart(bar0)) / unit + 1).toFixed(4) }), pos0 = one && start.value + "/" + beat.value; if (one) { start.setAttribute("aria-label", "마디"); beat.setAttribute("aria-label", "박"); }
   const cons = ns.filter((n) => { const r = readingOf(n); return r && r.length > 1 && !VOWEL.test(r[0]); });
   const prop = (p) => num((n) => n.expr && n.expr[p.k], (n, v) => { n.expr ||= {}; if (v === null) delete n.expr[p.k]; else n.expr[p.k] = v; if (!Object.keys(n.expr).length) delete n.expr; }, p);
   const kind = select([["", "자동 (허스키)"], ...ROUGH_TYPES.map(([, t], i) => [String(i + 1), t])], String(first.expr?.rough_type ?? "")), kind0 = kind.value;
@@ -1626,7 +1701,7 @@ function propsDialog() { // one note or many: only what is typed over is changed
     for (const { input, v0, set, o } of inputs) { if (input.value === v0 && !(input.cleared && v0 === "")) continue; const v = input.value.trim() === "" ? null : Number(input.value); if (v !== null && !(v >= o.min && v <= o.max)) { wrong.push(`${o.name} ${o.min}–${o.max}`); continue; } for (const n of ns) set(n, v); }
     if (kind.value !== kind0 || (kind.cleared && !kind.value)) for (const n of ns) { n.expr ||= {}; if (kind.value) n.expr.rough_type = Number(kind.value); else delete n.expr.rough_type; if (!Object.keys(n.expr).length) delete n.expr; }
     if (tone.value.trim() !== tone0) { const t = toneOf(tone.value); if (t === null) wrong.push("높이 (예: A4)"); else for (const n of ns) n.tone = t; }
-    if (one && start.value + "/" + beat.value !== pos0) { const b = (Number(start.value) - 1) * bar + (beat.value === pos0.split("/")[1] ? one.start - Math.floor(one.start / bar + NEAR) * bar : (Number(beat.value) - 1) * unit); if (b >= 0 && Number.isFinite(b)) { const was = one.start; one.start = b; moveCurves([[was, was + one.len]], b - was); } else wrong.push("시작"); }
+    if (one && start.value + "/" + beat.value !== pos0) { const to = barStart(Number(start.value) - 1), b = to + (beat.value === pos0.split("/")[1] ? one.start - barStart(bar0) : (Number(beat.value) - 1) * beatUnit(to)); if (b >= 0 && Number.isFinite(b)) { const was = one.start; one.start = b; moveCurves([[was, was + one.len]], b - was); } else wrong.push("시작"); }
     if (same(before, snapshot())) return wrong.length && status(`범위를 벗어난 값: ${wrong.join(", ")}`, true);
     remember(before); if (one) trimAround(new Set([one.id])); edited(Math.min(...ns.map((n) => n.start))); changed(); status(`음표 ${ns.length}개의 속성을 바꿨습니다.` + (wrong.length ? ` 범위를 벗어나 제외한 값: ${wrong.join(", ")}` : ""), wrong.length > 0);
   });
@@ -1662,7 +1737,7 @@ function singerDialog() {
 }
 function help() {
   const groups = [...(touchy ? [["터치", [["빈 칸 누르기", "음표 추가"], ["길게 누른 채 끌기", "긴 음표"], ["음표 한 번 더 누르기", "가사 입력"], ["두 손가락", "확대, 이동"]]]] : []),
-    ["재생", [["Space", "재생 / 일시정지"], ["Shift+Space", "선택한 음표 재생"], ["E", "수정한 곳부터 재생"], ["R", "구간 반복"], ["Shift+눈금자 드래그", "반복 구간 지정"], ["Home / End", "처음 / 끝"], ["Page Up / Page Down", "한 마디 앞 / 뒤"], ["Ctrl+Enter", "합성"], ["T", "다르게 부르기"]]],
+    ["재생", [["Space", "재생 / 일시정지"], ["Shift+Space", "선택한 음표 재생"], ["E", "수정한 곳부터 재생"], ["R", "구간 반복"], ["Shift+눈금자 드래그", "반복 구간 지정"], ["눈금자 오른쪽 클릭", "템포, 박자 변경"], ["Home / End", "처음 / 끝"], ["Page Up / Page Down", "한 마디 앞 / 뒤"], ["Ctrl+Enter", "합성"], ["T", "다르게 부르기"]]],
     ["음표", [["1 – 5", "선택, 그리기, 지우개, 자르기, 피치 펜"], ["더블클릭, Enter", "가사 입력"], ["P", "세부 속성"], ["← →", "이전 / 다음 음표"], ["↑ ↓", "반음 (Ctrl: 옥타브)"], ["Ctrl+← →", "이동"], ["Shift+← →", "길이"], ["N", "재생 위치에 음표 추가"], ["Delete", "삭제"], ["오른쪽 클릭", "삭제 (그리기, 지우개)"], ["Alt+드래그", "복제"], ["드래그 중 Shift", "스냅 해제"]]],
     ["보기", [["Ctrl+휠, + −", "가로 확대"], ["Alt+휠", "세로 확대"], ["0", "전체 보기"], ["휠 버튼 드래그", "이동"], ["I O L B", "피치, 음소, 표현, 반주 표시"]]],
     ["편집", [["Ctrl+Z, Ctrl+Y", "되돌리기, 다시 하기"], ["Ctrl+C X V A", "복사, 잘라내기, 붙여넣기, 모두 선택"], ["Ctrl+L", "가사 입력"], ["Ctrl+S, Ctrl+O", "저장, 열기"]]]];
@@ -1764,10 +1839,11 @@ async function openFile(f) { // the engine reads score files with its own loader
   if (!m.project.notes.length) return alertUser("file", `음표가 없는 파일입니다: ${f.name}`);
   await handsOff(); if (mine !== opening) return; loadProject(m.project, f.name); const lost = [...(m.project.lost || [])];
   if (Math.abs(proj.tempo - m.project.tempo) > 1e-9) lost.push(`템포(${proj.tempo} BPM)`);
+  const gone = ["tempos", "sigs"].map((k) => (m.project[k] || []).length - (proj[k] || []).length), past = (m.project.tempos || []).some(([, v]) => v < 10 || v > 1000); if (gone[0] > 0 || past) lost.push("일부 템포 변경"); if (gone[1] > 0) lost.push(`박자 변경 ${gone[1]}곳`);
   if (proj.notes.length < m.project.notes.length) lost.push(`음역 밖의 음표 ${m.project.notes.length - proj.notes.length}개 제외`);
   const cut = LANES.filter((L) => (m.project.curves[L.id]?.points || []).some(([, v]) => v < L.min - 0.01 || v > L.max + 0.01)); if (cut.length) lost.push(`${cut.map((L) => `${L.name} ${L.min}–${L.max} ${L.unit}`.trim()).join(", ")} 밖의 값`);
   const own = Object.keys(proj.curves).length || proj.notes.some((n) => n.expr);
-  status(`열었습니다: ${f.name} (음표 ${proj.notes.length}개, ${+proj.tempo.toFixed(2)} BPM)` + (lost.length ? ` 변경된 항목: ${lost.join(", ")}.` : "") + (own ? " 파일의 표현만 쓰려면 창법을 '기본'으로 바꾸세요." : ""), !!(m.project.lost || []).length);
+  status(`열었습니다: ${f.name} (음표 ${proj.notes.length}개, ${+proj.tempo.toFixed(2)} BPM${proj.tempos ? `, 템포 변경 ${proj.tempos.length}곳` : ""}${proj.sigs ? `, 박자 변경 ${proj.sigs.length}곳` : ""})` + (lost.length ? ` 변경된 항목: ${lost.join(", ")}.` : "") + (own ? " 파일의 표현만 쓰려면 창법을 '기본'으로 바꾸세요." : ""), !!(m.project.lost || []).length);
 }
 $("file").addEventListener("change", () => { const f = $("file").files[0]; $("file").value = ""; openFile(f); });
 $("open").onclick = () => $("file").click();
@@ -1835,8 +1911,8 @@ async function alignBacking() {
   if (!backing || !proj.backing) return status("반주가 없습니다."); if (engineAlert()) return;
   if (proj.notes.length < 12) return status("자동 정렬은 음표가 12개 이상일 때 쓸 수 있습니다.");
   status("반주 분석 중…"); progress(true); $("backAlign").disabled = true; if (!(await voiceUp)) return;
-  const id = backing.id, rec = await resampled(backing.buffer, 44100), spb = 60 / proj.tempo, notes = byTime().map((n) => [n.start * spb, n.len * spb, n.tone]);
-  const m = await call({ cmd: "align", notes, tempo: proj.tempo, rec }, [rec.buffer]); progress(busy ? true : null); if (!busy) engineText(""); $("backAlign").disabled = !backing; if (!backing || backing.id !== id) return;
+  const id = backing.id, rec = await resampled(backing.buffer, 44100), spb = 60 / proj.tempo, order = byTime(), notes = order.map((n) => (proj.tempos ? [secs(n.start), lasts(n.start, n.len), n.tone] : [n.start * spb, n.len * spb, n.tone]));
+  const m = await call({ cmd: "align", notes, tempo: tempoAt(order[order.length >> 1].start), rec }, [rec.buffer]); progress(busy ? true : null); if (!busy) engineText(""); $("backAlign").disabled = !backing; if (!backing || backing.id !== id) return;
   if (m.error) return alertUser("file", "반주를 정렬하지 못했습니다.", ["다시 시도", alignBacking], m.detail || m.error);
   const r = m.result; if (!r.confidence) return status("노래와 맞는 위치를 찾지 못했습니다. 파형을 드래그해 맞추세요.", true);
   setOffset(r.offset); status(r.confidence >= 4 ? `반주를 정렬했습니다 (시작 ${r.offset.toFixed(2)}초).` : `반주를 정렬했습니다 (시작 ${r.offset.toFixed(2)}초). 정확하지 않을 수 있으니 들어 보고 조정하세요.`, r.confidence < 4);
@@ -1900,7 +1976,7 @@ function syncPanel(force = false) { // values only: the controls stay, so a slid
   const ns = selectedNotes().sort((a, b) => a.start - b.start), n = ns[0]; $("panelSong").hidden = !!n; $("panelNote").hidden = !n; $("panelTitle").textContent = !n ? "창법" : `음표 ${ns.length}개`; $("panelBack").hidden = !n;
   if (!n) { document.querySelectorAll("#feels .feel").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.feel === proj.feel))); $("sWhisper").checked = proj.whisper; $("sVibrato").checked = proj.vibrato; return; }
   const one = ns.length === 1, r = one ? readingOf(n) : undefined, box = $("panelLyric"); $("panelWord").hidden = !one;
-  if (one) { if (document.activeElement !== box || box.dataset.id !== String(n.id)) { box.value = lyricText(n); box.dataset.id = n.id; } $("panelInfo").textContent = unread(n) ? WHY_UNREAD(n.lyric) : `${toneName(n.tone)}, ${+(n.len / beatUnit()).toFixed(2)}박${r && r.length ? `\n발음 ${r.join(" ")}` : ""}`; $("panelInfo").classList.toggle("bad", unread(n)); }
+  if (one) { if (document.activeElement !== box || box.dataset.id !== String(n.id)) { box.value = lyricText(n); box.dataset.id = n.id; } $("panelInfo").textContent = unread(n) ? WHY_UNREAD(n.lyric) : `${toneName(n.tone)}, ${+(n.len / beatUnit(n.start)).toFixed(2)}박${r && r.length ? `\n발음 ${r.join(" ")}` : ""}`; $("panelInfo").classList.toggle("bad", unread(n)); }
   for (const S of SLIDERS) {
     const vals = ns.map((x) => x.expr && x.expr[S.k]), mixed = vals.some((v) => v !== vals[0]), v = mixed ? undefined : vals[0], input = $("s-" + S.k), text = mixed ? "여러 값" : v === undefined ? "자동" : `${v > 0 && S.rest === 0 && S.min < 0 ? "+" : ""}${+v.toFixed(2)}${S.unit ? " " + S.unit : ""}`;
     input.value = v ?? S.rest; input.setAttribute("aria-valuetext", text); $("o-" + S.k).textContent = text; $("r-" + S.k).classList.toggle("isAuto", !mixed && v === undefined);
@@ -1946,12 +2022,12 @@ $("coachClose").onclick = () => { coachDone = null; drawCoach(); keepCoach(); $(
 // ---------------------------------------------------------------- menus, toolbar, keys
 const hasNotes = () => proj.notes.length > 0, hasSel = () => selected.size > 0, hasBack = () => !!(backing && proj.backing);
 const NOTES = [hasNotes, "음표가 없습니다"], SEL = [hasSel, "음표를 먼저 선택하세요"], BACK = [hasBack, "반주가 없습니다"];
-const MENUS = [ // [label, keys, what it does, [when it can, why it cannot]]
+const MENUS = [ // [label, keys, what it does, [when it can, why it cannot], in the full view only]
   ["파일", [["새로 만들기", "Ctrl+Alt+N", () => newProject(false)], ["열기…", "Ctrl+O", () => $("file").click()], ["가사로 새로 만들기…", "", () => songFromLyrics(true)], ["예제 열기", "", () => newProject(true)], ["이전 작업 열기", "", previousProject, [() => { try { return !!localStorage.getItem("toki-studio-prev"); } catch (e) { return false; } }, "이전 작업이 없습니다"]], null,
     ["저장", "Ctrl+S", () => exportProject("json"), NOTES], ["OpenUtau 프로젝트로 저장 (.ustx)", "", () => exportProject("ustx"), NOTES], ["hinase-toki 악보로 저장 (.yaml)", "", () => exportProject("toki.yaml"), NOTES], null, ["노래 내보내기 (WAV)", "", exportWav, NOTES], ["반주와 합쳐 내보내기 (WAV)", "", exportMix, BACK]]],
   ["편집", [["되돌리기", "Ctrl+Z", doUndo, [() => undo.length > 0, "되돌릴 것이 없습니다"]], ["다시 하기", "Ctrl+Y", doRedo, [() => redo.length > 0, "다시 할 것이 없습니다"]], null, ["잘라내기", "Ctrl+X", cut, SEL], ["복사", "Ctrl+C", copy, SEL], ["붙여넣기", "Ctrl+V", paste, [() => !!clipboard, "먼저 복사하세요"]], ["삭제", "Delete", deleteSelected, SEL], ["모두 선택", "Ctrl+A", selectAll, NOTES], null,
     ["재생 위치에 음표 추가", "N", insertNote], ["가사 입력…", "Ctrl+L", lyricsDialog], ["세부 속성…", "P", propsDialog, SEL], null, ["그리드에 맞추기", "", quantize, NOTES], ["겹친 음표 정리", "", fixOverlap, NOTES], ["한 옥타브 위로", "Ctrl+↑", () => transpose(12), SEL], ["한 옥타브 아래로", "Ctrl+↓", () => transpose(-12), SEL]]],
-  ["노래", [["재생", "Space", play], ["선택한 음표 재생", "Shift+Space", playSelection, SEL], ["수정한 곳부터 재생", "E", playEdited, NOTES], ["구간 반복", "R", toggleLoop, NOTES], null, [() => (busy ? "합성 중지" : "합성"), "Ctrl+Enter", () => (busy ? stopSinging() : render()), NOTES], ["다르게 부르기", "T", () => anotherTake(), NOTES], ["처음 부른 대로 되돌리기", "", () => anotherTake(true), [() => Object.keys(proj.takes).length > 0, "다르게 부른 구절이 없습니다"]], null, ["템포…", "", tempoDialog], ["박자…", "", sigDialog], ["노래 설정…", "", songDialog]]],
+  ["노래", [["재생", "Space", play], ["선택한 음표 재생", "Shift+Space", playSelection, SEL], ["수정한 곳부터 재생", "E", playEdited, NOTES], ["구간 반복", "R", toggleLoop, NOTES], null, [() => (busy ? "합성 중지" : "합성"), "Ctrl+Enter", () => (busy ? stopSinging() : render()), NOTES], ["다르게 부르기", "T", () => anotherTake(), NOTES], ["처음 부른 대로 되돌리기", "", () => anotherTake(true), [() => Object.keys(proj.takes).length > 0, "다르게 부른 구절이 없습니다"]], null, ["템포…", "", () => tempoDialog()], ["박자…", "", () => sigDialog()], ["재생 위치부터 템포 바꾸기…", "", () => tempoDialog(playhead, true), null, true], ["재생 위치부터 박자 바꾸기…", "", () => sigDialog(playhead, true), null, true], ["노래 설정…", "", songDialog]]],
   ["표현", [["곡선 값 입력…", "", curveDialog], ["선택 구간의 곡선 지우기", "", clearCurveSpan], ["현재 곡선 모두 지우기", "", clearCurve, [() => !!proj.curves[lane], "곡선이 비어 있습니다"]]]],
   ["반주", [["반주 불러오기…", "", () => $("backFile").click()], ["자동 정렬", "", alignBacking, BACK], ["반주 삭제", "", removeBacking, [() => !!proj.backing, "반주가 없습니다"]]]],
   ["도구", [["설정…", "", settingsDialog], ["엔진 다시 시작", "", startEngine]]],
@@ -1960,7 +2036,7 @@ const MENUS = [ // [label, keys, what it does, [when it can, why it cannot]]
 let stops = 0;
 function stopSinging() { stops++; cancelJob(null); setPending(null); autoFailed = keyNow(); } // and it does not start again by itself until something changes
 function buildMenus() {
-  const bar = $("menubar"), heads = [], lists = [], checks = [], items = (ul) => [...ul.querySelectorAll("button[role=menuitem]")];
+  const bar = $("menubar"), heads = [], lists = [], checks = [], items = (ul) => [...ul.querySelectorAll("button[role=menuitem]")].filter((b) => b.offsetParent);
   const close = (focusHead) => lists.forEach((u, i) => { if (!u.hidden) { u.hidden = true; heads[i].setAttribute("aria-expanded", "false"); if (focusHead) heads[i].focus(); } });
   const open = (i, focus) => {
     close(false); const u = lists[i]; for (const f of checks[i]) f(); u.hidden = false; heads[i].setAttribute("aria-expanded", "true"); u.style.marginLeft = "0"; const over = u.getBoundingClientRect().right - document.documentElement.clientWidth + 4; if (over > 0) u.style.marginLeft = -over + "px";
@@ -1976,7 +2052,7 @@ function buildMenus() {
       b.setAttribute("role", "menuitem"); if (it[1]) b.setAttribute("aria-keyshortcuts", it[1].replace("Ctrl", "Control").replace("↑", "ArrowUp").replace("↓", "ArrowDown"));
       if (can) mine.push(() => { const ok = can[0](); b.setAttribute("aria-disabled", String(!ok)); b.title = ok ? "" : can[1]; });
       b.onclick = () => { if (can && !can[0]()) return status(can[1] + "."); close(false); $("rollWrap").focus({ preventScroll: true }); it[2](); };
-      const li = el("li", {}, b); li.setAttribute("role", "none"); ul.append(li);
+      const li = el("li", { className: it[4] ? "more" : "" }, b); li.setAttribute("role", "none"); ul.append(li);
     }
     head.onclick = (e) => { e.stopPropagation(); ul.hidden ? open(i, false) : close(false); };
     head.onpointerenter = (e) => { if (e.pointerType === "mouse" && lists.some((u) => !u.hidden) && ul.hidden) { open(i, false); head.focus(); } }; // a tap also enters: that is the click's
@@ -2037,7 +2113,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft") return run(() => (e.shiftKey ? resizeSelected(-gridStep()) : selectNeighbour(-1)));
   if (e.key === "ArrowRight") return run(() => (e.shiftKey ? resizeSelected(gridStep()) : selectNeighbour(1)));
   if (e.key === "Home") return run(() => seekTo(0));
-  if (e.key === "End" || e.key === "PageUp" || e.key === "PageDown") return run(() => seekTo(e.key === "End" ? song().end : e.key === "PageUp" ? (Math.ceil(playhead / barBeats() - NEAR) - 1) * barBeats() : (Math.floor(playhead / barBeats() + NEAR) + 1) * barBeats()));
+  if (e.key === "End" || e.key === "PageUp" || e.key === "PageDown") return run(() => seekTo(e.key === "End" ? song().end : e.key === "PageUp" ? barStart(barNo(playhead) - (playhead - barStart(barNo(playhead)) > NEAR * barBeats(playhead) ? 0 : 1)) : barStart(barNo(playhead) + 1)));
   if (e.key === "Insert") return run(insertNote);
   if (e.key === "Enter") { if (selected.size > 1) run(lyricsDialog); else if (selected.size) run(() => editLyric(selectedNotes()[0])); return; }
   if (e.altKey) return;
@@ -2054,7 +2130,7 @@ function exportDialog() {
 }
 document.querySelectorAll(".tool").forEach((b) => { b.onclick = () => { setTool(b.dataset.tool); if (b.dataset.tool === "bend" && !shownPhrases().length) status(FIRST_SING); }; });
 $("play").onclick = play; $("stop").onclick = stop; $("render").onclick = () => (busy ? stopSinging() : render()); $("toStart").onclick = toStart; $("loop").onclick = toggleLoop;
-$("bpm").onclick = tempoDialog; $("timesig").onclick = sigDialog; $("singer").onclick = singerDialog; $("lyricsBtn").onclick = lyricsDialog; $("takeBtn").onclick = () => anotherTake();
+$("bpm").onclick = () => tempoDialog(); $("timesig").onclick = () => sigDialog(); $("singer").onclick = singerDialog; $("lyricsBtn").onclick = lyricsDialog; $("takeBtn").onclick = () => anotherTake();
 $("undoBtn").onclick = doUndo; $("redoBtn").onclick = doRedo; $("export").onclick = () => (hasBack() ? exportDialog() : exportWav());
 $("zoomIn").onclick = () => zoomX(1.25); $("zoomOut").onclick = () => zoomX(0.8); $("zoomFit").onclick = zoomFit;
 $("exprErase").onclick = () => { exprErase = !exprErase; $("exprErase").setAttribute("aria-pressed", String(exprErase)); drawExpr(); };
