@@ -14,7 +14,8 @@ an expression panel) and sings with the `hinase-toki` engine. It shares no code 
 ## For whoever sings
 
 - A first visit opens the simple view (draw, lyrics, play, manners, sliders) with a one-line guide. The full view
-  adds the snap grid, the knife, the pitch pen, phoneme lengths and six expression curves. Gender and consonant speed, which this voice does not follow, are
+  adds the snap grid, the knife, the pitch pen, vibrato handles on the picked note, phoneme lengths and six expression
+  curves. Gender and consonant speed, which this voice does not follow, are
   shown only where a file brings them.
 - Lyrics are kana, Hangul or romaji. Several syllables typed on one note go to the notes after it. A song can also
   start from its lyrics.
@@ -36,7 +37,6 @@ The voice is CC BY-NC-SA 4.0: not for commercial use, and what is published with
 
 ## Not there
 
-Several tracks or parts, changes of tempo or time signature inside a song, vibrato handles on the roll, kanji
-lyrics. The page carries patches the package should take over: `_rough._stft` on 32-bit wasm, a browser session
+Several tracks or parts, changes of tempo or time signature inside a song, kanji lyrics. The page carries patches the package should take over: `_rough._stft` on 32-bit wasm, a browser session
 factory, and in `.ustx` files whole-number curve values (OpenUtau cannot open others), YAML 1.2 words (`no`), single
 phoneme overrides, phoneme hints, overlapping notes and rounding that adds up.

@@ -57,7 +57,7 @@
   <button class="tool" data-tool="pen" data-icon="pen" title="그리기 (2)" aria-label="그리기"><span>그리기</span></button>
   <button class="tool" data-tool="eraser" data-icon="eraser" title="지우개 (3)" aria-label="지우개"><span>지우개</span></button>
   <button class="tool" data-tool="knife" data-icon="knife" title="자르기 (4)" aria-label="자르기"><span>자르기</span></button>
-  <button class="tool" data-tool="bend" data-icon="bend" title="피치 펜 (5). 오른쪽 드래그: 지우기" aria-label="피치 펜"><span>피치 펜</span></button></span>
+  <button class="tool" data-tool="bend" data-icon="bend" title="피치 펜 (5). Alt: 직선, Shift: 수평선, 오른쪽 드래그: 지우기" aria-label="피치 펜"><span>피치 펜</span></button></span>
   <label for="snap" class="muted">스냅</label>
   <select id="snap" title="스냅 간격 (드래그 중 Shift: 해제)">
     <option value="1">1/4</option><option value="2">1/8</option><option value="4" selected>1/16</option><option value="8">1/32</option><option value="16">1/64</option>
@@ -94,7 +94,7 @@
 
 <section id="exprPanel" aria-label="표현">
   <div id="exprSel" role="tablist" aria-label="표현 곡선"></div>
-  <canvas id="expr" role="tabpanel" title="드래그: 그리기, 오른쪽 드래그: 지우기"></canvas>
+  <canvas id="expr" role="tabpanel" title="드래그: 그리기 (Alt: 직선, Shift: 수평선), 오른쪽 드래그: 지우기"></canvas>
   <div id="exprTools"><button class="chip small" id="exprValue" title="선택 구간에 값 입력">값 입력</button><button class="chip small" id="exprErase" title="드래그해서 지우기" aria-pressed="false">지우개</button></div>
 </section>
 </div>
