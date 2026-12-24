@@ -106,14 +106,14 @@ function progress(f) { // null hides the bar, a number in 0..1 fills it, true ru
   if (typeof f === "number") bar.firstElementChild.style.width = Math.round(f * 100) + "%";
 }
 function autoFeel(line) { const m = /^feel: (\w+)/.exec(line || ""); return m ? FEELS[m[1]] || m[1] : ""; } // the manner the engine chose for the song
-function status(text, bad = false) { const s = $("statusText"); if (s.textContent !== text) { s.textContent = text; s.title = text; } s.classList.toggle("bad", bad); }
+function status(text, bad = false) { const s = $("statusText"); if (s.textContent !== text) { s.textContent = text; s.title = text; } s.classList.toggle("bad", bad); s.classList.remove("above"); }
 const touchy = matchMedia("(pointer: coarse)").matches; // fingers: what is said about the mouse and the keys does not apply
 let bannerKind = "";
 function alertUser(kind, text, action = null, detail = "") { // what needs an answer stays in view until it is dealt with
   bannerKind = kind; $("bannerText").textContent = text; $("banner").hidden = false;
   $("bannerMore").hidden = !detail; $("bannerDetail").textContent = detail; $("bannerMore").open = false;
   const b = $("bannerAct"); b.hidden = !action; if (action) { b.textContent = action[0]; b.onclick = () => { clearAlert(kind); action[1](); }; }
-  status(text, true); fitRoll();
+  status(text, true); $("statusText").classList.add("above"); fitRoll(); // told once, not at both ends of the window
 }
 function clearAlert(kind) { if (!$("banner").hidden && (!kind || kind === bannerKind)) { if ($("statusText").textContent === $("bannerText").textContent) status(""); $("banner").hidden = true; bannerKind = ""; fitRoll(); } }
 $("bannerClose").onclick = () => { clearAlert(); $("rollWrap").focus(); };
@@ -243,7 +243,7 @@ function changed(what = "all") { // what: "pitch" when only the pitch curve chan
   saveSoon();
   if (dragging()) return draw();
   if (bannerKind === "sing") clearAlert("sing");
-  syncLoop(); $("emptyHint").hidden = proj.notes.length > 0;
+  syncLoop(); $("emptyHint").hidden = proj.notes.length > 0; drawCoach();
   layout(); draw(); syncRender(); scheduleAuto(); checkSoon(); voiceAhead();
 }
 const FULL_STEPS = 40; // toki-1.6's recommended acoustic steps (toki.json): exports always use it
@@ -318,8 +318,8 @@ const HEAR = {
   fatal(m) { failed("engine", m.text, "엔진 오류"); },
   download(m) {
     downloading = m.got < m.total; if (!downloading) haveVoice = true;
-    const mb = (x) => Math.round(x / 1e6); progress(engineFailed || voiceFailed ? null : downloading ? m.got / m.total : busy || !voiceReady ? true : null);
-    const text = downloading ? `음성 데이터 받는 중 ${mb(m.got)} / ${mb(m.total)} MB${once}` : "";
+    const mb = (x) => Math.round(x / 1e6); share = downloading ? m.got / m.total : 0; if (pending && !playing) $("playText").textContent = waitText(); progress(engineFailed || voiceFailed ? null : downloading ? m.got / m.total : busy || !voiceReady ? true : null);
+    const text = downloading ? `음성 데이터 받는 중 ${mb(m.got)} / ${mb(m.total)} MB${once}${timeLeft(m)}` : "";
     if (busy ? job.intent !== "auto" : asked && !engineFailed && !voiceFailed) status(text || (busy ? "음성 데이터 여는 중…" : "음성 데이터를 받았습니다.")); else if (!engineFailed && !voiceFailed) engineText(text || (busy ? "합성 중" : "")); // unasked, it stays out of the way of what the editor says
     if (!downloading && !busy) scheduleAuto();
   },
@@ -354,6 +354,12 @@ function voiceProblem(text, intent) { alertUser("sing", "음성 데이터를 받
 function call(msg, transfer = []) {
   if (!worker) return Promise.resolve({ type: "result", error: NO_BROWSER });
   return new Promise((resolve) => { const id = ++callId; calls.set(id, resolve); worker.postMessage({ ...msg, id }, transfer); });
+}
+let share = 0, pace = null; // how much of the voice is here; when and where its download was first looked at
+const waitText = () => (downloading && share ? `받는 중 ${Math.floor(share * 100)}%` : "준비 중");
+function timeLeft(m) { // once the pace can be told
+  const now = performance.now(); if (!downloading) { pace = null; return ""; } if (!pace || m.got < pace.got) pace = { at: now, got: m.got };
+  const took = now - pace.at, min = took > 4000 && m.got > pace.got ? ((m.total - m.got) * took) / (m.got - pace.got) / 60000 : 0; return !min ? "" : min < 1 ? ", 1분 미만 남음" : `, 약 ${Math.ceil(min)}분 남음`;
 }
 let once = " (처음 한 번)"; // not said where the browser cannot keep the voice
 let asked = false, noAhead = false; // whether the user has asked to hear something; whether fetching ahead of that has failed
@@ -432,7 +438,7 @@ async function checkLyrics(extra = []) {
   for (const [t, r] of Object.entries(m.result)) readings.set(t, r);
   placeLyric(); draw();
 }
-const WHY_UNREAD = (t) => (/^[っッ]+$/.test(t) ? `"${t}"는 단독으로 부를 수 없습니다. 앞 음표에 붙여 적으세요 (예: かっ).` : /[一-龯]/.test(t) ? `한자 "${t}"는 읽을 수 없습니다. 히라가나나 한글 발음으로 적으세요.` : `"${t}"를 읽을 수 없습니다. 가나, 한글 발음, 로마자로 적으세요.`);
+const WHY_UNREAD = (t) => (/^[っッ]+$/.test(t) ? `"${t}"는 단독으로 부를 수 없습니다. 앞 음표에 붙여 적으세요 (예: かっ).` : /[一-龯]/.test(t) ? `한자는 읽을 수 없습니다 (${t}). 히라가나나 한글 발음으로 적으세요.` : `읽을 수 없는 가사입니다 (${t}). 가나, 한글 발음, 로마자로 적으세요.`);
 
 // ---------------------------------------------------------------- singing
 let sung = null; // the last whole take: { key, steps, lead, tempo, segments, phrases, buffer, pcm, line, auto, whispered }
@@ -441,14 +447,18 @@ let pending = null; // "play": armed, starts as soon as the phrase at the playhe
 let autoTimer = 0, autoFailed = "";
 function setPending(p) {
   pending = p; const b = $("play");
-  if (!playing) { b.classList.toggle("armed", !!p); $("playIcon").innerHTML = p ? ICON.wait : ICON.play; $("playText").textContent = p ? "준비 중" : "재생"; }
+  if (!playing) { b.classList.toggle("armed", !!p); $("playIcon").innerHTML = p ? ICON.wait : ICON.play; $("playText").textContent = p ? waitText() : "재생"; }
+  drawCoach();
 }
 function syncRender() {
   const b = $("render"), stale = proj.notes.length > 0 && !fresh();
-  b.classList.toggle("stale", stale && !busy); $("renderText").textContent = busy ? "합성 중지" : "합성"; document.body.classList.toggle("singing", busy && !!job && job.intent !== "auto");
-  b.title = busy ? "합성 중지" : "바뀐 구절 합성 (Ctrl+Enter)";
+  b.classList.toggle("stale", stale && !busy); $("renderText").textContent = !busy ? "합성" : exporting ? "내보내기 중지" : "합성 중지"; document.body.classList.toggle("singing", busy && !!job && job.intent !== "auto");
+  b.title = busy ? $("renderText").textContent : "바뀐 구절 합성 (Ctrl+Enter)";
+  $("export").lastElementChild.textContent = exporting ? "내보내는 중" : "내보내기"; $("export").setAttribute("aria-busy", String(exporting > 0)); drawCoach();
   $("backAlign").disabled = !(proj.backing && backing);
 }
+let exporting = 0;
+async function whileExporting(f) { exporting++; syncRender(); try { return await f(); } finally { exporting--; syncRender(); } } // the button that was pressed tells of it
 function scheduleAuto() { // like OpenUtau's pre-render: when editing pauses, the changed phrases are sung ahead
   clearTimeout(autoTimer);
   if (!readEngineConfig().auto) return;
@@ -460,10 +470,11 @@ function scheduleAuto() { // like OpenUtau's pre-render: when editing pauses, th
 }
 function cancelJob(then = null) { if (!job) return; again = then; if (!job.cancelled) { job.cancelled = true; worker.postMessage({ cmd: "cancel", id: job.id }); } }
 function focusSing() { if (job) worker.postMessage({ cmd: "focus", at: job.take.lead + secs(startAt()) }); }
+function noNotes() { status("음표가 없습니다. 먼저 음표를 그리거나 가사로 만드세요."); const h = $("emptyHint"); h.classList.add("point"); setTimeout(() => h.classList.remove("point"), 1500); } // and where to begin lights up
 async function render(intent = "render") {
   if (intent === "play") setPending("play"); // pause(), Stop, New and Open clear it: the play is cancellable until it starts
   const quiet = intent === "auto";
-  if (!proj.notes.length) { setPending(null); if (!quiet) status("음표가 없습니다."); return; }
+  if (!proj.notes.length) { setPending(null); if (!quiet) noNotes(); return; }
   if (quiet) {
     if (!voiceReady || !haveVoice || busy || fresh() || autoFailed === keyNow()) return;
     if (proj.notes.some(unread)) return; // it would only fail: the red notes already say why
@@ -534,7 +545,7 @@ function singFailed(m, intent, key) {
   else alertUser("sing", "합성하지 못했습니다.", ["다시 시도", () => (intent === "export" ? exportWav() : render(intent))], m.detail || m.error);
 }
 async function fullTake(no = songNo) { // the song at full quality, as it stands now; edits made meanwhile do not disturb it
-  if (!proj.notes.length) { status("음표가 없습니다."); return null; }
+  if (!proj.notes.length) { noNotes(); return null; }
   if (current(sung) && sung.steps >= FULL_STEPS) return sung;
   if (engineAlert()) return null;
   const bad = byTime().filter(unread); if (bad.length) { cannotRead(bad); return null; }
@@ -594,7 +605,7 @@ function play() {
   if (playing) return pause();
   if (pending === "play") { setPending(null); status("재생을 취소했습니다."); return; }
   audio(); follow = true; stalled = rewind = false; playSpan = null; playFrom = playhead;
-  if (!proj.notes.length) { if (backing && proj.backing) return startPlayback(null, true); status("음표가 없습니다."); return; }
+  if (!proj.notes.length) { if (backing && proj.backing) return startPlayback(null, true); noNotes(); return; }
   const tail = backing && proj.backing ? ((backing.buffer.duration - proj.backing.offset) * proj.tempo) / 60 : 0;
   if (!loop.on && !proj.notes.some(unread) && playhead >= Math.max(song().end, tail) - NEAR) rewind = true; // at the end, as after writing notes one by one: from the start again; it goes back to the end afterwards, where the next note goes
   startOrSing();
@@ -1475,8 +1486,9 @@ function freshProject(p, text) { // New, Example and Open: the work before it ca
 }
 function exampleNotes() { let b = 0; for (const [l, t, len] of EXAMPLE) { addNote(b, t, len, l); b += len; } }
 function newProject(example) {
+  const had = hasNotes() && !isExample();
   freshProject(emptyProject()); if (example) { exampleNotes(); syncHeader(); changed(); saveNow(); $("rollWrap").scrollTop = (TOP - 78) * KEY_H; }
-  status("");
+  status(had ? "새로 시작했습니다. 이전 작업은 되돌리기(Ctrl+Z)로 다시 열 수 있습니다." : "");
 }
 function previousProject() {
   try { const raw = JSON.parse(localStorage.getItem("toki-studio-prev") || "null"); if (!raw) return status("이전 작업이 없습니다."); const p = cleanProject(raw); for (const n of p.notes) nextId = Math.max(nextId, n.id + 1); freshProject(p, `이전 작업을 열었습니다 (음표 ${p.notes.length}개).`); } catch (e) { status("이전 작업을 읽지 못했습니다.", true); }
@@ -1542,6 +1554,7 @@ function dialog(title, body, onOk, okText = "확인", info = false) {
   $("dlg").onclose = () => { const ok = $("dlg").returnValue === "ok"; const back = opener && opener.isConnected && opener !== document.body ? opener : $("rollWrap"); opener = null; back.focus({ preventScroll: true }); if (ok && onOk) onOk(); if (!fresh()) scheduleAuto(); };
   $("dlg").returnValue = ""; $("dlg").showModal(); $("dlgBody").scrollTop = 0;
 }
+$("hintLyrics").onclick = () => songFromLyrics(); $("hintOpen").onclick = () => $("file").click();
 $("dlgCancel").onclick = () => $("dlg").close("cancel");
 $("dlg").addEventListener("invalid", (e) => { const d = e.target.closest("details"); if (d) d.open = true; }, true); // a wrong value in the folded part can be seen
 function el(tag, props = {}, ...kids) { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k !== null)); return n; }
@@ -1585,7 +1598,7 @@ function songFromLyrics(anew = false) { // anew: in place of the song there is; 
   const show = () => { const L = lines(), all = L.flat(); count.textContent = all.length ? `${L.length}줄, 음표 ${all.length}개` : ""; warn.tell(all); $("dlgOk").disabled = !all.length; chips.replaceChildren(...all.slice(0, 200).map((t) => { const c = el("span", { textContent: t }); if (readings.get(t) === null) { c.className = "bad"; c.title = WHY_UNREAD(t); } return c; })); clearTimeout(timer); timer = setTimeout(async () => { const ask = all.filter((t) => !readings.has(t)); if (ask.length && voiceReady) { await checkLyrics(ask); if (area.isConnected) show(); } }, 250); };
   area.addEventListener("input", show);
   dialog("가사로 음표 만들기", [para("한 글자가 음표 하나, 한 줄이 한 구절이 됩니다. 가나, 한글 발음, 로마자를 쓸 수 있습니다."), el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, field("음높이", tune)], () => {
-    const L = lines(); if (!L.length) return; if (anew) newProject(false); else remember(); let b = 0; const bar = barBeats(), base = selected = new Set();
+    const L = lines(); if (!L.length) return; if (anew) newProject(false); else { remember(); songNo++; } let b = 0; const bar = barBeats(), base = selected = new Set();
     for (const row of L) { row.forEach((t, i) => { const last = i === row.length - 1; addNote(b, tune.value === "flat" ? 69 : last ? 67 : TUNE[i % TUNE.length], last ? 2 : 1, t); b += last ? 2 : 1; }); b = Math.ceil((b + 1) / bar - NEAR) * bar; }
     selected = base; playhead = 0; edited(0); changed(); zoomFit(); coachStep(0); coachStep(1); status(`음표 ${proj.notes.length}개를 만들었습니다.${redNotes()}`);
   }, "음표 만들기"); show(); setTimeout(() => area.focus(), 0);
@@ -1648,7 +1661,7 @@ function songDialog() {
 function settingsDialog() {
   const cfg = readEngineConfig(), where = select([["auto", "자동"], ["cpu", "CPU"], ...("gpu" in navigator || cfg.device === "gpu" ? [["gpu", "그래픽 카드"]] : [])], cfg.device), threads = el("input", { type: "number", min: 1, max: 16, value: cfg.threads });
   const preview = select([["10", "빠름"], ["20", "보통"], ["40", "최고 (느림)"]], String(cfg.preview)), [auto, autoRow] = check("바뀐 구절 자동 합성", cfg.auto);
-  dialog("설정", [field("미리듣기 음질", preview), autoRow, para("내보낼 때는 항상 최고 음질로 합성합니다."),
+  dialog("설정", [field("미리듣기 음질", preview), para("내보낼 때는 항상 최고 음질로 합성합니다."), autoRow,
     field("합성 장치", where, voiceReady ? `(현재 ${device === "gpu" ? "그래픽 카드" : "CPU"})` : ""), field("CPU 스레드", threads, `/ ${navigator.hardwareConcurrency || "?"}`),
     self.crossOriginIsolated ? null : para("이 창에서는 스레드를 하나만 쓸 수 있습니다. 새로고침하세요.")].filter(Boolean), () => {
     const t = Math.round(Number(threads.value)), next = { device: where.value, threads: t >= 1 && t <= 16 ? t : cfg.threads, preview: Number(preview.value), auto: auto.checked };
@@ -1658,7 +1671,7 @@ function settingsDialog() {
 }
 function singerDialog() {
   const dl = (rows) => el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })]));
-  dialog("히나세 토키", [el("img", { src: "logo.svg", alt: "", width: 56, height: 56 }), dl([["음성", "toki-1.6 (DiffSinger)"], ["언어", "일본어"], ["라이선스", "CC BY-NC-SA 4.0"], ["사용 조건", "비상업 이용, \"Hinase Toki\" 표기"]]), el("p", {}, el("a", { href: "https://huggingface.co/HinaseToki/toki-1.6", target: "_blank", rel: "noopener", textContent: "음성 모델" }), "  ", el("a", { href: "https://github.com/HinaseToki/hinase-toki", target: "_blank", rel: "noopener", textContent: "합성 엔진" }))], null, "닫기", true);
+  dialog("히나세 토키", [el("img", { src: "logo.svg", alt: "", width: 56, height: 56 }), dl([["음성", "toki-1.6 (DiffSinger)"], ["언어", "일본어"], ["라이선스", "CC BY-NC-SA 4.0"], ["사용 조건", "비상업 이용, \"Hinase Toki\" 표기"]]), el("p", { className: "links" }, el("a", { href: "https://huggingface.co/HinaseToki/toki-1.6", target: "_blank", rel: "noopener", textContent: "음성 모델" }), el("a", { href: "https://github.com/HinaseToki/hinase-toki", target: "_blank", rel: "noopener", textContent: "합성 엔진" }))], null, "닫기", true);
 }
 function help() {
   const groups = [...(touchy ? [["터치", [["빈 칸 누르기", "음표 추가"], ["길게 누른 채 끌기", "긴 음표"], ["음표 한 번 더 누르기", "가사 입력"], ["두 손가락", "확대, 이동"]]]] : []),
@@ -1668,7 +1681,7 @@ function help() {
     ["편집", [["Ctrl+Z, Ctrl+Y", "되돌리기, 다시 하기"], ["Ctrl+C X V A", "복사, 잘라내기, 붙여넣기, 모두 선택"], ["Ctrl+L", "가사 입력"], ["Ctrl+S, Ctrl+O", "저장, 열기"]]]];
   dialog("단축키", groups.flatMap(([t, rows]) => [el("h3", { textContent: t }), el("dl", { className: "keys" }, ...rows.flatMap(([k, v]) => [el("dt", {}, el("kbd", { textContent: k })), el("dd", { textContent: v })]))]), null, "닫기", true);
 }
-function welcome() { $("welcomeLoad").hidden = haveVoice || !canSing; $("welcomeLoad").textContent = `음성 데이터 ${VOICE_MB} MB를 처음 한 번 받습니다.`; $("welcomeBad").hidden = canSing; $("welcomeGo").hidden = !canSing; $("welcome").showModal(); }
+function welcome() { $("welcomeLoad").hidden = haveVoice || !canSing; $("welcomeLoad").textContent = `음성 데이터 ${VOICE_MB} MB를 처음 한 번 받습니다.`; $("welcomeBad").hidden = canSing; $("welcomeGo").hidden = !canSing; $("welcomeCopy").hidden = canSing; $("welcome").showModal(); }
 $("welcome").addEventListener("close", () => {
   try { localStorage.setItem("toki-welcome", "1"); } catch (e) { /* shown again next time */ }
   const v = $("welcome").returnValue; $("welcome").returnValue = ""; $("rollWrap").focus({ preventScroll: true });
@@ -1692,12 +1705,12 @@ function wav(channels, sr) { // 16-bit
 const early = (t) => t.segments.length > 0 && t.segments[0].start < t.lead - 1e-6; // the first consonant sounds before beat 0: the file then begins one beat early
 const fromBar1 = (t) => (early(t) ? t.pcm : t.pcm.subarray(Math.min(t.pcm.length, Math.round(t.lead * t.buffer.sampleRate)))); // beat 0 at the file's start
 async function exportWav() {
-  const name = fileName("wav"), t = await fullTake(); if (!t) return; // named before the wait: another song may be open by then
-  download(name, wav([fromBar1(t)], t.buffer.sampleRate), "audio/wav"); status(`내보냈습니다: ${name}${early(t) ? " (첫 자음이 잘리지 않도록 한 박 앞에서 시작)" : ""}`);
+  const name = fileName("wav"), t = await whileExporting(fullTake); if (!t) return; // named before the wait: another song may be open by then
+  download(name, wav([fromBar1(t)], t.buffer.sampleRate), "audio/wav"); status(`내보냈습니다: ${name}${early(t) ? " (첫 자음이 잘리지 않도록 한 박 앞에서 시작)" : ""}`); coachStep(4);
 }
 async function exportMix() {
   if (!backing || !proj.backing) return status("반주가 없습니다.");
-  const name = fileName("wav", "_mix"), b = { ...proj.backing }, tape = backing, volume = Number($("volume").value), quiet = muted(), sings = proj.notes.length > 0 && !quiet, t = sings ? await fullTake() : null; if (sings && !t) return;
+  const name = fileName("wav", "_mix"), b = { ...proj.backing }, tape = backing, volume = Number($("volume").value), quiet = muted(), sings = proj.notes.length > 0 && !quiet, t = sings ? await whileExporting(fullTake) : null; if (sings && !t) return;
   const sr = 44100, vocal = t ? fromBar1(t) : new Float32Array(0), pre = t && early(t) ? t.lead : 0, start = Math.min(-pre, -b.offset), len = Math.ceil((Math.max(vocal.length / sr - pre, tape.buffer.duration - b.offset) - start) * sr); // the mix starts where the earlier of the two does
   const off = new OfflineAudioContext(2, Math.max(1, len), sr), put = (buffer, level, when, from) => { const s = off.createBufferSource(), g = off.createGain(); s.buffer = buffer; g.gain.value = level; s.connect(g).connect(off.destination); s.start(when, from); };
   if (vocal.length) put(bufferOf(vocal, sr), volume, -pre - start, 0);
@@ -1707,7 +1720,7 @@ async function exportMix() {
   const k = peak > 0.99 ? 0.99 / peak : 1; if (k < 1) for (let i = 0; i < L.length; i++) { L[i] *= k; R[i] *= k; }
   download(name, wav([L, R], sr), "audio/wav");
   const silent = [quiet && "노래", b.muted && "반주"].filter(Boolean);
-  status(`내보냈습니다: ${name}${k < 1 ? ` (클리핑 방지를 위해 ${(20 * Math.log10(k)).toFixed(1)} dB 조정)` : ""}${silent.length ? ` (음소거되어 제외: ${silent.join(", ")})` : ""}`, silent.length > 0);
+  status(`내보냈습니다: ${name}${k < 1 ? ` (클리핑 방지를 위해 ${(20 * Math.log10(k)).toFixed(1)} dB 조정)` : ""}${silent.length ? ` (음소거되어 제외: ${silent.join(", ")})` : ""}`, silent.length > 0); coachStep(4);
 }
 async function exportProject(ext) {
   const name = fileName(ext === "json" ? "toki.json" : ext), project = engineProject(), { feel, whisper, vibrato, backing: back } = proj, no = songNo;
@@ -1928,16 +1941,18 @@ $("panelLyric").addEventListener("change", () => { const n = byId(+$("panelLyric
 let full = true;
 function setMode(on, save = true) {
   full = on; document.body.classList.toggle("simple", !on); $("modeSimple").hidden = !on; $("modeFull").hidden = on;
+  if (!on && document.querySelector(".curves > button").tabIndex === 0) { document.querySelector(".curves > button").tabIndex = -1; $("menu0").tabIndex = 0; } // Tab still finds the menus
   if (!on && (tool === "knife" || tool === "bend")) setTool("pen"); applyView(); if (save) saveView(); fitRoll();
 }
 $("modeSimple").onclick = () => { setMode(false); if (!byPointer) $("modeFull").focus(); }; $("modeFull").onclick = () => { setMode(true); if (!byPointer) $("modeSimple").focus(); }; // each stands where the other was
 
 // ---------------------------------------------------------------- the first song, step by step
-const COACH = [touchy ? "빈 칸을 눌러 음표를 추가하세요" : "빈 칸을 드래그해 음표를 그리세요", touchy ? "음표를 한 번 더 눌러 가사를 적으세요" : "음표를 더블클릭해 가사를 적으세요", "재생을 누르세요", "왼쪽 위에서 창법을 바꿔 보세요"];
+const COACH = [touchy ? "빈 칸을 눌러 음표를 추가하세요" : "빈 칸을 드래그해 음표를 그리세요", touchy ? "음표를 한 번 더 눌러 가사를 적으세요" : "음표를 더블클릭해 가사를 적으세요", "재생을 누르세요", "왼쪽 위에서 창법을 바꿔 보세요", "내보내기를 누르면 WAV 파일로 저장됩니다"];
 let coachDone = null; // null: not shown; else which steps are done
 function drawCoach() { // one step at a time, at the foot of the roll
-  $("coach").hidden = !coachDone; const at = coachDone ? coachDone.indexOf(false) : -1; $("feelBtn").classList.toggle("point", at === 3); if (!coachDone) return;
-  $("coachText").textContent = at < 0 ? "완료" : COACH[at]; $("coachCount").textContent = at < 0 ? "" : `${at + 1}/${COACH.length}`;
+  const on = !!coachDone && proj.notes.length > 0, at = on ? coachDone.indexOf(false) : -1; $("coach").hidden = !on; // over an empty score the hint in its middle says where to begin
+  [["play", 2], ["feelBtn", 3], ["export", 4]].forEach(([id, i]) => $(id).classList.toggle("point", at === i && !(i === 2 && pending) && !(i === 4 && exporting))); if (!on) return;
+  $("coachText").textContent = at < 0 ? "완료" : at === 2 && pending ? "준비가 끝나면 재생됩니다" : at === 4 && exporting ? "완성되면 저장됩니다" : COACH[at]; $("coachCount").textContent = at < 0 ? "" : `${at + 1}/${COACH.length}`;
 }
 function keepCoach() { try { localStorage.setItem("toki-coach", coachDone ? coachDone.map(Number).join("") : "done"); } catch (e) { /* this visit only */ } }
 function coachStep(i) { if (!coachDone || coachDone[i]) return; coachDone[i] = true; drawCoach(); keepCoach(); if (!coachDone.includes(false)) setTimeout(() => { coachDone = null; drawCoach(); keepCoach(); }, 3000); }
@@ -1961,6 +1976,7 @@ let stops = 0;
 function stopSinging() { stops++; cancelJob(null); setPending(null); autoFailed = keyNow(); } // and it does not start again by itself until something changes
 function buildMenus() {
   const bar = $("menubar"), heads = [], lists = [], checks = [], items = (ul) => [...ul.querySelectorAll("button[role=menuitem]")];
+  const nextHead = (i, d) => { let j = i; do j = (j + d + heads.length) % heads.length; while (!heads[j].offsetParent && j !== i); return j; }; // past a menu the simple view leaves out
   const close = (focusHead) => lists.forEach((u, i) => { if (!u.hidden) { u.hidden = true; heads[i].setAttribute("aria-expanded", "false"); if (focusHead) heads[i].focus(); } });
   const open = (i, focus) => {
     close(false); const u = lists[i]; for (const f of checks[i]) f(); u.hidden = false; heads[i].setAttribute("aria-expanded", "true"); u.style.marginLeft = "0"; const over = u.getBoundingClientRect().right - document.documentElement.clientWidth + 4; if (over > 0) u.style.marginLeft = -over + "px";
@@ -1982,15 +1998,15 @@ function buildMenus() {
     head.onpointerenter = (e) => { if (e.pointerType === "mouse" && lists.some((u) => !u.hidden) && ul.hidden) { open(i, false); head.focus(); } }; // a tap also enters: that is the click's
     head.onkeydown = (e) => {
       if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") { e.preventDefault(); open(i, "first"); } else if (e.key === "ArrowUp") { e.preventDefault(); open(i, "last"); }
-      else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); const j = (i + (e.key === "ArrowRight" ? 1 : heads.length - 1)) % heads.length; heads.forEach((h, k) => { h.tabIndex = k === j ? 0 : -1; }); heads[j].focus(); }
+      else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); const j = nextHead(i, e.key === "ArrowRight" ? 1 : -1); heads.forEach((h, k) => { h.tabIndex = k === j ? 0 : -1; }); heads[j].focus(); }
       else if (e.key === "Escape") close(false);
     };
     ul.onkeydown = (e) => {
       const all = items(ul), k = all.indexOf(document.activeElement), go = { ArrowDown: (k + 1) % all.length, ArrowUp: (k - 1 + all.length) % all.length, Home: 0, End: all.length - 1 }[e.key];
-      if (go !== undefined) { e.preventDefault(); all[go].focus(); } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); open((i + (e.key === "ArrowRight" ? 1 : heads.length - 1)) % heads.length, "first"); }
+      if (go !== undefined) { e.preventDefault(); all[go].focus(); } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); open(nextHead(i, e.key === "ArrowRight" ? 1 : -1), "first"); }
       else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); } else if (e.key === "Tab") close(false);
     };
-    heads.push(head); lists.push(ul); const wrap = el("div", {}, head, ul); wrap.setAttribute("role", "none"); bar.append(wrap);
+    heads.push(head); lists.push(ul); const wrap = el("div", {}, head, ul); wrap.setAttribute("role", "none"); if (title === "표현") wrap.className = "curves"; bar.append(wrap);
   });
   bar.setAttribute("role", "menubar"); bar.setAttribute("aria-label", "메뉴"); document.addEventListener("click", (e) => { if (!e.target.closest("#menubar ul")) close(false); });
   document.addEventListener("pointerdown", (e) => { if (lists.every((u) => u.hidden) || e.target.closest("#menubar")) return; close(false); if (e.target.closest("canvas, #rollWrap")) e.stopPropagation(); }, true); // beside an open menu a click only closes it
@@ -2094,10 +2110,10 @@ for (const n of proj.notes) nextId = Math.max(nextId, n.id + 1);
 if (blank && !broken) exampleNotes();
 if (!blank && !isExample()) first = false; // someone who already works here is not greeted
 if (!blank && first === false && !localStorageHas("toki-view")) full = true; // work from before there was a simple view
-setMode(full, false); showPanel(!$("panel").hidden); setTool("pen"); syncHeader(); syncUndo(); syncLoop(); $("emptyHint").hidden = proj.notes.length > 0;
+setPending(null); setMode(full, false); showPanel(!$("panel").hidden); setTool("pen"); syncHeader(); syncUndo(); syncLoop(); $("emptyHint").hidden = proj.notes.length > 0;
 layout(); { const { hi } = song(); $("rollWrap").scrollTop = (TOP - Math.max(hi, 72) - 6) * KEY_H; } draw();
-try { const c = localStorage.getItem("toki-coach"); if (first || /^(?!1111)[01]{4}$/.test(c || "")) coachDone = /^(?!1111)[01]{4}$/.test(c || "") ? [...c].map((x) => x === "1") : [false, false, false, false]; } catch (e) { /* no guide */ }
-if (coachDone && !canSing) { coachDone[2] = true; if (!coachDone.includes(false)) coachDone = null; } // nothing can be played here: that step is left out
+try { const c = localStorage.getItem("toki-coach"); const going = /^(?!1{4,5}$)[01]{4,5}$/.test(c || ""); if (first || going) coachDone = COACH.map((_, i) => going && c[i] === "1"); } catch (e) { /* no guide */ }
+if (coachDone && !canSing) { coachDone[2] = coachDone[4] = true; if (!coachDone.includes(false)) coachDone = null; } // nothing can be sung here: those steps are left out
 drawCoach();
 if (broken) status("저장된 작업을 읽지 못했습니다.", true);
 if (touchy) for (const e of document.querySelectorAll("[data-touch]")) e.textContent = e.dataset.touch;

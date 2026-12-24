@@ -82,7 +82,7 @@
 <div id="work"><div id="editor">
 <main id="rollBox"><div id="rollWrap" tabindex="0" role="application" aria-label="피아노롤" aria-describedby="rollHelp">
   <p id="rollHelp" class="sr">왼쪽, 오른쪽 화살표: 음표 선택. 위, 아래 화살표: 음높이. Shift와 왼쪽, 오른쪽 화살표: 길이. N: 음표 추가. Enter: 가사. P: 세부 속성. Delete: 삭제. Space: 재생. Page Up, Page Down: 한 마디 이동. 물음표: 단축키.</p>
-  <div id="emptyHint" hidden><b id="hintText">빈 칸을 드래그해 음표를 그리세요</b><span data-touch="음표를 한 번 더 누르면 가사를 적습니다">MIDI, UST, USTX 파일은 끌어다 놓으세요</span></div>
+  <div id="emptyHint" hidden><b id="hintText">빈 칸을 드래그해 음표를 그리세요</b><p><button class="chip" id="hintLyrics">가사로 만들기</button><button class="chip" id="hintOpen" title="USTX, UST, MIDI. 창에 끌어다 놓아도 열립니다">파일 열기</button></p></div>
   <canvas id="roll" aria-hidden="true"></canvas>
   <div id="spacer"></div>
   <input id="lyricBox" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" hidden aria-label="가사" aria-describedby="lyricInfo">
@@ -124,8 +124,8 @@
 <dialog id="welcome" aria-labelledby="welcomeTitle"><form method="dialog">
   <h2 id="welcomeTitle"><img src="logo.svg" alt="" width="36" height="36">토키 스튜디오</h2>
   <p>히나세 토키의 목소리로 노래를 만드는 편집기입니다.</p>
-  <p id="welcomeBad" class="badText" hidden>이 브라우저는 재생을 지원하지 않습니다. PC의 최신 Chrome이나 Edge에서 여세요. <button type="button" class="chip small" id="welcomeCopy">주소 복사</button></p>
-  <menu><button value="listen" id="welcomeGo" class="primary">예제 듣기</button><button value="lyrics">가사로 시작</button><button value="blank">새로 만들기</button><button value="open">파일 열기</button></menu>
+  <p id="welcomeBad" class="badText" hidden>이 브라우저는 재생을 지원하지 않습니다. PC의 최신 Chrome이나 Edge에서 여세요.</p>
+  <menu><button value="listen" id="welcomeGo" class="primary">예제 듣기</button><button type="button" id="welcomeCopy" class="primary" hidden>주소 복사</button><button value="lyrics">가사로 시작</button><button value="blank">새로 만들기</button><button value="open">파일 열기</button></menu>
   <p class="muted small"><span id="welcomeLoad"></span><span>작업은 이 브라우저에만 저장됩니다.</span>음성 라이선스: CC BY-NC-SA 4.0 (비상업, "Hinase Toki" 표기)</p>
 </form></dialog>
 
