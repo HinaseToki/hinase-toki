@@ -38,10 +38,12 @@ an expression panel) and sings with the `hinase-toki` engine. It shares no code 
 - A backing track can be loaded, lined up by hand or by itself, and mixed into the export.
 
 The voice, Toki 1.6 (574 MB; 370 MB where the page has been used with 1.5, whose other files it shares), is fetched once, from the first note written or the first play on, and kept in the browser.
-Listening takes 10 steps by default, exports 40; the pitch and the voice curves always take 10, not the voice's own 20
-(`VSTEPS`: the spectrum moves by 0.1 dB, where another take moves it by 3 to 4). The first song is planned while the
-largest file still downloads. Every phrase draws the same noise wherever it stands (the package draws it by the phrase's
-number), so a phrase put in front leaves the others as they were, and words sung twice alike are computed once. With a graphics card, the page times one graph on it and on the
+Listening takes 10 steps by default, exports 40; the pitch and the voice curves take 10 while listening (`VSTEPS`) and the
+voice's own 20 in an export. Over 48 phrases 10 steps move the pitch by 0.7 cents rms and 2.4 at the 99th percentile (another
+take: 6.5 and 26) and the level by 0.26 dB (2.2), but the worst phrase by 6.6 cents and 0.74 dB, so an export keeps 20. The
+first song is planned while the largest file still downloads. Every phrase draws the same noise wherever it stands (the
+package draws it by the phrase's number), so words sung twice alike are computed once, and in the manner `plain` a phrase put
+in front leaves the others as they were; the other manners set level and timing by the whole song, and may change them. With a graphics card, the page times one graph on it and on the
 processor, compares what they give, and keeps the card only where it is right and clearly faster. The project is
 saved in the browser (localStorage; the backing in IndexedDB) and nothing is uploaded. File > Open reads `.ustx`,
 `.ust`, `.mid`, `.toki.yaml` and `.txt` through the engine's own loaders, `.musicxml`, `.mxl` and `.xml` (MusicXML:
