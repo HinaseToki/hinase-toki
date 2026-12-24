@@ -1,0 +1,12 @@
+{
+  "name": "토키 스튜디오",
+  "short_name": "토키",
+  "description": "히나세 토키의 목소리로 노래를 만드는 편집기",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1b1b29",
+  "theme_color": "#1b1b29",
+  "icons": [{ "src": "logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

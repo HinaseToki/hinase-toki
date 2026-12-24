@@ -10,11 +10,11 @@ const SMALL = [
   "variance/toki_jadur1x_variance.languages.json", "variance/toki_jadur1x_variance.phonemes.json",
   "tension/dictionary-ja.txt", "tension/dsconfig.yaml", "tension/toki_jaten1_variance.languages.json", "tension/toki_jaten1_variance.phonemes.json",
 ];
-const GRAPHS = { // path -> bytes, the largest first (the order they are downloaded in)
+const GRAPHS = { // path -> bytes, in the order they are downloaded: half of it is the first, so the others come beside it as a sing needs them (the vocoder early: the trial of a graphics card asks for it)
   "acoustic/toki_jaten1_acoustic.self_ja_1.onnx": 286045502, "variance/toki_jadur1x_variance.self_ja_1.linguistic.onnx": 59973026,
-  "tension/toki_jaten1_variance.self_ja_1.linguistic.onnx": 59967115, "vocoder/vocoder.onnx": 56619116,
+  "vocoder/vocoder.onnx": 56619116, "variance/toki_jadur1x_variance.self_ja_1.dur.onnx": 13317479,
   "variance/toki_jadur1x_variance.self_ja_1.pitch.onnx": 51228652, "variance/toki_jadur1x_variance.self_ja_1.variance.onnx": 23670870,
-  "tension/toki_jaten1_variance.self_ja_1.variance.onnx": 23662736, "variance/toki_jadur1x_variance.self_ja_1.dur.onnx": 13317479,
+  "tension/toki_jaten1_variance.self_ja_1.linguistic.onnx": 59967115, "tension/toki_jaten1_variance.self_ja_1.variance.onnx": 23662736,
 };
 const TOTAL = Object.values(GRAPHS).reduce((a, b) => a + b, 0);
 const q = new URL(self.location.href).searchParams;
@@ -100,7 +100,7 @@ function prefetch(path) { // resolves once the graph is in the cache (null), or 
   return fetching.get(path);
 }
 let prefetching = null;
-function prefetchAll() { // three at a time, the largest first; without a cache each graph is fetched when it is opened instead
+function prefetchAll() { // three at a time; without a cache each graph is fetched when it is opened instead
   return (prefetching ||= (async () => {
     if (!(await openCache())) { prefetching = null; post({ type: "nocache" }); return; }
     const queue = Object.keys(GRAPHS);
@@ -166,8 +166,9 @@ function hold(key, outs, size) {
 // ---------------------------------------------------------------- the two calls the Python side makes of a graph
 const sessions = {};
 const create = (bytes, where) => ort.InferenceSession.create(bytes, { executionProviders: where === "gpu" ? ["webgpu", "wasm"] : ["wasm"] });
-async function session(path) {
-  if (sessions[path]) return sessions[path];
+const coming = {}; // a graph on its way: a sing that was cancelled while it waited leaves it to the next
+const session = (path) => sessions[path] || (coming[path] ||= openGraph(path).finally(() => delete coming[path]));
+async function openGraph(path) {
   const bytes = await graphBytes(path), where = placeOf(path);
   post({ type: "opening", n: Object.keys(sessions).length + 1, total: Object.keys(GRAPHS).length });
   try { sessions[path] = await create(bytes, where); } catch (e) { if (where !== "gpu") throw e; place(path, "cpu"); sessions[path] = await create(bytes, "cpu"); }
@@ -225,17 +226,21 @@ function judge(path, ms, feeds) { // a diffusion graph on the card, against the 
   const first = !tried.has(path); tried.add(path);
   if (first ? ms > likely * 3 + 3000 : ms > likely) { const s = sessions[path]; delete sessions[path]; s.release().catch(() => {}); place(path, "cpu"); } else if (!first) place(path, "gpu");
 }
-const tried = new Set();
+const tried = new Set(); let trialed = null, trialOver = false;
 const channel = new MessageChannel(), waiting = [];
 channel.port1.onmessage = () => waiting.shift()();
 const breathe = () => new Promise((r) => { waiting.push(r); channel.port2.postMessage(0); }); // lets the worker read its messages
 let job = null; // the sing under way: { id, cancelled, focus (s), runs (graphs really run since the last phrase) }
+async function orStop(p) { // what may take a download is given up when the sing is
+  const mine = job; if (!mine) return p;
+  const r = await Promise.race([p, mine.stopped]); if (mine.cancelled) throw new Error("CANCELLED"); return r;
+}
 
 const bridge = {
   async open(path) { // the names and shapes are remembered, so a graph whose every answer is known is never opened
     const key = `${REVISION}/${ORT_VERSION}/${path}`, known = await dbGet("io", key);
     if (known) return known;
-    const s = await session(path);
+    const s = await orStop(session(path));
     const io = { names: [...s.inputNames], meta: (s.inputMetadata || []).map((m) => ({ name: m.name, shape: (m.shape || []).map((d) => (typeof d === "number" ? d : -1)) })) };
     dbPut([["io", key, io]]);
     return io;
@@ -245,10 +250,10 @@ const bridge = {
     if (job && job.cancelled) throw new Error("CANCELLED");
     const find = async () => { key = await runKey(placeOf(path), path, names, dtypes, shapes, datas); return held.get(key) || (await dbGet("runs", key)); };
     let key, known = await find();
-    if (!known && gpu && !placed) { await trial(); if (placeOf(path) === "gpu") known = await find(); }
+    if (!known && gpu && !trialOver) { await orStop(trialed ||= trial().then(() => { trialOver = true; })); if (placeOf(path) === "gpu") known = await find(); }
     if (known) { const size = known.reduce((a, o) => a + o.data.byteLength, 0); hold(key, known, size); dbPut([["used", key, { at: Date.now(), size }]]); return known; }
-    let s = await session(path); const feeds = {};
-    if (job) { if (job.cancelled) throw new Error("CANCELLED"); job.runs++; }
+    let s = await orStop(session(path)); const feeds = {};
+    if (job) job.runs++;
     for (let i = 0; i < names.length; i++) {
       const A = T[dtypes[i]];
       const d = datas[i] instanceof A ? datas[i] : new A(datas[i].buffer, datas[i].byteOffset, datas[i].byteLength / A.BYTES_PER_ELEMENT);
@@ -303,7 +308,7 @@ class WebSession:
 
 import hinase_toki as toki
 from hinase_toki import _hn, _render, _rough, _score, _tone, perform
-from hinase_toki import plan as _plan
+from hinase_toki import plan as _plan, _voice as _voice_module
 from hinase_toki._score_io import romaji_to_kana
 from hinase_toki._text import SUNG, kana_phonemes
 def _stft32(y, frames):   # the engine's sliding_window_view makes a view too big for 32-bit wasm
@@ -317,10 +322,10 @@ _hn._stft = _rough._stft = _tone._stft = _stft32
 FT = 512 / 44100
 PAD = 0.3
 LANES = {"pitch": ("cents", "add"), "dynamics": ("dB", "add"), "breathiness": ("dB", "add"), "voicing": ("dB", "add"),
-         "gender": ("", "add"), "velocity": ("", "scale"), "expr": ("", "add"), "roughness": ("", "add")}
+         "gender": ("", "add"), "velocity": ("", "scale"), "expr": ("", "add"), "roughness": ("", "add"), "tension": ("logit", "add")}
+VSTEPS = 10  # steps of the pitch, breath, voicing and tension graphs while listening; an export takes the 20 the voice asks for. Measured over 48 phrases: 0.7 cents and 0.1 dB, where another take moves 6.5 and 0.7; the worst phrase moves 6.6 cents and 0.7 dB for a moment
 _voice = None
-CACHE = Path("/cache")
-os.makedirs("/cache", exist_ok=True); os.makedirs("/work", exist_ok=True)
+os.makedirs("/work", exist_ok=True)
 
 def voice():
     global _voice
@@ -335,10 +340,20 @@ class Job:
         self.reused, self.whispered = 0, []
 _job = None
 _make = _plan.make
+_kept = {}  # phrases as they were sung: all that goes into one -> (its plan, its audio), the last used at the end
+
+def _phrase_key(ns, beat, o, seed, start, lanes):
+    """All that a phrase is sung from. Where it stands in the song is no part of it: a curve is read off along it."""
+    said = [(n.lyric, n.midi, n.beats, sorted(n.expr.items()), n.phonemes, n.ph_len, n.written, sorted(n.auto)) for n in ns]
+    frames = sum(_score.frame_counts([PAD, *(n.beats * beat for n in ns), PAD]))   # as the phrase has them: a note shorter than one still gets one
+    at, near = start - PAD + np.arange(frames) * FT, []
+    for k, lane in sorted(lanes.items()):
+        v, on = lane.values(at)
+        if (v[on] != (1 if lane.mode == "scale" else 0)).any(): near.append((k, lane.mode, v.tobytes(), on.tobytes()))
+    return repr((said, beat, o, seed)), tuple(near)
 
 def _make_in_turn(engine, notes, tempo, o, seed, seeds, lanes):
-    """plan.make, phrase by phrase, each sung as soon as it is planned (Voice.render then finds them all in the cache:
-    the song is the same sample for sample)."""
+    """plan.make, phrase by phrase, each sung as soon as it is planned."""
     job = _job
     if job is None: return _make(engine, notes, tempo, o, seed, seeds, lanes)
     beat = 60 / tempo
@@ -353,7 +368,7 @@ def _make_in_turn(engine, notes, tempo, o, seed, seeds, lanes):
         take = next((job.takes[str(k)] for k in ids if str(k) in job.takes), None)  # a note put in front keeps the phrase's take
         nxt = segs[i + 1][0] * beat if i + 1 < len(segs) else None
         pp = _plan.PhrasePlan(i, start * beat, nxt, int(take) if take is not None else seeds.get(i, seed), None)
-        pp.ids = ids; pp.chosen = take is not None; out.phrases.append(pp)
+        pp.ids = ids; out.phrases.append(pp)
         told.append({"start": pp.start, "end": pp.start + sum(n.beats for n in ns) * beat, "first": ids[0] if ids else None, "take": pp.seed})
     bridge.segments(json.dumps(told))
     left = list(range(len(segs)))
@@ -362,25 +377,32 @@ def _make_in_turn(engine, notes, tempo, o, seed, seeds, lanes):
         i = min(left, key=lambda k: (told[k]["end"] <= here, k)); left.remove(i)
         pp = out.phrases[i]
         bridge.stage(i, "plan")
-        pp._plan = _plan._voice_for(engine, pp, out).plan_phrase(segs[i][1], beat, o)
-        pp._durs = list(pp._plan.durs)
-        bridge.stage(i, "sing")
-        f = CACHE / f"{_plan.phrase_key(engine, pp, out)}.npy"
-        if f.exists():
-            wav = np.load(f)
+        key = _phrase_key(segs[i][1], beat, o, pp.seed, pp.start, lanes)
+        if key in _kept: pp._plan, wav = _kept.pop(key)
         else:
-            wav = np.asarray(_plan._voice_for(engine, pp, out).voice_phrase(pp._plan, o).wav, np.float32)
-            np.save(f, wav)
+            v = _plan._voice_for(engine, pp, out)
+            pp._plan = v.plan_phrase(segs[i][1], beat, o)
+            bridge.stage(i, "sing")
+            wav = np.asarray(v.voice_phrase(pp._plan, o).wav, np.float32)
+        _kept[key] = pp._plan, wav; pp.wav = wav
         if not bridge.fresh(): job.reused += 1
         part = np.zeros(len(wav), np.float32)  # as Voice.render places it, from the phrase's own start
         _render.place(part, wav, PAD, pp.next_start - pp.start + PAD if pp.next_start is not None else None)
         bridge.phrase(json.dumps(_told(pp, job)), to_js(part))
+    while len(_kept) > max(80, 2 * len(segs)): del _kept[next(iter(_kept))]
     return out
+
+def _whole(plan):
+    """The song from its phrases, as Voice.render puts it together: (audio, what the ceiling turned it down by)."""
+    mix = np.zeros(int((plan.length + 2) * 44100), np.float32)
+    for p in plan.phrases: _render.place(mix, p.wav, p.start, p.next_start)
+    gain = _score.ceiling_gain(mix, any(_voice_module._styled(p._plan.notes) for p in plan.phrases))
+    return mix * gain, gain
 _plan.make = _make_in_turn
 _voice_was = _plan._voice_for
 def _voice_for(engine, p, plan):
     v = _voice_was(engine, p, plan)
-    if getattr(p, "chosen", False): v.phrase = 1
+    v.phrase = 1  # the package draws a phrase's noise by its number: one put in front would have every other sung again, and differently
     return v
 _plan._voice_for = _voice_for
 
@@ -415,6 +437,21 @@ def sung_lyric(lyric):
         kana = romaji_to_kana(re.sub("[lL]", "r", m[1])); return t if kana.isascii() else kana + m[2]
     return t
 
+def _bent(points, places):
+    """Points joined by straight lines, with one more wherever a line passes a tempo change: straight in beats is not
+    straight in seconds there."""
+    out = []
+    for (a, v), (b, w) in zip(points, points[1:]): out += [(a, v), *((x, v + (w - v) * (x - a) / (b - a)) for x in places if a < x < b)]
+    return out + list(points[-1:])
+
+def _beat_at(tmap, t):
+    """Score.time_at run backwards."""
+    s, (b0, bpm) = 0.0, tmap[0]
+    for b1, nxt in tmap[1:]:
+        if t < s + (b1 - b0) * 60 / bpm: break
+        s += (b1 - b0) * 60 / bpm; b0, bpm = b1, nxt
+    return b0 + (t - s) * bpm / 60
+
 def to_score(project, lead=True, bare=False):
     """The editor's notes (start and length in beats, any order) as the engine's score: a line of notes and rests.
     Where two notes overlap, the earlier one ends where the later starts (as OpenUtau's pen does); a note left with
@@ -442,12 +479,14 @@ def to_score(project, lead=True, bare=False):
             notes.append(toki.Note(lyric, int(n["tone"]), size, phonemes=n.get("phonemes") or None, ph_len=n.get("ph_len") or None, **expr)); ids.append(n["id"])
         at = start + size
     notes.append(toki.Note.rest(1)); ids.append(None)
-    score = toki.Score(notes, tempo=tempo)
+    more = [(float(b), float(v)) for b, v in project.get("tempos") or []]; first = LEAD if lead else 0.0   # its changes, moved with the notes
+    score = toki.Score(notes, tempo=[(0.0, tempo), *((b + first, v) for b, v in more)] if more else tempo)
     lead_s = LEAD * 60 / tempo if lead else 0.0
     for lane, points in ({} if bare else project.get("curves") or {}).items():
         if points and lane in LANES:
             unit, mode = LANES[lane]
-            score.curves[lane] = toki.Curve([(lead_s + b * 60 / tempo, v) for b, v in points], unit=unit, mode=mode)
+            when = [(score.time_at(b + first), v) for b, v in _bent(points, [b for b, _ in more])] if more else [(lead_s + b * 60 / tempo, v) for b, v in points]
+            score.curves[lane] = toki.Curve(when, unit=unit, mode=mode)
     return score, ids, dropped, lead_s
 
 def _first_notes(score):
@@ -466,15 +505,12 @@ def from_score(score):
         score.tempo = 120.0; lost.append("템포 정보 없음(120 BPM으로 설정)")
     tmap = score.tempo_map
     tempo = float(tmap[0][1]); several = len(tmap) > 1
-    if several: lost.append(f"템포 변화 {len(tmap) - 1}곳({tempo:g} BPM 하나로 변환, 마디선이 어긋날 수 있음)")
-    place = lambda b: round(score.time_at(b) * tempo / 60, 6) if several else b
     read = _voice._engine.dict if _voice is not None else None
     notes, at, breaths = [], 0.0, 0
     for n in score:
         if n.lyric == "AP": breaths += 1
         elif n.midi is not None and n.lyric not in ("", "SP"):
-            a, b = place(at), place(at + n.beats)
-            note = {"start": a, "len": b - a if several else n.beats, "tone": int(n.midi), "lyric": n.lyric}
+            note = {"start": at, "len": n.beats, "tone": int(n.midi), "lyric": n.lyric}
             if n.phonemes:
                 same = False
                 try: same = read is not None and list(n.phonemes) == kana_phonemes(read, n.lyric)
@@ -487,17 +523,18 @@ def from_score(score):
     curves, other = {}, []
     for lane, c in score.curves.items():
         if lane in LANES and c.mode == LANES[lane][1] and c.unit in (LANES[lane][0], ""):
-            curves[lane] = {"points": [[t * tempo / 60, v] for t, v in c.points], "interp": c.interp}
+            points = _bent(c.points, [score.time_at(b) for b, _ in tmap[1:]]) if several and c.interp == "linear" else c.points
+            curves[lane] = {"points": [[_beat_at(tmap, t) if several else t * tempo / 60, v] for t, v in points], "interp": c.interp}
         else: other.append(lane)
     takes = []
     if score.phrase_seeds:
         first = _first_notes(score)
         takes = [[first[i], s] for i, s in score.phrase_seeds.items() if 0 <= i < len(first)]
-    sigs = score.meta.get("time_signatures") or []
-    if len(sigs) > 1: lost.append(f"박자 변화 {len(sigs) - 1}곳")
+    sigs = sorted([int(x) for x in s] for s in score.meta.get("time_signatures") or [])
     if breaths: lost.append(f"숨 음표 {breaths}개")
     if other: lost.append("지원하지 않는 곡선 " + ", ".join(other))
-    return {"tempo": tempo, "notes": notes, "curves": curves, "takes": takes, "sig": [int(sigs[0][1]), int(sigs[0][2])] if sigs else None, "lost": lost}
+    return {"tempo": tempo, "notes": notes, "curves": curves, "takes": takes, "sig": sigs[0][1:] if sigs else None, "lost": lost,
+            "tempos": [[float(b), float(v)] for b, v in tmap[1:]], "sigs": sigs[1:]}
 
 def _reading(lyric):
     """The phonemes of a lyric, or None where it cannot be sung."""
@@ -526,31 +563,30 @@ def sing(text):
     if auto and (score.curves or any(n.expr for n in score)):  # one drawn curve must not switch the whole song's manner off
         manner, _ = perform.choose(to_score(project, bare=True)[0])
         feel = manner if manner == "plain" else f"{manner}:{perform.AUTO_STRENGTH:g}"
-    options = toki.SingOptions(steps=max(4, min(int(project.get("steps") or 40), 40)), vibrato=None if project.get("vibrato", True) else False)
+    steps = max(4, min(int(project.get("steps") or 40), 40))
+    options = toki.SingOptions(steps=steps, vsteps=VSTEPS if steps < 40 else 20, vibrato=None if project.get("vibrato", True) else False)
     _job = Job([i for i in ids if i is not None], project.get("takes") or {}, score.curves.get("pitch"))
     try:
         rules = True if project.get("whisper", True) else {"devoice": False}
         if not project.get("vibrato", True): feel = {"feel": feel, "elements": {"vibrato": 0.0}}  # the manner's vibrato too, not only the voice's own
-        mine = [{k: n.expr[k] for k in ("dyn", "br", "tilt") if k in n.expr} for n in score]  # a note's own dB add to what the manner gives it; the package puts them in its place
+        mine = [{k: n.expr[k] for k in ("dyn", "br", "tilt", "ten") if k in n.expr} for n in score]  # a note's own values add to what the manner gives it; the package puts them in its place
         done = None
         if any(mine):
             done = v.perform(score._with([n.replace(**dict.fromkeys(e)) if e else n for n, e in zip(score, mine)]), feel)
-            most = {"dyn": 12.0, "br": 24.0, "tilt": 12.0}
+            most = {"dyn": 12.0, "br": 24.0, "tilt": 12.0, "ten": 12.0}
             score, feel = done.score._with([n.replace(**{k: max(-24.0, min(n.expr.get(k, 0.0) + x, most[k])) for k, x in e.items()}) if e else n for n, e in zip(done.score, mine)]), "plain"
         plan = v.plan(score, feel=feel, options=options, rules=rules)
         if done is not None: plan.performance = done
-        song = v.render(plan, cache=CACHE)
+        audio, gain = _whole(plan)
         done = _job
     except toki.errors.ScoreError as e:
         m = re.search(r"note (\\d+)", str(e)); i = int(m.group(1)) if m else -1
         return json.dumps({"error": str(e), "notes": [ids[i]] if 0 <= i < len(ids) and ids[i] is not None else [], "dropped": dropped}), None
     finally:
         _job = None
-    files = sorted(CACHE.glob("*"), key=lambda f: f.stat().st_mtime)  # the cache is memory here, not disk: keep it small
-    for f in files[:-max(80, 2 * len(plan.phrases))]: f.unlink(missing_ok=True)
     line = plan.performance.line if getattr(plan, "performance", None) is not None else ""
-    return json.dumps({"line": line, "auto": auto, "reused": done.reused, "whispered": done.whispered, "gain": float(song.gain), "sr": song.sample_rate,
-                       "lead": lead, "tempo": float(project["tempo"]), "dropped": dropped}), to_js(song.audio.astype(np.float32))
+    return json.dumps({"line": line, "auto": auto, "reused": done.reused, "whispered": done.whispered, "gain": float(gain), "sr": 44100,
+                       "lead": lead, "tempo": float(project["tempo"]), "dropped": dropped}), to_js(audio.astype(np.float32))
 
 import yaml
 from hinase_toki import _ust, _ustx, _score_io, _text
@@ -594,14 +630,18 @@ def _spelled(ph):
         out += back[tuple(ph[i:i + n])]; i += n
     return out if kana_phonemes(_ustx._dictionary(), out) == list(ph) else None
 
-def _tidy_ustx(data):
-    """A .ustx as the package's loader reads it right; how many notes had to go; and what the editor cannot keep."""
+def _tidy_ustx(data, pick=None):
+    """A .ustx as the package's loader reads it right; how many notes had to go; what the editor cannot keep; its tracks and the one taken."""
     raw = yaml.load(data.decode("utf-8-sig"), _Yaml12) or {}
     line, gone, lost, last, odd, known = [], 0, [], None, 0, _ustx._phoneme_set()
     parts = [(int(p.get("track_no", 0)), p) for p in raw.get("voice_parts") or []]
-    sung = min((k for k, p in parts if p.get("notes")), default=0)   # the first track with notes: the one above it may hold only the backing
-    other = sum(len(p.get("notes") or []) for k, p in parts if k != sung)
-    if other: lost.append(f"다른 트랙의 음표 {other}개")
+    tracks, about = [], raw.get("tracks") or []   # a track above may hold only the backing
+    for k in sorted({k for k, p in parts if p.get("notes")}):
+        mine = [p for j, p in parts if j == k and p.get("notes")]; ns = [n for p in mine for n in p["notes"]]; tones = [int(n.get("tone", 60)) for n in ns]
+        head = about[k] if 0 <= k < len(about) and isinstance(about[k], dict) else {}
+        tracks.append({"id": k, "name": head.get("track_name") or mine[0].get("name") or f"트랙 {k + 1}", "notes": len(ns), "low": min(tones), "high": max(tones), "words": 0})
+    sung = _choose(tracks) if tracks else 0
+    if pick in [t["id"] for t in tracks]: sung = pick
     raw["voice_parts"] = parts = [{**p, "track_no": 0} for k, p in parts if k == sung]
     if raw.get("wave_parts"): lost.append("오디오 트랙")
     if not raw.get("time_signatures") and raw.get("beat_per_bar"): raw["time_signatures"] = [{"bar_position": 0, "beat_per_bar": raw["beat_per_bar"], "beat_unit": raw.get("beat_unit") or 4}]   # as an older OpenUtau writes it
@@ -617,7 +657,7 @@ def _tidy_ustx(data):
     for i, (at, part, n) in enumerate(line):
         if i + 1 < len(line): n["duration"] = min(int(n["duration"]), line[i + 1][0] - at)
         if int(n["duration"]) <= 0: part["notes"] = [x for x in part["notes"] if x is not n]; gone += 1; continue
-        text = str(n.get("lyric", "a")).strip(); m = re.fullmatch(r"([^\\[\\]]*)\\[([^\\]]*)\\]", text)
+        text = str(n["lyric"] if isinstance(n.get("lyric"), (str, int, float)) else "a").strip(); m = re.fullmatch(r"([^\\[\\]]*)\\[([^\\]]*)\\]", text)
         hint = m[2].split() if m else []
         lyric = _alias((m[1].strip() if m else text) or "a")
         over = n.get("phoneme_overrides") or []; new = {int(o["index"]): str(o["phoneme"]).split("/")[-1] for o in over if o.get("phoneme")}
@@ -640,7 +680,7 @@ def _tidy_ustx(data):
         ph = [new.get(k, p) for k, p in enumerate(ph)] or [new[k] for k in sorted(new)]
         n["phoneme_overrides"] += [{"index": k, "phoneme": p} for k, p in enumerate(ph)]
     if odd: lost.append(f"다른 음원의 음소 {odd}개")
-    return yaml.safe_dump(raw, allow_unicode=True, sort_keys=False).encode(), gone, lost
+    return yaml.safe_dump(raw, allow_unicode=True, sort_keys=False).encode(), gone, lost, tracks, sung
 
 def _pairs(events):
     """One pitch's notes {start: end} from its (tick, whether it is struck): each note_off ends the strike that has sounded
@@ -659,12 +699,27 @@ def _pairs(events):
     starts = sorted(notes)
     return {a: min([notes[a], *starts[k + 1:k + 2]]) for k, a in enumerate(starts) if notes[a] > a}
 
+def _apart(mid):
+    """A type-0 file holds every instrument on one track: a track for each channel instead, in place. True if it was done."""
+    if mid.type != 0 or len(mid.tracks) != 1: return False
+    import mido
+    at, rows, first = 0, {}, []
+    for m in mid.tracks[0]:
+        at += m.time; (rows.setdefault(m.channel, []) if hasattr(m, "channel") else first).append((at, m))
+    sung = [c for c in rows if any(m.type == "note_on" and m.velocity for _, m in rows[c])]
+    if len(sung) < 2 or any(m.type == "control_change" and m.control == 100 and m.value == 6 for r in rows.values() for _, m in r): return False   # MPE: one instrument spread over the channels
+    mid.tracks[:] = []; mid.type = 1
+    for row in [first, *(rows[c] for c in sorted(sung))]:
+        at, track = 0, mido.MidiTrack(); mid.tracks.append(track)
+        for t, m in row: track.append(m.copy(time=t - at)); at = t
+    return True
+
 def _tidy_mid(path):
     """A pitch struck again before its note_off (legato on one pitch), which the package loses or cuts to a sliver: the
     file is written anew with the first note ending there, and only when it has such notes."""
     import io, mido
     try:
-        mid, found = mido.MidiFile(path), False
+        mid = mido.MidiFile(path); found = _apart(mid)
         for track in mid.tracks:
             at, struck, mixed = 0, {}, _score_io._mixed(track)
             for m in track:
@@ -688,41 +743,288 @@ def _tidy_mid(path):
         if found: out = io.BytesIO(); mid.save(file=out); Path(path).write_bytes(out.getvalue())
     except Exception: pass   # the package says what is wrong with the file
 
-def _midi_sig(path, lost):
-    """The time signature of a MIDI file, which the package does not read."""
+def _midi_sigs(path, lost):
+    """The time signatures of a MIDI file, [[bar, n, d], ...], which the package does not read. One that comes before the
+    bar is full makes that bar a short one, so that the bar lines after it stand where the file has them."""
     import mido
-    sigs, end = [], 0
-    for track in mido.MidiFile(path).tracks:
+    mid, sigs = mido.MidiFile(path), {}
+    for track in mid.tracks:
         at = 0
         for m in track:
             at += m.time
-            if m.type == "time_signature": sigs.append((at, m.numerator, m.denominator))
-        end = max(end, at)
-    sigs.sort(key=lambda s: s[0])
-    changes = sum(a[1:] != b[1:] for a, b in zip(sigs, sigs[1:]))
-    if changes: lost.append(f"박자 변화 {changes}곳")
-    long = {}   # the one most of the song is in: a pickup bar often has one of its own
-    for a, b in zip(sigs, sigs[1:] + [(end,)]): long[a[1:]] = long.get(a[1:], 0) + b[0] - a[0]
-    return list(max(long, key=long.get)) if long else None
+            if m.type == "time_signature": sigs[at] = (m.numerator, m.denominator)
+    if not sigs: return []
+    out, at, late = [[0, *sigs.pop(0, (4, 4))]], 0, 0   # at: the tick of the last one
+    for tick, sig in sorted(sigs.items()):
+        if list(sig) == out[-1][1:] and (tick - at) % (mid.ticks_per_beat * 4 * sig[0] / sig[1]) < 1e-6: continue   # said again
+        bar, n, d = out[-1]; long = mid.ticks_per_beat * 4 * n / d; full = int((tick - at) / long + 1e-6); left = tick - at - full * long
+        if left > 1e-6 * long:
+            whole = left / (4 * mid.ticks_per_beat); unit = next((u for u in (d, 1, 2, 4, 8, 16, 32) if abs(whole * u - round(whole * u)) < 1e-6 and whole * u < 32.5), 0)
+            short = [bar + full, round(whole * unit), unit]
+            if not unit: late += 1; tick = at + (full + 1) * long
+            elif full: out.append(short)
+            else: out[-1] = short
+            full += 1
+        if out[-1][0] == bar + full: out[-1][1:] = sig
+        else: out.append([bar + full, *sig])
+        at = tick
+    if late: lost.append(f"마디 중간의 박자 변경 {late}곳(다음 마디로 옮김)")
+    return out
 
-def _midi_lost(path):
-    """The tracks of a MIDI file left out, and which one was taken (the package takes the likeliest melody)."""
-    tracks = [t for t in _score_io.midi_tracks(path) if not t["drums"]]
-    if len(tracks) < 2: return []
-    best = max(tracks, key=lambda t: (t["score"], -t["index"]))
-    return [f"다른 트랙 {len(tracks) - 1}개(" + (f"'{best['name']}'" if best["name"] else f"{best['index'] + 1}번") + " 트랙만 열었습니다)"]
+GM = "피아노 실로폰·종 오르간 기타 베이스 현악기 합주·합창 금관악기 목관악기 피리 신스_리드 신스_패드 신스_효과 민속악기 타악기 효과음".split()   # the sixteen families of instruments, eight programs each
+def _midi_tracks(path):
+    """The tracks of a MIDI file that hold notes; the package says how likely each is the melody."""
+    import mido
+    out, mid = [], mido.MidiFile(path)
+    for t in _score_io.midi_tracks(path):
+        ms = mid.tracks[t["index"]]; kind = next((m.program // 8 for m in ms if m.type == "program_change" and m.channel != 9), None); low = t["name"].lower()
+        out.append({"id": t["index"], "name": t["name"] or (GM[kind].replace("_", " ") if kind is not None else f"트랙 {t['index'] + 1}"), "notes": t["notes"], "low": t["low"], "high": t["high"], "words": t["words"], "score": t["score"],
+            "solo": t["solo"], "mid": sorted(m.note for m in ms if m.type == "note_on" and m.velocity)[(t["notes"] - 1) // 2], "not": t["drums"] or kind == 4 or kind == 14 or any(k in low for k in ("bass", "ベース", "베이스", "drum", "ドラム", "드럼"))})
+    return [t for t in out if not t["not"]] or out
 
-def load(name, data):
-    data, low, gone, lost = bytes(data.to_py()), name.lower(), 0, []
-    path = "/work/in.toki.yaml" if low.endswith((".yaml", ".yml")) else "/work/" + re.sub(r"[^A-Za-z0-9._-]", "_", name)
-    if low.endswith(".ustx"): data, gone, lost = _tidy_ustx(data)
+# ---- files with several tracks, and MusicXML
+def _choose(tracks):
+    """Marks the tracks that can be the sung melody (can), and gives the likeliest. Words on some of them settle it: those are sung."""
+    most = max((t["notes"] for t in tracks), default=0)
+    for t in tracks: t["can"] = not t.pop("not", False) and t.pop("solo", 1) >= 0.6 and t.pop("mid", 60) >= 45 and t["notes"] >= min(16, max(3, most / 10))
+    worded = [t for t in tracks if t["can"] and t["words"] >= t["notes"] / 3]
+    if worded:
+        for t in tracks: t["can"] = t in worded
+    able = [t for t in tracks if t["can"]] or tracks
+    best = max(able, key=lambda t: t.get("score", 0)); best["can"] = True   # of equals the first
+    for t in tracks: t.pop("score", None); t["name"] = " ".join(str(t["name"]).split())[:60]
+    return best["id"]
+
+XML_MAX = 60_000_000   # bytes, unpacked
+XML_SKIP = {"print", "defaults", "credit", "identification", "beam", "stem", "harmony", "figured-bass", "appearance", "part-name-display", "technical", "ornaments", "slur"}
+XML_UNITS = {"whole": 4, "half": 2, "quarter": 1, "eighth": 0.5, "16th": 0.25}
+
+def _xml(data):
+    """An XML file as a tree. It comes from a stranger: entities of its own, endless nesting and endless size are refused."""
+    from xml.etree.ElementTree import TreeBuilder
+    from xml.parsers import expat
+    tree, p, at, off = TreeBuilder(), expat.ParserCreate(), 0, 0   # at: how deep; off: from that depth on nothing is kept
+    def refuse(*_): raise ValueError("허용되지 않는 XML입니다")
+    def start(tag, attrs):
+        nonlocal at, off
+        at += 1
+        if at > 60: refuse()
+        if not off and tag in XML_SKIP: off = at
+        if not off: tree.start(tag, attrs)
+    def end(tag):
+        nonlocal at, off
+        if not off: tree.end(tag)
+        elif off == at: off = 0
+        at -= 1
+    if len(data) > XML_MAX: raise ValueError("파일이 너무 큽니다")
+    p.buffer_text = True; p.EntityDeclHandler = refuse
+    p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler = start, end, lambda s: None if off else tree.data(s)
+    p.Parse(data, True)
+    return tree.close()
+
+def _mxl(data):
+    """The score inside a compressed .mxl."""
+    import io, zipfile
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        def read(n):
+            with z.open(n) as f: got = f.read(XML_MAX + 1)   # what is unpacked counts, not what the file says of itself
+            if len(got) > XML_MAX: raise ValueError("압축을 푼 파일이 너무 큽니다")
+            return got
+        names, main = z.namelist(), None
+        if "META-INF/container.xml" in names: main = next((r.get("full-path") for r in _xml(read("META-INF/container.xml")).iter("rootfile") if r.get("full-path") in names), None)
+        main = main or next((n for n in names if n.lower().endswith((".musicxml", ".xml")) and not n.startswith("META-INF")), None)
+        if not main: raise ValueError("압축 파일 안에 악보가 없습니다")
+        return read(main)
+
+def _num(e, tag, default=0):
+    """A number inside an element, as an exact fraction."""
+    from fractions import Fraction
+    try: x = float(e.findtext(tag) or "x")
+    except ValueError: return Fraction(default)
+    return Fraction(x).limit_denominator(100000) if abs(x) < 1e7 else Fraction(default)
+
+def _xml_measure(m, now, said):
+    """One measure of one part: its notes, how long it is, tempos, metre and signs. now: what holds on from measure to measure; said: what is left out, counted."""
+    out = {"notes": [], "long": 0, "tempo": [], "sig": None, "signs": set(), "ending": set(), "back": 0}
+    at = last = 0
+    def signs(e):   # where to go on: said by <sound>, or only written
+        for s in e.iter("sound"): out["signs"] |= {k for k in ("dacapo", "dalsegno", "tocoda", "fine", "segno", "coda") if s.get(k) and s.get(k) != "no"}
+        if e.tag == "sound" or any(True for _ in e.iter("sound")) and out["signs"]: return
+        out["signs"] |= {k for k in ("segno", "coda") if e.find(f".//{k}") is not None}
+        for w in e.iter("words"):
+            t = (w.text or "").strip().lower()
+            for k, r in (("tocoda", r"to\\s*coda"), ("dacapo", r"d\\.\\s*c\\.|da capo"), ("dalsegno", r"d\\.\\s*s\\.|dal segno"), ("fine", r"fine\\.?$")):
+                if re.match(r, t): out["signs"].add(k)
+    for e in m:
+        if e.tag == "attributes":
+            now["div"] = max(_num(e, "divisions", now["div"]), 0) or now["div"]
+            for t in e.findall("transpose"): now["shift"][t.get("number")] = int(_num(t, "chromatic")) + 12 * int(_num(t, "octave-change"))
+            t = e.find("time")
+            if t is not None and t.findtext("beats") and t.findtext("beat-type"):
+                n = sum(int(x) for x in re.findall(r"\\d{1,3}", t.findtext("beats"))); d = int(_num(t, "beat-type"))
+                if n > 0 and d > 0: out["sig"] = (n, d)
+            if e.find(".//measure-repeat") is not None: said["마디 반복 기호"] = said.get("마디 반복 기호", 0) + 1
+        elif e.tag == "note":
+            size = max(_num(e, "duration"), 0) / now["div"]
+            chord = e.find("chord") is not None; start = last if chord else at
+            if e.find("grace") is not None or e.find("cue") is not None: said["꾸밈음"] = said.get("꾸밈음", 0) + (e.find("rest") is None and not chord)
+            elif e.find("pitch") is not None and size > 0:
+                p = e.find("pitch"); step = (p.findtext("step") or "").strip().upper()
+                if step in ("C", "D", "E", "F", "G", "A", "B"):
+                    shift = now["shift"].get(e.findtext("staff"), now["shift"].get(None, 0))
+                    tone = 12 * (int(_num(p, "octave", 4)) + 1) + {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}[step] + round(_num(p, "alter")) + shift
+                    tie = {t.get("type") for t in [*e.findall("tie"), *e.findall("notations/tied")]}; words = {}
+                    for l in e.findall("lyric"):
+                        text = "".join(t.text or "" for t in l.findall("text")); k = re.search(r"(\\d{1,3})\\D*$", l.get("number") or "1")
+                        if text.strip(): words.setdefault(int(k[1]) if k else 1, text)
+                    out["notes"].append({"at": start, "len": size, "tone": tone, "voice": (e.findtext("voice") or "1").strip(), "open": "start" if "start" in tie else "let-ring" in tie, "held": "stop" in tie, "words": words, "chord": chord})
+            if e.find("grace") is None and not chord: last = at; at += size
+        elif e.tag == "backup": at = max(0, at - _num(e, "duration") / now["div"])
+        elif e.tag == "forward": at += max(_num(e, "duration"), 0) / now["div"]
+        elif e.tag in ("direction", "sound"):
+            signs(e); bpm = next((float(s.get("tempo")) for s in e.iter("sound") if re.fullmatch(r"\\d{1,4}(\\.\\d+)?", s.get("tempo") or "")), 0)
+            t = e.find(".//metronome")
+            if not bpm and t is not None:
+                n = re.search(r"\\d{1,4}(\\.\\d+)?", t.findtext("per-minute") or ""); unit = XML_UNITS.get(t.findtext("beat-unit"), 0)
+                if n: bpm = float(n[0]) * unit * (1.5 if t.find("beat-unit-dot") is not None else 1)
+            if 10 <= bpm <= 1000: out["tempo"].append((at, bpm))
+            if e.find(".//dynamics") is not None or e.find(".//wedge") is not None: said["셈여림"] = 1
+        elif e.tag == "barline":
+            signs(e); r, n = e.find("repeat"), e.find("ending")
+            if r is not None and r.get("direction") == "forward": out["signs"].add("forward")
+            elif r is not None: out["back"] = max(2, min(9, int(r.get("times")) if re.fullmatch(r"\\d{1,3}", r.get("times") or "") else 2))
+            if n is not None:
+                if n.get("type") == "start": now["ending"] = {int(x) for x in re.findall(r"\\d{1,2}", n.get("number") or "")} or {1}
+                out["ending"] = now["ending"]
+                if n.get("type") != "start": now["ending"] = set()
+        out["long"] = max(out["long"], at)
+    out["ending"] = out["ending"] or now["ending"]
+    return out
+
+def _played(bars):
+    """The measures in the order they are played, each with how many times it has been reached: repeats, first and second endings, D.C., D.S., coda and fine."""
+    find = lambda k, a=0: next((i for i in range(a, len(bars)) if k in bars[i]["signs"]), None)
+    codas = [i for i, b in enumerate(bars) if "coda" in b["signs"]]
+    if len(codas) > 1 and find("tocoda") is None: bars[codas[0]]["signs"] ^= {"coda", "tocoda"}   # two signs and no word: from the first to the last
+    out, seen, i, start, turn, jumped = [], {}, 0, 0, 1, False
+    while i < len(bars) and len(out) < 5000:
+        b = bars[i]; group = i
+        if i != start and ("forward" in b["signs"] or i and bars[i - 1]["ending"] and not b["ending"]): start, turn = i, 1
+        while b["ending"] and group + 1 < len(bars) and bars[group + 1]["ending"]: group += 1
+        ends = max((x for k in range(i, group + 1) for x in bars[k]["ending"]), default=0)
+        lone = 1 in b["ending"] and bars[group]["back"] and all(bars[k]["ending"] == b["ending"] for k in range(i, group + 1)); turns = max(bars[group]["back"], ends + 1) if lone else ends   # only the first ending has its bracket: the last time goes past it
+        if b["ending"] and (now := turns if jumped else turn) not in b["ending"] and not (ends < now and ends in b["ending"] and not (lone and now >= turns)): i += 1; continue
+        seen[i] = seen.get(i, 0) + 1; out.append((i, seen[i] if jumped else max(turn, seen[i])))
+        if b["back"] and not jumped:
+            if turn < max(b["back"], turns): turn += 1; i = start; continue
+            if not (i + 1 < len(bars) and bars[i + 1]["ending"]): start, turn = i + 1, 1
+        if jumped and "fine" in b["signs"]: break
+        if jumped and "tocoda" in b["signs"] and find("coda", i + 1) is not None: i = find("coda", i + 1); continue
+        to = 0 if "dacapo" in b["signs"] else find("segno") if "dalsegno" in b["signs"] else None
+        if to is not None and not jumped: jumped, i = True, to; continue
+        i += 1
+    return out
+
+def _xml_word(text):
+    """The words of one note: no verse number, no punctuation, romaji as kana."""
+    import unicodedata
+    t = re.sub(r"^\\s*\\d+\\s*[.)]", "", unicodedata.normalize("NFKC", text)); t = re.sub(r"[\\s\\-_,.!?;:'\\"’‘“”、。「」『』・…♪()]+", "", t)
+    return romaji_to_kana(re.sub("[lL]", "r", t)) if t.isascii() else t
+
+def _from_xml(data, pick):
+    """A MusicXML score: one voice of one part as a Score, the voices there are, the one taken, and what is left out."""
+    from fractions import Fraction
+    from xml.etree.ElementTree import Element
+    root = _xml(_mxl(data) if data[:2] == b"PK" else data)
+    names = {p.get("id"): p.findtext("part-name") or p.findtext("part-abbreviation") or "" for p in root.iter("score-part")}
+    if root.tag == "score-partwise": parts = {p.get("id"): p.findall("measure") for p in root.findall("part")}
+    elif root.tag == "score-timewise":
+        rows = root.findall("measure"); parts = {p.get("id"): [] for m in rows for p in m.findall("part")}
+        for m in rows:
+            for k, line in parts.items():
+                e = Element("measure", m.attrib); e.extend([x for p in m.findall("part") if p.get("id") == k for x in p]); line.append(e)
+    else: raise ValueError("MusicXML 악보가 아닙니다")
+    said, read = {}, {}
+    for k, line in parts.items():
+        now = {"div": Fraction(1), "shift": {}, "ending": set()}; said[k] = {}; read[k] = [_xml_measure(m, now, said[k]) for m in line]
+    bars, sig, bpm = [], None, None   # what all parts say of a measure together
+    for i in range(max(map(len, read.values()), default=0)):
+        here = [r[i] for r in read.values() if i < len(r)]; sig = next((h["sig"] for h in here if h["sig"]), sig); full = Fraction(4 * (sig or (4, 4))[0], (sig or (4, 4))[1])
+        tempo = sorted({a: x for h in reversed(here) for a, x in h["tempo"]}.items()); bars.append({"long": max(h["long"] for h in here) or full, "full": full, "sig": sig, "bpm": bpm, "tempo": tempo,
+            "signs": set().union(*(h["signs"] for h in here)), "ending": set().union(*(h["ending"] for h in here)), "back": max(h["back"] for h in here)})
+        if tempo: bpm = tempo[-1][1]
+    tracks, keys = [], []
+    for k, line in read.items():
+        voices = {}
+        for m in line:
+            for n in m["notes"]: voices.setdefault(n["voice"], []).append(n)
+        for j, (v, ns) in enumerate(voices.items()):
+            tones = sorted(n["tone"] for n in ns); keys.append((k, v))
+            tracks.append({"id": len(tracks), "name": (names.get(k) or f"파트 {list(read).index(k) + 1}") + (f" {j + 1}성부" if len(voices) > 1 else ""), "notes": sum(not n["chord"] and not n["held"] for n in ns), "low": tones[0], "high": tones[-1],
+                "words": sum(bool(n["words"]) for n in ns), "solo": 1 - sum(n["chord"] for n in ns) / len(ns), "mid": tones[len(tones) // 2]})
+    if not tracks: raise ValueError("음표가 없는 악보입니다")
+    best = _choose(tracks); best = pick if pick in range(len(tracks)) else best; part, voice = keys[best]; own = any(n["words"] for m in read[part] for n in m["notes"] if n["voice"] == voice)
+    line, tempos, sigs, used, had = [], [], [], set(), set(); chords = sum(n["chord"] for m in read[part] for n in m["notes"] if n["voice"] == voice)
+    at = bars[0]["full"] - bars[0]["long"] if bars[0]["long"] < bars[0]["full"] else Fraction(0)   # a pickup: the song begins with the rest of its bar, so the bar lines hold
+    order = _played(bars)
+    for k, (i, turn) in enumerate(order):
+        b = bars[i]; m = read[part][i] if i < len(read[part]) else {"notes": []}
+        tempos += [(float(at) if k else 0.0, x) for x in [b["bpm"]] if x] + [(float(at + a), x) for a, x in b["tempo"]]
+        if b["sig"] and (not sigs or tuple(sigs[-1][1:]) != b["sig"]): sigs.append([k, *b["sig"]])
+        lyr = [n for n in m["notes"] if n["words"] and (n["voice"] == voice or not own)]   # an alto written under the soprano's words sings them too
+        verses = {v for n in lyr for v in n["words"]}; had |= verses; verse = turn if turn in verses else min(verses, default=0); used.add(verse); top = {}
+        for n in m["notes"]:
+            if n["voice"] != voice: continue
+            if n["at"] not in top or n["tone"] > top[n["at"]]["tone"]: top[n["at"]] = n
+        for a, n in sorted(top.items()):
+            word = next((x["words"][verse] for x in lyr if x["at"] == a and verse in x["words"]), None)
+            old = line[-1] if line else None
+            if old and (n["held"] and old["open"] or old["open"] == "start" and not n["words"]) and old["tone"] == n["tone"] and old["end"] == at + a: old["end"] += n["len"]; old["open"] = n["open"]; continue
+            if old: old["end"] = min(old["end"], at + a)
+            line.append({"start": at + a, "end": at + a + n["len"], "tone": n["tone"], "open": n["open"], "word": word})
+        at += b["long"]
+    said, texts = said[part], [n["word"] and _xml_word(n["word"]) for n in line]; notes, t = [], Fraction(0)
+    for i, n in enumerate(line):
+        w = texts[i]; after = texts[i + 1] if i + 1 < len(line) else None
+        if w and after and re.fullmatch(r"[A-Za-z]*[aiueo][bcdfghjkmprstwyz]", w) and _xml_word(line[i + 1]["word"]) and re.sub(r"\\s", "", line[i + 1]["word"]).lower()[:1] in (w[-1], "c" if w[-1] == "t" else w[-1]): w = romaji_to_kana(w[:-1]) + "っ"   # kit-to
+        if w and notes and re.fullmatch("[っッゃゅょャュョぁぃぅぇぉァィゥェォ]", w) and notes[-1].midi is not None: p = notes[-1]; notes[-1] = p.replace(lyric=(p.lyric if p.lyric != "ー" else "") + w); w = None   # a small kana belongs to the syllable before it
+        if n["start"] > t: notes.append(toki.Note.rest(float(n["start"] - t)))
+        notes.append(toki.Note(w or ("ー" if any(texts) and i else "ら"), n["tone"], float(n["end"] - n["start"]))); t = n["end"]
+    lost = [f"{k} {v}개" if k != "셈여림" else k for k, v in said.items() if v]
+    if chords: lost.append(f"화음의 아래 음 {chords}개")
+    if had - used: lost.append(", ".join(str(v) for v in sorted(had - used)) + "절 가사")
+    if any({"dacapo", "dalsegno"} & b["signs"] for b in bars) and not any(a > b for (a, _), (b, _) in zip(order, order[1:])): lost.append("D.C., D.S. 이동")
+    score = toki.Score(notes, _score_io.tempo_map([(0.0, tempos[0][1]), *tempos]) if tempos else None); score.meta["time_signatures"] = sigs
+    return score, tracks, best, lost
+
+def _stops(score):
+    """A っ written on a note of its own closes the vowel at that note's end: as しゃっ, ー it would be sung sha, a stop, a."""
+    notes = list(score)
+    for i in range(1, len(notes)):
+        a, b = notes[i - 1:i + 1]
+        if b.lyric == "ー" and a.midi is not None and re.search(".[っッ]$", a.lyric): notes[i - 1:i + 1] = a.replace(lyric=a.lyric[:-1]), b.replace(lyric="ーっ")
+    return score._with(notes)
+
+def load(name, data, pick=None):
+    """A score file for the editor. pick: the track asked for (one of tracks), instead of the likeliest."""
+    data, low, gone, lost, tracks, best = bytes(data.to_py()), name.lower(), 0, [], [], None
+    path = "/work/in.toki.yaml" if low.endswith((".yaml", ".yml")) else "/work/" + re.sub(r"[^A-Za-z0-9._-]", "_", name)[-80:]
+    xml = low.endswith((".musicxml", ".mxl", ".xml")); mid = low.endswith((".mid", ".midi"))
+    if low.endswith(".ustx"): data, gone, lost, tracks, best = _tidy_ustx(data, pick)
     elif low.endswith(".txt"):
         data = data.removeprefix(b"\\xef\\xbb\\xbf"); enc = _score_io.text_encoding([data.decode("latin-1")])
         if enc: data = data.decode(enc).encode()
-    Path(path).write_bytes(data)
-    if low.endswith((".mid", ".midi")): _tidy_mid(path)
-    out = from_score(toki.Score.load(path))
-    if low.endswith((".mid", ".midi")): out["sig"] = _midi_sig(path, out["lost"]); lost = _midi_lost(path)
+    if xml: score, tracks, best, lost = _from_xml(data, pick)
+    else: Path(path).write_bytes(data)
+    if mid:
+        _tidy_mid(path); tracks = _midi_tracks(path); best = _choose(tracks) if tracks else None
+        if pick in [t["id"] for t in tracks]: best = pick
+        kana = _text.hangul_to_kana; _text.hangul_to_kana = lambda t: t   # Hangul stay as they are written, as from every other file
+        try: score = toki.Score.load(path, track=best)
+        finally: _text.hangul_to_kana = kana
+    elif not xml: score = toki.Score.load(path)
+    out = from_score(_stops(score) if xml or mid else score); out["tracks"] = tracks; out["track"] = best
+    if mid: sigs = _midi_sigs(path, out["lost"]); out["sig"], out["sigs"] = sigs[0][1:] if sigs else None, sigs[1:]
     if low.endswith(".ust") and re.search(rb"^(VBR|PBS|PBY|Piches|PitchBend)=[ \\t]*[^\\s]", data, re.M): lost = ["피치·비브라토 조정"]
     out["lost"] += lost
     if gone: out["lost"].append(f"시작 위치가 겹친 음표 {gone}개 제외")
@@ -734,7 +1036,7 @@ def save(text, ext):
     lost = []
     rests = sum(sung_lyric(n["lyric"]) is None for n in project["notes"])
     if rests: lost.append(f"쉼표(R) 음표 {rests}개")
-    if project.get("sig"): score.meta["time_signatures"] = [[0, *project["sig"]]]
+    if project.get("sig"): score.meta["time_signatures"] = [[0, *project["sig"]], *(project.get("sigs") or [])]
     takes = project.get("takes") or {}
     if takes:
         sung = [i for i in ids if i is not None]
@@ -760,7 +1062,7 @@ def save(text, ext):
         for part in raw["voice_parts"]:
             for c in part["curves"]: c["ys"] = [round(y) for y in c["ys"]]
             for out, n in zip(part["notes"], [n for n in score if n.midi is not None and n.lyric not in ("", "AP")]):   # the package writes every fade as 10 %
-                v = out["vibrato"]; long = out["duration"] / 480 * 60 / float(project["tempo"]) * v["length"] / 100
+                v = out["vibrato"]; a = out["position"] / 480; long = (score.time_at(a + out["duration"] / 480) - score.time_at(a) if project.get("tempos") else out["duration"] / 480 * 60 / float(project["tempo"])) * v["length"] / 100
                 for k in ("in", "out"):
                     if long and f"vib_{k}" in n.expr: v[k] = round(min(100, 100 * n.expr[f"vib_{k}"] / long), 1)
         Path(path).write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
@@ -789,16 +1091,16 @@ def info():
 `;
 
 async function boot() {
-  const step = async (what, host, f) => { try { return await f(); } catch (e) { throw new Error(`${what}을(를) 받지 못했습니다 (${host}): ${String(e.message || e).trim().split("\n").pop()}`); } };
-  const python = step("Python", "cdn.jsdelivr.net", () => import(PYODIDE + "pyodide.mjs")); python.catch(() => {});
+  const step = async (what, host, f) => { try { return await f(); } catch (e) { throw new Error(`${what} 받지 못했습니다 (${host}): ${String(e.message || e).trim().split("\n").pop()}`); } };
+  const python = step("Python을", "cdn.jsdelivr.net", () => import(PYODIDE + "pyodide.mjs")); python.catch(() => {});
   gpu = await findGpu(); placeKey = `place/${REVISION}/${ORT_VERSION}/${gpu}/${threads}/${device}`;
-  ort = await step("계산 라이브러리", "cdn.jsdelivr.net", () => import(ORT + (gpu ? "ort.jspi.min.mjs" : "ort.wasm.min.mjs"))); // the first holds both devices
+  ort = await step("계산 라이브러리를", "cdn.jsdelivr.net", () => import(ORT + (gpu ? "ort.jspi.min.mjs" : "ort.wasm.min.mjs"))); // the first holds both devices
   ort.env.wasm.wasmPaths = ORT;
   ort.env.wasm.numThreads = self.crossOriginIsolated ? threads : 1;
   const { loadPyodide } = await python;
-  py = await step("Python", "cdn.jsdelivr.net", () => loadPyodide({ indexURL: PYODIDE, packages: ["numpy", "pyyaml", "micropip", "packaging"] }));
+  py = await step("Python을", "cdn.jsdelivr.net", () => loadPyodide({ indexURL: PYODIDE, packages: ["numpy", "pyyaml", "micropip", "packaging"] }));
   const micropip = py.pyimport("micropip");
-  await step("노래 엔진", "pypi.org", async () => { for (const w of wheels && wheels.length ? wheels : PACKAGES) await micropip.install.callKwargs(w, { deps: false }); });
+  await step("노래 엔진을", "pypi.org", async () => { for (const w of wheels && wheels.length ? wheels : PACKAGES) await micropip.install.callKwargs(w, { deps: false }); });
   py.globals.set("bridge", bridge);
   await py.runPythonAsync(PY);
   post({ type: "ready", threads: ort.env.wasm.numThreads });
@@ -849,18 +1151,18 @@ const COMMANDS = {
       const mine = (job = { id: m.id, cancelled: false, focus: m.focus || 0, runs: 0 });
       mine.stopped = new Promise((r) => { mine.stop = r; });
       try {
-        await Promise.race([prefetchAll(), mine.stopped]); if (mine.cancelled) return { cancelled: true };
+        prefetchAll().catch(() => {}); // not waited for: each graph is waited for where it is needed, so lengths, pitch and curves are ready when the largest arrives
         const res = (await call("sing", JSON.stringify(m.project))).toJs(), report = JSON.parse(res[0]);
         return report.error ? { error: report.error, notes: report.notes, dropped: report.dropped } : { report, audio: res[1] };
       } catch (e) { if (mine.cancelled) return { cancelled: true }; throw e; } finally { job = null; }
     });
   },
   align: (m) => inTurn(async () => {
-    if (!scipyReady) { status("분석 도구 다운로드 중"); await py.loadPackage(["scipy"]); scipyReady = true; }
+    if (!scipyReady) { status("분석 도구 받는 중"); await py.loadPackage(["scipy"]); if (!py.loadedPackages.scipy) throw new Error("분석 도구를 받지 못했습니다 (cdn.jsdelivr.net)"); scipyReady = true; } // a failed download is only logged there
     return { result: JSON.parse(await call("align", JSON.stringify(m.notes), m.tempo, m.rec)) };
   }),
   async check(m) { await voiceReady; return { result: JSON.parse(await call("check", JSON.stringify(m.lyrics))) }; },
-  async load(m) { return { project: JSON.parse(await call("load", m.name, m.bytes)) }; },
+  async load(m) { return { project: JSON.parse(await call("load", m.name, m.bytes, m.track)) }; },
   async save(m) { const res = (await call("save", JSON.stringify(m.project), m.ext)).toJs(); return { bytes: res[1], ...JSON.parse(res[0]) }; },
 };
 const dropped = new Set(); // sings cancelled before their turn

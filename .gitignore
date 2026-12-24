@@ -13,3 +13,4 @@ src/hinase_toki/_version.py
 tests/golden/*.npy
 .DS_Store
 .hypothesis/
+tests/studio/.voice
