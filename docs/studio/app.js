@@ -1146,7 +1146,7 @@ function beginNote(p) {
 function beginMarquee(p, e) { if (!(e.ctrlKey || e.metaKey || e.shiftKey)) selected = new Set(); drag = { kind: "marquee", b0: p.beat, y0: p.down, b1: p.beat, y1: p.down, base: new Set(selected) }; draw(); }
 function splitAt(hit, cut) {
   if (!hit || !(cut > hit.start + NEAR && cut < hit.start + hit.len - NEAR)) return false;
-  remember(); const n = addNote(cut, hit.tone, hit.start + hit.len - cut, "ー"); if (hit.expr) { n.expr = { ...hit.expr }; delete n.expr.scoop; delete hit.expr.fall; if (!Object.keys(n.expr).length) delete n.expr; if (!Object.keys(hit.expr).length) delete hit.expr; } hit.len = cut - hit.start; edited(hit.start); changed(); return true;
+  remember(); const n = addNote(cut, hit.tone, hit.start + hit.len - cut, "ー"); if (hit.expr) { n.expr = { ...hit.expr }; delete n.expr.scoop; if (n.expr.vib_delay) n.expr.vib_delay = +Math.max(0, n.expr.vib_delay - lasts(hit.start, cut - hit.start)).toFixed(3); /* what was waited is over */ delete hit.expr.fall; if (!Object.keys(n.expr).length) delete n.expr; if (!Object.keys(hit.expr).length) delete hit.expr; } hit.len = cut - hit.start; edited(hit.start); changed(); return true;
 }
 $("roll").addEventListener("pointerdown", (e) => {
   const wasEditing = editing !== null; // before the focus moves: that alone closes the box
@@ -1651,10 +1651,11 @@ function cut() {
 function paste() { if (!clipboard) return status("복사한 음표가 없습니다."); place(clipboard, Math.max(0, snap(playhead))); }
 function place(clipboard, base) {
   remember(); blocked = false; selected = new Set(); let end = base;
-  const here = new Set(proj.notes.map((n) => n.id)), rest = [...proj.notes], own = [];
+  const here = new Set(proj.notes.map((n) => n.id)), were = proj.notes.map((n) => ({ start: n.start, len: n.len })), own = [];
   for (const c of clipboard.notes) { const n = addNote(base + c.start, c.tone, c.len, c.lyric, c); if (c.take) own.push([n.id, c.take]); selected.add(n.id); end = Math.max(end, n.start + n.len); }
+  const gone = trimAround(selected), rest = staying(), mine = selectedNotes(); // what was drawn for the notes they take the place of goes with those
+  for (const map of Object.values(proj.curves)) for (const i of Object.keys(map)) if (under(mine, +i) && under(were, +i) && !under(rest, +i)) { delete map[i]; curvesVersion++; }
   for (const [k, pts] of Object.entries(clipboard.curves)) { if (!layCurve((proj.curves[k] ||= {}), pts.map(([b, v, over]) => [Math.round((base + b) / STEP), v, over]), rest)) blocked = true; curvesVersion++; }
-  const gone = trimAround(selected);
   const run = new Map(); let r = null, stop = 0; for (const n of byTime()) { if (!r || apart(stop, n.start) >= 1 - NEAR) r = { old: false }; run.set(n.id, r); if (here.has(n.id)) r.old = true; stop = Math.max(stop, n.start + n.len); }
   for (const [id, take] of own) if (!run.get(id)?.old) proj.takes[id] = take; // joined to a phrase that is there, the notes take on its take
   playhead = end; edited(base); changed(); status(`음표 ${clipboard.notes.length}개를 붙여넣었습니다.` + REPLACED(gone) + BLOCKED()); return gone;
