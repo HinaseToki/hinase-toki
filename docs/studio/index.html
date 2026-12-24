@@ -38,7 +38,7 @@
       <div class="row"><button class="singer" id="singer" title="히나세 토키 정보"><img src="logo.svg" alt="" width="22" height="22"><span><b>히나세 토키</b><small id="trackName" hidden></small></span></button>
         <button class="chip small" id="backAdd" title="WAV, MP3, OGG, FLAC, M4A">반주 추가</button>
         <button class="tiny" id="mute" title="노래 음소거" aria-label="노래 음소거" aria-pressed="false">M</button></div>
-      <div class="row"><button class="chip small" id="feelBtn" title="창법">창법: 정확하게</button>
+      <div class="row"><button class="chip small" id="feelBtn">창법: 정확하게</button>
         <input id="volume" type="range" min="0" max="1.5" step="0.01" value="1" title="노래 볼륨" aria-label="노래 볼륨"></div>
     </div>
     <div id="backHead" class="head" hidden>
@@ -76,7 +76,7 @@
   <span class="sep"></span>
   <span class="zoom"><button class="icon" id="zoomOut" title="축소 (−)" aria-label="축소">−</button><button class="icon" id="zoomIn" title="확대 (+)" aria-label="확대">+</button><button class="chip" id="zoomFit" title="전체 보기 (0)">전체</button></span>
   <button class="chip" id="modeSimple" title="기본 도구만 표시">간단히</button><button class="chip" id="modeFull" title="모든 도구 표시">자세히</button>
-  <button class="chip" id="panelBtn" title="속성 패널" aria-pressed="false">속성</button>
+  <button class="chip" id="panelBtn" aria-pressed="false">속성</button>
 </div>
 
 <div id="banner" role="alert" hidden><span id="bannerText"></span><details id="bannerMore"><summary>자세히</summary><code id="bannerDetail"></code></details><button id="bannerAct" type="button"></button><button id="bannerClose" type="button" class="tiny" aria-label="닫기">×</button></div>
@@ -127,7 +127,7 @@
   <h2 id="welcomeTitle"><img src="logo.svg" alt="" width="36" height="36">토키 스튜디오</h2>
   <p>히나세 토키의 목소리로 노래를 만드는 편집기입니다.</p>
   <p id="welcomeBad" class="badText" hidden>이 브라우저는 재생을 지원하지 않습니다. PC의 최신 Chrome이나 Edge에서 여세요.</p>
-  <menu><button value="listen" id="welcomeGo" class="primary">예제 듣기</button><button type="button" id="welcomeCopy" class="primary" hidden>주소 복사</button><button value="lyrics">가사로 시작</button><button value="blank">새로 만들기</button><button value="open">파일 열기</button></menu>
+  <menu><button value="listen" id="welcomeGo" class="primary">예제 듣기</button><button type="button" id="welcomeCopy" class="primary" hidden>주소 복사</button><button value="lyrics">가사로 만들기</button><button value="blank">새로 만들기</button><button value="open">파일 열기</button></menu>
   <p class="muted small"><span id="welcomeLoad"></span><span>작업은 이 브라우저에만 저장됩니다.</span>음성 라이선스: CC BY-NC-SA 4.0 (비상업, "Hinase Toki" 표기)</p>
 </form></dialog>
 
