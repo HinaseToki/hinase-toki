@@ -1871,7 +1871,7 @@ const SLIDERS = [ // rest: where the thumb waits while the note follows the mann
 ];
 const FORCE = ["dyn", "br", "tilt", "voi"], VIBE = ["vib"]; // a preset replaces only the settings of its own group
 const PRESETS = [["힘차게", { dyn: 3, tilt: 2 }, FORCE], ["부드럽게", { dyn: -3, br: 3, tilt: -1.5 }, FORCE], ["속삭임", { voi: -30, br: 6 }, FORCE], ["비브라토 크게", { vib: 0.7 }, VIBE], ["비브라토 없음", { vib: 0 }, VIBE]];
-const DEAD_TEXT = { vibrato: "창법이 '정확하게'일 때는 음표마다 넣습니다", whisper: "창법이 '정확하게'일 때는 모든 모음을 소리 냅니다" };
+const DEAD_TEXT = { vibrato: "창법이 '정확하게'일 때는 음표마다 넣습니다", whisper: "창법이 '정확하게'일 때는 쓰지 않습니다" };
 const PANEL_KEYS = [...SLIDERS.map((s) => s.k), "voi"];
 function setExpr(n, k, v) { n.expr ||= {}; if (v === null) delete n.expr[k]; else n.expr[k] = v; if (!Object.keys(n.expr).length) delete n.expr; }
 let sliding = null, panelSel = null, panelSize = -1, panelAt = -1, panelRead = null; // sliding: the slider under the hand, and the project before it

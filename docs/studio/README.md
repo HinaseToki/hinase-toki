@@ -14,16 +14,20 @@ an expression panel) and sings with the `hinase-toki` engine. It shares no code 
 ## For whoever sings
 
 - A first visit opens the simple view (draw, lyrics, play, manners, sliders) with a one-line guide. The full view
-  adds the snap grid, the knife, the pitch pen, phoneme lengths and six expression curves. Gender and consonant speed, which this voice does not follow, are
+  adds the snap grid, the knife, the pitch pen, phoneme lengths and seven expression curves (tension among them, OpenUtau's TENC). Gender and consonant speed, which this voice does not follow, are
   shown only where a file brings them.
 - Lyrics are kana, Hangul or romaji. Several syllables typed on one note go to the notes after it. A song can also
   start from its lyrics.
-- The panel on the right holds the manner of the song, or, with notes picked, what those notes do differently.
+- The panel on the right holds the manner of the song, or, with notes picked, what those notes do differently. What does
+  nothing in the manner chosen says so or is left out (`DEAD` in `app.js`: exact sings straight and voices every vowel).
 - One phrase can be sung another way until it is right.
 - A backing track can be loaded, lined up by hand or by itself, and mixed into the export.
 
 The voice, Toki 1.6 (574 MB; 370 MB where the page has been used with 1.5, whose other files it shares), is fetched once, from the first note written or the first play on, and kept in the browser.
-Listening takes 10 steps by default, exports 40. With a graphics card, the page times one graph on it and on the
+Listening takes 10 steps by default, exports 40; the pitch and the voice curves always take 10, not the voice's own 20
+(`VSTEPS`: the spectrum moves by 0.1 dB, where another take moves it by 3 to 4). The first song is planned while the
+largest file still downloads. Every phrase draws the same noise wherever it stands (the package draws it by the phrase's
+number), so a phrase put in front leaves the others as they were, and words sung twice alike are computed once. With a graphics card, the page times one graph on it and on the
 processor, compares what they give, and keeps the card only where it is right and clearly faster. The project is
 saved in the browser (localStorage; the backing in IndexedDB) and nothing is uploaded. File > Open reads `.ustx`,
 `.ust`, `.mid`, `.toki.yaml` and `.txt` through the engine's own loaders and the studio's own `.json`; Ctrl+S
