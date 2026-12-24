@@ -10,11 +10,11 @@ const SMALL = [
   "variance/toki_jadur1x_variance.languages.json", "variance/toki_jadur1x_variance.phonemes.json",
   "tension/dictionary-ja.txt", "tension/dsconfig.yaml", "tension/toki_jaten1_variance.languages.json", "tension/toki_jaten1_variance.phonemes.json",
 ];
-const GRAPHS = { // path -> bytes, the largest first (the order they are downloaded in)
+const GRAPHS = { // path -> bytes, in the order they are downloaded: half of it is the first, so the others come beside it as a sing needs them (the vocoder early: the trial of a graphics card asks for it)
   "acoustic/toki_jaten1_acoustic.self_ja_1.onnx": 286045502, "variance/toki_jadur1x_variance.self_ja_1.linguistic.onnx": 59973026,
-  "tension/toki_jaten1_variance.self_ja_1.linguistic.onnx": 59967115, "vocoder/vocoder.onnx": 56619116,
+  "vocoder/vocoder.onnx": 56619116, "variance/toki_jadur1x_variance.self_ja_1.dur.onnx": 13317479,
   "variance/toki_jadur1x_variance.self_ja_1.pitch.onnx": 51228652, "variance/toki_jadur1x_variance.self_ja_1.variance.onnx": 23670870,
-  "tension/toki_jaten1_variance.self_ja_1.variance.onnx": 23662736, "variance/toki_jadur1x_variance.self_ja_1.dur.onnx": 13317479,
+  "tension/toki_jaten1_variance.self_ja_1.linguistic.onnx": 59967115, "tension/toki_jaten1_variance.self_ja_1.variance.onnx": 23662736,
 };
 const TOTAL = Object.values(GRAPHS).reduce((a, b) => a + b, 0);
 const q = new URL(self.location.href).searchParams;
@@ -100,7 +100,7 @@ function prefetch(path) { // resolves once the graph is in the cache (null), or 
   return fetching.get(path);
 }
 let prefetching = null;
-function prefetchAll() { // three at a time, the largest first; without a cache each graph is fetched when it is opened instead
+function prefetchAll() { // three at a time; without a cache each graph is fetched when it is opened instead
   return (prefetching ||= (async () => {
     if (!(await openCache())) { prefetching = null; post({ type: "nocache" }); return; }
     const queue = Object.keys(GRAPHS);
@@ -166,8 +166,9 @@ function hold(key, outs, size) {
 // ---------------------------------------------------------------- the two calls the Python side makes of a graph
 const sessions = {};
 const create = (bytes, where) => ort.InferenceSession.create(bytes, { executionProviders: where === "gpu" ? ["webgpu", "wasm"] : ["wasm"] });
-async function session(path) {
-  if (sessions[path]) return sessions[path];
+const coming = {}; // a graph on its way: a sing that was cancelled while it waited leaves it to the next
+const session = (path) => sessions[path] || (coming[path] ||= openGraph(path).finally(() => delete coming[path]));
+async function openGraph(path) {
   const bytes = await graphBytes(path), where = placeOf(path);
   post({ type: "opening", n: Object.keys(sessions).length + 1, total: Object.keys(GRAPHS).length });
   try { sessions[path] = await create(bytes, where); } catch (e) { if (where !== "gpu") throw e; place(path, "cpu"); sessions[path] = await create(bytes, "cpu"); }
@@ -225,17 +226,21 @@ function judge(path, ms, feeds) { // a diffusion graph on the card, against the 
   const first = !tried.has(path); tried.add(path);
   if (first ? ms > likely * 3 + 3000 : ms > likely) { const s = sessions[path]; delete sessions[path]; s.release().catch(() => {}); place(path, "cpu"); } else if (!first) place(path, "gpu");
 }
-const tried = new Set();
+const tried = new Set(); let trialed = null, trialOver = false;
 const channel = new MessageChannel(), waiting = [];
 channel.port1.onmessage = () => waiting.shift()();
 const breathe = () => new Promise((r) => { waiting.push(r); channel.port2.postMessage(0); }); // lets the worker read its messages
 let job = null; // the sing under way: { id, cancelled, focus (s), runs (graphs really run since the last phrase) }
+async function orStop(p) { // what may take a download is given up when the sing is
+  const mine = job; if (!mine) return p;
+  const r = await Promise.race([p, mine.stopped]); if (mine.cancelled) throw new Error("CANCELLED"); return r;
+}
 
 const bridge = {
   async open(path) { // the names and shapes are remembered, so a graph whose every answer is known is never opened
     const key = `${REVISION}/${ORT_VERSION}/${path}`, known = await dbGet("io", key);
     if (known) return known;
-    const s = await session(path);
+    const s = await orStop(session(path));
     const io = { names: [...s.inputNames], meta: (s.inputMetadata || []).map((m) => ({ name: m.name, shape: (m.shape || []).map((d) => (typeof d === "number" ? d : -1)) })) };
     dbPut([["io", key, io]]);
     return io;
@@ -245,10 +250,10 @@ const bridge = {
     if (job && job.cancelled) throw new Error("CANCELLED");
     const find = async () => { key = await runKey(placeOf(path), path, names, dtypes, shapes, datas); return held.get(key) || (await dbGet("runs", key)); };
     let key, known = await find();
-    if (!known && gpu && !placed) { await trial(); if (placeOf(path) === "gpu") known = await find(); }
+    if (!known && gpu && !trialOver) { await orStop(trialed ||= trial().then(() => { trialOver = true; })); if (placeOf(path) === "gpu") known = await find(); }
     if (known) { const size = known.reduce((a, o) => a + o.data.byteLength, 0); hold(key, known, size); dbPut([["used", key, { at: Date.now(), size }]]); return known; }
-    let s = await session(path); const feeds = {};
-    if (job) { if (job.cancelled) throw new Error("CANCELLED"); job.runs++; }
+    let s = await orStop(session(path)); const feeds = {};
+    if (job) job.runs++;
     for (let i = 0; i < names.length; i++) {
       const A = T[dtypes[i]];
       const d = datas[i] instanceof A ? datas[i] : new A(datas[i].buffer, datas[i].byteOffset, datas[i].byteLength / A.BYTES_PER_ELEMENT);
@@ -303,7 +308,7 @@ class WebSession:
 
 import hinase_toki as toki
 from hinase_toki import _hn, _render, _rough, _score, _tone, perform
-from hinase_toki import plan as _plan
+from hinase_toki import plan as _plan, _voice as _voice_module
 from hinase_toki._score_io import romaji_to_kana
 from hinase_toki._text import SUNG, kana_phonemes
 def _stft32(y, frames):   # the engine's sliding_window_view makes a view too big for 32-bit wasm
@@ -317,10 +322,10 @@ _hn._stft = _rough._stft = _tone._stft = _stft32
 FT = 512 / 44100
 PAD = 0.3
 LANES = {"pitch": ("cents", "add"), "dynamics": ("dB", "add"), "breathiness": ("dB", "add"), "voicing": ("dB", "add"),
-         "gender": ("", "add"), "velocity": ("", "scale"), "expr": ("", "add"), "roughness": ("", "add")}
+         "gender": ("", "add"), "velocity": ("", "scale"), "expr": ("", "add"), "roughness": ("", "add"), "tension": ("logit", "add")}
+VSTEPS = 10  # steps of the pitch, breath, voicing and tension graphs; the voice asks for 20. Measured: the spectrum moves by 0.1 dB, where another take moves it by 3 to 4
 _voice = None
-CACHE = Path("/cache")
-os.makedirs("/cache", exist_ok=True); os.makedirs("/work", exist_ok=True)
+os.makedirs("/work", exist_ok=True)
 
 def voice():
     global _voice
@@ -335,10 +340,19 @@ class Job:
         self.reused, self.whispered = 0, []
 _job = None
 _make = _plan.make
+_kept = {}  # phrases as they were sung: all that goes into one -> (its plan, its audio), the last used at the end
+
+def _phrase_key(ns, beat, o, seed, start, lanes):
+    """All that a phrase is sung from. Where it stands in the song is no part of it: a curve is read off along it."""
+    said = [(n.lyric, n.midi, n.beats, sorted(n.expr.items()), n.phonemes, n.ph_len, n.written, sorted(n.auto)) for n in ns]
+    at, near = start - PAD + np.arange(int((sum(n.beats for n in ns) * beat + 2 * PAD) / FT) + 3) * FT, []
+    for k, lane in sorted(lanes.items()):
+        v, on = lane.values(at)
+        if (v[on] != (1 if lane.mode == "scale" else 0)).any(): near.append((k, lane.mode, v.tobytes(), on.tobytes()))
+    return repr((said, beat, o, seed)), tuple(near)
 
 def _make_in_turn(engine, notes, tempo, o, seed, seeds, lanes):
-    """plan.make, phrase by phrase, each sung as soon as it is planned (Voice.render then finds them all in the cache:
-    the song is the same sample for sample)."""
+    """plan.make, phrase by phrase, each sung as soon as it is planned."""
     job = _job
     if job is None: return _make(engine, notes, tempo, o, seed, seeds, lanes)
     beat = 60 / tempo
@@ -353,7 +367,7 @@ def _make_in_turn(engine, notes, tempo, o, seed, seeds, lanes):
         take = next((job.takes[str(k)] for k in ids if str(k) in job.takes), None)  # a note put in front keeps the phrase's take
         nxt = segs[i + 1][0] * beat if i + 1 < len(segs) else None
         pp = _plan.PhrasePlan(i, start * beat, nxt, int(take) if take is not None else seeds.get(i, seed), None)
-        pp.ids = ids; pp.chosen = take is not None; out.phrases.append(pp)
+        pp.ids = ids; out.phrases.append(pp)
         told.append({"start": pp.start, "end": pp.start + sum(n.beats for n in ns) * beat, "first": ids[0] if ids else None, "take": pp.seed})
     bridge.segments(json.dumps(told))
     left = list(range(len(segs)))
@@ -362,25 +376,32 @@ def _make_in_turn(engine, notes, tempo, o, seed, seeds, lanes):
         i = min(left, key=lambda k: (told[k]["end"] <= here, k)); left.remove(i)
         pp = out.phrases[i]
         bridge.stage(i, "plan")
-        pp._plan = _plan._voice_for(engine, pp, out).plan_phrase(segs[i][1], beat, o)
-        pp._durs = list(pp._plan.durs)
-        bridge.stage(i, "sing")
-        f = CACHE / f"{_plan.phrase_key(engine, pp, out)}.npy"
-        if f.exists():
-            wav = np.load(f)
+        key = _phrase_key(segs[i][1], beat, o, pp.seed, pp.start, lanes)
+        if key in _kept: pp._plan, wav = _kept.pop(key)
         else:
-            wav = np.asarray(_plan._voice_for(engine, pp, out).voice_phrase(pp._plan, o).wav, np.float32)
-            np.save(f, wav)
+            v = _plan._voice_for(engine, pp, out)
+            pp._plan = v.plan_phrase(segs[i][1], beat, o)
+            bridge.stage(i, "sing")
+            wav = np.asarray(v.voice_phrase(pp._plan, o).wav, np.float32)
+        _kept[key] = pp._plan, wav; pp.wav = wav
         if not bridge.fresh(): job.reused += 1
         part = np.zeros(len(wav), np.float32)  # as Voice.render places it, from the phrase's own start
         _render.place(part, wav, PAD, pp.next_start - pp.start + PAD if pp.next_start is not None else None)
         bridge.phrase(json.dumps(_told(pp, job)), to_js(part))
+    while len(_kept) > max(80, 2 * len(segs)): del _kept[next(iter(_kept))]
     return out
+
+def _whole(plan):
+    """The song from its phrases, as Voice.render puts it together: (audio, what the ceiling turned it down by)."""
+    mix = np.zeros(int((plan.length + 2) * 44100), np.float32)
+    for p in plan.phrases: _render.place(mix, p.wav, p.start, p.next_start)
+    gain = _score.ceiling_gain(mix, any(_voice_module._styled(p._plan.notes) for p in plan.phrases))
+    return mix * gain, gain
 _plan.make = _make_in_turn
 _voice_was = _plan._voice_for
 def _voice_for(engine, p, plan):
     v = _voice_was(engine, p, plan)
-    if getattr(p, "chosen", False): v.phrase = 1
+    v.phrase = 1  # the package draws a phrase's noise by its number: one put in front would have every other sung again, and differently
     return v
 _plan._voice_for = _voice_for
 
@@ -526,31 +547,29 @@ def sing(text):
     if auto and (score.curves or any(n.expr for n in score)):  # one drawn curve must not switch the whole song's manner off
         manner, _ = perform.choose(to_score(project, bare=True)[0])
         feel = manner if manner == "plain" else f"{manner}:{perform.AUTO_STRENGTH:g}"
-    options = toki.SingOptions(steps=max(4, min(int(project.get("steps") or 40), 40)), vibrato=None if project.get("vibrato", True) else False)
+    options = toki.SingOptions(steps=max(4, min(int(project.get("steps") or 40), 40)), vsteps=VSTEPS, vibrato=None if project.get("vibrato", True) else False)
     _job = Job([i for i in ids if i is not None], project.get("takes") or {}, score.curves.get("pitch"))
     try:
         rules = True if project.get("whisper", True) else {"devoice": False}
         if not project.get("vibrato", True): feel = {"feel": feel, "elements": {"vibrato": 0.0}}  # the manner's vibrato too, not only the voice's own
-        mine = [{k: n.expr[k] for k in ("dyn", "br", "tilt") if k in n.expr} for n in score]  # a note's own dB add to what the manner gives it; the package puts them in its place
+        mine = [{k: n.expr[k] for k in ("dyn", "br", "tilt", "ten") if k in n.expr} for n in score]  # a note's own values add to what the manner gives it; the package puts them in its place
         done = None
         if any(mine):
             done = v.perform(score._with([n.replace(**dict.fromkeys(e)) if e else n for n, e in zip(score, mine)]), feel)
-            most = {"dyn": 12.0, "br": 24.0, "tilt": 12.0}
+            most = {"dyn": 12.0, "br": 24.0, "tilt": 12.0, "ten": 12.0}
             score, feel = done.score._with([n.replace(**{k: max(-24.0, min(n.expr.get(k, 0.0) + x, most[k])) for k, x in e.items()}) if e else n for n, e in zip(done.score, mine)]), "plain"
         plan = v.plan(score, feel=feel, options=options, rules=rules)
         if done is not None: plan.performance = done
-        song = v.render(plan, cache=CACHE)
+        audio, gain = _whole(plan)
         done = _job
     except toki.errors.ScoreError as e:
         m = re.search(r"note (\\d+)", str(e)); i = int(m.group(1)) if m else -1
         return json.dumps({"error": str(e), "notes": [ids[i]] if 0 <= i < len(ids) and ids[i] is not None else [], "dropped": dropped}), None
     finally:
         _job = None
-    files = sorted(CACHE.glob("*"), key=lambda f: f.stat().st_mtime)  # the cache is memory here, not disk: keep it small
-    for f in files[:-max(80, 2 * len(plan.phrases))]: f.unlink(missing_ok=True)
     line = plan.performance.line if getattr(plan, "performance", None) is not None else ""
-    return json.dumps({"line": line, "auto": auto, "reused": done.reused, "whispered": done.whispered, "gain": float(song.gain), "sr": song.sample_rate,
-                       "lead": lead, "tempo": float(project["tempo"]), "dropped": dropped}), to_js(song.audio.astype(np.float32))
+    return json.dumps({"line": line, "auto": auto, "reused": done.reused, "whispered": done.whispered, "gain": float(gain), "sr": 44100,
+                       "lead": lead, "tempo": float(project["tempo"]), "dropped": dropped}), to_js(audio.astype(np.float32))
 
 import yaml
 from hinase_toki import _ust, _ustx, _score_io, _text
@@ -849,7 +868,7 @@ const COMMANDS = {
       const mine = (job = { id: m.id, cancelled: false, focus: m.focus || 0, runs: 0 });
       mine.stopped = new Promise((r) => { mine.stop = r; });
       try {
-        await Promise.race([prefetchAll(), mine.stopped]); if (mine.cancelled) return { cancelled: true };
+        prefetchAll().catch(() => {}); // not waited for: each graph is waited for where it is needed, so lengths, pitch and curves are ready when the largest arrives
         const res = (await call("sing", JSON.stringify(m.project))).toJs(), report = JSON.parse(res[0]);
         return report.error ? { error: report.error, notes: report.notes, dropped: report.dropped } : { report, audio: res[1] };
       } catch (e) { if (mine.cancelled) return { cancelled: true }; throw e; } finally { job = null; }
