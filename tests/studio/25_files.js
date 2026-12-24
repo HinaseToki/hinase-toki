@@ -1,0 +1,20 @@
+// files in and out: which track to sing, readings of kanji, the .mid written, M4A, saving again to the same file
+// (what is inside the files is read in Python: files.py)
+const { open } = require("./lib"), fs = require("fs");
+const file = (name, body = "x") => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(body) });
+const settle = (s) => s.page.waitForFunction(() => window.T.ev("fresh()&&!busy"), null, { timeout: 8000 });
+// an engine that answers "load" with these tracks, and notes on the tone of the one asked for
+const engine = (T, tracks, best, lyrics = ["か", "ぜ"]) => T(`globalThis.asks=[];{const o=worker.postMessage.bind(worker);worker.postMessage=(m,t)=>{if(m.cmd!=='load')return o(m,t||[]);asks.push(m.track??null);const id=m.track??${best};setTimeout(()=>worker.onmessage({data:{type:'result',id:m.id,project:{tempo:120,sig:[4,4],takes:[],lost:[],curves:{},tracks:${JSON.stringify(tracks)},track:id,notes:${JSON.stringify(lyrics)}.map((l,i)=>({start:i,len:1,tone:60+id,lyric:l}))}}}),20)}}`);
+const track = (id, name, can = true, more = {}) => ({ id, name, notes: 40, low: 60, high: 72, words: 0, can, ...more });
+const TRACKS = async () => {
+  const s = await open({}), { page, T, check, st } = s; await settle(s); const pick = (f) => page.setInputFiles("#file", f), title = () => page.textContent("#dlgTitle");
+  await engine(T, [track(1, "<img src=x onerror=alert(1)>"), track(2, "둘", true, { words: 40 }), track(3, "베이스", false)], 1);
+  await pick(file("a.mid")); await page.waitForSelector("#trackList"); check("a question where two can be sung", (await page.locator("#trackList input").count()) === 2 && (await title()) === "부를 트랙"); check("name, notes, range", /둘.*음표 40개, C4–C5, 가사 있음/.test(await page.locator("#trackList p").nth(1).textContent()), await page.locator("#trackList p").nth(1).textContent()); check("a name is only text", (await page.locator("#trackList img").count()) === 0);
+  await page.keyboard.press("Escape"); await page.waitForTimeout(80); check("not chosen: the song stays", (await T("isExample()")) && /열지 않았/.test(await st()), await st());
+  await pick(file("a.mid")); await page.waitForSelector("#trackList"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await page.waitForFunction(() => window.T.ev("proj.title==='a'")); check("the one chosen", (await T("proj.notes[0].tone")) === 62 && (await T("asks.at(-1)")) === 2, await T("asks")); check("no more about the others", !/다른 트랙/.test(await st()), await st());
+  await page.click("#menu0"); await page.locator("#menubar button", { hasText: "다른 트랙 열기" }).click(); await page.waitForSelector("#trackList"); check("all of them from the menu, the open one marked", (await page.locator("#trackList input").count()) === 3 && (await page.locator("#trackList input:checked").inputValue()) === "2"); await page.locator("#trackList input").nth(2).check(); await page.click("#dlgOk"); await page.waitForFunction(() => window.T.ev("proj.notes[0].tone===63")); check("another track", true); await T("doUndo()"); check("undone", (await T("proj.notes[0].tone")) === 62);
+  await engine(T, [track(1, "하나"), track(3, "베이스", false)], 1); await pick(file("b.mxl")); await page.waitForFunction(() => window.T.ev("proj.title==='b'")); check("only one can be: no question", !(await page.isVisible("#dlg")) && /다른 트랙 1개\('하나'만/.test(await st()), await st());
+  await T("newProject(false)"); check("a new song has no other tracks", !(await T("otherTracks()")));
+  await T("lyricsDialog()"); await engine(T, [track(1, "하나"), track(2, "둘")], 1); await pick(file("c.xml")); await page.waitForSelector("#trackList"); check("asked over another dialog", (await title()) === "부를 트랙"); await page.click("#dlgOk"); await page.waitForFunction(() => window.T.ev("proj.title==='c'")); check("and opened", (await T("asks.length")) === 1); await s.done();
+};
+const W = { TRACKS }; Promise.all((process.argv[2] ? [process.argv[2]] : Object.keys(W)).map((k) => W[k]().catch((e) => { console.log("CRASH", k, String(e.stack || e).slice(0, 900)); process.exitCode = 1; }))).then(() => process.exit());

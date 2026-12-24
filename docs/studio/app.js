@@ -1745,10 +1745,17 @@ function loadProject(p, name, text) {
   freshProject(next, text);
 }
 const ONLY_JSON = "이 브라우저에서는 작업 파일(.json)만 열고 저장할 수 있습니다. 다른 형식은 PC의 최신 Chrome이나 Edge를 쓰세요.";
-const OPENABLE = /\.(ustx|ust|mid|midi|ya?ml|txt|json)$/i, AUDIO = /\.(wav|mp3|ogg|oga|opus|flac|m4a|aac|webm)$/i;
+const OPENABLE = /\.(ustx|ust|mid|midi|musicxml|mxl|xml|ya?ml|txt|json)$/i, AUDIO = /\.(wav|mp3|ogg|oga|opus|flac|m4a|aac|webm)$/i;
 const handsOff = async () => { while (!idle()) await new Promise((r) => setTimeout(r, 50)); }; // what arrives in the middle of a drag waits for its end
 let opening = 0; // only the file chosen last is opened
-async function openFile(f) { // the engine reads score files with its own loaders; a file chosen early waits for it
+let several = null; // the last file opened, where it holds other tracks too: { file, track, no }
+async function pickTrack(tracks, now) { // which track to sing; null: none, the song stays as it is
+  await handsOff(); if ($("dlg").open) await new Promise((r) => { $("dlg").addEventListener("close", () => setTimeout(r, 0), { once: true }); $("dlg").close("cancel"); });
+  const rows = tracks.map((t) => { const input = el("input", { type: "radio", name: "track", value: String(t.id), checked: t.id === now, id: "field" + ++fieldId }); return el("p", { className: "check" }, input, el("label", { htmlFor: input.id }, t.name, el("small", { textContent: `음표 ${t.notes}개, ${toneName(t.low)}–${toneName(t.high)}${t.words ? ", 가사 있음" : ""}` }))); });
+  return new Promise((r) => { let id = null; dialog("부를 트랙", [para("한 번에 한 트랙만 부릅니다."), el("div", { id: "trackList" }, ...rows)], () => { id = Number($("trackList").querySelector("input:checked").value); }, "열기"); $("trackList").querySelector("input:checked").focus(); $("dlg").addEventListener("close", () => r(id), { once: true }); });
+}
+const otherTracks = () => !!several && several.no === songNo;
+async function openFile(f, ask = false) { // the engine reads score files with its own loaders; a file chosen early waits for it
   if (!f) return;
   if (!OPENABLE.test(f.name)) { if (AUDIO.test(f.name) || (f.type || "").startsWith("audio/")) return loadBacking(f); return alertUser("file", `지원하지 않는 파일입니다: ${f.name}`); }
   clearAlert("file"); const mine = ++opening;
@@ -1759,10 +1766,18 @@ async function openFile(f) { // the engine reads score files with its own loader
   if (!canSing) return alertUser("file", ONLY_JSON, ["주소 복사", copyAddress]);
   if (engineFailed) return void engineAlert(); status(`여는 중: ${f.name}`);
   if ((!engineReady && !(await up)) || mine !== opening) return;
-  const bytes = new Uint8Array(await f.arrayBuffer()), m = await call({ cmd: "load", name: f.name, bytes }, [bytes.buffer]); if (mine !== opening) return;
+  if (f.size > 64e6) return alertUser("file", `파일이 너무 큽니다: ${f.name}`);
+  const read = async (track) => { try { const bytes = new Uint8Array(await f.arrayBuffer()); return await call({ cmd: "load", name: f.name, bytes, track }, [bytes.buffer]); } catch (e) { return { error: String(e.message) }; } }; // a file moved or deleted meanwhile
+  let m = await read(ask ? several.track : undefined), picked = false; if (mine !== opening) return;
+  const tracks = m.project?.tracks || [], able = ask ? tracks : tracks.filter((t) => t.can);
+  if (!m.error && able.length > 1) { // which one is the melody only the person knows
+    status(""); const id = await pickTrack(able, m.project.track); if (mine !== opening) return; if (id === null) return status("열지 않았습니다."); picked = true;
+    if (id !== m.project.track) { m = await read(id); if (mine !== opening) return; }
+  }
   if (m.error) return alertUser("file", `열지 못했습니다: ${f.name}. 파일이 손상되었거나 지원하지 않는 형식입니다.`, null, m.detail || m.error);
   if (!m.project.notes.length) return alertUser("file", `음표가 없는 파일입니다: ${f.name}`);
-  await handsOff(); if (mine !== opening) return; loadProject(m.project, f.name); const lost = [...(m.project.lost || [])];
+  await handsOff(); if (mine !== opening) return; loadProject(m.project, f.name); const lost = [...(m.project.lost || [])], mineIs = tracks.find((t) => t.id === m.project.track); several = tracks.length > 1 ? { file: f, track: m.project.track, no: songNo } : null;
+  if (several && !picked) lost.push(`다른 트랙 ${tracks.length - 1}개('${mineIs.name}'만 열었습니다. 파일 > 다른 트랙 열기)`);
   if (Math.abs(proj.tempo - m.project.tempo) > 1e-9) lost.push(`템포(${proj.tempo} BPM)`);
   if (proj.notes.length < m.project.notes.length) lost.push(`음역 밖의 음표 ${m.project.notes.length - proj.notes.length}개 제외`);
   const cut = LANES.filter((L) => (m.project.curves[L.id]?.points || []).some(([, v]) => v < L.min - 0.01 || v > L.max + 0.01)); if (cut.length) lost.push(`${cut.map((L) => `${L.name} ${L.min}–${L.max} ${L.unit}`.trim()).join(", ")} 밖의 값`);
@@ -1947,7 +1962,7 @@ $("coachClose").onclick = () => { coachDone = null; drawCoach(); keepCoach(); $(
 const hasNotes = () => proj.notes.length > 0, hasSel = () => selected.size > 0, hasBack = () => !!(backing && proj.backing);
 const NOTES = [hasNotes, "음표가 없습니다"], SEL = [hasSel, "음표를 먼저 선택하세요"], BACK = [hasBack, "반주가 없습니다"];
 const MENUS = [ // [label, keys, what it does, [when it can, why it cannot]]
-  ["파일", [["새로 만들기", "Ctrl+Alt+N", () => newProject(false)], ["열기…", "Ctrl+O", () => $("file").click()], ["가사로 새로 만들기…", "", () => songFromLyrics(true)], ["예제 열기", "", () => newProject(true)], ["이전 작업 열기", "", previousProject, [() => { try { return !!localStorage.getItem("toki-studio-prev"); } catch (e) { return false; } }, "이전 작업이 없습니다"]], null,
+  ["파일", [["새로 만들기", "Ctrl+Alt+N", () => newProject(false)], ["열기…", "Ctrl+O", () => $("file").click()], ["다른 트랙 열기…", "", () => openFile(several.file, true), [otherTracks, "연 파일에 다른 트랙이 없습니다"]], ["가사로 새로 만들기…", "", () => songFromLyrics(true)], ["예제 열기", "", () => newProject(true)], ["이전 작업 열기", "", previousProject, [() => { try { return !!localStorage.getItem("toki-studio-prev"); } catch (e) { return false; } }, "이전 작업이 없습니다"]], null,
     ["저장", "Ctrl+S", () => exportProject("json"), NOTES], ["OpenUtau 프로젝트로 저장 (.ustx)", "", () => exportProject("ustx"), NOTES], ["hinase-toki 악보로 저장 (.yaml)", "", () => exportProject("toki.yaml"), NOTES], null, ["노래 내보내기 (WAV)", "", exportWav, NOTES], ["반주와 합쳐 내보내기 (WAV)", "", exportMix, BACK]]],
   ["편집", [["되돌리기", "Ctrl+Z", doUndo, [() => undo.length > 0, "되돌릴 것이 없습니다"]], ["다시 하기", "Ctrl+Y", doRedo, [() => redo.length > 0, "다시 할 것이 없습니다"]], null, ["잘라내기", "Ctrl+X", cut, SEL], ["복사", "Ctrl+C", copy, SEL], ["붙여넣기", "Ctrl+V", paste, [() => !!clipboard, "먼저 복사하세요"]], ["삭제", "Delete", deleteSelected, SEL], ["모두 선택", "Ctrl+A", selectAll, NOTES], null,
     ["재생 위치에 음표 추가", "N", insertNote], ["가사 입력…", "Ctrl+L", lyricsDialog], ["세부 속성…", "P", propsDialog, SEL], null, ["그리드에 맞추기", "", quantize, NOTES], ["겹친 음표 정리", "", fixOverlap, NOTES], ["한 옥타브 위로", "Ctrl+↑", () => transpose(12), SEL], ["한 옥타브 아래로", "Ctrl+↓", () => transpose(-12), SEL]]],

@@ -594,14 +594,18 @@ def _spelled(ph):
         out += back[tuple(ph[i:i + n])]; i += n
     return out if kana_phonemes(_ustx._dictionary(), out) == list(ph) else None
 
-def _tidy_ustx(data):
-    """A .ustx as the package's loader reads it right; how many notes had to go; and what the editor cannot keep."""
+def _tidy_ustx(data, pick=None):
+    """A .ustx as the package's loader reads it right; how many notes had to go; what the editor cannot keep; its tracks and the one taken."""
     raw = yaml.load(data.decode("utf-8-sig"), _Yaml12) or {}
     line, gone, lost, last, odd, known = [], 0, [], None, 0, _ustx._phoneme_set()
     parts = [(int(p.get("track_no", 0)), p) for p in raw.get("voice_parts") or []]
-    sung = min((k for k, p in parts if p.get("notes")), default=0)   # the first track with notes: the one above it may hold only the backing
-    other = sum(len(p.get("notes") or []) for k, p in parts if k != sung)
-    if other: lost.append(f"다른 트랙의 음표 {other}개")
+    tracks, about = [], raw.get("tracks") or []   # a track above may hold only the backing
+    for k in sorted({k for k, p in parts if p.get("notes")}):
+        mine = [p for j, p in parts if j == k and p.get("notes")]; ns = [n for p in mine for n in p["notes"]]; tones = [int(n.get("tone", 60)) for n in ns]
+        head = about[k] if 0 <= k < len(about) and isinstance(about[k], dict) else {}
+        tracks.append({"id": k, "name": head.get("track_name") or mine[0].get("name") or f"트랙 {k + 1}", "notes": len(ns), "low": min(tones), "high": max(tones), "words": 0})
+    sung = _choose(tracks) if tracks else 0
+    if pick in [t["id"] for t in tracks]: sung = pick
     raw["voice_parts"] = parts = [{**p, "track_no": 0} for k, p in parts if k == sung]
     if raw.get("wave_parts"): lost.append("오디오 트랙")
     if not raw.get("time_signatures") and raw.get("beat_per_bar"): raw["time_signatures"] = [{"bar_position": 0, "beat_per_bar": raw["beat_per_bar"], "beat_unit": raw.get("beat_unit") or 4}]   # as an older OpenUtau writes it
@@ -617,7 +621,7 @@ def _tidy_ustx(data):
     for i, (at, part, n) in enumerate(line):
         if i + 1 < len(line): n["duration"] = min(int(n["duration"]), line[i + 1][0] - at)
         if int(n["duration"]) <= 0: part["notes"] = [x for x in part["notes"] if x is not n]; gone += 1; continue
-        text = str(n.get("lyric", "a")).strip(); m = re.fullmatch(r"([^\\[\\]]*)\\[([^\\]]*)\\]", text)
+        text = str(n["lyric"] if isinstance(n.get("lyric"), (str, int, float)) else "a").strip(); m = re.fullmatch(r"([^\\[\\]]*)\\[([^\\]]*)\\]", text)
         hint = m[2].split() if m else []
         lyric = _alias((m[1].strip() if m else text) or "a")
         over = n.get("phoneme_overrides") or []; new = {int(o["index"]): str(o["phoneme"]).split("/")[-1] for o in over if o.get("phoneme")}
@@ -640,7 +644,7 @@ def _tidy_ustx(data):
         ph = [new.get(k, p) for k, p in enumerate(ph)] or [new[k] for k in sorted(new)]
         n["phoneme_overrides"] += [{"index": k, "phoneme": p} for k, p in enumerate(ph)]
     if odd: lost.append(f"다른 음원의 음소 {odd}개")
-    return yaml.safe_dump(raw, allow_unicode=True, sort_keys=False).encode(), gone, lost
+    return yaml.safe_dump(raw, allow_unicode=True, sort_keys=False).encode(), gone, lost, tracks, sung
 
 def _pairs(events):
     """One pitch's notes {start: end} from its (tick, whether it is struck): each note_off ends the strike that has sounded
@@ -659,12 +663,27 @@ def _pairs(events):
     starts = sorted(notes)
     return {a: min([notes[a], *starts[k + 1:k + 2]]) for k, a in enumerate(starts) if notes[a] > a}
 
+def _apart(mid):
+    """A type-0 file holds every instrument on one track: a track for each channel instead, in place. True if it was done."""
+    if mid.type != 0 or len(mid.tracks) != 1: return False
+    import mido
+    at, rows, first = 0, {}, []
+    for m in mid.tracks[0]:
+        at += m.time; (rows.setdefault(m.channel, []) if hasattr(m, "channel") else first).append((at, m))
+    sung = [c for c in rows if any(m.type == "note_on" and m.velocity for _, m in rows[c])]
+    if len(sung) < 2 or any(m.type == "control_change" and m.control == 100 and m.value == 6 for r in rows.values() for _, m in r): return False   # MPE: one instrument spread over the channels
+    mid.tracks[:] = []; mid.type = 1
+    for row in [first, *(rows[c] for c in sorted(sung))]:
+        at, track = 0, mido.MidiTrack(); mid.tracks.append(track)
+        for t, m in row: track.append(m.copy(time=t - at)); at = t
+    return True
+
 def _tidy_mid(path):
     """A pitch struck again before its note_off (legato on one pitch), which the package loses or cuts to a sliver: the
     file is written anew with the first note ending there, and only when it has such notes."""
     import io, mido
     try:
-        mid, found = mido.MidiFile(path), False
+        mid = mido.MidiFile(path); found = _apart(mid)
         for track in mid.tracks:
             at, struck, mixed = 0, {}, _score_io._mixed(track)
             for m in track:
@@ -705,24 +724,249 @@ def _midi_sig(path, lost):
     for a, b in zip(sigs, sigs[1:] + [(end,)]): long[a[1:]] = long.get(a[1:], 0) + b[0] - a[0]
     return list(max(long, key=long.get)) if long else None
 
-def _midi_lost(path):
-    """The tracks of a MIDI file left out, and which one was taken (the package takes the likeliest melody)."""
-    tracks = [t for t in _score_io.midi_tracks(path) if not t["drums"]]
-    if len(tracks) < 2: return []
-    best = max(tracks, key=lambda t: (t["score"], -t["index"]))
-    return [f"다른 트랙 {len(tracks) - 1}개(" + (f"'{best['name']}'" if best["name"] else f"{best['index'] + 1}번") + " 트랙만 열었습니다)"]
+GM = "피아노 실로폰·종 오르간 기타 베이스 현악기 합주·합창 금관악기 목관악기 피리 신스_리드 신스_패드 신스_효과 민속악기 타악기 효과음".split()   # the sixteen families of instruments, eight programs each
+def _midi_tracks(path):
+    """The tracks of a MIDI file that hold notes; the package says how likely each is the melody."""
+    import mido
+    out, mid = [], mido.MidiFile(path)
+    for t in _score_io.midi_tracks(path):
+        ms = mid.tracks[t["index"]]; kind = next((m.program // 8 for m in ms if m.type == "program_change" and m.channel != 9), None); low = t["name"].lower()
+        out.append({"id": t["index"], "name": t["name"] or (GM[kind].replace("_", " ") if kind is not None else f"트랙 {t['index'] + 1}"), "notes": t["notes"], "low": t["low"], "high": t["high"], "words": t["words"], "score": t["score"],
+            "solo": t["solo"], "mid": sorted(m.note for m in ms if m.type == "note_on" and m.velocity)[(t["notes"] - 1) // 2], "not": t["drums"] or kind == 4 or kind == 14 or any(k in low for k in ("bass", "ベース", "베이스", "drum", "ドラム", "드럼"))})
+    return [t for t in out if not t["not"]] or out
 
-def load(name, data):
-    data, low, gone, lost = bytes(data.to_py()), name.lower(), 0, []
-    path = "/work/in.toki.yaml" if low.endswith((".yaml", ".yml")) else "/work/" + re.sub(r"[^A-Za-z0-9._-]", "_", name)
-    if low.endswith(".ustx"): data, gone, lost = _tidy_ustx(data)
+# ---- files with several tracks, and MusicXML
+def _choose(tracks):
+    """Marks the tracks that can be the sung melody (can), and gives the likeliest. Words on some of them settle it: those are sung."""
+    most = max((t["notes"] for t in tracks), default=0)
+    for t in tracks: t["can"] = not t.pop("not", False) and t.pop("solo", 1) >= 0.6 and t.pop("mid", 60) >= 45 and t["notes"] >= min(16, max(3, most / 10))
+    worded = [t for t in tracks if t["can"] and t["words"] >= t["notes"] / 3]
+    if worded:
+        for t in tracks: t["can"] = t in worded
+    able = [t for t in tracks if t["can"]] or tracks
+    best = max(able, key=lambda t: t.get("score", 0)); best["can"] = True   # of equals the first
+    for t in tracks: t.pop("score", None); t["name"] = " ".join(str(t["name"]).split())[:60]
+    return best["id"]
+
+XML_MAX = 60_000_000   # bytes, unpacked
+XML_SKIP = {"print", "defaults", "credit", "identification", "beam", "stem", "harmony", "figured-bass", "appearance", "part-name-display", "technical", "ornaments", "slur"}
+XML_UNITS = {"whole": 4, "half": 2, "quarter": 1, "eighth": 0.5, "16th": 0.25}
+
+def _xml(data):
+    """An XML file as a tree. It comes from a stranger: entities of its own, endless nesting and endless size are refused."""
+    from xml.etree.ElementTree import TreeBuilder
+    from xml.parsers import expat
+    tree, p, at, off = TreeBuilder(), expat.ParserCreate(), 0, 0   # at: how deep; off: from that depth on nothing is kept
+    def refuse(*_): raise ValueError("허용되지 않는 XML입니다")
+    def start(tag, attrs):
+        nonlocal at, off
+        at += 1
+        if at > 60: refuse()
+        if not off and tag in XML_SKIP: off = at
+        if not off: tree.start(tag, attrs)
+    def end(tag):
+        nonlocal at, off
+        if not off: tree.end(tag)
+        elif off == at: off = 0
+        at -= 1
+    if len(data) > XML_MAX: raise ValueError("파일이 너무 큽니다")
+    p.buffer_text = True; p.EntityDeclHandler = refuse
+    p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler = start, end, lambda s: None if off else tree.data(s)
+    p.Parse(data, True)
+    return tree.close()
+
+def _mxl(data):
+    """The score inside a compressed .mxl."""
+    import io, zipfile
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        def read(n):
+            with z.open(n) as f: got = f.read(XML_MAX + 1)   # what is unpacked counts, not what the file says of itself
+            if len(got) > XML_MAX: raise ValueError("압축을 푼 파일이 너무 큽니다")
+            return got
+        names, main = z.namelist(), None
+        if "META-INF/container.xml" in names: main = next((r.get("full-path") for r in _xml(read("META-INF/container.xml")).iter("rootfile") if r.get("full-path") in names), None)
+        main = main or next((n for n in names if n.lower().endswith((".musicxml", ".xml")) and not n.startswith("META-INF")), None)
+        if not main: raise ValueError("압축 파일 안에 악보가 없습니다")
+        return read(main)
+
+def _num(e, tag, default=0):
+    """A number inside an element, as an exact fraction."""
+    from fractions import Fraction
+    try: x = float(e.findtext(tag) or "x")
+    except ValueError: return Fraction(default)
+    return Fraction(x).limit_denominator(100000) if abs(x) < 1e7 else Fraction(default)
+
+def _xml_measure(m, now, said):
+    """One measure of one part: its notes, how long it is, tempos, metre and signs. now: what holds on from measure to measure; said: what is left out, counted."""
+    out = {"notes": [], "long": 0, "tempo": [], "sig": None, "signs": set(), "ending": set(), "back": 0}
+    at = last = 0
+    def signs(e):   # where to go on: said by <sound>, or only written
+        for s in e.iter("sound"): out["signs"] |= {k for k in ("dacapo", "dalsegno", "tocoda", "fine", "segno", "coda") if s.get(k) and s.get(k) != "no"}
+        if e.tag == "sound" or any(True for _ in e.iter("sound")) and out["signs"]: return
+        out["signs"] |= {k for k in ("segno", "coda") if e.find(f".//{k}") is not None}
+        for w in e.iter("words"):
+            t = (w.text or "").strip().lower()
+            for k, r in (("tocoda", r"to\\s*coda"), ("dacapo", r"d\\.\\s*c\\.|da capo"), ("dalsegno", r"d\\.\\s*s\\.|dal segno"), ("fine", r"fine\\.?$")):
+                if re.match(r, t): out["signs"].add(k)
+    for e in m:
+        if e.tag == "attributes":
+            now["div"] = max(_num(e, "divisions", now["div"]), 0) or now["div"]
+            for t in e.findall("transpose"): now["shift"][t.get("number")] = int(_num(t, "chromatic")) + 12 * int(_num(t, "octave-change"))
+            t = e.find("time")
+            if t is not None and t.findtext("beats") and t.findtext("beat-type"):
+                n = sum(int(x) for x in re.findall(r"\\d{1,3}", t.findtext("beats"))); d = int(_num(t, "beat-type"))
+                if n > 0 and d > 0: out["sig"] = (n, d)
+            if e.find(".//measure-repeat") is not None: said["마디 반복 기호"] = said.get("마디 반복 기호", 0) + 1
+        elif e.tag == "note":
+            size = max(_num(e, "duration"), 0) / now["div"]
+            chord = e.find("chord") is not None; start = last if chord else at
+            if e.find("grace") is not None or e.find("cue") is not None: said["꾸밈음"] = said.get("꾸밈음", 0) + (e.find("rest") is None and not chord)
+            elif e.find("pitch") is not None and size > 0:
+                p = e.find("pitch"); step = (p.findtext("step") or "").strip().upper()
+                if step in ("C", "D", "E", "F", "G", "A", "B"):
+                    shift = now["shift"].get(e.findtext("staff"), now["shift"].get(None, 0))
+                    tone = 12 * (int(_num(p, "octave", 4)) + 1) + {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}[step] + round(_num(p, "alter")) + shift
+                    tie = {t.get("type") for t in [*e.findall("tie"), *e.findall("notations/tied")]}; words = {}
+                    for l in e.findall("lyric"):
+                        text = "".join(t.text or "" for t in l.findall("text")); k = re.search(r"(\\d{1,3})\\D*$", l.get("number") or "1")
+                        if text.strip(): words.setdefault(int(k[1]) if k else 1, text)
+                    out["notes"].append({"at": start, "len": size, "tone": tone, "voice": (e.findtext("voice") or "1").strip(), "open": "start" in tie or "let-ring" in tie, "held": "stop" in tie, "words": words, "chord": chord})
+            if e.find("grace") is None and not chord: last = at; at += size
+        elif e.tag == "backup": at = max(0, at - _num(e, "duration") / now["div"])
+        elif e.tag == "forward": at += max(_num(e, "duration"), 0) / now["div"]
+        elif e.tag in ("direction", "sound"):
+            signs(e); bpm = next((float(s.get("tempo")) for s in e.iter("sound") if re.fullmatch(r"\\d{1,4}(\\.\\d+)?", s.get("tempo") or "")), 0)
+            t = e.find(".//metronome")
+            if not bpm and t is not None:
+                n = re.search(r"\\d{1,4}(\\.\\d+)?", t.findtext("per-minute") or ""); unit = XML_UNITS.get(t.findtext("beat-unit"), 0)
+                if n: bpm = float(n[0]) * unit * (1.5 if t.find("beat-unit-dot") is not None else 1)
+            if 10 <= bpm <= 1000: out["tempo"].append((at, bpm))
+            if e.find(".//dynamics") is not None or e.find(".//wedge") is not None: said["셈여림"] = 1
+        elif e.tag == "barline":
+            signs(e); r, n = e.find("repeat"), e.find("ending")
+            if r is not None and r.get("direction") == "forward": out["signs"].add("forward")
+            elif r is not None: out["back"] = max(2, min(9, int(r.get("times")) if re.fullmatch(r"\\d{1,3}", r.get("times") or "") else 2))
+            if n is not None:
+                if n.get("type") == "start": now["ending"] = {int(x) for x in re.findall(r"\\d{1,2}", n.get("number") or "")} or {1}
+                out["ending"] = now["ending"]
+                if n.get("type") != "start": now["ending"] = set()
+        out["long"] = max(out["long"], at)
+    out["ending"] = out["ending"] or now["ending"]
+    return out
+
+def _played(bars):
+    """The measures in the order they are played, each with how many times it has been reached: repeats, first and second endings, D.C., D.S., coda and fine."""
+    find = lambda k, a=0: next((i for i in range(a, len(bars)) if k in bars[i]["signs"]), None)
+    codas = [i for i, b in enumerate(bars) if "coda" in b["signs"]]
+    if len(codas) > 1 and find("tocoda") is None: bars[codas[0]]["signs"] ^= {"coda", "tocoda"}   # two signs and no word: from the first to the last
+    out, seen, i, start, turn, jumped = [], {}, 0, 0, 1, False
+    while i < len(bars) and len(out) < 5000:
+        b = bars[i]; group = i
+        if i != start and ("forward" in b["signs"] or i and bars[i - 1]["ending"] and not b["ending"]): start, turn = i, 1
+        while b["ending"] and group + 1 < len(bars) and bars[group + 1]["ending"]: group += 1
+        ends = max((x for k in range(i, group + 1) for x in bars[k]["ending"]), default=0)
+        if b["ending"] and (ends if jumped else turn) not in b["ending"] and not (turn > ends and ends in b["ending"]): i += 1; continue
+        seen[i] = seen.get(i, 0) + 1; out.append((i, seen[i] if jumped else max(turn, seen[i])))
+        if b["back"] and not jumped:
+            if turn < max(b["back"], ends): turn += 1; i = start; continue
+            if not (i + 1 < len(bars) and bars[i + 1]["ending"]): start, turn = i + 1, 1
+        if jumped and "fine" in b["signs"]: break
+        if jumped and "tocoda" in b["signs"] and find("coda", i + 1) is not None: i = find("coda", i + 1); continue
+        to = 0 if "dacapo" in b["signs"] else find("segno") if "dalsegno" in b["signs"] else None
+        if to is not None and not jumped: jumped, i = True, to; continue
+        i += 1
+    return out
+
+def _xml_word(text):
+    """The words of one note: no verse number, no punctuation, romaji as kana."""
+    import unicodedata
+    t = re.sub(r"^\\s*\\d+\\s*[.)]", "", unicodedata.normalize("NFKC", text)); t = re.sub(r"[\\s\\-_,.!?;:'\\"’‘“”、。「」『』・…♪()]+", "", t)
+    return romaji_to_kana(re.sub("[lL]", "r", t)) if t.isascii() else t
+
+def _from_xml(data, pick):
+    """A MusicXML score: one voice of one part as a Score, the voices there are, the one taken, and what is left out."""
+    from fractions import Fraction
+    from xml.etree.ElementTree import Element
+    root = _xml(_mxl(data) if data[:2] == b"PK" else data)
+    names = {p.get("id"): p.findtext("part-name") or p.findtext("part-abbreviation") or "" for p in root.iter("score-part")}
+    if root.tag == "score-partwise": parts = {p.get("id"): p.findall("measure") for p in root.findall("part")}
+    elif root.tag == "score-timewise":
+        rows = root.findall("measure"); parts = {p.get("id"): [] for m in rows for p in m.findall("part")}
+        for m in rows:
+            for k, line in parts.items():
+                e = Element("measure", m.attrib); e.extend([x for p in m.findall("part") if p.get("id") == k for x in p]); line.append(e)
+    else: raise ValueError("MusicXML 악보가 아닙니다")
+    said, read = {}, {}
+    for k, line in parts.items():
+        now = {"div": Fraction(1), "shift": {}, "ending": set()}; said[k] = {}; read[k] = [_xml_measure(m, now, said[k]) for m in line]
+    bars, sig, bpm = [], None, None   # what all parts say of a measure together
+    for i in range(max(map(len, read.values()), default=0)):
+        here = [r[i] for r in read.values() if i < len(r)]; sig = next((h["sig"] for h in here if h["sig"]), sig); full = Fraction(4 * (sig or (4, 4))[0], (sig or (4, 4))[1])
+        tempo = sorted({t for h in here for t in h["tempo"]}); bars.append({"long": max(h["long"] for h in here) or full, "full": full, "sig": sig, "bpm": bpm, "tempo": tempo,
+            "signs": set().union(*(h["signs"] for h in here)), "ending": set().union(*(h["ending"] for h in here)), "back": max(h["back"] for h in here)})
+        if tempo: bpm = tempo[-1][1]
+    tracks, keys = [], []
+    for k, line in read.items():
+        voices = {}
+        for m in line:
+            for n in m["notes"]: voices.setdefault(n["voice"], []).append(n)
+        for j, (v, ns) in enumerate(voices.items()):
+            tones = sorted(n["tone"] for n in ns); keys.append((k, v))
+            tracks.append({"id": len(tracks), "name": (names.get(k) or f"파트 {list(read).index(k) + 1}") + (f" {j + 1}성부" if len(voices) > 1 else ""), "notes": sum(not n["chord"] and not n["held"] for n in ns), "low": tones[0], "high": tones[-1],
+                "words": sum(bool(n["words"]) for n in ns), "solo": 1 - sum(n["chord"] for n in ns) / len(ns), "mid": tones[len(tones) // 2]})
+    if not tracks: raise ValueError("음표가 없는 악보입니다")
+    best = _choose(tracks); best = pick if pick in range(len(tracks)) else best; part, voice = keys[best]; own = any(n["words"] for m in read[part] for n in m["notes"] if n["voice"] == voice)
+    line, tempos, sigs, used, had = [], [], [], set(), set(); chords = sum(n["chord"] for m in read[part] for n in m["notes"] if n["voice"] == voice)
+    at = bars[0]["full"] - bars[0]["long"] if bars[0]["long"] < bars[0]["full"] else Fraction(0)   # a pickup: the song begins with the rest of its bar, so the bar lines hold
+    order = _played(bars)
+    for k, (i, turn) in enumerate(order):
+        b = bars[i]; m = read[part][i] if i < len(read[part]) else {"notes": []}
+        tempos += [(float(at) if k else 0.0, x) for x in [b["bpm"]] if x] + [(float(at + a), x) for a, x in b["tempo"]]
+        if b["sig"] and (not sigs or tuple(sigs[-1][1:]) != b["sig"]): sigs.append([k, *b["sig"]])
+        lyr = [n for n in m["notes"] if n["words"] and (n["voice"] == voice or not own)]   # an alto written under the soprano's words sings them too
+        verses = {v for n in lyr for v in n["words"]}; had |= verses; verse = turn if turn in verses else min(verses, default=0); used.add(verse); top = {}
+        for n in m["notes"]:
+            if n["voice"] != voice: continue
+            if n["at"] not in top or n["tone"] > top[n["at"]]["tone"]: top[n["at"]] = n
+        for a, n in sorted(top.items()):
+            word = next((x["words"][verse] for x in lyr if x["at"] == a and verse in x["words"]), None)
+            old = line[-1] if line else None
+            if n["held"] and old and old["open"] and old["tone"] == n["tone"] and old["end"] == at + a: old["end"] += n["len"]; old["open"] = n["open"]; continue
+            if old: old["end"] = min(old["end"], at + a)
+            line.append({"start": at + a, "end": at + a + n["len"], "tone": n["tone"], "open": n["open"], "word": word})
+        at += b["long"]
+    said, texts = said[part], [n["word"] and _xml_word(n["word"]) for n in line]; notes, t = [], Fraction(0)
+    for i, n in enumerate(line):
+        w = texts[i]; after = texts[i + 1] if i + 1 < len(line) else None
+        if w and after and re.fullmatch(r"[A-Za-z]*[aiueo][bcdfghjkmprstwyz]", w) and _xml_word(line[i + 1]["word"]) and re.sub(r"\\s", "", line[i + 1]["word"]).lower()[:1] in (w[-1], "c" if w[-1] == "t" else w[-1]): w = romaji_to_kana(w[:-1]) + "っ"   # kit-to
+        if w and notes and re.fullmatch("[っッゃゅょャュョぁぃぅぇぉァィゥェォ]", w) and notes[-1].midi is not None: p = notes[-1]; notes[-1] = p.replace(lyric=(p.lyric if p.lyric != "ー" else "") + w); w = None   # a small kana belongs to the syllable before it
+        if n["start"] > t: notes.append(toki.Note.rest(float(n["start"] - t)))
+        notes.append(toki.Note(w or ("ー" if any(texts) and i else "ら"), n["tone"], float(n["end"] - n["start"]))); t = n["end"]
+    lost = [f"{k} {v}개" if k != "셈여림" else k for k, v in said.items() if v]
+    if chords: lost.append(f"화음의 아래 음 {chords}개")
+    if had - used: lost.append(", ".join(str(v) for v in sorted(had - used)) + "절 가사")
+    if any({"dacapo", "dalsegno"} & b["signs"] for b in bars) and not any(a > b for (a, _), (b, _) in zip(order, order[1:])): lost.append("D.C., D.S. 이동")
+    score = toki.Score(notes, _score_io.tempo_map([(0.0, tempos[0][1]), *tempos]) if tempos else None); score.meta["time_signatures"] = sigs
+    return score, tracks, best, lost
+
+def load(name, data, pick=None):
+    """A score file for the editor. pick: the track asked for (one of tracks), instead of the likeliest."""
+    data, low, gone, lost, tracks, best = bytes(data.to_py()), name.lower(), 0, [], [], None
+    path = "/work/in.toki.yaml" if low.endswith((".yaml", ".yml")) else "/work/" + re.sub(r"[^A-Za-z0-9._-]", "_", name)[-80:]
+    xml = low.endswith((".musicxml", ".mxl", ".xml")); mid = low.endswith((".mid", ".midi"))
+    if low.endswith(".ustx"): data, gone, lost, tracks, best = _tidy_ustx(data, pick)
     elif low.endswith(".txt"):
         data = data.removeprefix(b"\\xef\\xbb\\xbf"); enc = _score_io.text_encoding([data.decode("latin-1")])
         if enc: data = data.decode(enc).encode()
-    Path(path).write_bytes(data)
-    if low.endswith((".mid", ".midi")): _tidy_mid(path)
-    out = from_score(toki.Score.load(path))
-    if low.endswith((".mid", ".midi")): out["sig"] = _midi_sig(path, out["lost"]); lost = _midi_lost(path)
+    if xml: score, tracks, best, lost = _from_xml(data, pick)
+    else: Path(path).write_bytes(data)
+    if mid:
+        _tidy_mid(path); tracks = _midi_tracks(path); best = _choose(tracks) if tracks else None
+        if pick in [t["id"] for t in tracks]: best = pick
+        score = toki.Score.load(path, track=best)
+    elif not xml: score = toki.Score.load(path)
+    out = from_score(score); out["tracks"] = tracks; out["track"] = best
+    if mid: out["sig"] = _midi_sig(path, out["lost"])
     if low.endswith(".ust") and re.search(rb"^(VBR|PBS|PBY|Piches|PitchBend)=[ \\t]*[^\\s]", data, re.M): lost = ["피치·비브라토 조정"]
     out["lost"] += lost
     if gone: out["lost"].append(f"시작 위치가 겹친 음표 {gone}개 제외")
@@ -860,7 +1104,7 @@ const COMMANDS = {
     return { result: JSON.parse(await call("align", JSON.stringify(m.notes), m.tempo, m.rec)) };
   }),
   async check(m) { await voiceReady; return { result: JSON.parse(await call("check", JSON.stringify(m.lyrics))) }; },
-  async load(m) { return { project: JSON.parse(await call("load", m.name, m.bytes)) }; },
+  async load(m) { return { project: JSON.parse(await call("load", m.name, m.bytes, m.track)) }; },
   async save(m) { const res = (await call("save", JSON.stringify(m.project), m.ext)).toJs(); return { bytes: res[1], ...JSON.parse(res[0]) }; },
 };
 const dropped = new Set(); // sings cancelled before their turn
