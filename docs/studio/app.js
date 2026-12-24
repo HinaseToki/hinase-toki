@@ -2272,7 +2272,7 @@ const SLIDERS = [ // rest: where the thumb waits while the note has no value of 
 const FORCE = ["dyn", "br", "tilt", "voi"], VIBE = ["vib"]; // a preset replaces only the settings of its own group
 const PRESETS = [["힘차게", { dyn: 3, tilt: 2 }, FORCE], ["부드럽게", { dyn: -3, br: 3, tilt: -1.5 }, FORCE], ["속삭임", { voi: -30, br: 6 }, FORCE], ["비브라토 크게", { vib: 0.7 }, VIBE], ["비브라토 없음", { vib: 0 }, VIBE]];
 const PANEL_KEYS = [...SLIDERS.map((s) => s.k), "voi"];
-function setExpr(n, k, v) { n.expr ||= {}; if (v === null) delete n.expr[k]; else n.expr[k] = v; if (!Object.keys(n.expr).length) delete n.expr; }
+function setExpr(n, k, v) { n.expr ||= {}; if (v === null) { delete n.expr[k]; if (k === "vib") for (const x of Object.keys(n.expr)) if (x.startsWith("vib_")) delete n.expr[x]; /* its shape alone would still be sung */ } else n.expr[k] = v; if (!Object.keys(n.expr).length) delete n.expr; }
 let sliding = null, panelSel = null, panelSize = -1, panelAt = -1, panelRead = null; // sliding: the slider under the hand, and the project before it
 function hearPhrase(anew = false) { // anew: from the start again, where the button alone would pause
   const ns = selectedNotes(), p = phraseAround(ns.length ? Math.min(...ns.map((n) => n.start)) : playhead); if (!p) return status("음표가 없습니다."); if (playing && anew !== true) return pause(); playRange(p.a, p.b + 0.5); }
@@ -2507,7 +2507,7 @@ layout(); { const { hi, lo } = song(), wrap = $("rollWrap"), room = wrap.clientH
 try { const c5 = localStorage.getItem("toki-coach"), c = /^[01]{5}$/.test(c5 || "") ? c5.slice(0, 3) + c5[4] : c5 /* one step fewer than it had */, going = /^(?!1111)[01]{4}$/.test(c || ""); if (first || going) coachDone = COACH.map((_, i) => going && c[i] === "1"); } catch (e) { /* no guide */ }
 if (coachDone && !canSing) { coachDone[2] = coachDone[3] = true; if (!coachDone.includes(false)) coachDone = null; } // nothing can be sung here: those steps are left out
 drawCoach();
-if (broken) status("저장된 작업을 읽지 못했습니다.", true); else { if (otherwise) status(otherwise); afterDeath(); }
+if (broken) status("저장된 작업을 읽지 못했습니다.", true); else { if (otherwise && !localStorageHas("toki-exact")) { status(otherwise); try { localStorage.setItem("toki-exact", "1"); } catch (e) { /* storage blocked: said again */ } } afterDeath(); }
 if (touchy) for (const e of document.querySelectorAll("[data-touch]")) e.textContent = e.dataset.touch;
 restoreBacking();
 (async () => { // on a first visit the page reloads once to turn on threads: an engine started before that would be thrown away
