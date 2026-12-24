@@ -1686,10 +1686,10 @@ const SUGGESTED = new Map(`君:きみ 僕:ぼく 私:わたし 俺:おれ 彼:�
 今:いま 今日:きょう 明日:あした 昨日:きのう 毎日:まいにち 日:ひ 日々:ひび 朝:あさ 昼:ひる 夜:よる 夜空:よぞら 夜中:よなか 夜明:よあ 夕日:ゆうひ 夕焼:ゆうや 夕暮:ゆうぐ 時:とき 時々:ときどき 時間:じかん 時代:じだい 瞬間:しゅんかん 季節:きせつ 春:はる 夏:なつ 秋:あき 冬:ふゆ 未来:みらい 過去:かこ 永遠:えいえん 何度:なんど 何処:どこ 何時:いつ 一度:いちど 一番:いちばん 一つ:ひと 二つ:ふた 最初:さいしょ 最後:さいご 最高:さいこう
 空:そら 空っ:から 空く:あ 空い:あ 空け:あ 青空:あおぞら 海:うみ 星:ほし 月:つき 太陽:たいよう 光:ひかり 光る:ひか 光り:ひか 光っ:ひか 光れ:ひか 影:かげ 闇:やみ 風:かぜ 雨:あめ 雪:ゆき 虹:にじ 雲:くも 波:なみ 花:はな 花火:はなび 桜:さくら 鳥:とり 翼:つばさ 羽:はね 森:もり 川:かわ 山:やま 世界:せかい 街:まち 町:まち 道:みち 場所:ばしょ 部屋:へや 窓:まど 扉:とびら 鍵:かぎ 駅:えき 電車:でんしゃ 旅:たび 地図:ちず 家:いえ 色:いろ 色々:いろいろ 白:しろ 黒:くろ 赤:あか 青:あお
 心:こころ 胸:むね 涙:なみだ 瞳:ひとみ 目:め 手:て 指:ゆび 腕:うで 背中:せなか 頬:ほほ 唇:くちびる 体:からだ 身体:からだ 命:いのち 魂:たましい 声:こえ 歌:うた 音:おと 音楽:おんがく 言葉:ことば 名前:なまえ 夢:ゆめ 希望:きぼう 奇跡:きせき 運命:うんめい 記憶:きおく 約束:やくそく 勇気:ゆうき 自由:じゆう 孤独:こどく 不安:ふあん 笑顔:えがお 気持:きも 幸:しあわ 愛:あい 恋:こい 本当:ほんとう 絶対:ぜったい 全部:ぜんぶ 全:すべ 大切:たいせつ 大事:だいじ 大丈夫:だいじょうぶ 大好:だいす 素敵:すてき 綺麗:きれい
-好:す 嫌:きら 強:つよ 弱:よわ 優:やさ 悲:かな 寂:さび 淋:さび 嬉:うれ 楽:たの 苦し:くる 痛:いた 辛:つら 怖:こわ 美:うつく 切な:せつ 眩:まぶ 近:ちか 遠:とお 高:たか 深:ふか 長:なが 新:あたら 上:うえ 上げ:あ 上る:のぼ 下:した 下げ:さ 下ろ:お 下る:くだ 中:なか 前:まえ 先:さき 隣:となり 側:そば 傍:そば 遥:はる 彼方:かなた
+好:す 嫌:きら 強:つよ 弱:よわ 優:やさ 悲:かな 寂:さび 淋:さび 嬉:うれ 楽:たの 苦し:くる 痛:いた 辛:つら 怖:こわ 美:うつく 切な:せつ 眩:まぶ 近:ちか 遠:とお 高:たか 深:ふか 長:なが 新:あたら 上:うえ 上げ:あ 上が:あ 上る:のぼ 下:した 下げ:さ 下が:さ 下ろ:お 下る:くだ 中:なか 前:まえ 先:さき 隣:となり 側:そば 傍:そば 遥:はる 彼方:かなた
 見:み 聞:き 聴:き 言:い 話し:はな 話す:はな 思:おも 想:おも 願:ねが 祈:いの 信:しん 感:かん 考:かんが 忘:わす 覚え:おぼ 覚め:さ 知:し 教:おし 伝:つた 叫:さけ 囁:ささや 呼:よ 笑:わら 泣:な 歩:ある 走:はし 飛:と 立:た 待:ま 会:あ 逢:あ 出会:であ 別:わか 離:はな 抱:だ 握:にぎ 触:ふ 繋:つな 届:とど 探:さが 求:もと 守:まも 進:すす 戻:もど 帰:かえ 始:はじ 終:お 続:つづ 変:か 起:お 眠:ねむ 目覚:めざ 開:ひら 開け:あ 閉:と 生き:い 生ま:う 死:し 溢:あふ 流:なが 落:お 咲:さ 散:ち 揺:ゆ 輝:かがや 照:て 燃:も 染:そ 溶:と 響:ひび 鳴:な 消え:き 消し:け 消す:け 消さ:け 来る:く 来て:き 来た:き 来な:こ 来い:こ 来れ:く 出る:で 出て:で 出た:で 出し:だ 出す:だ 出せ:だ 行:い`.split(/\s+/).map((w) => w.split(":")));
 const learned = new Map(); try { for (const [k, v] of JSON.parse(localStorage.getItem("toki-kanji") || "[]")) if (typeof k === "string" && typeof v === "string") learned.set(k, v); } catch (e) { /* asked again */ }
-const kanjiKey = (run, tail) => run + (/^[ぁ-ゖ]/.test(tail) && !/^[はがのをにへともで]/.test(tail) ? tail[0] : ""); // 来る and 来た are read apart; the particles are no part of a word
+const kanjiKey = (run, tail) => run + (/^[ぁ-ゖ]/.test(tail) && (!/^[はがのをにへともで]/.test(tail) || (/[上下]$/.test(run) && /^が[らりるれろっ]/.test(tail))) ? tail[0] : ""); // 来る and 来た are read apart; the particles are no part of a word
 const yomiOf = (key, run) => learned.get(key) ?? learned.get(run) ?? SUGGESTED.get(key) ?? SUGGESTED.get(run) ?? "";
 function withRuby(text, told = new Map()) { // readings written beside the kanji put in their place; told: which they were, for the same words without one
   let t = written(text).replace(new RegExp(`\\|([^|《\\n]{1,20})《(${YOMI}+)》`, "g"), "$2"), was = ""; const both = new RegExp(`(${RUN})[(《[](${YOMI}+)[)》\\]](${RUN})[(《[](${YOMI}+)[)》\\]]`, "g");
@@ -1700,7 +1700,7 @@ function withRuby(text, told = new Map()) { // readings written beside the kanji
   });
 }
 function readKanji(text, field = () => undefined) { // field: what the dialog says of a word, before what is known of it
-  const told = new Map(), t = withRuby(text, told); return t.replace(new RegExp(`(${RUN})(?=([ぁ-ゖ]?))`, "g"), (m, run, next) => { const key = kanjiKey(run, next); return field(key, run) ?? told.get(key) ?? (yomiOf(key, run) || m); });
+  const told = new Map(), t = withRuby(text, told); return t.replace(new RegExp(`(${RUN})(?=([ぁ-ゖ]{0,2}))`, "g"), (m, run, next) => { const key = kanjiKey(run, next); return field(key, run) ?? told.get(key) ?? (yomiOf(key, run) || m); });
 }
 function rubyText(html) { // copied from a page: its ruby as 今日(きょう). The page is only read: nothing in it runs or loads
   const doc = new DOMParser().parseFromString(html.replace(/\s*\n\s*/g, " "), "text/html"); doc.querySelectorAll("rp, script, style, rtc").forEach((e) => e.remove());

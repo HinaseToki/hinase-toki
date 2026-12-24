@@ -20,7 +20,7 @@ const disk = () => { // files as the browser hands them out: with a time of the 
 
   const words = await T('(()=>{ loadProject({format:"toki-studio",v:2,notes:["ま","ーっ","て"].map((lyric,i)=>({id:i+1,start:i,len:1,tone:60+i,lyric}))},"x.json"); return new TextDecoder().decode(midi().bytes); })()'); check("a stop of its own is written to .mid as one", words.includes("\u0005\u0003っ") && !words.includes("ーっ"));
   const read = (t) => T(`splitLyrics(readKanji(${JSON.stringify(t)})).join(" ")`);
-  for (const [t, want] of [["空っぽの空", "か らっ ぽ の そ ら"], ["空く", "あ く"], ["見上げる 上げて", "見上 げ る あ げ て"], ["上を下ろす", "う え を お ろ す"], ["窓を開ける", "ま ど を あ け る"], ["来れば来る", "く れ ば く る"], ["青空の人々", "あ お ぞ ら の ひ と び と"]]) check(`suggested: ${t}`, (await read(t)) === want, await read(t));
+  for (const [t, want] of [["空っぽの空", "か らっ ぽ の そ ら"], ["空く", "あ く"], ["上がる", "あ が る"], ["下がった", "さ がっ た"], ["上が空", "う え が そ ら"], ["見上げる 上げて", "見上 げ る あ げ て"], ["上を下ろす", "う え を お ろ す"], ["窓を開ける", "ま ど を あ け る"], ["来れば来る", "く れ ば く る"], ["青空の人々", "あ お ぞ ら の ひ と び と"]]) check(`suggested: ${t}`, (await read(t)) === want, await read(t));
   check("a year in kanji is one word", (await T('withRuby("二〇二六年(にせんにじゅうろくねん)")')) === "にせんにじゅうろくねん");
   await done();
 })();
