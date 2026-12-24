@@ -1062,6 +1062,7 @@ function shiftDelta(notes, db, dt) { // one delta for the whole group, so a chor
   return [Math.max(db, -first), t];
 }
 let blocked = false; // the last move left a curve behind, as something was drawn where it would have gone
+const REPLACED = (k) => (k ? ` 그 자리에 있던 음표 ${k}개를 대신합니다.` : "");
 const BLOCKED = () => (blocked ? " 옮길 자리에 곡선이 있어 표현 곡선은 그대로 두었습니다." : "");
 const staying = () => proj.notes.filter((n) => !selected.has(n.id));
 const under = (notes, i) => notes.some((n) => i * STEP >= n.start - NEAR && i * STEP < n.start + n.len - NEAR);
@@ -1382,7 +1383,7 @@ function vibTo(p) {
   const { key, note: n, v } = drag, dt = ((p.x - drag.x) / ppb / n.len) * v.dur, L = v.dur - v.late, two = (x) => +x.toFixed(2); if (!drag.did) { if (Math.hypot(p.x - drag.x, p.y - drag.y) < 2) return; remember(); drag.did = true; }
   const to = { vib: () => clamp(two(v.depth + ((p.y - drag.y) * (drag.below ? 1 : -1)) / 36), 0.05, PROP.vib.max), vib_rate: () => clamp(+(drag.waves / Math.max(0.01, drag.waves / v.rate + dt)).toFixed(1), PROP.vib_rate.min, PROP.vib_rate.max),
     vib_delay: () => two(clamp(v.late + dt, 0, Math.min(PROP.vib_delay.max, v.dur - 0.1))), vib_in: () => two(clamp(v.up + dt, 0.01, L - 0.01)), vib_out: () => two(clamp(v.down - dt, 0.01, L - 0.01)) }[key]();
-  n.expr = { vib_rate: v.rate, ...drag.expr, [key]: to }; if (/^vib_(delay|in|out)$/.test(key)) vibFit(n, key); changed();
+  n.expr = { vib_rate: v.rate, ...drag.expr, [key]: clamp(to, PROP[key].min, PROP[key].max) }; if (/^vib_(delay|in|out)$/.test(key)) vibFit(n, key); changed();
 }
 
 // ---- zoom
@@ -1602,11 +1603,11 @@ function extendSelection(dir) {
   selectTo(order[clamp(order.findIndex((n) => n.id === head) + dir, 0, order.length - 1)]);
 }
 function splitHere() { const p = hoverAt; if (!p || !splitAt(noteAt(p.beat, p.tone), snap(p.beat, p.free))) status("자를 위치에 마우스를 놓고 누르세요."); }
-function joinNotes() { // several notes as one: the pitch and the manner of the first, the words of all; a held ー says nothing more
+function joinNotes() { // several notes as one: the pitch and the manner of the first, the words of all; a held ー, a rest and a breath say nothing more
   const ns = selectedNotes().sort((a, b) => a.start - b.start), a = ns[0], z = ns[ns.length - 1]; if (ns.length < 2) return status("음표를 두 개 이상 선택하세요.");
   const end = Math.max(...ns.map((n) => n.start + n.len)); if (staying().some((n) => n.start < end - NEAR && n.start + n.len > a.start + NEAR)) return status("사이에 선택하지 않은 음표가 있습니다.");
-  const words = ns.filter((n) => n.phonemes || !/^[ー〜~+*-]+$/.test(n.lyric)), w = words[0]; remember();
-  if (w) { a.lyric = words.map((n) => n.lyric).join(""); if (words.length > 1 || w !== a) { delete a.ph_len; if (words.length === 1 && w.phonemes) a.phonemes = w.phonemes; else delete a.phonemes; } }
+  const words = ns.filter((n) => !/^(R|r|SP|AP)$/.test(n.lyric) && (n.phonemes || !/^[ー〜~+*-]+$/.test(n.lyric))), w = words[0], said = words.some((n) => n.phonemes) ? words.map(readingOf) : [null]; remember(); // said: phonemes written on one of them go on, with the readings of the others
+  if (w) { a.lyric = words.map((n) => n.lyric).join(""); if (words.length > 1 || w !== a) { delete a.ph_len; if (said.every((r) => r && r.length)) a.phonemes = said.flat(); else delete a.phonemes; } }
   setExpr(a, "fall", z.expr?.fall ?? null); a.len = end - a.start; removeNotes(new Set(ns.slice(1).map((n) => n.id))); edited(a.start); changed(); announce(a);
 }
 function fillGaps() { // each picked note sounds on until the next one; the last of several is left as it is
@@ -1617,8 +1618,8 @@ function fillGaps() { // each picked note sounds on until the next one; the last
 function repeatNotes() { // the picked notes once more, right after: a motif on the next beat, a phrase at the same place of the next bar
   const ns = selectedNotes(); if (!ns.length) return status(PICK); const a = Math.min(...ns.map((n) => n.start)), len = Math.max(...ns.map((n) => n.start + n.len)) - a, bar = barBeats(a), unit = beatUnit(a);
   const fits = [len <= unit / 2 + NEAR ? len : 0, unit, bar % (2 * unit) ? 0 : 2 * unit, bar * Math.ceil(len / bar - NEAR)].find((x) => x >= len - NEAR), kept = clipboard, head0 = playhead; copy(); const mine = clipboard; clipboard = kept;
-  place(mine, a + fits); playhead = head0; reveal(byTime().find((n) => selected.has(n.id))); draw();
-  const own = selectedNotes(), over = staying().some((m) => own.some((n) => m.start < n.start + n.len - NEAR && m.start + m.len > n.start + NEAR)); status(`음표 ${ns.length}개를 이어서 복제했습니다.${over ? " 그 자리에 있던 음표와 겹칩니다." : ""}` + BLOCKED());
+  const gone = place(mine, a + fits); playhead = head0; reveal(byTime().find((n) => selected.has(n.id))); draw();
+  const own = selectedNotes(), over = staying().some((m) => own.some((n) => m.start < n.start + n.len - NEAR && m.start + m.len > n.start + NEAR)); status(`음표 ${ns.length}개를 이어서 복제했습니다.${REPLACED(gone)}${over ? ` ${gone ? "다른" : "그 자리에 있던"} 음표와 겹칩니다.` : ""}` + BLOCKED());
 }
 function pasteExpr() { // how the copied note is sung, on the picked ones
   const e = clipboard && clipboard.notes[0].expr; if (!clipboard) return status("복사한 음표가 없습니다."); if (!selected.size) return status(PICK); if (!e) return status("복사한 음표에 표현이 없습니다.");
@@ -1641,10 +1642,10 @@ function place(clipboard, base) {
   const here = new Set(proj.notes.map((n) => n.id)), rest = [...proj.notes], own = [];
   for (const c of clipboard.notes) { const n = addNote(base + c.start, c.tone, c.len, c.lyric, c); if (c.take) own.push([n.id, c.take]); selected.add(n.id); end = Math.max(end, n.start + n.len); }
   for (const [k, pts] of Object.entries(clipboard.curves)) { if (!layCurve((proj.curves[k] ||= {}), pts.map(([b, v, over]) => [Math.round((base + b) / STEP), v, over]), rest)) blocked = true; curvesVersion++; }
-  trimAround(selected);
+  const gone = trimAround(selected);
   const run = new Map(); let r = null, stop = 0; for (const n of byTime()) { if (!r || apart(stop, n.start) >= 1 - NEAR) r = { old: false }; run.set(n.id, r); if (here.has(n.id)) r.old = true; stop = Math.max(stop, n.start + n.len); }
   for (const [id, take] of own) if (!run.get(id)?.old) proj.takes[id] = take; // joined to a phrase that is there, the notes take on its take
-  playhead = end; edited(base); changed(); status(`음표 ${clipboard.notes.length}개를 붙여넣었습니다.` + BLOCKED());
+  playhead = end; edited(base); changed(); status(`음표 ${clipboard.notes.length}개를 붙여넣었습니다.` + REPLACED(gone) + BLOCKED()); return gone;
 }
 function quantize() {
   const ns = proj.notes.filter((n) => !selected.size || selected.has(n.id)); if (!ns.length) return; if (!snapDiv()) return status("스냅이 꺼져 있습니다. 스냅 간격을 먼저 선택하세요.");
