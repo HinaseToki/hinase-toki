@@ -84,7 +84,7 @@ const snapDiv = () => Number($("snap").value); // 0: off
 const gridStep = () => (snapDiv() ? 1 / snapDiv() : 0.25);
 const tick = (b) => Math.round(b * 480) / 480;
 const snapBy = (d, free = false) => (free || !snapDiv() ? tick(d) : Math.round(d * snapDiv()) / snapDiv()); // a distance
-const snap = (b, free = false) => { if (free || !snapDiv()) return tick(b); const m = metreAt(b); return Math.min(m.end, m.at + snapBy(b - m.at)); }; // a place: the grid begins anew where the metre changes
+const snap = (b, free = false) => { if (free || !snapDiv()) return tick(b); const m = metreAt(b), x = m.at + snapBy(b - m.at); return m.end - b < Math.abs(x - b) ? m.end : Math.min(m.end, x); }; // a place: the grid begins anew where the metre changes
 const minLen = () => (snapDiv() ? gridStep() : STEP);
 // time: one tempo and metre from the start, and after it only where they change: tempos [[beat, BPM], ...], sigs [[bar, n, d], ...]
 const rowsOf = new WeakMap(); // what a list of changes comes to, worked out once: a list is replaced, never written into

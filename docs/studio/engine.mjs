@@ -719,8 +719,8 @@ def _midi_sigs(path, lost):
         if list(sig) == out[-1][1:] and (tick - at) % (mid.ticks_per_beat * 4 * sig[0] / sig[1]) < 1e-6: continue   # said again
         bar, n, d = out[-1]; long = mid.ticks_per_beat * 4 * n / d; full = int((tick - at) / long + 1e-6); left = tick - at - full * long
         if left > 1e-6 * long:
-            unit = next((u for u in (1, 2, 4, 8, 16, 32) if abs(left * u / (4 * mid.ticks_per_beat) - round(left * u / (4 * mid.ticks_per_beat))) < 1e-6 and left * u / (4 * mid.ticks_per_beat) < 32.5), 0)
-            short = [bar + full, round(left * unit / (4 * mid.ticks_per_beat)), unit]
+            whole = left / (4 * mid.ticks_per_beat); unit = next((u for u in (d, 1, 2, 4, 8, 16, 32) if abs(whole * u - round(whole * u)) < 1e-6 and whole * u < 32.5), 0)
+            short = [bar + full, round(whole * unit), unit]
             if not unit: late += 1; tick = at + (full + 1) * long
             elif full: out.append(short)
             else: out[-1] = short

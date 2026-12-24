@@ -20,6 +20,8 @@ an expression panel) and sings with the `hinase-toki` engine. It shares no code 
   start from its lyrics.
 - The panel on the right holds the manner of the song, or, with notes picked, what those notes do differently.
 - One phrase can be sung another way until it is right.
+- Tempo and time signature may change inside a song: right click or double click in the ruler, or the song menu at the
+  playhead. They are kept in every file the studio writes.
 - A backing track can be loaded, lined up by hand or by itself, and mixed into the export.
 
 The voice, Toki 1.6 (574 MB; 370 MB where the page has been used with 1.5, whose other files it shares), is fetched once, from the first note written or the first play on, and kept in the browser.
@@ -36,7 +38,13 @@ The voice is CC BY-NC-SA 4.0: not for commercial use, and what is published with
 
 ## Not there
 
-Several tracks or parts, changes of tempo or time signature inside a song, vibrato handles on the roll, kanji
+Several tracks or parts, a tempo that glides (a file's many small steps are kept as they are), vibrato handles on the roll, kanji
 lyrics. The page carries patches the package should take over: `_rough._stft` on 32-bit wasm, a browser session
 factory, and in `.ustx` files whole-number curve values (OpenUtau cannot open others), YAML 1.2 words (`no`), single
 phoneme overrides, phoneme hints, overlapping notes and rounding that adds up.
+
+## Time
+
+A project has one `tempo` and one `sig` from its start and, only where they change, `tempos: [[beat, BPM], ...]` and
+`sigs: [[bar, beats, unit], ...]` (bars from 0). Notes, curves and changes stand on beats; `secs` and `beatsAt` in
+`app.js` are the only way from beats to seconds and back, and take the project or a take with the tempo it was sung at.
