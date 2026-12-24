@@ -4,6 +4,18 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+### Added
+- **An OpenUtau voicebank of Toki 1.6** (`toki voicebank toki-1.6 -o HinaseToki_1.6.zip`, `hinase_toki.openutau.bank`;
+  extra `[export]`; docs/voices.md): made from the voice on your computer, with its tension, which has networks of its
+  own and is joined to the one graph OpenUtau asks for every curve. Its dictionary has borrowed syllables (じぇ, つぇ,
+  ふゅ ...) and the spellings of UTAU's VCV banks.
+- `toki bake --singer NAME` (`openutau.bake`, `bake_part`: `singer=`): the OpenUtau singer the project names.
+- ゃ, ゅ and ょ after any consonant: ふゅ, ゔゅ, ぢゃ had no reading.
+
+### Fixed
+- A `.ustx` made for a VCV or CVVC voice is read as its `.ust` always was: `- か` and `a か` are か, `a R` a rest. Its
+  lyrics had no reading before.
+
 ## [17.4] - 2026-12-23
 
 **The default way of singing has changed**: `toki sing`, `toki cover`, `toki song` and `Voice.sing` now sing in the new

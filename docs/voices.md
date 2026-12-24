@@ -56,11 +56,27 @@ In a `.toki.yaml` project, `voice: toki-1.5`; in a `song.yaml`, `voice: {timbre:
 
 ## OpenUtau
 
-Toki 1.6 ships no OpenUtau voicebank. **The OpenUtau voicebank is Toki 1.5's**, `HinaseToki_1.5`
-(`openutau/HinaseToki_1.5.zip` in [HinaseToki/toki-1.5](https://huggingface.co/HinaseToki/toki-1.5)). A `.ustx`
-the library writes names that singer, and `toki bake` with Toki 1.6 writes Toki 1.6's decisions (pitch line,
-dynamics, breathiness, ...) for Toki 1.5's voicebank to sing, in Toki 1.5's timbre and without tension; the
-project's comment says so. To bake for exactly the voice OpenUtau sings with, bake with `--voice toki-1.5`.
+**The published OpenUtau voicebank is Toki 1.5's**, `HinaseToki_1.5` (`openutau/HinaseToki_1.5.zip` in
+[HinaseToki/toki-1.5](https://huggingface.co/HinaseToki/toki-1.5)). **Toki 1.6's is made on your computer** from the
+voice itself, in under a minute:
+
+```bash
+pip install "hinase-toki[export]"
+toki voicebank toki-1.6 -o HinaseToki_1.6.zip     # then drop the zip onto OpenUtau, without unpacking it
+toki bake song.ustx -o song_baked.ustx --singer HinaseToki_1.6
+```
+
+The zip has the same networks, tension included: OpenUtau asks one graph for every voice curve, so Toki 1.6's tension
+networks are joined to it, and each graph draws the noise the library would have given it. The large weights are kept
+in half precision, which moves the mel by about 0.01 dB (`--full` keeps them whole). OpenUtau needs the vocoder
+`pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.oudep` ([openvpi/vocoders](https://github.com/openvpi/vocoders/releases))
+once. The bank's dictionary also reads the lyrics of projects made for UTAU voices (`- か`, `a か`, `a R`), but phonemes
+set by hand for another voice have to be reset, and the track's phonemizer has to be DiffSinger's Japanese one.
+
+A `.ustx` the library writes names `HinaseToki_1.5` unless `--singer` (`openutau.bake(..., singer=...)`) says otherwise.
+Sung by Toki 1.5's bank, a project baked with Toki 1.6 has Toki 1.6's decisions (pitch line, dynamics, breathiness, ...)
+in Toki 1.5's timbre and without tension; the project's comment says so. To bake for exactly that voice, bake with
+`--voice toki-1.5`.
 
 Because Toki 1.5 loses its pitch from C6, planning a score with notes at C6 or above for Toki 1.5 logs a warning
 (`Voice.plan`, so `toki sing`, `toki render`; `toki song` and `toki cover` print it when the song's voice is

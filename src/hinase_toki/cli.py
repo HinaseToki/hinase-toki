@@ -166,6 +166,7 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("score", type=Path, help=".txt, .toki.yaml, .ustx or .mid (with --lyrics)")
     b.add_argument("-o", "--out", type=Path, required=True, help="output .ustx")
     b.add_argument("--voice", help="voice name or export folder (default: the project's, else latest)")
+    b.add_argument("--singer", help="the OpenUtau singer the track names (HinaseToki_1.6 after `toki voicebank`)")
     b.add_argument("--tempo", type=float, help="beats per minute (default: the score's)")
     b.add_argument("--seed", type=int, help="the take the pitch is planned with (default 1)")
     b.add_argument("--lyrics", type=Path, help="the song's lyrics in kana (puts back small っ; a .mid's words)")
@@ -208,6 +209,16 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("voices", help="list cached and known voices")
     d = sub.add_parser("download", help="download a voice into the cache")
     d.add_argument("name")
+    k = sub.add_parser(
+        "voicebank",
+        help="make an OpenUtau voicebank from a voice",
+        description="Write a voice as a zip to drop onto OpenUtau (hinase_toki.openutau.bank). OpenUtau also needs the "
+        "vocoder the report names, installed once as a .oudep.",
+        epilog="example: toki voicebank toki-1.6 -o HinaseToki_1.6.zip",
+    )
+    k.add_argument("name", nargs="?", default="latest", help="voice name or export folder (default: latest)")
+    k.add_argument("-o", "--out", type=Path, required=True, help="output .zip")
+    k.add_argument("--full", action="store_true", help="keep the weights in full precision (a third larger)")
     return ap
 
 
@@ -551,6 +562,7 @@ def _bake(a: argparse.Namespace) -> int:
         seed=seed,
         feel=feel,
         dropped=True,
+        singer=a.singer,
     )
     print(json.dumps(report, ensure_ascii=False))
     lost = {k: v for k, v in report.get("dropped", {}).items() if k != "voicing_raise"}
@@ -591,6 +603,15 @@ def _voices() -> int:
     hub = cache_dir() / "hub"
     for d in sorted(hub.glob("models--*")) if hub.exists() else []:
         print("cached:", d.name.removeprefix("models--").replace("--", "/"))
+    return 0
+
+
+def _voicebank(a: argparse.Namespace) -> int:
+    from .openutau.bank import build
+
+    if a.out.suffix.lower() != ".zip":
+        raise ScoreError(f"{a.out}: a voicebank is written as a .zip")
+    print(json.dumps(build(a.name, a.out, half=not a.full), ensure_ascii=False))
     return 0
 
 
@@ -684,7 +705,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--keep-score writes the score as --refine mended it: give --refine too")
     logging.basicConfig(level=logging.WARNING if a.quiet else logging.INFO, format="%(message)s")
     try:
-        if a.cmd in ("sing", "render", "bake", "tune"):
+        if a.cmd in ("sing", "render", "bake", "tune", "voicebank"):
             _check_out(a.out)
         if a.cmd == "sing":
             return _sing(a)
@@ -700,7 +721,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _tune(a)
         if a.cmd == "voices":
             return _voices()
-        return _download(a.name)
+        return _voicebank(a) if a.cmd == "voicebank" else _download(a.name)
     except MissingExtra as e:
         print(f"toki: {e}", file=sys.stderr)
         return EXIT_EXTRA

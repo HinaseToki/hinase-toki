@@ -149,6 +149,7 @@ def kata_to_hira(s: str) -> str:
 
 
 # a small vowel the dictionary has no pair for (しぇ, いぇ, うぉ): sung as that vowel
+SMALL_GLIDES = {"ゃ": "ya", "ゅ": "yu", "ょ": "yo", "ャ": "ya", "ュ": "yu", "ョ": "yo"}
 SMALL_VOWELS = {
     k: v for ks, v in (("ぁァ", "a"), ("ぃィ", "i"), ("ぅゥ", "u"), ("ぇェ", "e"), ("ぉォ", "o")) for k in ks
 }
@@ -161,6 +162,11 @@ def kana_phonemes(dictionary: dict[str, list[str]], text: str, prev_vowel: str =
     while i < len(text):
         if text[i] in SMALL_VOWELS and len(out) >= 2 and out[-1] in "aiueo" and out[-2] not in VOWELS:
             out[-1] = SMALL_VOWELS[text[i]]  # しぇ: the consonant's vowel turns into the small one
+            i += 1
+            continue
+        if text[i] in SMALL_GLIDES and len(out) >= 2 and out[-1] in "aiueo" and out[-2] not in VOWELS:
+            glide = SMALL_GLIDES[text[i]]  # ふゅ: f yu; ぢゃ: j a, as the dictionary spells じゃ
+            out[-1] = glide[1] if out[-2] in ("j", "ch") else glide
             i += 1
             continue
         for n in (2, 1):
