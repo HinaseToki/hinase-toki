@@ -433,7 +433,7 @@ async function checkLyrics(extra = []) {
   for (const [t, r] of Object.entries(m.result)) readings.set(t, r);
   placeLyric(); draw();
 }
-const WHY_UNREAD = (t) => (/^[っッ]+$/.test(t) ? `"${t}"는 단독으로 부를 수 없습니다. 앞 음표에 붙여 적으세요 (예: かっ).` : HAS_KANJI.test(t) ? `한자 "${t}"는 읽을 수 없습니다. 히라가나나 한글로 적거나, ${t}(읽는 법)처럼 괄호에 읽는 법을 적으세요.` : `"${t}"를 읽을 수 없습니다. 가나, 한글 발음, 로마자로 적으세요.`);
+const WHY_UNREAD = (t) => (/^[っッ]+$/.test(t) ? `"${t}"는 단독으로 부를 수 없습니다. 앞 음표에 붙여 적으세요 (예: かっ).` : HAS_KANJI.test(t) ? `한자는 읽을 수 없습니다 (${t}). 히라가나나 한글로 적거나, ${t}(읽는 법)처럼 괄호에 읽는 법을 적으세요.` : `읽을 수 없는 가사입니다 (${t}). 가나, 한글 발음, 로마자로 적으세요.`);
 
 // ---------------------------------------------------------------- singing
 let sung = null; // the last whole take: { key, steps, lead, tempo, segments, phrases, buffer, pcm, line, auto, whispered }
