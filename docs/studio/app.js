@@ -1675,13 +1675,13 @@ function previousProject() {
 }
 // Kanji are read as the person says: 今日(きょう), 今日《きょう》 and ruby copied from a page as they are written; for the other words the
 // reading is asked once (kanjiFields), used for every same word, and kept in this browser. Common words come with a suggestion.
-const KANJI = "[\\u3400-\\u9fff\\uf900-\\ufaff々〆]", RUN = `[0-9]*${KANJI}(?:[0-9ヶヵ]|${KANJI})*`, YOMI = "[ぁ-ゖァ-ヺー가-힣]", HAS_KANJI = new RegExp(KANJI);
-const SUGGESTED = new Map(`君:きみ 僕:ぼく 私:わたし 俺:おれ 彼:かれ 彼女:かのじょ 誰:だれ 何:なに 自分:じぶん 貴方:あなた 人:ひと 友:とも 友達:ともだち 仲間:なかま 大人:おとな 子供:こども 一人:ひとり 二人:ふたり 独:ひと 一緒:いっしょ
-今:いま 今日:きょう 明日:あした 昨日:きのう 毎日:まいにち 日:ひ 日々:ひび 朝:あさ 昼:ひる 夜:よる 夜空:よぞら 夜中:よなか 夜明:よあ 夕日:ゆうひ 夕焼:ゆうや 夕暮:ゆうぐ 時:とき 時間:じかん 時代:じだい 瞬間:しゅんかん 季節:きせつ 春:はる 夏:なつ 秋:あき 冬:ふゆ 未来:みらい 過去:かこ 永遠:えいえん 何度:なんど 何処:どこ 何時:いつ 一度:いちど 一番:いちばん 一つ:ひと 二つ:ふた 最初:さいしょ 最後:さいご 最高:さいこう
-空:そら 海:うみ 星:ほし 月:つき 太陽:たいよう 光:ひかり 光る:ひか 光り:ひか 光っ:ひか 光れ:ひか 影:かげ 闇:やみ 風:かぜ 雨:あめ 雪:ゆき 虹:にじ 雲:くも 波:なみ 花:はな 花火:はなび 桜:さくら 鳥:とり 翼:つばさ 羽:はね 森:もり 川:かわ 山:やま 世界:せかい 街:まち 町:まち 道:みち 場所:ばしょ 部屋:へや 窓:まど 扉:とびら 鍵:かぎ 駅:えき 電車:でんしゃ 旅:たび 地図:ちず 家:いえ 色:いろ 白:しろ 黒:くろ 赤:あか 青:あお
+const KANJI = "[\\u3400-\\u9fff\\uf900-\\ufaff々〆〇]", RUN = `[0-9]*${KANJI}(?:[0-9ヶヵ]|${KANJI})*`, YOMI = "[ぁ-ゖァ-ヺー가-힣]", HAS_KANJI = new RegExp(KANJI);
+const SUGGESTED = new Map(`君:きみ 僕:ぼく 私:わたし 俺:おれ 彼:かれ 彼女:かのじょ 誰:だれ 何:なに 自分:じぶん 貴方:あなた 人:ひと 人々:ひとびと 友:とも 友達:ともだち 仲間:なかま 大人:おとな 子供:こども 一人:ひとり 二人:ふたり 独:ひと 一緒:いっしょ
+今:いま 今日:きょう 明日:あした 昨日:きのう 毎日:まいにち 日:ひ 日々:ひび 朝:あさ 昼:ひる 夜:よる 夜空:よぞら 夜中:よなか 夜明:よあ 夕日:ゆうひ 夕焼:ゆうや 夕暮:ゆうぐ 時:とき 時々:ときどき 時間:じかん 時代:じだい 瞬間:しゅんかん 季節:きせつ 春:はる 夏:なつ 秋:あき 冬:ふゆ 未来:みらい 過去:かこ 永遠:えいえん 何度:なんど 何処:どこ 何時:いつ 一度:いちど 一番:いちばん 一つ:ひと 二つ:ふた 最初:さいしょ 最後:さいご 最高:さいこう
+空:そら 空っ:から 空く:あ 空い:あ 空け:あ 青空:あおぞら 海:うみ 星:ほし 月:つき 太陽:たいよう 光:ひかり 光る:ひか 光り:ひか 光っ:ひか 光れ:ひか 影:かげ 闇:やみ 風:かぜ 雨:あめ 雪:ゆき 虹:にじ 雲:くも 波:なみ 花:はな 花火:はなび 桜:さくら 鳥:とり 翼:つばさ 羽:はね 森:もり 川:かわ 山:やま 世界:せかい 街:まち 町:まち 道:みち 場所:ばしょ 部屋:へや 窓:まど 扉:とびら 鍵:かぎ 駅:えき 電車:でんしゃ 旅:たび 地図:ちず 家:いえ 色:いろ 色々:いろいろ 白:しろ 黒:くろ 赤:あか 青:あお
 心:こころ 胸:むね 涙:なみだ 瞳:ひとみ 目:め 手:て 指:ゆび 腕:うで 背中:せなか 頬:ほほ 唇:くちびる 体:からだ 身体:からだ 命:いのち 魂:たましい 声:こえ 歌:うた 音:おと 音楽:おんがく 言葉:ことば 名前:なまえ 夢:ゆめ 希望:きぼう 奇跡:きせき 運命:うんめい 記憶:きおく 約束:やくそく 勇気:ゆうき 自由:じゆう 孤独:こどく 不安:ふあん 笑顔:えがお 気持:きも 幸:しあわ 愛:あい 恋:こい 本当:ほんとう 絶対:ぜったい 全部:ぜんぶ 全:すべ 大切:たいせつ 大事:だいじ 大丈夫:だいじょうぶ 大好:だいす 素敵:すてき 綺麗:きれい
-好:す 嫌:きら 強:つよ 弱:よわ 優:やさ 悲:かな 寂:さび 淋:さび 嬉:うれ 楽:たの 苦し:くる 痛:いた 辛:つら 怖:こわ 美:うつく 切な:せつ 眩:まぶ 近:ちか 遠:とお 高:たか 深:ふか 長:なが 新:あたら 上:うえ 下:した 中:なか 前:まえ 先:さき 隣:となり 側:そば 傍:そば 遥:はる 彼方:かなた
-見:み 聞:き 聴:き 言:い 話し:はな 話す:はな 思:おも 想:おも 願:ねが 祈:いの 信:しん 感:かん 考:かんが 忘:わす 覚え:おぼ 覚め:さ 知:し 教:おし 伝:つた 叫:さけ 囁:ささや 呼:よ 笑:わら 泣:な 歩:ある 走:はし 飛:と 立:た 待:ま 会:あ 逢:あ 出会:であ 別:わか 離:はな 抱:だ 握:にぎ 触:ふ 繋:つな 届:とど 探:さが 求:もと 守:まも 進:すす 戻:もど 帰:かえ 始:はじ 終:お 続:つづ 変:か 起:お 眠:ねむ 目覚:めざ 開:ひら 閉:と 生き:い 生ま:う 死:し 溢:あふ 流:なが 落:お 咲:さ 散:ち 揺:ゆ 輝:かがや 照:て 燃:も 染:そ 溶:と 響:ひび 鳴:な 消え:き 消し:け 消す:け 消さ:け 来る:く 来て:き 来た:き 来な:こ 来い:こ 出る:で 出て:で 出た:で 出し:だ 出す:だ 出せ:だ 行:い`.split(/\s+/).map((w) => w.split(":")));
+好:す 嫌:きら 強:つよ 弱:よわ 優:やさ 悲:かな 寂:さび 淋:さび 嬉:うれ 楽:たの 苦し:くる 痛:いた 辛:つら 怖:こわ 美:うつく 切な:せつ 眩:まぶ 近:ちか 遠:とお 高:たか 深:ふか 長:なが 新:あたら 上:うえ 上げ:あ 上る:のぼ 下:した 下げ:さ 下ろ:お 下る:くだ 中:なか 前:まえ 先:さき 隣:となり 側:そば 傍:そば 遥:はる 彼方:かなた
+見:み 聞:き 聴:き 言:い 話し:はな 話す:はな 思:おも 想:おも 願:ねが 祈:いの 信:しん 感:かん 考:かんが 忘:わす 覚え:おぼ 覚め:さ 知:し 教:おし 伝:つた 叫:さけ 囁:ささや 呼:よ 笑:わら 泣:な 歩:ある 走:はし 飛:と 立:た 待:ま 会:あ 逢:あ 出会:であ 別:わか 離:はな 抱:だ 握:にぎ 触:ふ 繋:つな 届:とど 探:さが 求:もと 守:まも 進:すす 戻:もど 帰:かえ 始:はじ 終:お 続:つづ 変:か 起:お 眠:ねむ 目覚:めざ 開:ひら 開け:あ 閉:と 生き:い 生ま:う 死:し 溢:あふ 流:なが 落:お 咲:さ 散:ち 揺:ゆ 輝:かがや 照:て 燃:も 染:そ 溶:と 響:ひび 鳴:な 消え:き 消し:け 消す:け 消さ:け 来る:く 来て:き 来た:き 来な:こ 来い:こ 来れ:く 出る:で 出て:で 出た:で 出し:だ 出す:だ 出せ:だ 行:い`.split(/\s+/).map((w) => w.split(":")));
 const learned = new Map(); try { for (const [k, v] of JSON.parse(localStorage.getItem("toki-kanji") || "[]")) if (typeof k === "string" && typeof v === "string") learned.set(k, v); } catch (e) { /* asked again */ }
 const kanjiKey = (run, tail) => run + (/^[ぁ-ゖ]/.test(tail) && !/^[はがのをにへともで]/.test(tail) ? tail[0] : ""); // 来る and 来た are read apart; the particles are no part of a word
 const yomiOf = (key, run) => learned.get(key) ?? learned.get(run) ?? SUGGESTED.get(key) ?? SUGGESTED.get(run) ?? "";
@@ -2024,20 +2024,25 @@ function midi() { // a standard MIDI file: tempo and metre on the first track, t
   notes.forEach((n, i) => {
     if (/^(R|r|SP|AP)$/.test(n.lyric) && !n.phonemes) { breaths += n.lyric === "AP"; return; } // a rest
     const a = Math.round(n.start * 480), b = Math.round(Math.min(n.start + n.len, i + 1 < notes.length ? notes[i + 1].start : Infinity) * 480); if (b <= a) return dropped.push(n.id); // where two overlap the first ends, as it is sung
-    voice.push([a, 1, meta(5, utf(HOLDS.test(n.lyric) ? "-" : n.lyric))], [a, 2, [0x90, n.tone, 100]], [b, 0, [0x80, n.tone, 0]]);
+    voice.push([a, 1, meta(5, utf(HOLDS.test(n.lyric) ? "-" : n.lyric === "ーっ" ? "っ" : n.lyric))], [a, 2, [0x90, n.tone, 100]], [b, 0, [0x80, n.tone, 0]]);
   });
   const lost = [breaths && `숨 음표 ${breaths}개`, notes.some((n) => n.phonemes || n.ph_len) && "음소 설정", (notes.some((n) => n.expr) || Object.keys(proj.curves).length) && "표현", Object.keys(proj.takes).length && "다르게 부르기 설정"].filter(Boolean);
   return { bytes: new Uint8Array([...utf("MThd"), ...be(6, 4), ...be(1, 2), ...be(2, 2), ...be(480, 2), ...track(head), ...track(voice)]), dropped, lost };
 }
-let choosing = false;
-async function saveWork(name, anew) { // the first save asks where; the next ones write to that file. Where the browser has no such dialog each is a download
+let choosing = false, writing = Promise.resolve(); // one save at a time: each compares the file with what the last one left
+async function changedElsewhere(here) { try { const f = await here.handle.getFile(); return f.lastModified !== here.wrote.at && (await f.text()) !== here.wrote.text; } catch (e) { return false; } } // gone, or cannot be read: writing it says so
+async function saveWork(name, anew, over = false) { // the first save asks where; the next ones write to that file. Where the browser has no such dialog each is a download
   const text = JSON.stringify({ format: "toki-studio", v: 2, ...proj }, null, 1), told = proj.backing ? " (반주 파일은 포함되지 않습니다)" : "", here = whereKept;
   if (choosing) return; if (window.showSaveFilePicker) {
     let to = anew ? null : here.handle;
     choosing = true; try { to ||= await showSaveFilePicker({ suggestedName: `${name.replace(/_\d{8}-\d{4}\.toki\.json$/, "")}.toki.json`, types: [{ description: "토키 스튜디오 작업 파일", accept: { "application/json": [".json"] } }] }); }
     catch (e) { if (e.name === "AbortError") return status("저장하지 않았습니다."); } finally { choosing = false; } // refused where no click asked for it: a download, as ever
-    if (to) try { const w = await to.createWritable(); await w.write(text); await w.close(); here.handle = to; return status(`저장했습니다: ${to.name}${told}`); }
-    catch (e) { delete here.handle; return alertUser("file", `저장하지 못했습니다: ${to.name}`, ["다른 이름으로 저장", () => exportProject("json", true)], String(e.message || e)); }
+    const before = writing; let done; writing = new Promise((r) => { done = r; }); await before;
+    if (to) try {
+      if (!over && to === here.handle && here.wrote && (await changedElsewhere(here))) return alertUser("file", `저장하지 않았습니다. 마지막으로 저장한 뒤 다른 곳에서 바뀐 파일입니다: ${to.name}. 둘 다 남기려면 메뉴의 '다른 이름으로 저장'을 쓰세요.`, ["덮어쓰기", () => (here === whereKept ? saveWork(name, false, true) : status("다른 곡을 열어 덮어쓰지 않았습니다.", true))]);
+      const w = await to.createWritable(); await w.write(text); await w.close(); here.handle = to; here.wrote = null; try { here.wrote = { at: (await to.getFile()).lastModified, text }; } catch (e) { /* not compared the next time */ }
+      if (!$("bannerAct").hidden && $("bannerAct").textContent === "덮어쓰기") clearAlert("file"); return status(`저장했습니다: ${to.name}${told}`);
+    } catch (e) { delete here.handle; return alertUser("file", `저장하지 못했습니다: ${to.name}`, ["다른 이름으로 저장", () => exportProject("json", true)], String(e.message || e)); } finally { done(); } else done();
   }
   download(name, text, "application/json"); status(`저장했습니다: ${name}${told}`);
 }
