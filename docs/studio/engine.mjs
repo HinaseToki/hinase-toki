@@ -789,16 +789,16 @@ def info():
 `;
 
 async function boot() {
-  const step = async (what, host, f) => { try { return await f(); } catch (e) { throw new Error(`${what}을(를) 받지 못했습니다 (${host}): ${String(e.message || e).trim().split("\n").pop()}`); } };
-  const python = step("Python", "cdn.jsdelivr.net", () => import(PYODIDE + "pyodide.mjs")); python.catch(() => {});
+  const step = async (what, host, f) => { try { return await f(); } catch (e) { throw new Error(`${what} 받지 못했습니다 (${host}): ${String(e.message || e).trim().split("\n").pop()}`); } };
+  const python = step("Python을", "cdn.jsdelivr.net", () => import(PYODIDE + "pyodide.mjs")); python.catch(() => {});
   gpu = await findGpu(); placeKey = `place/${REVISION}/${ORT_VERSION}/${gpu}/${threads}/${device}`;
-  ort = await step("계산 라이브러리", "cdn.jsdelivr.net", () => import(ORT + (gpu ? "ort.jspi.min.mjs" : "ort.wasm.min.mjs"))); // the first holds both devices
+  ort = await step("계산 라이브러리를", "cdn.jsdelivr.net", () => import(ORT + (gpu ? "ort.jspi.min.mjs" : "ort.wasm.min.mjs"))); // the first holds both devices
   ort.env.wasm.wasmPaths = ORT;
   ort.env.wasm.numThreads = self.crossOriginIsolated ? threads : 1;
   const { loadPyodide } = await python;
-  py = await step("Python", "cdn.jsdelivr.net", () => loadPyodide({ indexURL: PYODIDE, packages: ["numpy", "pyyaml", "micropip", "packaging"] }));
+  py = await step("Python을", "cdn.jsdelivr.net", () => loadPyodide({ indexURL: PYODIDE, packages: ["numpy", "pyyaml", "micropip", "packaging"] }));
   const micropip = py.pyimport("micropip");
-  await step("노래 엔진", "pypi.org", async () => { for (const w of wheels && wheels.length ? wheels : PACKAGES) await micropip.install.callKwargs(w, { deps: false }); });
+  await step("노래 엔진을", "pypi.org", async () => { for (const w of wheels && wheels.length ? wheels : PACKAGES) await micropip.install.callKwargs(w, { deps: false }); });
   py.globals.set("bridge", bridge);
   await py.runPythonAsync(PY);
   post({ type: "ready", threads: ort.env.wasm.numThreads });
@@ -856,7 +856,7 @@ const COMMANDS = {
     });
   },
   align: (m) => inTurn(async () => {
-    if (!scipyReady) { status("분석 도구 다운로드 중"); await py.loadPackage(["scipy"]); scipyReady = true; }
+    if (!scipyReady) { status("분석 도구 받는 중"); await py.loadPackage(["scipy"]); scipyReady = true; }
     return { result: JSON.parse(await call("align", JSON.stringify(m.notes), m.tempo, m.rec)) };
   }),
   async check(m) { await voiceReady; return { result: JSON.parse(await call("check", JSON.stringify(m.lyrics))) }; },
