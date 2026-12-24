@@ -4,6 +4,12 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [17.5] - 2026-12-24
+
+**Toki 1.6 sings in OpenUtau**: `toki voicebank` makes its voicebank from the voice, on your computer.
+
+No sound changes: every score 17.4 could sing sings the same.
+
 ### Added
 - **An OpenUtau voicebank of Toki 1.6** (`toki voicebank toki-1.6 -o HinaseToki_1.6.zip`, `hinase_toki.openutau.bank`;
   extra `[export]`; docs/voices.md): made from the voice on your computer, with its tension, which has networks of its
