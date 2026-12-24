@@ -1126,7 +1126,7 @@ const COMMANDS = {
     });
   },
   align: (m) => inTurn(async () => {
-    if (!scipyReady) { status("분석 도구 받는 중"); await py.loadPackage(["scipy"]); scipyReady = true; }
+    if (!scipyReady) { status("분석 도구 받는 중"); await py.loadPackage(["scipy"]); if (!py.loadedPackages.scipy) throw new Error("분석 도구를 받지 못했습니다 (cdn.jsdelivr.net)"); scipyReady = true; } // a failed download is only logged there
     return { result: JSON.parse(await call("align", JSON.stringify(m.notes), m.tempo, m.rec)) };
   }),
   async check(m) { await voiceReady; return { result: JSON.parse(await call("check", JSON.stringify(m.lyrics))) }; },
