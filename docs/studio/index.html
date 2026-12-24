@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1b1b29" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#fbfaff">
 <script src="coi-serviceworker.js"></script>
-<link rel="stylesheet" href="style.css?v=20">
+<link rel="stylesheet" href="style.css?v=21">
 </head>
 <body class="noBacking">
 <div id="head"><img id="logo" src="logo.svg" alt="토키 스튜디오" width="20" height="20"><nav id="menubar"></nav></div>
@@ -105,8 +105,8 @@
   <label class="switch hear"><input type="checkbox" id="hearNow"><span>변경 시 바로 재생</span></label>
   <div id="panelSong">
     <div id="feels" role="group" aria-label="창법"></div>
-    <label class="switch"><input type="checkbox" id="sVibrato"><span>긴 음에 비브라토</span></label>
-    <label class="switch"><input type="checkbox" id="sWhisper"><span>모음 무성화 (き, く, し 등)</span></label>
+    <label class="switch"><input type="checkbox" id="sVibrato"><span>긴 음에 비브라토<small></small></span></label>
+    <label class="switch"><input type="checkbox" id="sWhisper"><span>모음 무성화 (き, く, し 등)<small></small></span></label>
   </div>
   <div id="panelNote" hidden>
     <div id="panelWord"><input id="panelLyric" type="text" aria-label="가사" autocomplete="off" autocapitalize="off" spellcheck="false" title="Enter: 다음 음표"><p id="panelInfo" class="muted"></p></div>
@@ -133,7 +133,7 @@
 
 <input type="file" id="file" hidden accept=".ustx,.ust,.mid,.midi,.musicxml,.mxl,.xml,.yaml,.yml,.txt,.json,audio/*">
 <input type="file" id="backFile" hidden accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aac,.opus">
-<script type="module" src="app.js?v=20"></script>
+<script type="module" src="app.js?v=21"></script>
 <div id="dropHint" aria-hidden="true"><div>놓아서 열기</div></div>
 </body>
 </html>

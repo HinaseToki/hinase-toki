@@ -28,6 +28,7 @@ const LANES = [ // neutral: what the lane does where nothing is drawn; kept: thi
   { id: "dynamics", abbr: "DYN", short: "세기", name: "세기", unit: "dB", min: -12, max: 12, neutral: 0, digits: 1, low: "약하게", high: "세게" },
   { id: "breathiness", abbr: "BREC", short: "숨", name: "숨소리", unit: "dB", min: -12, max: 12, neutral: 0, digits: 1, low: "적게", high: "많이" },
   { id: "voicing", abbr: "VOIC", short: "유성", name: "유성음", unit: "dB", min: -12, max: 6, neutral: 0, digits: 1, low: "속삭임", high: "또렷하게" },
+  { id: "tension", abbr: "TENC", short: "긴장", name: "긴장", unit: "", min: -5, max: 5, neutral: 0, digits: 1, low: "힘 빼기", high: "힘 주기" },
   { id: "gender", abbr: "GENC", short: "성별", name: "성별", unit: "", min: -1, max: 1, neutral: 0, digits: 2, low: "굵게", high: "가늘게", kept: true },
   { id: "velocity", abbr: "VELC", short: "자음", name: "자음 속도", unit: "배", min: 0.5, max: 2, neutral: 1, digits: 2, log: true, low: "길게", high: "짧게", kept: true },
   { id: "expr", abbr: "EXPR", short: "억양", name: "억양", unit: "", min: -1, max: 0, neutral: 0, digits: 2, low: "평평하게", high: "그대로" },
@@ -54,10 +55,11 @@ const PROPS = [ // what one note can carry; empty: as the voice and the manner d
   { k: "vel", name: "자음 속도", unit: "배", min: 0.25, max: 4, step: 0.05, kept: true },
   { k: "rough", name: "거칠기", unit: "0–1", min: 0, max: 1, step: 0.05 },
   { k: "tilt", name: "밝기", unit: "dB", min: -12, max: 12, step: 0.5 },
+  { k: "ten", name: "긴장", unit: "", min: -10, max: 10, step: 0.5, tip: "−: 힘을 뺀 소리, +: 힘을 준 소리" },
   { k: "art", name: "첫 자음 강조", unit: "0–1", min: 0, max: 1, step: 0.05 },
 ];
 const PROP = Object.fromEntries(PROPS.map((p) => [p.k, p]));
-const OTHER_EXPR = { high: [-1000, 1000], center: [0, 100], vs: [0, 1], ten: [-100, 100], fit: [0, 1], rough_type: [1, 6] }; // kept from files, not in the dialog (rough_type has its own field)
+const OTHER_EXPR = { high: [-1000, 1000], center: [0, 100], vs: [0, 1], fit: [0, 1], rough_type: [1, 6] }; // kept from files, not in the dialog (rough_type has its own field)
 const EXAMPLE = [["か", 69, 1], ["ぜ", 72, 1], ["が", 74, 1], ["ふ", 72, 0.5], ["く", 69, 1.5]];
 const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const FEELS = { exact: "정확하게", plain: "기본", close: "가깝게", lead: "리드", rock: "록", bright: "밝게", sweet: "달콤하게", clear: "맑게", husky: "허스키", shout: "외치듯" };
@@ -68,6 +70,9 @@ function toneOf(text) { // "C#5", "db4" or a MIDI number; null when it is neithe
   const t = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }[m[1].toLowerCase()] + (/[#♯]/.test(m[2]) ? 1 : m[2] ? -1 : 0) + (Number(m[3]) + 1) * 12;
   return t >= BOTTOM && t <= TOP ? t : null;
 }
+
+const DEAD = { exact: ["vibrato", "whisper", "flat", "expr"] }; // what changes nothing one can hear in a manner (measured), said or left out there: exact sings straight and voices every vowel
+const dead = (k) => (DEAD[proj.feel] || []).includes(k);
 
 let KEY_H = 18, ppb = 80; // row height and beat width
 const DEFAULT_FEEL = "exact"; // as the package sings where nobody names a manner
@@ -319,7 +324,7 @@ function startEngine() {
   if (playing) pause();
   engineReady = voiceReady = downloading = false; engineFailed = voiceFailed = ""; busy = false; job = null; again = null; sayBusy(); setPending(null); sung = null; clearAlert("engine");
   progress(true); engineText("엔진 준비 중…"); syncRender();
-  worker = new Worker(`engine.mjs?v=20&device=${cfg.device}&threads=${cfg.threads}${kept ? "&kept=" + kept : ""}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
+  worker = new Worker(`engine.mjs?v=21&device=${cfg.device}&threads=${cfg.threads}${kept ? "&kept=" + kept : ""}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
   const me = worker;
   worker.onmessage = (e) => { if (me === worker) (HEAR[e.data.type] || (() => {}))(e.data); }; // not from an engine that was replaced
   worker.onerror = (e) => { if (me === worker) { e.preventDefault(); const why = e.message || "알 수 없는 오류"; HEAR.fatal({ text: why }); failCalls(engineFailed || why); } };
@@ -345,7 +350,7 @@ const HEAR = {
   voicefail(m) { if (!engineFailed) failed("voice", m.text, "음성 데이터 없음"); },
   fatal(m) { failed("engine", m.text, "엔진 오류"); },
   download(m) {
-    downloading = m.got < m.total; if (!downloading) haveVoice = true;
+    downloading = m.got < m.total; if (!downloading) { haveVoice = true; if (job) job.began = performance.now(); }
     const mb = (x) => Math.round(x / 1e6); share = downloading ? m.got / m.total : 0; if (pending && !playing) $("playText").textContent = waitText(); progress(engineFailed || voiceFailed ? null : downloading ? m.got / m.total : busy || !voiceReady ? true : null);
     const text = downloading ? `음성 데이터 받는 중 ${mb(m.got)} / ${mb(m.total)} MB${once}${timeLeft(m)}` : "";
     if (busy ? job.intent !== "auto" : asked && !engineFailed && !voiceFailed) status(text || (busy ? "음성 데이터 여는 중…" : "음성 데이터를 받았습니다.")); else if (!engineFailed && !voiceFailed) engineText(text || (busy ? "합성 중" : "")); // unasked, it stays out of the way of what the editor says
@@ -354,12 +359,13 @@ const HEAR = {
   downloadfail(m) { downloading = false; if (busy || engineFailed || voiceFailed) return; progress(null); engineText(""); if (asked) voiceProblem(m.text, "play"); else noAhead = true; }, // while singing, the sing itself reports it
   unkept() { once = ""; const text = "브라우저 저장 공간이 부족하거나 막혀 있어 음성 데이터를 보관하지 못합니다. 다음에 열 때 다시 받습니다."; if ($("banner").hidden) alertUser("voice", text); else status(text); },
   nocache() { noAhead = true; downloading = false; if (!busy && voiceReady) progress(null); }, // nothing can be fetched ahead: each file comes when it is first needed
-  opening(m) { if (busy && job.intent !== "auto") status(`음성 데이터 여는 중 ${m.n}/${m.total}`); },
+  opening(m) { if (busy && !downloading && job.intent !== "auto") status(`음성 데이터 여는 중 ${m.n}/${m.total}`); },
   segments(m) { if (job && m.id === job.id) { job.take.segments = m.segments; mark(job.take); job.state = m.segments.map(() => 0); drawRoll(); } },
   stage(m) {
     if (!job || m.id !== job.id) return;
     job.state[m.index] = 1; const n = job.state.length, k = job.state.filter((s) => s === 2).length + 1;
-    if (m.kind === "plan") { job.began = performance.now(); if (job.intent === "auto") engineText(`합성 중 ${k}/${n}`); else status(`${job.intent === "export" ? "내보내는 중 (최고 음질)" : "합성 중"} ${k}/${n}`); progress((k - 1) / n); }
+    if (m.kind === "plan") job.began = performance.now(); if (downloading) return drawRoll(); // the lengths and the pitch are worked out while the rest of the voice comes: the bar and the text stay the download's
+    if (m.kind === "plan") { if (job.intent === "auto") engineText(`합성 중 ${k}/${n}`); else status(`${job.intent === "export" ? "내보내는 중 (최고 음질)" : "합성 중"} ${k}/${n}`); progress((k - 1) / n); }
     else progress((k - 0.7) / n);
     drawRoll();
   },
@@ -988,7 +994,7 @@ function drawExpr() {
   g.font = `10px ${FONT}`; g.fillStyle = css("--muted"); g.textBaseline = "middle"; g.textAlign = "right";
   const num = (v) => (v > 0 && L.neutral === 0 ? "+" : "") + String(v).replace("-", "−");
   g.fillText(`${L.high} ${num(hi)}`, w - 6, yv(hi) + 1); if (zero > yv(hi) + 14 && zero < yv(lo) - 14) g.fillText(num(L.neutral), w - 6, zero - 7); g.fillText(`${L.low} ${num(lo)}`, w - 6, yv(lo) - 1);
-  g.textAlign = "left"; g.font = `11px ${FONT}`; g.fillText(`${L.name}${L.unit ? ` (${L.unit})` : ""}`, 8, 12);
+  g.textAlign = "left"; g.font = `11px ${FONT}`; g.fillText(`${L.name}${L.unit ? ` (${L.unit})` : ""}${dead(L.id) ? `: 창법이 '${FEELS[proj.feel]}'일 때는 효과가 없습니다` : ""}`, 8, 12);
   if (hoverExpr) {
     const v = map[hoverExpr.i], at = x0(hoverExpr.i * STEP), text = `${position(hoverExpr.i * STEP)}  ${exprDrag && !exprDrag.erase ? "" : v === undefined ? "기본 " : ""}${num(+((v ?? L.neutral).toFixed(L.digits)))}${L.unit ? " " + L.unit : ""}`;
     g.strokeStyle = css("--muted"); g.globalAlpha = 0.5; line(g, Math.round(at) + 0.5, 0, Math.round(at) + 0.5, h); g.globalAlpha = 1;
@@ -1909,7 +1915,7 @@ function propsDialog() { // one note or many: only what is typed over is changed
     num((n) => n.len / unit, (n, v) => { if (v !== null) n.len = v * unit; }, { name: "길이", unit: "박", min: 0.01 / unit, max: 1000 / unit, auto: " " }), field("높이", tone, "예: A4, C#5"),
     cons.length ? num((n) => (cons.includes(n) ? n.ph_len && n.ph_len[0] : cons[0].ph_len && cons[0].ph_len[0]), (n, v) => { if (!cons.includes(n)) return; const l = n.ph_len ? [...n.ph_len] : [null]; l[0] = v === null ? null : v / 1000; if (l.some(Number.isFinite)) n.ph_len = l; else delete n.ph_len; }, { name: "첫 자음 길이", unit: "ms", min: 5, max: 600 }, (v) => v * 1000) : null,
     el("h3", { textContent: "표현" }), ...PROPS.filter((p) => p.main).map(prop),
-    el("details", {}, el("summary", { textContent: "더 보기" }), ...PROPS.filter((p) => !p.main && (!p.kept || ns.some((n) => n.expr && n.expr[p.k] !== undefined))).map(prop), field("거칠기 종류", kind)),
+    el("details", {}, el("summary", { textContent: "더 보기" }), ...PROPS.filter((p) => !p.main && (!(p.kept || dead(p.k)) || ns.some((n) => n.expr && n.expr[p.k] !== undefined))).map(prop), field("거칠기 종류", kind)),
     para("비워 두면 창법에 따라 자동으로 정해집니다.")].filter(Boolean), () => {
     const before = snapshot(), wrong = [];
     for (const { input, v0, set, o } of inputs) { if (input.value === v0 && !(input.cleared && v0 === "")) continue; const v = input.value.trim() === "" ? null : Number(input.value); if (v !== null && !(v >= o.min && v <= o.max)) { wrong.push(`${o.name} ${o.min}–${o.max}`); continue; } for (const n of ns) set(n, v); }
@@ -1931,8 +1937,9 @@ function curveDialog() {
   setTimeout(() => a.select(), 0);
 }
 function songDialog() {
-  const title = el("input", { type: "text", value: proj.title, maxLength: 120, className: "wide" }), [whisper, w] = check("모음 무성화 (き, く, し 등)", proj.whisper), [vibrato, v] = check("긴 음에 비브라토", proj.vibrato);
-  dialog("노래 설정", [field("제목", title), v, w], () => { if (title.value.trim() === proj.title && whisper.checked === proj.whisper && vibrato.checked === proj.vibrato) return; remember(); proj.title = title.value.trim(); proj.whisper = whisper.checked; proj.vibrato = vibrato.checked; edited(0); syncHeader(); changed(); status("노래 설정을 저장했습니다."); });
+  const title = el("input", { type: "text", value: proj.title, maxLength: 120, className: "wide" }), [whisper, w] = check("모음 무성화 (き, く, し 등)", proj.whisper && !dead("whisper"), dead("whisper") ? DEAD_TEXT.whisper : ""), [vibrato, v] = check("긴 음에 비브라토", proj.vibrato && !dead("vibrato"), dead("vibrato") ? DEAD_TEXT.vibrato : "");
+  for (const [k, box] of [["whisper", whisper], ["vibrato", vibrato]]) if (dead(k)) box.disabled = true;
+  dialog("노래 설정", [field("제목", title), v, w], () => { const on = (k, box) => (box.disabled ? proj[k] : box.checked); if (title.value.trim() === proj.title && on("whisper", whisper) === proj.whisper && on("vibrato", vibrato) === proj.vibrato) return; remember(); proj.title = title.value.trim(); proj.whisper = on("whisper", whisper); proj.vibrato = on("vibrato", vibrato); edited(0); syncHeader(); changed(); status("노래 설정을 저장했습니다."); });
 }
 function settingsDialog() {
   const cfg = readEngineConfig(), where = select([["auto", "자동"], ["cpu", "CPU"], ...("gpu" in navigator || cfg.device === "gpu" ? [["gpu", "그래픽 카드"]] : [])], cfg.device), threads = el("input", { type: "number", min: 1, max: 16, value: cfg.threads });
@@ -2224,11 +2231,12 @@ function syncFeel() { const own = !proj.feel && sung && sung.no === songNo && su
 function syncHeader() { syncFeel(); $("trackName").textContent = proj.title; $("trackName").hidden = !proj.title; document.title = proj.title ? `${proj.title} - 토키 스튜디오` : "토키 스튜디오"; syncBacking(); }
 
 // ---------------------------------------------------------------- the panel: how Toki sings, the song's or the picked notes', by cards and sliders
-const FEEL_TEXT = [["exact", "정확하게", "박자와 음에 딱 맞게"], ["", "자동", "사람처럼, 곡에 맞춰"], ["plain", "기본", "악보 그대로"], ["close", "가깝게", "작고 가까운 소리"], ["lead", "리드", "고르고 안정적"], ["rock", "록", "강하고 거친 고음"], ["bright", "밝게", "시원하고 열린 소리"], ["sweet", "달콤하게", "부드럽고 여린 소리"], ["clear", "맑게", "비브라토 없이 또렷"], ["husky", "허스키", "숨 섞인 쉰 소리"], ["shout", "외치듯", "가장 강한 소리"]];
+const FEEL_TEXT = [["exact", "정확하게", "박자와 음에 딱 맞게"], ["", "자동", "사람처럼, 곡에 맞춰"], ["plain", "기본", "악보 그대로"], ["close", "가깝게", "작고 가까운 소리"], ["lead", "리드", "고르고 안정적"], ["rock", "록", "강하고 거친 고음"], ["bright", "밝게", "시원하고 열린 소리"], ["sweet", "달콤하게", "부드럽고 여린 소리"], ["clear", "맑게", "비브라토가 적고 또렷"], ["husky", "허스키", "숨 섞인 쉰 소리"], ["shout", "외치듯", "가장 강한 소리"]];
 const SLIDERS = [ // rest: where the thumb waits while the note follows the manner
   { k: "dyn", name: "세기", min: -12, max: 6, step: 0.5, rest: 0, unit: "dB" },
   { k: "br", name: "숨소리", min: -12, max: 12, step: 0.5, rest: 0, unit: "dB" },
   { k: "tilt", name: "밝기", min: -6, max: 6, step: 0.5, rest: 0, unit: "dB" },
+  { k: "ten", name: "긴장", min: -6, max: 4, step: 0.5, rest: 0, unit: "", tip: "왼쪽: 힘을 뺀 소리, 오른쪽: 힘을 준 소리" },
   { k: "vib", name: "비브라토", min: 0, max: 1.2, step: 0.05, rest: 0.3, unit: "반음" },
   { k: "rough", name: "거칠기", min: 0, max: 1, step: 0.05, rest: 0, unit: "" },
   { k: "scoop", name: "올려 부르기", min: 0, max: 3, step: 0.1, rest: 0, unit: "반음" },
@@ -2236,6 +2244,7 @@ const SLIDERS = [ // rest: where the thumb waits while the note follows the mann
 ];
 const FORCE = ["dyn", "br", "tilt", "voi"], VIBE = ["vib"]; // a preset replaces only the settings of its own group
 const PRESETS = [["힘차게", { dyn: 3, tilt: 2 }, FORCE], ["부드럽게", { dyn: -3, br: 3, tilt: -1.5 }, FORCE], ["속삭임", { voi: -30, br: 6 }, FORCE], ["비브라토 크게", { vib: 0.7 }, VIBE], ["비브라토 없음", { vib: 0 }, VIBE]];
+const DEAD_TEXT = { vibrato: "창법이 '정확하게'일 때는 음표마다 넣습니다", whisper: "창법이 '정확하게'일 때는 쓰지 않습니다" };
 const PANEL_KEYS = [...SLIDERS.map((s) => s.k), "voi"];
 function setExpr(n, k, v) { n.expr ||= {}; if (v === null) delete n.expr[k]; else n.expr[k] = v; if (!Object.keys(n.expr).length) delete n.expr; }
 let sliding = null, panelSel = null, panelSize = -1, panelAt = -1, panelRead = null; // sliding: the slider under the hand, and the project before it
@@ -2251,7 +2260,7 @@ function buildPanel() {
   for (const [name, set, keys] of PRESETS) { const b = el("button", { type: "button", className: "chip small", textContent: name }); b.onclick = () => applyPreset(b.getAttribute("aria-pressed") === "true" ? `${name} 해제` : name, b.getAttribute("aria-pressed") === "true" ? {} : set, keys); $("presets").append(b); }
   for (const S of SLIDERS) {
     const input = el("input", { type: "range", min: S.min, max: S.max, step: S.step, id: "s-" + S.k }), out = el("span", { id: "o-" + S.k, className: "value" }), back = el("button", { type: "button", className: "auto", textContent: "×", title: "자동으로 되돌리기" }); back.setAttribute("aria-label", `${S.name}: 자동으로 되돌리기`); out.setAttribute("aria-hidden", "true");
-    const row = el("div", { className: "slider", id: "r-" + S.k }, el("label", { htmlFor: input.id, textContent: S.name }), input, out, back);
+    const row = el("div", { className: "slider", id: "r-" + S.k, title: S.tip || "" }, el("label", { htmlFor: input.id, textContent: S.name }), input, out, back);
     const put = (v) => { for (const n of selectedNotes()) setExpr(n, S.k, v); version++; notesVersion++; syncPanel(true); };
     input.oninput = () => { if (!sliding || sliding.k !== S.k) { commit(true); sliding = { k: S.k, before: snapshot() }; } put(Number(input.value)); drawRoll(); };
     const commit = (other = false) => { if (!sliding || (sliding.k !== S.k && other !== true)) return; const b = sliding.before; sliding = null; if (b && !same(b, snapshot())) finishPanel(b, `${S.name}: ${out.textContent}`); else if (b) draw(); };
@@ -2271,14 +2280,14 @@ function syncPanel(force = false) { // values only: the controls stay, so a slid
   if (!force && panelSel === selected && panelSize === selected.size && panelAt === version && panelRead === readings.size) return;
   panelSel = selected; panelSize = selected.size; panelAt = version; panelRead = readings.size;
   const ns = selectedNotes().sort((a, b) => a.start - b.start), n = ns[0]; $("panelSong").hidden = !!n; $("panelNote").hidden = !n; $("panelTitle").textContent = !n ? "창법" : `음표 ${ns.length}개`; $("panelBack").hidden = !n;
-  if (!n) { document.querySelectorAll("#feels .feel").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.feel === proj.feel))); $("sWhisper").checked = proj.whisper; $("sVibrato").checked = proj.vibrato; return; }
+  if (!n) { document.querySelectorAll("#feels .feel").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.feel === proj.feel))); for (const [k, id] of [["whisper", "sWhisper"], ["vibrato", "sVibrato"]]) { const b = $(id), off = dead(k); b.checked = proj[k] && !off; b.disabled = off; b.nextElementSibling.querySelector("small").textContent = off ? DEAD_TEXT[k] : ""; } return; }
   const one = ns.length === 1, r = one ? readingOf(n) : undefined, box = $("panelLyric"); $("panelWord").hidden = !one;
   if (one) { if (document.activeElement !== box || box.dataset.id !== String(n.id)) { box.value = lyricText(n); box.dataset.id = n.id; } $("panelInfo").textContent = unread(n) ? WHY_UNREAD(n.lyric) : `${toneName(n.tone)}, ${+(n.len / beatUnit(n.start)).toFixed(2)}박${r && r.length ? `\n발음 ${r.join(" ")}` : ""}`; $("panelInfo").classList.toggle("bad", unread(n)); }
   for (const S of SLIDERS) {
     const vals = ns.map((x) => x.expr && x.expr[S.k]), mixed = vals.some((v) => v !== vals[0]), v = mixed ? undefined : vals[0], input = $("s-" + S.k), text = mixed ? "여러 값" : v === undefined ? "자동" : `${v > 0 && S.rest === 0 && S.min < 0 ? "+" : ""}${+v.toFixed(2)}${S.unit ? " " + S.unit : ""}`;
-    input.value = v ?? S.rest; input.setAttribute("aria-valuetext", text); $("o-" + S.k).textContent = text; $("r-" + S.k).classList.toggle("isAuto", !mixed && v === undefined);
+    input.value = v ?? (S.k === "vib" && dead("vibrato") ? 0 : S.rest); input.setAttribute("aria-valuetext", text); $("o-" + S.k).textContent = text; $("r-" + S.k).classList.toggle("isAuto", !mixed && v === undefined);
   }
-  [...$("presets").children].forEach((b, i) => { const [, set, keys] = PRESETS[i]; b.setAttribute("aria-pressed", String(ns.every((x) => keys.every((k) => (x.expr && x.expr[k]) === set[k])))); });
+  [...$("presets").children].forEach((b, i) => { const [, set, keys] = PRESETS[i]; b.setAttribute("aria-pressed", String(ns.every((x) => keys.every((k) => (x.expr && x.expr[k]) === set[k])))); b.hidden = set.vib === 0 && dead("vibrato") && !ns.some((x) => x.expr && x.expr.vib !== undefined); });
 }
 function showPanel(on) { $("panel").hidden = !on; $("panelBtn").setAttribute("aria-pressed", String(on)); syncPanel(true); fitRoll(); if (on && narrow.matches && selected.size) requestAnimationFrame(() => { layout(); const n = byTime().find((x) => selected.has(x.id)); if (n) reveal(n); draw(); }); }
 function songSwitch(key, on, text) { remember(); proj[key] = on; edited(0); changed(); status(`${text}: ${on ? "켬" : "끔"}`); }
