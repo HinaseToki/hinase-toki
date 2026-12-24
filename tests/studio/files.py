@@ -60,7 +60,7 @@ w = lambda t: f"<direction><direction-type><words>{t}</words></direction-type></
 p = load("a.xml", score([H + note("C", 16, "あ"), note("D", 16, "い") + w("Fine"), note("E", 16, "う") + w("D.C. al Fine")])); check("D.C. al Fine, only written", sung(p) == "あ い う あ い", sung(p))
 p = load("a.xml", score([H + note("C", 4, "sa", syl="begin") + note("C", 4, "ku-", syl="middle") + note("C", 4, "kit", syl="begin") + note("C", 4, "to", syl="end")])); check("romaji", sung(p) == "さ く きっ と", sung(p))
 p = load("a.xml", score([H + note("C", 4, "1. ゆ、") + note("C", 4, "사") + note("C", 4, "君") + '<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><lyric><text>い</text><elision> </elision><text>の</text></lyric></note>'])); check("words as they are written", sung(p) == "ゆ 사 君 いの", sung(p))
-p = load("a.xml", score([H + note("C", 8, "き") + note("E", 8, "っ")])); check("a small kana joins the syllable before", sung(p) == "きっ ー", sung(p))
+p = load("a.xml", score([H + note("C", 8, "き") + note("E", 8, "っ")])); check("a stop on a note of its own closes the vowel held up to it", sung(p) == "き ーっ", sung(p))
 p = load("a.xml", score([H + note("C", 8, "あ") + note("E", 8, before="<chord/>") + note("G", 8, "い") + "<note><grace/><pitch><step>A</step><octave>4</octave></pitch><voice>1</voice></note>"])); check("a chord: its top note with the words", line(p) == [(0, 2, 64, "あ"), (2, 2, 67, "い")], line(p)); check("chord and grace notes are told", any("화음" in x for x in p["lost"]) and any("꾸밈음 1개" in x for x in p["lost"]), p["lost"])
 sop, alto = [H + "".join(note("C", 4, x, 5) for x in "さくらさ") + "<backup><duration>16</duration></backup>" + "".join(note("E", 4, None, 4, voice=2) for _ in range(4))] * 4, [H + note("C", 16, None, 3)] * 4
 p = load("a.xml", score(sop, alto, names=["코러스", "피아노"])); check("voices of a part are named", [t["name"] for t in p["tracks"]] == ["코러스 1성부", "코러스 2성부", "피아노"], p["tracks"]); check("the words settle it", [t["can"] for t in p["tracks"]] == [True, False, False] and p["track"] == 0, p["tracks"])
@@ -80,6 +80,13 @@ check("entities are refused", "XML" in refused("a.xml", '<!DOCTYPE x [<!ENTITY a
 check("a zip bomb", "너무" in refused("a.mxl", mxl({"a.xml": b" " * 9_000_000}))); check("endless nesting", refused("a.xml", "<a>" * 100000)); check("nothing in it", refused("a.mxl", mxl({"a.txt": "x"}))); check("another XML", refused("a.xml", "<html><body/></html>")); check("cut short", refused("a.xml", one[:-60])); check("no zip", refused("a.mxl", b"PK\3\4junk"))
 for a, b in (("<duration>16", "<duration>1e999"), ("<duration>16", "<duration>x"), ("<divisions>4", "<divisions>0"), ("<octave>4", "<octave>nan"), ("<beats>4", "<beats>99999999999"), ("<step>C", "<step>?")): r = refused("a.xml", one.replace(a, b)); check(f"odd numbers: {b}", r in ("", "음표가 없는 악보입니다"), r)
 p = load("a.xml", score([H + note("C", 16, "あ"), note("C", 16, "い"), note("C", 16, "い"), note("C", 16, "い")], names=["&lt;img src=x onerror=alert(1)&gt;"])); check("a name is only text", p["tracks"][0]["name"].startswith("<img"), p["tracks"])
+
+lone = [H + note("C", 16, {1: "あ", 2: "い"}), end[0](1) + note("D", 16, "う") + end[1](1, '<repeat direction="backward"/>'), note("E", 16, "え")]
+p = load("a.xml", score(lone)); check("only the first ending has a bracket: passed over the last time", sung(p) == "あ う い え", sung(p)); p = load("a.xml", score([lone[0], lone[1].replace('number="1"', 'number="1, 2"'), lone[2]])); check("a bracket for two times, the third goes on", sung(p) == "あ う い う あ え", sung(p))
+p = load("a.xml", score([*lone, note("F", 16, "お") + w("D.C.")])); check("after D.C. the last ending", sung(p) == "あ う い え お あ え お", sung(p))
+p = load("a.xml", score([H + note("C", 16, "あ", more='<tie type="start"/>'), note("C", 16), note("C", 16, "い", more='<tie type="start"/>'), note("C", 16, "う")])); check("a tie whose end is not written; words of its own are sung", line(p) == [(0, 8, 60, "あ"), (8, 4, 60, "い"), (12, 4, 60, "う")], line(p))
+p = load("a.xml", score([H + TEMPO.replace("90", "120") + TEMPO.replace("90", "100") + note("C", 16, "あ")])); check("two tempos in one place: the later one", p["tempo"] == 100 and not p["tempos"], [p["tempo"], p["tempos"]])
+p = load("a.xml", score([H + note("C", 4, "ま") + note("D", 4, "っ") + note("E", 4, "て") + note("E", 4, "か")])); check("a stop between two syllables", sung(p) == "ま ーっ て か", sung(p))
 
 # ---- MIDI
 def track(notes, name=None, channel=0, program=None, words=None):
@@ -107,6 +114,8 @@ def merged(*ts):
     return out
 flat = midi(merged(track(chords, None, 0, 0), track(tune(40), None, 3, 73), track(bass, None, 1, 33)), type=0); p = load("a.mid", flat); check("all channels on one track: apart", can(p) == ["피리"] and line(p)[0] == (0, 1, 64, "ら"), p["tracks"])
 p = load("a.mid", midi(track([]), track(tune(3), "a"))); check("a very short song", len(p["notes"]) == 3 and p["track"] == 1, p["tracks"]); check("no notes", refused("a.mid", midi(track([])))); check("broken", refused("a.mid", b"MThd\0\0\0\6\0\1")) 
+
+p = load("a.mid", midi(track(tune(4), "노래", words=["바", "람", "불", "어"]))); check("Hangul stay Hangul", sung(p) == "바 람 불 어", sung(p)); p = load("a.mid", midi(track(tune(3), "노래", words=["ま", "っ", "て"]))); check("a stop on a note of its own", sung(p) == "ま ーっ て", sung(p))
 
 # ---- USTX
 def ustx(*tracks): return yaml.safe_dump({"ustx_version": "0.6", "resolution": 480, "tempos": [{"position": 0, "bpm": 100}], "time_signatures": [{"bar_position": 0, "beat_per_bar": 3, "beat_unit": 4}], "tracks": [{"track_name": n} for n, _ in tracks],

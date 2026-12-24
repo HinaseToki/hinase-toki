@@ -856,7 +856,7 @@ def _xml_measure(m, now, said):
                     for l in e.findall("lyric"):
                         text = "".join(t.text or "" for t in l.findall("text")); k = re.search(r"(\\d{1,3})\\D*$", l.get("number") or "1")
                         if text.strip(): words.setdefault(int(k[1]) if k else 1, text)
-                    out["notes"].append({"at": start, "len": size, "tone": tone, "voice": (e.findtext("voice") or "1").strip(), "open": "start" in tie or "let-ring" in tie, "held": "stop" in tie, "words": words, "chord": chord})
+                    out["notes"].append({"at": start, "len": size, "tone": tone, "voice": (e.findtext("voice") or "1").strip(), "open": "start" if "start" in tie else "let-ring" in tie, "held": "stop" in tie, "words": words, "chord": chord})
             if e.find("grace") is None and not chord: last = at; at += size
         elif e.tag == "backup": at = max(0, at - _num(e, "duration") / now["div"])
         elif e.tag == "forward": at += max(_num(e, "duration"), 0) / now["div"]
@@ -891,10 +891,11 @@ def _played(bars):
         if i != start and ("forward" in b["signs"] or i and bars[i - 1]["ending"] and not b["ending"]): start, turn = i, 1
         while b["ending"] and group + 1 < len(bars) and bars[group + 1]["ending"]: group += 1
         ends = max((x for k in range(i, group + 1) for x in bars[k]["ending"]), default=0)
-        if b["ending"] and (ends if jumped else turn) not in b["ending"] and not (turn > ends and ends in b["ending"]): i += 1; continue
+        lone = 1 in b["ending"] and bars[group]["back"] and all(bars[k]["ending"] == b["ending"] for k in range(i, group + 1)); turns = max(bars[group]["back"], ends + 1) if lone else ends   # only the first ending has its bracket: the last time goes past it
+        if b["ending"] and (now := turns if jumped else turn) not in b["ending"] and not (ends < now and ends in b["ending"] and not (lone and now >= turns)): i += 1; continue
         seen[i] = seen.get(i, 0) + 1; out.append((i, seen[i] if jumped else max(turn, seen[i])))
         if b["back"] and not jumped:
-            if turn < max(b["back"], ends): turn += 1; i = start; continue
+            if turn < max(b["back"], turns): turn += 1; i = start; continue
             if not (i + 1 < len(bars) and bars[i + 1]["ending"]): start, turn = i + 1, 1
         if jumped and "fine" in b["signs"]: break
         if jumped and "tocoda" in b["signs"] and find("coda", i + 1) is not None: i = find("coda", i + 1); continue
@@ -928,7 +929,7 @@ def _from_xml(data, pick):
     bars, sig, bpm = [], None, None   # what all parts say of a measure together
     for i in range(max(map(len, read.values()), default=0)):
         here = [r[i] for r in read.values() if i < len(r)]; sig = next((h["sig"] for h in here if h["sig"]), sig); full = Fraction(4 * (sig or (4, 4))[0], (sig or (4, 4))[1])
-        tempo = sorted({t for h in here for t in h["tempo"]}); bars.append({"long": max(h["long"] for h in here) or full, "full": full, "sig": sig, "bpm": bpm, "tempo": tempo,
+        tempo = sorted({a: x for h in reversed(here) for a, x in h["tempo"]}.items()); bars.append({"long": max(h["long"] for h in here) or full, "full": full, "sig": sig, "bpm": bpm, "tempo": tempo,
             "signs": set().union(*(h["signs"] for h in here)), "ending": set().union(*(h["ending"] for h in here)), "back": max(h["back"] for h in here)})
         if tempo: bpm = tempo[-1][1]
     tracks, keys = [], []
@@ -957,7 +958,7 @@ def _from_xml(data, pick):
         for a, n in sorted(top.items()):
             word = next((x["words"][verse] for x in lyr if x["at"] == a and verse in x["words"]), None)
             old = line[-1] if line else None
-            if n["held"] and old and old["open"] and old["tone"] == n["tone"] and old["end"] == at + a: old["end"] += n["len"]; old["open"] = n["open"]; continue
+            if old and (n["held"] and old["open"] or old["open"] == "start" and not n["words"]) and old["tone"] == n["tone"] and old["end"] == at + a: old["end"] += n["len"]; old["open"] = n["open"]; continue
             if old: old["end"] = min(old["end"], at + a)
             line.append({"start": at + a, "end": at + a + n["len"], "tone": n["tone"], "open": n["open"], "word": word})
         at += b["long"]
@@ -975,6 +976,14 @@ def _from_xml(data, pick):
     score = toki.Score(notes, _score_io.tempo_map([(0.0, tempos[0][1]), *tempos]) if tempos else None); score.meta["time_signatures"] = sigs
     return score, tracks, best, lost
 
+def _stops(score):
+    """A っ written on a note of its own closes the vowel at that note's end: as しゃっ, ー it would be sung sha, a stop, a."""
+    notes = list(score)
+    for i in range(1, len(notes)):
+        a, b = notes[i - 1:i + 1]
+        if b.lyric == "ー" and a.midi is not None and re.search(".[っッ]$", a.lyric): notes[i - 1:i + 1] = a.replace(lyric=a.lyric[:-1]), b.replace(lyric="ーっ")
+    return score._with(notes)
+
 def load(name, data, pick=None):
     """A score file for the editor. pick: the track asked for (one of tracks), instead of the likeliest."""
     data, low, gone, lost, tracks, best = bytes(data.to_py()), name.lower(), 0, [], [], None
@@ -989,9 +998,11 @@ def load(name, data, pick=None):
     if mid:
         _tidy_mid(path); tracks = _midi_tracks(path); best = _choose(tracks) if tracks else None
         if pick in [t["id"] for t in tracks]: best = pick
-        score = toki.Score.load(path, track=best)
+        kana = _text.hangul_to_kana; _text.hangul_to_kana = lambda t: t   # Hangul stay as they are written, as from every other file
+        try: score = toki.Score.load(path, track=best)
+        finally: _text.hangul_to_kana = kana
     elif not xml: score = toki.Score.load(path)
-    out = from_score(score); out["tracks"] = tracks; out["track"] = best
+    out = from_score(_stops(score) if xml or mid else score); out["tracks"] = tracks; out["track"] = best
     if mid: sigs = _midi_sigs(path, out["lost"]); out["sig"], out["sigs"] = sigs[0][1:] if sigs else None, sigs[1:]
     if low.endswith(".ust") and re.search(rb"^(VBR|PBS|PBY|Piches|PitchBend)=[ \\t]*[^\\s]", data, re.M): lost = ["피치·비브라토 조정"]
     out["lost"] += lost

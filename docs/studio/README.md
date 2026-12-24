@@ -26,7 +26,7 @@ an expression panel) and sings with the `hinase-toki` engine. It shares no code 
   start from its lyrics.
 - The panel on the right holds the manner of the song, or, with notes picked, what those notes do differently.
 - Kanji are read by furigana, 今日(きょう), 今日《きょう》 or ruby pasted from a page. Other words are asked once, used for
-  every same word and remembered in the browser; about 270 common words come with a suggestion. There is no dictionary.
+  every same word and remembered in the browser; about 280 common words come with a suggestion. There is no dictionary.
 - One phrase can be sung another way until it is right.
 - Tempo and time signature may change inside a song: right click or double click in the ruler, or the song menu at the
   playhead. They are kept in every file the studio writes.
@@ -43,7 +43,7 @@ saved in the browser (localStorage; the backing in IndexedDB) and nothing is upl
 `.ust`, `.mid`, `.toki.yaml` and `.txt` through the engine's own loaders, `.musicxml`, `.mxl` and `.xml` (MusicXML:
 ties, lyrics by verse, transposition, repeats, endings, D.C., D.S. and coda are played out) and the studio's own
 `.json`; a `.txt` that is no score is taken as lyrics. Where several tracks could be the melody it asks which; File >
-"다른 트랙 열기" changes it later. Ctrl+S writes `.json`, after the first time to the same file; `.ustx`, `.toki.yaml`,
+"다른 트랙 열기" changes it later. Ctrl+S writes `.json`, after the first time to the same file, and asks first where something else changed that file; `.ustx`, `.toki.yaml`,
 `.mid` (with lyrics) and `.wav` are in the menu, and `.m4a` where the browser encodes AAC (Chrome and Edge on Windows
 and macOS). A format that cannot hold something says so.
 `logo.svg` is the official mark of Hinase Toki.
