@@ -76,6 +76,7 @@ body.noBacking #tracks { height: 72px; }
 #heads { background: var(--panel); border-right: 1px solid var(--line); min-width: 0; overflow: hidden; }
 .head { height: 72px; padding: 5px 8px; display: grid; grid-template-rows: 32px 26px; gap: 4px; min-width: 0; overflow: hidden; }
 #backHead { border-top: 1px solid var(--line); height: 71px; }
+.pair { display: flex; gap: 6px; }
 .head .row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .singer { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 32px; padding: 1px 4px; text-align: left; } .singer img { flex: none; }
 .singer > span:last-child, .head .name { min-width: 0; overflow: hidden; flex: 1; line-height: 1.25; }

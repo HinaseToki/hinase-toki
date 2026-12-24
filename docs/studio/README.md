@@ -35,7 +35,8 @@ an expression panel) and sings with the `hinase-toki` engine. It shares no code 
   those picked, and the bars give way to the on-screen keyboard.
 - After the first song was heard, the page opens and sings without a connection.
 - A page that died while it sang says so at the next visit and waits to be asked.
-- A backing track can be loaded, lined up by hand or by itself, and mixed into the export.
+- A backing track can be loaded, lined up by hand or by itself, and mixed into the export. A song without notes takes its tempo and
+  first bar from it (`beatOf` in `app.js`; also in the tempo window), where the recording keeps one tempo.
 
 The voice, Toki 1.6 (574 MB; 370 MB where the page has been used with 1.5, whose other files it shares), is fetched once, from the first note written or the first play on, and kept in the browser.
 Listening takes 10 steps by default, exports 40; the pitch and the voice curves always take 10, not the voice's own 20
