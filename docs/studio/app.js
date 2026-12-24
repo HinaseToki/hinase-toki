@@ -2203,7 +2203,7 @@ async function loadBacking(file, again = null) { // again: the id the project al
     let stays = true; if (!again) try { await idbDo("readwrite", (st) => { const q = st.getAllKeys(), before = previousTape(); q.onsuccess = () => { for (const k of q.result) if (!tapes.has(k) && k !== before) st.delete(k); st.put({ name: file.name, type: file.type, bytes }, id); }; return q; }); } catch (e) { stays = false; }
     if (was) { const p = playhead; pause(); playhead = p; play(); }
     syncBacking(); if (!again) saveSoon(); draw(); syncRender(); if (!again) { clearAlert("file"); status(stays ? `반주를 불러왔습니다: ${file.name}` : "반주를 불러왔지만 브라우저에 보관하지 못했습니다. 다음에 열 때 파일을 다시 선택하세요.", !stays); }
-    if (!again && !found && stays && untouched()) findBeat().then(async (r) => { await handsOff(); if (r && backing && backing.id === id && untouched() && !$("dlg").open) followBeat(r); }); // nothing is written yet: the grid follows the backing
+    if (!again && !found && stays && untouched()) findBeat().then(async (r) => { await handsOff(); if (r && r.sure && backing && backing.id === id && untouched() && !$("dlg").open) followBeat(r); }); // nothing is written yet: the grid follows the backing
     return true;
   } catch (e) { if (mine !== backSeq) return false; loadingBack = false; syncBacking(); alertUser("file", `반주를 읽지 못했습니다: ${file.name}. WAV나 MP3로 변환해 다시 시도하세요.`); return false; }
 }
@@ -2219,7 +2219,7 @@ async function restoreBacking() { // the sound for the backing the project names
 }
 function removeBacking() { if (!proj.backing) return status("반주가 없습니다."); remember(); pause(); keepMixer(proj.backing); delete proj.backing; backing = null; loadingBack = false; backSeq++; syncBacking(); saveSoon(); draw(); status("반주를 삭제했습니다."); }
 async function resampled(buffer, rate) { const off = new OfflineAudioContext(1, Math.ceil(buffer.duration * rate), rate), src = off.createBufferSource(); src.buffer = buffer; src.connect(off.destination); src.start(); return (await off.startRendering()).getChannelData(0); } // the backing as one channel at the engine's rate
-// what a recording's beat is: its BPM and a second at which a bar begins; null where it keeps no steady one. y: one channel at 11025 Hz, looked at every 10 ms
+// what a recording's beat is: its BPM and a second at which a bar begins; null where it keeps no steady one. sure: enough to be followed unasked. y: one channel at 11025 Hz, looked at every 10 ms
 async function beatOf(y, bar = 4) {
   const N = 512, H = N / 2, n = Math.floor((y.length - N) / 110.25), re = new Float32Array(N), im = new Float32Array(N), win = new Float32Array(N), cs = new Float32Array(H), sn = new Float32Array(H), rev = new Uint16Array(N); if (n < 800) return null;
   for (let i = 0; i < N; i++) { win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N); rev[i] = (rev[i >> 1] >> 1) | (i & 1 ? H : 0); } for (let i = 0; i < H; i++) { cs[i] = Math.cos((2 * Math.PI * i) / N); sn[i] = -Math.sin((2 * Math.PI * i) / N); }
@@ -2241,7 +2241,7 @@ async function beatOf(y, bar = 4) {
     const out = Array.from({ length: bar }, () => [0, 0, 0]); let was = null; for (let k = 0; p + (k + 1) * beat < n; k++) { const s = new Float32Array(B), x = p + k * beat; for (let t = Math.round(x); t < x + 0.9 * beat; t++) for (let i = 4; i < B; i++) s[i] += mag[t * B + i]; const r = Math.hypot(...s) || 1, o = out[k % bar]; for (let i = 0; i < B; i++) s[i] /= r; if (was) { o[0] += Math.hypot(...s.map((v, i) => v - was[i])); o[1] += Math.max(tap(lo, x), tap(lo, x + 1)); o[2]++; } was = s; } return out.map(([t, l, c]) => [t / (c || 1), l / (c || 1)]); };
   const p0 = top(0, beat, 0.5, (p) => fold(on, p)), sides = [p0, (p0 + beat / 2) % beat].map((p) => ({ p, bars: turns(p), on: fold(on, p), lo: Math.max(fold(lo, p), fold(lo, p + 1)) })), rel = (f) => { const m = Math.max(...sides.map(f)) || 1; return (s) => f(s) / m; }; // the off-beat may be the louder one: the bass drum and the harmony tell
   const ways = [rel((s) => s.on), rel((s) => s.lo), rel((s) => Math.max(...s.bars.map((b) => b[0])))], side = sides.sort((a, b) => ways.reduce((s, w) => s + w(b) - w(a), 0))[0], mid = [0, 1].map((i) => side.bars.reduce((s, b) => s + b[i], 0) / bar || 1), firsts = side.bars.map((b) => b[0] / mid[0] + (0.3 * b[1]) / mid[1]), one = firsts.indexOf(Math.max(...firsts)); const P = side.p;
-  return steady > 0.92 && strong > 0.1 ? { bpm: +bpm.toFixed(2), at: (P + one * beat) / 100 + 0.035 } : null; // an attack shows 35 ms after its frame begins
+  return steady > 0.86 && strong > 0.1 ? { bpm: +bpm.toFixed(2), at: (P + one * beat) / 100 + 0.035, sure: steady > 0.92 } : null; // an attack shows 35 ms after its frame begins
 }
 async function findBeat() { // of the backing there is; asked once for each metre
   const b = backing, bar = Math.round(metreAt(0).len) || 4; if (!b) return null; b.beats ||= {};
