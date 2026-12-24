@@ -203,6 +203,7 @@ def bake(
     seed: int | None = None,
     feel: Any = "plain",
     dropped: bool = False,
+    singer: str | None = None,
 ) -> dict[str, Any]:
     """Plans `score` with the engine (same arguments as :meth:`Voice.plan`) and writes it as an OpenUtau project.
     Returns what was written and what had to be cut short: notes, breaths, curve points, consonants moved, and
@@ -210,7 +211,9 @@ def bake(
     with the rest; the default bakes the voice alone, and a rough voice is never baked (OpenUtau's renderer has
     none). dropped=True: the report also has `dropped`, every key the score asks for that OpenUtau's renderer has
     no place for (`VoicePart.dropped`; `toki bake` prints it)."""
-    part = bake_part(voice, score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, feel=feel)
+    part = bake_part(
+        voice, score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, feel=feel, singer=singer
+    )
     sigs = score.meta.get("time_signatures") or [[0, 4, 4]]
     song = Project(part.tempo_map or [], time_signatures=sigs, comment=part.comment)
     song.add_voice(part)
@@ -228,10 +231,12 @@ def bake_part(
     options: SingOptions | None = None,
     seed: int | None = None,
     feel: Any = "plain",
+    singer: str | None = None,
 ) -> VoicePart:
     """`score` baked as :func:`bake` bakes it, as one voice part at tick 0 to place in a :class:`Project` (its
     ticks counted in the score's tempo, or `tempo`). The part's `report` is what :func:`bake` returns; its
-    `dropped` is what the score asks for that the project cannot hold (see the module's notes)."""
+    `dropped` is what the score asks for that the project cannot hold (see the module's notes). singer: the
+    voicebank the track names (`HinaseToki_1.6`, made by `toki voicebank`); None: the newest published one."""
     done = voice.perform(score, feel, tempo=tempo, seed=seed, options=options, _openutau=True)
     score, options = done.score, done.sing_options(options)
     plan = voice.plan(score, tempo=tempo, lyrics=lyrics, rules=rules, options=options, seed=seed, feel="plain")
@@ -349,7 +354,7 @@ def bake_part(
 
     o = plan.options
     name = voice.info.name
-    singer = _ustx.singer_for(name)  # toki-1.6 has no voicebank of its own: Toki 1.5's sings its notes
+    singer = singer or _ustx.singer_for(name)  # toki-1.6 has no voicebank of its own: Toki 1.5's sings its notes
     comment = (
         f"baked by hinase-toki from {name}: OpenUtau Preferences > DiffSinger: steps {o.steps}, "
         f"depth {o.depth:g}, pitch and variance steps {o.vsteps}. Do not use Load Rendered Pitch: PITD is Toki's line."

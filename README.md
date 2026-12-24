@@ -17,7 +17,7 @@ tension with the dynamics. On the evaluation scores, against Toki 1.5: notes mor
 .026, faults per 100 notes 2.84 against 4.77, the recognizer's error rate the same within the method's noise, the
 pitch held up to D#6/E6 where Toki 1.5 fails at C6; the r after く starts slightly shallower, and the tone colour
 changes little with the dynamics. Nothing was judged by ear. Toki 1.5 is still there by name (`toki.load` or
-`--voice` with its name), and its OpenUtau voicebank is the one there is: Toki 1.6 ships none.
+`--voice` with its name), and its OpenUtau voicebank is the one published: `toki voicebank` makes Toki 1.6's.
 **[docs/voices.md](docs/voices.md)** says how to keep Toki 1.5.
 
 ```python
@@ -127,8 +127,9 @@ note's dynamics, velocity, vibrato, scoops and falls go into a `.ust` and come b
 
 ## OpenUtau
 
-The OpenUtau voicebank is Toki 1.5's (`HinaseToki_1.5`): Toki 1.6 has none, so a `.ustx` written here names
-Toki 1.5's, and a project baked with Toki 1.6 is sung there in Toki 1.5's timbre ([docs/voices.md](docs/voices.md)).
+The published OpenUtau voicebank is Toki 1.5's (`HinaseToki_1.5`), and a `.ustx` written here names it. Toki 1.6's is
+made from the voice with `toki voicebank toki-1.6 -o HinaseToki_1.6.zip` (extra `[export]`), a zip to drop onto
+OpenUtau; `toki bake ... --singer HinaseToki_1.6` then names it ([docs/voices.md](docs/voices.md)).
 OpenUtau runs the voice's graphs but not Toki's engine, so the same notes sound different there. `toki bake` writes
 what the engine decides into a project that OpenUtau's own renderer sings with the play button:
 

@@ -53,6 +53,7 @@ import yaml
 
 from . import _lanes
 from ._text import kana_phonemes, last_vowel, read_dictionary
+from ._ust import syllable
 from .errors import ScoreError
 from .hub import VOICEBANK
 from .score import Curve, Note, Score
@@ -492,6 +493,11 @@ def load(path: Path, track: int | None = None) -> Score:
         if lyric == "AP":  # a breath, as DiffSinger writes one (and toki bake): not a note sung on its tone
             notes.append(Note.breath(dur / res))
             continue
+        if " " in lyric.strip() and _as_phonemes(lyric) is None:  # a VCV or CVVC bank's alias: "a か", "a R"
+            lyric = syllable(lyric)
+            if lyric in ("", "AP"):
+                notes.append(Note.breath(dur / res) if lyric == "AP" else Note.rest(dur / res))
+                continue
         lyric = "ー" if lyric in HOLD else lyric
         expr: dict[str, float] = {}
         vib = n.get("vibrato") or {}
