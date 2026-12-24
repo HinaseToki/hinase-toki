@@ -58,6 +58,8 @@ svg .fill { fill: currentColor; stroke: none; }
 :is(#menubar, #noteMenu) li button[aria-disabled=true] { opacity: .45; cursor: default; } :is(#menubar, #noteMenu) li button[aria-disabled=true]:hover { background: var(--panel2); color: inherit; }
 #noteMenu { display: contents; } #noteMenu ul { position: fixed; border-radius: 4px; z-index: 30; outline: none; } body.simple .fullOnly { display: none; }
 :is(#menubar, #noteMenu) li.rule { height: 1px; background: var(--line); margin: 4px 6px; }
+#popup { position: fixed; z-index: 30; margin: 0; padding: 4px; list-style: none; min-width: 150px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 6px 16px #0005; } #popup .muted { padding: 3px 10px; font-size: 12px; color: var(--muted); }
+#popup button { width: 100%; border: 0; border-radius: 2px; background: none; padding: 5px 10px; text-align: left; } #popup button:hover, #popup button:focus-visible { background: var(--accent); color: #fff; }
 
 /* bars */
 #topbar, #tools { display: flex; align-items: center; gap: 5px; min-height: 40px; padding: 5px 8px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }

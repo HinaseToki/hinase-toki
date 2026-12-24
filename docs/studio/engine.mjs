@@ -415,6 +415,21 @@ def sung_lyric(lyric):
         kana = romaji_to_kana(re.sub("[lL]", "r", m[1])); return t if kana.isascii() else kana + m[2]
     return t
 
+def _bent(points, places):
+    """Points joined by straight lines, with one more wherever a line passes a tempo change: straight in beats is not
+    straight in seconds there."""
+    out = []
+    for (a, v), (b, w) in zip(points, points[1:]): out += [(a, v), *((x, v + (w - v) * (x - a) / (b - a)) for x in places if a < x < b)]
+    return out + list(points[-1:])
+
+def _beat_at(tmap, t):
+    """Score.time_at run backwards."""
+    s, (b0, bpm) = 0.0, tmap[0]
+    for b1, nxt in tmap[1:]:
+        if t < s + (b1 - b0) * 60 / bpm: break
+        s += (b1 - b0) * 60 / bpm; b0, bpm = b1, nxt
+    return b0 + (t - s) * bpm / 60
+
 def to_score(project, lead=True, bare=False):
     """The editor's notes (start and length in beats, any order) as the engine's score: a line of notes and rests.
     Where two notes overlap, the earlier one ends where the later starts (as OpenUtau's pen does); a note left with
@@ -442,12 +457,14 @@ def to_score(project, lead=True, bare=False):
             notes.append(toki.Note(lyric, int(n["tone"]), size, phonemes=n.get("phonemes") or None, ph_len=n.get("ph_len") or None, **expr)); ids.append(n["id"])
         at = start + size
     notes.append(toki.Note.rest(1)); ids.append(None)
-    score = toki.Score(notes, tempo=tempo)
+    more = [(float(b), float(v)) for b, v in project.get("tempos") or []]; first = LEAD if lead else 0.0   # its changes, moved with the notes
+    score = toki.Score(notes, tempo=[(0.0, tempo), *((b + first, v) for b, v in more)] if more else tempo)
     lead_s = LEAD * 60 / tempo if lead else 0.0
     for lane, points in ({} if bare else project.get("curves") or {}).items():
         if points and lane in LANES:
             unit, mode = LANES[lane]
-            score.curves[lane] = toki.Curve([(lead_s + b * 60 / tempo, v) for b, v in points], unit=unit, mode=mode)
+            when = [(score.time_at(b + first), v) for b, v in _bent(points, [b for b, _ in more])] if more else [(lead_s + b * 60 / tempo, v) for b, v in points]
+            score.curves[lane] = toki.Curve(when, unit=unit, mode=mode)
     return score, ids, dropped, lead_s
 
 def _first_notes(score):
@@ -466,15 +483,12 @@ def from_score(score):
         score.tempo = 120.0; lost.append("템포 정보 없음(120 BPM으로 설정)")
     tmap = score.tempo_map
     tempo = float(tmap[0][1]); several = len(tmap) > 1
-    if several: lost.append(f"템포 변화 {len(tmap) - 1}곳({tempo:g} BPM 하나로 변환, 마디선이 어긋날 수 있음)")
-    place = lambda b: round(score.time_at(b) * tempo / 60, 6) if several else b
     read = _voice._engine.dict if _voice is not None else None
     notes, at, breaths = [], 0.0, 0
     for n in score:
         if n.lyric == "AP": breaths += 1
         elif n.midi is not None and n.lyric not in ("", "SP"):
-            a, b = place(at), place(at + n.beats)
-            note = {"start": a, "len": b - a if several else n.beats, "tone": int(n.midi), "lyric": n.lyric}
+            note = {"start": at, "len": n.beats, "tone": int(n.midi), "lyric": n.lyric}
             if n.phonemes:
                 same = False
                 try: same = read is not None and list(n.phonemes) == kana_phonemes(read, n.lyric)
@@ -487,17 +501,18 @@ def from_score(score):
     curves, other = {}, []
     for lane, c in score.curves.items():
         if lane in LANES and c.mode == LANES[lane][1] and c.unit in (LANES[lane][0], ""):
-            curves[lane] = {"points": [[t * tempo / 60, v] for t, v in c.points], "interp": c.interp}
+            points = _bent(c.points, [score.time_at(b) for b, _ in tmap[1:]]) if several and c.interp == "linear" else c.points
+            curves[lane] = {"points": [[_beat_at(tmap, t) if several else t * tempo / 60, v] for t, v in points], "interp": c.interp}
         else: other.append(lane)
     takes = []
     if score.phrase_seeds:
         first = _first_notes(score)
         takes = [[first[i], s] for i, s in score.phrase_seeds.items() if 0 <= i < len(first)]
-    sigs = score.meta.get("time_signatures") or []
-    if len(sigs) > 1: lost.append(f"박자 변화 {len(sigs) - 1}곳")
+    sigs = sorted([int(x) for x in s] for s in score.meta.get("time_signatures") or [])
     if breaths: lost.append(f"숨 음표 {breaths}개")
     if other: lost.append("지원하지 않는 곡선 " + ", ".join(other))
-    return {"tempo": tempo, "notes": notes, "curves": curves, "takes": takes, "sig": [int(sigs[0][1]), int(sigs[0][2])] if sigs else None, "lost": lost}
+    return {"tempo": tempo, "notes": notes, "curves": curves, "takes": takes, "sig": sigs[0][1:] if sigs else None, "lost": lost,
+            "tempos": [[float(b), float(v)] for b, v in tmap[1:]], "sigs": sigs[1:]}
 
 def _reading(lyric):
     """The phonemes of a lyric, or None where it cannot be sung."""
@@ -688,22 +703,33 @@ def _tidy_mid(path):
         if found: out = io.BytesIO(); mid.save(file=out); Path(path).write_bytes(out.getvalue())
     except Exception: pass   # the package says what is wrong with the file
 
-def _midi_sig(path, lost):
-    """The time signature of a MIDI file, which the package does not read."""
+def _midi_sigs(path, lost):
+    """The time signatures of a MIDI file, [[bar, n, d], ...], which the package does not read. One that comes before the
+    bar is full makes that bar a short one, so that the bar lines after it stand where the file has them."""
     import mido
-    sigs, end = [], 0
-    for track in mido.MidiFile(path).tracks:
+    mid, sigs = mido.MidiFile(path), {}
+    for track in mid.tracks:
         at = 0
         for m in track:
             at += m.time
-            if m.type == "time_signature": sigs.append((at, m.numerator, m.denominator))
-        end = max(end, at)
-    sigs.sort(key=lambda s: s[0])
-    changes = sum(a[1:] != b[1:] for a, b in zip(sigs, sigs[1:]))
-    if changes: lost.append(f"박자 변화 {changes}곳")
-    long = {}   # the one most of the song is in: a pickup bar often has one of its own
-    for a, b in zip(sigs, sigs[1:] + [(end,)]): long[a[1:]] = long.get(a[1:], 0) + b[0] - a[0]
-    return list(max(long, key=long.get)) if long else None
+            if m.type == "time_signature": sigs[at] = (m.numerator, m.denominator)
+    if not sigs: return []
+    out, at, late = [[0, *sigs.pop(0, (4, 4))]], 0, 0   # at: the tick of the last one
+    for tick, sig in sorted(sigs.items()):
+        if list(sig) == out[-1][1:] and (tick - at) % (mid.ticks_per_beat * 4 * sig[0] / sig[1]) < 1e-6: continue   # said again
+        bar, n, d = out[-1]; long = mid.ticks_per_beat * 4 * n / d; full = int((tick - at) / long + 1e-6); left = tick - at - full * long
+        if left > 1e-6 * long:
+            whole = left / (4 * mid.ticks_per_beat); unit = next((u for u in (d, 1, 2, 4, 8, 16, 32) if abs(whole * u - round(whole * u)) < 1e-6 and whole * u < 32.5), 0)
+            short = [bar + full, round(whole * unit), unit]
+            if not unit: late += 1; tick = at + (full + 1) * long
+            elif full: out.append(short)
+            else: out[-1] = short
+            full += 1
+        if out[-1][0] == bar + full: out[-1][1:] = sig
+        else: out.append([bar + full, *sig])
+        at = tick
+    if late: lost.append(f"마디 중간의 박자 변경 {late}곳(다음 마디로 옮김)")
+    return out
 
 def _midi_lost(path):
     """The tracks of a MIDI file left out, and which one was taken (the package takes the likeliest melody)."""
@@ -722,7 +748,7 @@ def load(name, data):
     Path(path).write_bytes(data)
     if low.endswith((".mid", ".midi")): _tidy_mid(path)
     out = from_score(toki.Score.load(path))
-    if low.endswith((".mid", ".midi")): out["sig"] = _midi_sig(path, out["lost"]); lost = _midi_lost(path)
+    if low.endswith((".mid", ".midi")): sigs = _midi_sigs(path, out["lost"]); out["sig"], out["sigs"] = sigs[0][1:] if sigs else None, sigs[1:]; lost = _midi_lost(path)
     if low.endswith(".ust") and re.search(rb"^(VBR|PBS|PBY|Piches|PitchBend)=[ \\t]*[^\\s]", data, re.M): lost = ["피치·비브라토 조정"]
     out["lost"] += lost
     if gone: out["lost"].append(f"시작 위치가 겹친 음표 {gone}개 제외")
@@ -734,7 +760,7 @@ def save(text, ext):
     lost = []
     rests = sum(sung_lyric(n["lyric"]) is None for n in project["notes"])
     if rests: lost.append(f"쉼표(R) 음표 {rests}개")
-    if project.get("sig"): score.meta["time_signatures"] = [[0, *project["sig"]]]
+    if project.get("sig"): score.meta["time_signatures"] = [[0, *project["sig"]], *(project.get("sigs") or [])]
     takes = project.get("takes") or {}
     if takes:
         sung = [i for i in ids if i is not None]
@@ -760,7 +786,7 @@ def save(text, ext):
         for part in raw["voice_parts"]:
             for c in part["curves"]: c["ys"] = [round(y) for y in c["ys"]]
             for out, n in zip(part["notes"], [n for n in score if n.midi is not None and n.lyric not in ("", "AP")]):   # the package writes every fade as 10 %
-                v = out["vibrato"]; long = out["duration"] / 480 * 60 / float(project["tempo"]) * v["length"] / 100
+                v = out["vibrato"]; a = out["position"] / 480; long = (score.time_at(a + out["duration"] / 480) - score.time_at(a) if project.get("tempos") else out["duration"] / 480 * 60 / float(project["tempo"])) * v["length"] / 100
                 for k in ("in", "out"):
                     if long and f"vib_{k}" in n.expr: v[k] = round(min(100, 100 * n.expr[f"vib_{k}"] / long), 1)
         Path(path).write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
