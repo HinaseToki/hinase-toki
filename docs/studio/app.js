@@ -303,13 +303,18 @@ function engineAlert() { // true when there is a problem, which is then shown wi
   return false;
 }
 let engineTries = 0;
+let mySet = ""; // this very version as the service worker keeps it: an engine started again after an update is still the one this page knows
+function keepPage() { // for a visit without a connection
+  const sw = navigator.serviceWorker?.controller; if (!sw) return; const c = new MessageChannel(); c.port1.onmessage = ({ data: r }) => { c.port1.close(); if (r && r.v === new URL(import.meta.url).searchParams.get("v")) mySet = r.set; }; sw.postMessage({ type: "keep" }, [c.port2]);
+}
+navigator.serviceWorker?.addEventListener("controllerchange", () => { if (engineReady) keepPage(); }); // an older worker did not keep it
 function engineText(text, title = "") { const s = $("engineState"); s.textContent = text; s.title = title; }
 function startEngine() {
   if (!voiceUpDone) voiceUp = new Promise((r) => { voiceUpDone = (ok) => { voiceUpDone = null; r(ok); }; }); // what already waits goes on waiting through a restart
   if (!canSing) { engineText("재생 미지원 브라우저"); progress(null); voiceUpDone?.(false); engineAlert(); return; }
   if (!upDone) up = new Promise((r) => { upDone = (ok) => { upDone = null; r(ok); }; });
   const fetching = downloading; if (/^(합성 중|내보내는 중|엔진 준비 중|음성 데이터 (받는|여는) 중|다음 구절을 합성)/.test($("statusText").textContent)) status(""); // what the engine before this one was doing
-  const cfg = readEngineConfig(), kept = new URL(import.meta.url).searchParams.get("kept"), wheels = new URLSearchParams(location.search).get("wheels"); // honoured by the worker only on localhost
+  const cfg = readEngineConfig(), kept = new URL(import.meta.url).searchParams.get("kept") || mySet, wheels = new URLSearchParams(location.search).get("wheels"); // honoured by the worker only on localhost
   if (worker) { worker.terminate(); failCalls("엔진을 다시 시작했습니다."); }
   if (playing) pause();
   engineReady = voiceReady = downloading = false; engineFailed = voiceFailed = ""; busy = false; job = null; again = null; sayBusy(); setPending(null); sung = null; clearAlert("engine");
@@ -323,7 +328,7 @@ function startEngine() {
 const HEAR = {
   status(m) { if (busy) status(m.text); else engineText(m.text); },
   ready(m) {
-    engineReady = true; upDone?.(true); navigator.serviceWorker?.controller?.postMessage({ type: "keep" }); // this page works: it is kept for a visit without a connection
+    engineReady = true; upDone?.(true); keepPage(); // this page works
     if (m.threads === 1 && readEngineConfig().threads > 1) status("CPU 스레드를 하나만 쓸 수 있어 합성이 느립니다. 새로고침하거나 시크릿 창이 아닌 창에서 여세요.");
   },
   device(m) { device = m.device; }, // where most of the singing is worked out, after the trial
@@ -369,6 +374,7 @@ const HEAR = {
   result(m) { const f = calls.get(m.id); calls.delete(m.id); if (f) f(m); },
 };
 function failed(kind, text, label) {
+  if (kind === "engine" && text.includes("받지 못했습니다")) navigator.serviceWorker?.controller?.postMessage({ type: "doubt" }); // what is kept of the libraries may be damaged: the next start asks the network first
   if (engineTries++ === 0 && navigator.onLine !== false) { engineText("다시 연결하는 중…"); const me = worker; setTimeout(() => { if (me === worker) { const p = pending, a = again; startEngine(); if (p) setPending(p); again = a; } }, 2000); return; } // once by itself: most are a passing network fault
   if (kind === "engine") engineFailed = text; else voiceFailed = text;
   setPending(null); again = null; progress(null); engineText(label); voiceUpDone?.(false); if (kind === "engine") upDone?.(false); engineAlert(); syncRender();
@@ -1784,6 +1790,14 @@ function dialog(title, body, onOk, okText = "확인", info = false) {
   $("dlg").onclose = () => { const ok = $("dlg").returnValue === "ok"; const back = opener && opener.isConnected && opener !== document.body ? opener : $("rollWrap"); opener = null; back.focus({ preventScroll: true }); if (ok && onOk) onOk(); if (!fresh()) scheduleAuto(); };
   $("dlg").returnValue = ""; $("dlg").showModal(); $("dlgBody").scrollTop = 0;
 }
+const WRITING = "toki-lyrics"; // lyrics being written, until the dialog is closed: a phone may drop the page while its user looks something up
+function keepWriting(area, how) { area.addEventListener("input", () => { try { sessionStorage.setItem(WRITING, JSON.stringify({ ...how, text: area.value })); } catch (e) { /* storage blocked */ } }); }
+$("dlg").addEventListener("close", () => { try { sessionStorage.removeItem(WRITING); } catch (e) { /* storage blocked */ } });
+function writeOn() { // the dialog as it was when the page went
+  let w = null; try { w = JSON.parse(sessionStorage.getItem(WRITING) || "null"); } catch (e) { /* storage blocked */ } if (!w || !String(w.text || "").trim()) return;
+  if (w.picked && proj.notes.length) { selected = new Set(w.picked.filter(byId)); draw(); lyricsDialog(); } else songFromLyrics(!!w.anew || proj.notes.length > 0);
+  const a = $("lyricsArea"); a.value = w.text; a.dispatchEvent(new Event("input"));
+}
 $("hintLyrics").onclick = () => songFromLyrics(); $("hintOpen").onclick = () => $("file").click();
 $("dlgCancel").onclick = () => $("dlg").close("cancel");
 $("dlg").addEventListener("invalid", (e) => { const d = e.target.closest("details"); if (d) d.open = true; }, true); // a wrong value in the folded part can be seen
@@ -1805,7 +1819,7 @@ function lyricsDialog() {
     chips.replaceChildren(...p.slice(0, 200).map((t, i) => { const c = el("span", { textContent: t || "·" }); if (i >= target.length) c.className = "over"; else if (t && !/\[/.test(t) && readings.get(t) === null) { c.className = "bad"; c.title = WHY_UNREAD(t); } return c; }));
     clearTimeout(timer); timer = setTimeout(async () => { const ask = p.filter((t) => t && !/\[/.test(t) && !readings.has(t)); if (ask.length && voiceReady) { await checkLyrics(ask); if (area.isConnected) show(); } }, 250);
   };
-  area.addEventListener("input", show); show();
+  area.addEventListener("input", show); keepWriting(area, { picked: [...selected] }); show();
   dialog(`가사 입력 (${only >= 0 ? "선택한 음표부터" : selected.size ? "선택한 음표" : "음표"} ${target.length}개)`, [
     el("p", { className: "muted", id: "lyricsHelp", textContent: "한 글자씩 음표에 들어갑니다. 가나, 한글 발음, 로마자를 쓸 수 있습니다. 앞 소리를 이으려면 ー를 적으세요." }),
     el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, kanji, moreRow], () => {
@@ -1826,7 +1840,7 @@ function songFromLyrics(anew = false, text = "") { // anew: in place of the song
   const area = el("textarea", { id: "lyricsArea", spellcheck: false, placeholder: "さくら さくら\nのやまも さとも" }), count = el("p", { id: "lyricsCount" }), chips = el("div", { className: "chips", id: "lyricsPreview" }), tune = select([["wave", "오르내리는 멜로디"], ["flat", "같은 높이"]], "wave"), warn = unreadLine(), kanji = kanjiFields(area, () => show()); let timer = 0;
   const lines = () => kanji.read(area.value).split("\n").map((l) => splitLyrics(l)).filter((l) => l.length);
   const show = () => { kanji.tell(); const L = lines(), all = L.flat(); count.textContent = all.length ? `${L.length}줄, 음표 ${all.length}개` : ""; warn.tell(all); $("dlgOk").disabled = !all.length; chips.replaceChildren(...all.slice(0, 200).map((t) => { const c = el("span", { textContent: t }); if (readings.get(t) === null) { c.className = "bad"; c.title = WHY_UNREAD(t); } return c; })); clearTimeout(timer); timer = setTimeout(async () => { const ask = all.filter((t) => !readings.has(t)); if (ask.length && voiceReady) { await checkLyrics(ask); if (area.isConnected) show(); } }, 250); };
-  area.addEventListener("input", show);
+  area.addEventListener("input", show); keepWriting(area, { anew });
   dialog("가사로 음표 만들기", [para("한 글자가 음표 하나, 한 줄이 한 구절이 됩니다. 가나, 한글 발음, 로마자를 쓸 수 있습니다."), el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, kanji, field("음높이", tune)], () => {
     kanji.keep(); const L = lines(); if (!L.length) return; if (anew) newProject(false); else { remember(); songNo++; } let b = 0; const base = selected = new Set();
     for (const row of L) { row.forEach((t, i) => { const last = i === row.length - 1; addNote(b, tune.value === "flat" ? 69 : last ? 67 : TUNE[i % TUNE.length], last ? 2 : 1, t); b += last ? 2 : 1; }); b = barAfter(b + 1); }
@@ -2468,7 +2482,7 @@ if (touchy) for (const e of document.querySelectorAll("[data-touch]")) e.textCon
 restoreBacking();
 (async () => { // on a first visit the page reloads once to turn on threads: an engine started before that would be thrown away
   if (canSing && !self.crossOriginIsolated && navigator.serviceWorker && !navigator.serviceWorker.controller) await Promise.race([new Promise((r) => setTimeout(r, 1500)), navigator.serviceWorker.ready.then(() => new Promise((r) => setTimeout(r, 300)))]);
-  startEngine(); if (first) { saveView(); welcome(); }
+  startEngine(); if (first) { saveView(); welcome(); } else writeOn();
 })();
 for (const id of ["topbar", "tools"]) { // on a narrow screen a bar scrolls: it fades out where there is more of it
   const b = $(id), fade = () => { b.style.setProperty("--fadeL", b.scrollLeft > 4 ? "24px" : "0px"); b.style.setProperty("--fadeR", b.scrollLeft < b.scrollWidth - b.clientWidth - 4 ? "24px" : "0px"); };

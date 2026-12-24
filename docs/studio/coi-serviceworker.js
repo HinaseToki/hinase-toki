@@ -32,15 +32,18 @@ if (typeof window === 'undefined') {
     const sets = async () => { const r = await find(PAGE, NOW); return r ? r.json() : []; }; // the names of the sets, the newest first
     const isPage = (url) => url.origin + url.pathname === HERE || url.origin + url.pathname === HERE + "index.html";
 
-    async function keepPage() { // the site as it is now; true when it is kept
-      const get = async (path) => { const r = await fetch(new URL(path, HERE), { cache: "no-cache" }); if (!r.ok) throw new Error(path); return r; };
+    const isHtml = (r) => /^text\/html/i.test(r.headers.get("Content-Type") || ""); // where none was asked for: a login or block page of the network in between
+    let keeping = Promise.resolve(), doubted = 0; // one at a time; when an engine last could not start from the libraries kept
+
+    async function keepPage() { // the site as it is now: the name of its set and its version, or false when it is not kept
+      const get = async (path) => { const r = await fetch(new URL(path, HERE), { cache: "no-cache" }); if (!r.ok || (path !== "index.html" && isHtml(r))) throw new Error(path); return r; };
       const html = await (await get("index.html")).text(), names = [...new Set([...html.matchAll(/(?:src|href)="([\w-]+\.(?:m?js|css|svg|json)(?:\?v=\d+)?)"/g)].map((m) => m[1]))];
       const app = await (await get(names.find((n) => n.startsWith("app.js")))).text(), engine = /engine\.mjs\?v=\d+/.exec(app)[0]; names.push(engine);
       const files = await Promise.all(names.map(async (n) => { const r = await get(n); return [n, await r.text(), r.headers.get("Content-Type") || ""]; }));
       if (new Set(names.map((n) => n.split("?v=")[1]).filter(Boolean)).size > 1 || (await (await get("index.html")).text()) !== html || files.find((f) => f[0].startsWith("app.js"))[1] !== app) return false; // the site was changing just now: the next visit keeps it
       const sum = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([html, files]))), set = [...new Uint8Array(sum, 0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
       const c = await caches.open(PAGE), before = await sets(), after = [set, ...before.filter((x) => x !== set)].slice(0, 2); // the one before too: a tab may still run on it
-      if (before[0] !== set) {
+      if (before[0] !== set || !(await c.match(`${HERE}kept/${set}/index.html`))) {
         const put = (name, text, type) => c.put(`${HERE}kept/${set}/${name}`, new Response(text, { headers: { "Content-Type": type } }));
         await put("index.html", html.replace(/((?:src|href)="[\w-]+\.(?:m?js|css|svg|json))(\?v=\d+)?"/g, (_, a, b) => `${a}${b ? b + "&" : "?"}kept=${set}"`), "text/html; charset=utf-8");
         for (const [n, text, type] of files) await put(n.split("?")[0], text, type);
@@ -48,7 +51,7 @@ if (typeof window === 'undefined') {
         for (const r of await c.keys()) if (r.url !== NOW && !after.some((x) => r.url.startsWith(`${HERE}kept/${x}/`))) await c.delete(r);
       }
       await dropLibs(files.find((f) => f[0] === engine)[1]);
-      return true;
+      return { set, v: names.find((n) => n.startsWith("app.js")).split("?v=")[1] };
     }
     async function dropLibs(engine) { // libraries of an engine that is gone
       const c = await open(LIBS), need = [/pyodide\/v[\d.]+\//.exec(engine), /ORT_VERSION = "([\d.]+)"/.exec(engine), /const PACKAGES = (\[.*?\])/.exec(engine)]; if (!c || need.includes(null)) return;
@@ -56,16 +59,17 @@ if (typeof window === 'undefined') {
       for (const r of await c.keys()) if (!used(r.url)) await c.delete(r);
     }
     self.addEventListener("message", (ev) => {
-      if (ev.data && ev.data.type === "keep") ev.waitUntil(keepPage().catch(() => false).then((ok) => ev.ports[0] && ev.ports[0].postMessage(ok)));
+      if (ev.data && ev.data.type === "keep") ev.waitUntil((keeping = keeping.then(keepPage).catch(() => false)).then((r) => ev.ports[0] && ev.ports[0].postMessage(r)));
+      if (ev.data && ev.data.type === "doubt") doubted = Date.now();
     });
 
-    const orKept = (net, kept) => Promise.race([net.catch(async (e) => { const r = await kept(); if (r) return r; throw e; }), new Promise((r) => setTimeout(r, WAIT)).then(kept).then((r) => r || net)]); // no answer for so long is no connection
+    const orKept = (net, kept) => Promise.race([net.then(async (r) => ((r.status >= 500 || r.status === 429) && (await kept())) || r).catch(async (e) => { const r = await kept(); if (r) return r; throw e; }), new Promise((r) => setTimeout(r, WAIT)).then(kept).then((r) => r || net)]); // no answer for so long is no connection
     async function stored(request, event) { // the answer from what is kept, or from the network and then kept; null: not for here
       if (request.method !== "GET" || request.headers.has("range")) return null;
       const url = new URL(request.url), set = url.searchParams.get("kept");
       if (request.mode === "navigate" && isPage(url)) {
         const kept = async () => { const [now] = await sets(); return now && find(PAGE, `${HERE}kept/${now}/index.html`); };
-        return orKept(fetch(request).then(async (r) => (r.status >= 500 && (await kept())) || r), kept);
+        return orKept(fetch(request), kept);
       }
       if (url.origin === self.location.origin && url.href.startsWith(HERE)) {
         const file = url.pathname.slice(new URL(HERE).pathname.length);
@@ -74,9 +78,9 @@ if (typeof window === 'undefined') {
         return orKept(fetch(request), async () => { const [now] = await sets(); return now && find(PAGE, `${HERE}kept/${now}/${file}`); }); // the mark in a dialog
       }
       const pinned = PINNED.test(url.href); if (!pinned && !INDEX.test(url.href)) return null;
-      const held = pinned && (await find(LIBS, url.href)); if (held) return held;
-      const res = await orKept(fetch(request), () => find(LIBS, url.href));
-      if (res.status === 200 && res.type !== "opaque") { const copy = res.clone(); event.waitUntil(open(LIBS).then((c) => c && c.put(url.href, copy)).catch(() => {})); } // full storage: the browser's own cache may still have it
+      const fresh = Date.now() - doubted < 60000, held = pinned && !fresh && (await find(LIBS, url.href)); if (held) return held;
+      const res = await orKept(fetch(request, fresh ? { cache: "reload" } : {}), () => find(LIBS, url.href));
+      if (res.status === 200 && res.type !== "opaque" && !(pinned && isHtml(res))) { const copy = res.clone(); event.waitUntil(open(LIBS).then((c) => c && c.put(url.href, copy)).catch(() => {})); } // full storage: the browser's own cache may still have it
       return res;
     }
     // ---- its end

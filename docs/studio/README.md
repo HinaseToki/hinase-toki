@@ -11,7 +11,9 @@ an expression panel) and sings with the `hinase-toki` engine. It shares no code 
 - `app.js`, `style.css`, `index.html`: the editor. No build step, no dependencies.
 - `coi-serviceworker.js` (MIT, Guido Zuidhof and contributors): cross-origin isolation on a static host. Added to it: the
   page and the engine's libraries (32 MB) are kept for a visit without a connection. The page is kept as one set, only when
-  every `?v=` in `index.html` and `app.js` is the same number, and opens only when the network gives no `index.html` within 5 s.
+  every `?v=` in `index.html` and `app.js` is the same number, and opens only when the network gives no `index.html` within 5 s,
+  or answers 429 or 5xx. After an update an open tab goes on with the engine it began with. An engine that could not load its
+  libraries asks the network for them again, not what is kept.
 - `manifest.json`: the page can be installed.
 
 ## For whoever sings
