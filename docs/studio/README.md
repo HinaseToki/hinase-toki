@@ -9,7 +9,10 @@ an expression panel) and sings with the `hinase-toki` engine. It shares no code 
   into it, so only a changed phrase is sung again, to the bit the same as singing it all. Phrases are posted as
   they are done, the one at the playhead first; a sing can be cancelled between phrases.
 - `app.js`, `style.css`, `index.html`: the editor. No build step, no dependencies.
-- `coi-serviceworker.js` (MIT, Guido Zuidhof and contributors): cross-origin isolation on a static host.
+- `coi-serviceworker.js` (MIT, Guido Zuidhof and contributors): cross-origin isolation on a static host. Added to it: the
+  page and the engine's libraries (32 MB) are kept for a visit without a connection. The page is kept as one set, only when
+  every `?v=` in `index.html` and `app.js` is the same number, and opens only when the network gives no `index.html` within 5 s.
+- `manifest.json`: the page can be installed.
 
 ## For whoever sings
 
@@ -20,6 +23,10 @@ an expression panel) and sings with the `hinase-toki` engine. It shares no code 
   start from its lyrics.
 - The panel on the right holds the manner of the song, or, with notes picked, what those notes do differently.
 - One phrase can be sung another way until it is right.
+- On a phone the tools and the transport lie under the thumb. Two fingers zoom, a note held with the selection tool joins
+  those picked, and the bars give way to the on-screen keyboard.
+- After the first song was heard, the page opens and sings without a connection.
+- A page that died while it sang says so at the next visit and waits to be asked.
 - A backing track can be loaded, lined up by hand or by itself, and mixed into the export.
 
 The voice, Toki 1.6 (574 MB; 370 MB where the page has been used with 1.5, whose other files it shares), is fetched once, from the first note written or the first play on, and kept in the browser.

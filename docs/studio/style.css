@@ -176,6 +176,32 @@ body.dropping #dropHint { display: grid; }
   button, select, .chip, .icon, .tool { min-height: 38px; } .icon { width: 40px; height: 38px; } .chip.small, .tiny { min-height: 30px; } .tiny { width: 32px; } #exprSel button { min-height: 0; } #menubar li button { min-height: 42px; } .zoom .icon { width: 40px; } .views label { min-height: 38px; } .views input { width: 20px; height: 20px; } .slider { min-height: 38px; } .slider .auto { height: 36px; width: 26px; } .slider { grid-template-columns: 76px 1fr 58px 26px; }
   .head { grid-template-rows: 32px 30px; padding: 3px 8px; } .head select { min-height: 30px; }
 }
+@media (pointer: coarse) { #lyricBox, #panelLyric, dialog :is(textarea, input) { font-size: 16px; } button { touch-action: manipulation; } }
+@media (pointer: coarse) and (min-width: 761px) and (max-width: 870px) { #play, #render { min-width: 88px; } #topbar { gap: 3px; } } /* one row, also in portrait */
+/* a phone upright: the tools and the transport lie under the thumb, what is needed most in sight without scrolling */
+@media (pointer: coarse) and (max-width: 760px) {
+  #status { order: 1; min-height: 25px; } #tools { order: 2; } #topbar { order: 3; } #tools, #topbar { border: 0; border-top: 1px solid var(--line); padding: 4px 6px; gap: 4px; }
+  #topbar .sep, #toolSet + label { display: none; } #topbar .icon, .tool { width: 40px; justify-content: center; padding: 0; } #play { min-width: 84px; padding: 3px 6px; } #bpm { order: 1; padding: 3px 7px; } #loop, #render { order: 2; } #timesig, #clock { order: 3; } #open, #export { order: 4; }
+  #toolSet { margin: 0; } #tools :is(#lyricsBtn, #panelBtn) { order: 0; } #tools #snap { order: 1; } #tools .zoom { order: 2; } #tools :is(#takeBtn, .views) { order: 3; } #tools :is(#modeSimple, #modeFull) { order: 4; }
+  #panel { display: flex; flex-direction: column; max-height: 50%; } #panel > * { flex: none; } #panel .hear { order: 1; } #presets { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -12px 4px; padding: 0 12px; } #panelWord { margin-bottom: 6px; } #panel header { padding: 3px 12px; } .acts { padding: 5px 12px; }
+  #exprTools { right: 62px; }
+  body:has(#panel:not([hidden])) #tracks { display: none; } /* the panel says the manner itself: its room goes to the notes */
+}
+/* a phone on its side: menus and transport share a row, the notes get the rest */
+@media (pointer: coarse) and (max-height: 560px) and (min-width: 561px) {
+  body { display: grid; height: 100%; min-height: 0; overflow: hidden; grid-template: "head topbar" auto "tools tools" auto "banner banner" auto "work work" minmax(0, 1fr) "status status" auto / auto minmax(0, 1fr); }
+  #head { grid-area: head; } #topbar { grid-area: topbar; } #tools { grid-area: tools; } #banner { grid-area: banner; } #work { grid-area: work; } #status { grid-area: status; position: static; min-height: 22px; padding: 1px 10px; } #tracks { display: none; }
+  #editor > #rollBox { flex: 1 1 0; height: auto; min-height: 90px; } #menubar > div > button { padding: 5px 7px; } #logo { display: none; }
+  #topbar, #tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-height: 0; padding: 3px 6px; gap: 4px; mask-image: linear-gradient(90deg, transparent 0, #000 var(--fadeL, 0px), #000 calc(100% - var(--fadeR, 0px)), transparent 100%); }
+  #topbar .sep, #open span, #export span, .tool span { display: none; } #play { min-width: 84px; } .tool { width: 40px; justify-content: center; padding: 0; } #bpm { order: 1; } #loop, #render { order: 2; } #timesig, #clock { order: 3; } #open, #export { order: 4; }
+  #toolSet { margin: 0; } #toolSet + label, #tools .sep, #tools .grow { display: none; } #tools :is(#lyricsBtn, #panelBtn) { order: 0; } #tools #snap { order: 1; } #tools .zoom { order: 2; } #tools :is(#takeBtn, .views) { order: 3; } #tools :is(#modeSimple, #modeFull) { order: 4; } #coach { bottom: 8px; }
+  #panel { position: absolute; inset: 0 0 0 auto; width: 280px; max-height: none; z-index: 12; border: 0; border-left: 1px solid var(--line); padding-top: 0; box-shadow: -4px 0 14px #0004; } #panel header { position: sticky; top: 0; background: var(--panel); z-index: 2; margin: 0 -12px; padding: 3px 12px; }
+}
+/* the on-screen keyboard is open: what is left of the screen is for the notes, or for the dialog, that are written on */
+body.keys:not(#_) { position: fixed; inset: var(--keysTop, 0) 0 auto; width: 100%; height: var(--keysH); min-height: 0; } body.keys :is(#head, #topbar, #tracks, #tools, #status, #phonemes, #exprPanel, #coach):not(#_#_) { display: none; } body.keys #editor > #rollBox { min-height: 0; }
+body.keys dialog { margin-top: calc(var(--keysTop, 0px) + 6px); max-height: calc(var(--keysH) - 12px); } body.keys dialog textarea { min-height: 72px; } body.keys #lyricsHelp { display: none; }
+@media (max-height: 560px) { body.keys dialog h2 { display: none; } body.keys dialog { padding: 8px 12px; } body.keys dialog menu { margin-top: 6px; } body.keys #lyricsCount { margin: 2px 0; } }
+@media (pointer: coarse) and (max-width: 760px), (pointer: coarse) and (max-height: 560px) { body:has(#banner:not([hidden])) #statusText.bad { visibility: hidden; height: 1.4em; } } /* the message above says it already */
 @media (prefers-reduced-motion: reduce) { #progress.busy > i { animation: none; width: 100% !important; opacity: .5; } #play.armed .spin { animation: none; } }
 #dlgBody:focus-visible { outline: none; box-shadow: inset 2px 0 0 var(--accent2); }
 ::placeholder { color: var(--muted); opacity: 1; }
