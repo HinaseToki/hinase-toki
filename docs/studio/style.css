@@ -105,6 +105,7 @@ body.noBacking #tracks { height: 72px; }
 .feel { display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left; padding: 4px 12px; border: 0; border-radius: 0; background: none; } .feel b { font-weight: 400; min-width: 54px; } .feel small { color: var(--muted); font-size: 12px; } .feel:focus-visible { outline-offset: -2px; }
 .feel[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 34%, var(--panel)); } .feel[aria-pressed=true] b { font-weight: 600; } .feel[aria-pressed=true] small { color: inherit; }
 .switch { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; cursor: pointer; } .switch input { margin: 2px 0 0; accent-color: var(--accent2); flex: none; } .switch small { display: block; color: var(--muted); font-size: 11px; }
+.switch:has(input:disabled) { color: var(--muted); cursor: default; }
 #panelWord { display: grid; grid-template-columns: 84px 1fr; gap: 10px; align-items: center; margin-bottom: 10px; } #panelLyric { width: 100%; font-size: 18px; text-align: center; padding: 4px; background: var(--bg); } #panelInfo { margin: 0; font-size: 12px; white-space: pre-line; } #panelInfo.bad { color: var(--badText); }
 #presets { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
 .slider { display: grid; grid-template-columns: 72px 1fr 50px 16px; column-gap: 5px; align-items: center; min-height: 28px; } .slider input { width: 100%; min-width: 0; margin: 0; height: 16px; } .slider .value { justify-self: end; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
