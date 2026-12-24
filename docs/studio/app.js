@@ -1052,8 +1052,8 @@ const atEdge = (n, beat, touch) => ((n.start + n.len - beat) * ppb < edgeZone(n,
 $("roll").addEventListener("contextmenu", (e) => e.preventDefault());
 const touches = new Map();
 function syncKeys() { // the on-screen keyboard takes half a phone: the bars give way to it, and what is written on stays in sight
-  const v = window.visualViewport; if (!touchy || !v || v.scale > 1.05) return; if (touches.size || drag) return void setTimeout(syncKeys, 120); // never under a finger
-  const on = innerHeight - v.height > 140, set = (k, x) => document.body.style.setProperty(k, x + "px"); if (on) { set("--keysH", v.height); set("--keysTop", v.offsetTop); }
+  const v = window.visualViewport; if (!touchy || !v) return; if (touches.size || drag) return void setTimeout(syncKeys, 120); // never under a finger
+  const tall = v.height * v.scale /* the same however far the page itself is zoomed */, on = innerHeight - tall > 140, set = (k, x) => document.body.style.setProperty(k, x + "px"); if (on) { set("--keysH", tall); set("--keysTop", v.scale > 1.05 ? 0 : v.offsetTop); }
   if (on !== document.body.classList.contains("keys")) document.body.classList.toggle("keys", on); else if (!on) return;
   requestAnimationFrame(() => { layout(); const n = byId(editing) || (covered() && byTime().find((x) => selected.has(x.id))); if (n) reveal(n); placeLyric(); draw(); });
 }
