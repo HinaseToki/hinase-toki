@@ -6,6 +6,8 @@
 <title>토키 스튜디오</title>
 <meta name="description" content="히나세 토키의 목소리로 노래를 만드는 웹 피아노롤 편집기">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1b1b29" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#fbfaff">
 <script src="coi-serviceworker.js"></script>
 <link rel="stylesheet" href="style.css?v=20">
 </head>
@@ -85,7 +87,7 @@
   <div id="emptyHint" hidden><b id="hintText">빈 칸을 드래그해 음표를 그리세요</b><p><button class="chip" id="hintLyrics">가사로 만들기</button><button class="chip" id="hintOpen" title="USTX, UST, MIDI. 창에 끌어다 놓아도 열립니다">파일 열기</button></p></div>
   <canvas id="roll" aria-hidden="true"></canvas>
   <div id="spacer"></div>
-  <input id="lyricBox" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" hidden aria-label="가사" aria-describedby="lyricInfo">
+  <input id="lyricBox" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" hidden aria-label="가사" aria-describedby="lyricInfo">
   <div id="lyricInfo" hidden></div>
 </div>
 <div id="coach" role="status" hidden><span id="coachCount"></span><span id="coachText"></span><button id="coachClose" class="tiny" aria-label="안내 닫기">×</button></div></main>
