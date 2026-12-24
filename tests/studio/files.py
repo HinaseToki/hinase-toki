@@ -1,3 +1,5 @@
+# ruff: noqa
+# fmt: off
 """Checks of how the editor reads and writes files, run natively: python tests/studio/files.py
 The Python inside engine.mjs against small made-up songs. Needs `pip install hinase-toki==17.4`."""
 import io, json, re, sys, tempfile, types, zipfile
