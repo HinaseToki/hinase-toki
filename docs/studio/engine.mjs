@@ -323,7 +323,7 @@ FT = 512 / 44100
 PAD = 0.3
 LANES = {"pitch": ("cents", "add"), "dynamics": ("dB", "add"), "breathiness": ("dB", "add"), "voicing": ("dB", "add"),
          "gender": ("", "add"), "velocity": ("", "scale"), "expr": ("", "add"), "roughness": ("", "add"), "tension": ("logit", "add")}
-VSTEPS = 10  # steps of the pitch, breath, voicing and tension graphs while listening; an export takes the 20 the voice asks for. Measured: the spectrum moves by 0.1 dB, where another take moves it by 3 to 4
+VSTEPS = 10  # steps of the pitch, breath, voicing and tension graphs while listening; an export takes the 20 the voice asks for. Measured over 48 phrases: 0.7 cents and 0.1 dB, where another take moves 6.5 and 0.7; the worst phrase moves 6.6 cents and 0.7 dB for a moment
 _voice = None
 os.makedirs("/work", exist_ok=True)
 
@@ -345,7 +345,8 @@ _kept = {}  # phrases as they were sung: all that goes into one -> (its plan, it
 def _phrase_key(ns, beat, o, seed, start, lanes):
     """All that a phrase is sung from. Where it stands in the song is no part of it: a curve is read off along it."""
     said = [(n.lyric, n.midi, n.beats, sorted(n.expr.items()), n.phonemes, n.ph_len, n.written, sorted(n.auto)) for n in ns]
-    at, near = start - PAD + np.arange(int((sum(n.beats for n in ns) * beat + 2 * PAD) / FT) + 3) * FT, []
+    frames = sum(_score.frame_counts([PAD, *(n.beats * beat for n in ns), PAD]))   # as the phrase has them: a note shorter than one still gets one
+    at, near = start - PAD + np.arange(frames) * FT, []
     for k, lane in sorted(lanes.items()):
         v, on = lane.values(at)
         if (v[on] != (1 if lane.mode == "scale" else 0)).any(): near.append((k, lane.mode, v.tobytes(), on.tobytes()))
