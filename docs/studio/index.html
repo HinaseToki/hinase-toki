@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1b1b29" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#fbfaff">
 <script src="coi-serviceworker.js"></script>
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=22">
 </head>
 <body class="noBacking">
 <div id="head"><img id="logo" src="logo.svg" alt="토키 스튜디오" width="20" height="20"><nav id="menubar"></nav></div>
@@ -38,8 +38,7 @@
       <div class="row"><button class="singer" id="singer" title="히나세 토키 정보"><img src="logo.svg" alt="" width="22" height="22"><span><b>히나세 토키</b><small id="trackName" hidden></small></span></button>
         <button class="chip small" id="backAdd" title="WAV, MP3, OGG, FLAC, M4A">반주 추가</button>
         <button class="tiny" id="mute" title="노래 음소거" aria-label="노래 음소거" aria-pressed="false">M</button></div>
-      <div class="row"><button class="chip small" id="feelBtn">창법: 정확하게</button>
-        <input id="volume" type="range" min="0" max="1.5" step="0.01" value="1" title="노래 볼륨" aria-label="노래 볼륨"></div>
+      <div class="row"><input id="volume" type="range" min="0" max="1.5" step="0.01" value="1" title="노래 볼륨" aria-label="노래 볼륨"></div>
     </div>
     <div id="backHead" class="head" hidden>
       <div class="row"><span class="name"><b>반주</b><small id="backName"></small></span>
@@ -101,13 +100,9 @@
 </section>
 </div>
 <aside id="panel" aria-labelledby="panelTitle" hidden>
-  <header><h2 id="panelTitle"></h2><button id="panelBack" class="chip small" title="노래 전체의 창법">창법</button><button id="panelClose" class="tiny" aria-label="패널 닫기" title="닫기">×</button></header>
-  <label class="switch hear"><input type="checkbox" id="hearNow"><span>변경 시 바로 재생</span></label>
-  <div id="panelSong">
-    <div id="feels" role="group" aria-label="창법"></div>
-    <label class="switch"><input type="checkbox" id="sVibrato"><span>긴 음에 비브라토<small></small></span></label>
-    <label class="switch"><input type="checkbox" id="sWhisper"><span>모음 무성화 (き, く, し 등)<small></small></span></label>
-  </div>
+  <header><h2 id="panelTitle"></h2><button id="panelClose" class="tiny" aria-label="패널 닫기" title="닫기">×</button></header>
+  <label class="switch hear" id="hear"><input type="checkbox" id="hearNow"><span>변경 시 바로 재생</span></label>
+  <p id="panelEmpty" class="muted">음표를 선택하면 표현을 바꿀 수 있습니다.</p>
   <div id="panelNote" hidden>
     <div id="panelWord"><input id="panelLyric" type="text" aria-label="가사" autocomplete="off" autocapitalize="off" spellcheck="false" title="Enter: 다음 음표"><p id="panelInfo" class="muted"></p></div>
     <div id="presets" role="group" aria-label="프리셋"></div>
@@ -133,7 +128,7 @@
 
 <input type="file" id="file" hidden accept=".ustx,.ust,.mid,.midi,.musicxml,.mxl,.xml,.yaml,.yml,.txt,.json,audio/*">
 <input type="file" id="backFile" hidden accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aac,.opus">
-<script type="module" src="app.js?v=21"></script>
+<script type="module" src="app.js?v=22"></script>
 <div id="dropHint" aria-hidden="true"><div>놓아서 열기</div></div>
 </body>
 </html>

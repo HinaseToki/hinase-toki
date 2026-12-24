@@ -38,7 +38,6 @@ const OPS = {
   take() { if (some()) { anotherTake(R() < 0.3); pause(); } },
   tempo() { const old = proj.tempos && R() < 0.4 ? pick(proj.tempos)[0] : R() < 0.2 ? 0 : tick(R() * 24); setChange("tempo", old, R() < 0.25 && old ? null : pick([60, 90, 97.3, 150, 240])); },
   metre() { const old = proj.sigs && R() < 0.4 ? pick(proj.sigs)[0] : Math.floor(R() * 6); setChange("sig", old, R() < 0.25 && old ? null : pick([[3, 4], [4, 4], [7, 8], [5, 16]])); },
-  switches() { R() < 0.5 ? setFeel(pick(["", "exact", "rock"])) : songSwitch(pick(["whisper", "vibrato"]), R() < 0.5, ""); pause(); },
   play() { play(); }, sing() { render(); }, stop() { stop(); },
   loop() { some(); toggleLoop(); }, zoom() { ppb = pick([30, 80, 480]); layout(); }, snap() { $("snap").value = pick([...$("snap").options]).value; },
   undo() { for (let i = 0; i < 1 + R() * 3; i++) doUndo(); }, redo() { for (let i = 0; i < 1 + R() * 3; i++) doRedo(); },
@@ -104,6 +103,6 @@ const BEFORE = { v: 2, tempo: 97.3, sig: [6, 8], title: "a", notes: [{ id: 7, st
   for (const [l, to] of [[["か", "R", "さ"], "かさ"], [["AP", "か", "ー"], "か"], [["R", "ー"], "R"]]) { await song(l.map((w, i) => [i, 60, 1, w])); await T("selectAll();joinNotes()"); check(`joined: ${l}`, (await notes()).join() === `0,60,${to},`, await notes()); }
   await song([[0, 60, 1, "が"], [1, 60, 1, "さ"], [2, 60, 1, "ー"]], "readings.set('が',['g','a']);proj.notes[1].phonemes=['z','a']"); await T("selectAll();joinNotes()"); check("phonemes written on a joined note are still sung", (await notes()).join() === "0,60,がさ,g a z a", await notes());
   await song([[0, 69, 1 / 6, "か", { vib: 0.5 }], [1, 69, 1]], "proj.tempo=200;ppb=480;selected=new Set([proj.notes[0].id])"); await page.waitForTimeout(100); const h = await T("(()=>{draw();const r=$('roll').getBoundingClientRect(),q=vibBox().spots.find((x)=>x[0]==='vib_delay');return [r.left+q[1],r.top+q[2]]})()"); await page.mouse.move(...h); await page.mouse.down(); await page.mouse.move(h[0] - 20, h[1], { steps: 4 }); await page.mouse.up(); const e = await T("proj.notes[0].expr"); check("a vibrato on a very short note does not begin before it", e.vib_delay === 0 && e.vib_in > 0 && e.vib_out > 0, e);
-  await T("stop();saveNow()"); await page.evaluate((x) => localStorage.setItem("toki-studio", x), JSON.stringify(BEFORE)); await page.reload(); await page.waitForFunction("window.T"); const now = JSON.parse(await T("JSON.stringify(stored())")), flat = (o) => JSON.stringify(Object.entries(o).sort()); check("work saved before opens as it was", flat(now) === flat(BEFORE), now);
+  await T("stop();saveNow()"); await page.evaluate((x) => localStorage.setItem("toki-studio", x), JSON.stringify(BEFORE)); await page.reload(); await page.waitForFunction("window.T"); const now = JSON.parse(await T("JSON.stringify(stored())")), flat = (o) => JSON.stringify(Object.entries(o).sort()); const { feel, whisper, vibrato, ...kept } = BEFORE; check("work saved before opens as it was, but for the manner", flat(now) === flat(kept), now);
   await done(); process.exit();
 })().catch((e) => { console.log("CRASH", String(e.stack || e).slice(0, 900)); process.exit(1); });

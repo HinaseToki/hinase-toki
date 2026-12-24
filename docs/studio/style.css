@@ -81,7 +81,7 @@ body.noBacking #tracks { height: 72px; }
 .singer { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 32px; padding: 1px 4px; text-align: left; } .singer img { flex: none; }
 .singer > span:last-child, .head .name { min-width: 0; overflow: hidden; flex: 1; line-height: 1.25; }
 .head b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .head small { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#feelBtn { flex: 1; min-width: 0; justify-content: flex-start; overflow: hidden; } #feelBtn.point { outline-offset: 0; } #feelBtn::after { content: "▾"; margin-left: auto; color: var(--muted); } input[type=range] { accent-color: var(--accent2); } #volume, #backVolume { width: 78px; flex: none; margin-left: auto; }
+input[type=range] { accent-color: var(--accent2); } #volume { flex: 1; min-width: 0; } #backVolume { width: 78px; flex: none; margin-left: auto; }
 #backOffset { width: 8ch; padding: 1px 4px; }
 #overview { width: 100%; height: 100%; min-width: 0; display: block; cursor: pointer; touch-action: none; }
 
@@ -105,12 +105,8 @@ body.noBacking #tracks { height: 72px; }
 /* the panel: the manner of the song, or the settings of the picked notes */
 #panel { width: 280px; flex: none; overflow: auto; overscroll-behavior: contain; background: var(--panel); border-left: 1px solid var(--line); padding: 10px 12px 14px; scrollbar-width: thin; }
 #panel header { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; } #panel h2 { margin: 0; font-size: 13px; flex: 1; } #panelClose { font-size: 16px; margin-right: -6px; }
-#feels.point { outline: 2px solid var(--accent2); outline-offset: -2px; } #feels { margin: 6px -12px 10px; border: solid var(--line2); border-width: 1px 0; padding: 4px 0; }
-.feel { display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left; padding: 4px 12px; border: 0; border-radius: 0; background: none; } .feel b { font-weight: 400; min-width: 54px; } .feel small { color: var(--muted); font-size: 12px; } .feel:focus-visible { outline-offset: -2px; }
-.feel[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 34%, var(--panel)); } .feel[aria-pressed=true] b { font-weight: 600; } .feel[aria-pressed=true] small { color: inherit; }
-.switch { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; cursor: pointer; } .switch input { margin: 2px 0 0; accent-color: var(--accent2); flex: none; } .switch small { display: block; color: var(--muted); font-size: 11px; }
-.switch:has(input:disabled) { color: var(--muted); cursor: default; }
-#panelNote { padding-top: 6px; } #panelWord { display: grid; grid-template-columns: 84px 1fr; gap: 10px; align-items: center; margin-bottom: 10px; } #panelLyric { width: 100%; font-size: 18px; text-align: center; padding: 4px; background: var(--bg); } #panelInfo { margin: 0; font-size: 12px; white-space: pre-line; } #panelInfo.bad { color: var(--badText); }
+.switch { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; cursor: pointer; } .switch input { margin: 2px 0 0; accent-color: var(--accent2); flex: none; }
+#panelNote { padding-top: 6px; } #panelEmpty { margin: 6px 0; } #panelWord { display: grid; grid-template-columns: 84px 1fr; gap: 10px; align-items: center; margin-bottom: 10px; } #panelLyric { width: 100%; font-size: 18px; text-align: center; padding: 4px; background: var(--bg); } #panelInfo { margin: 0; font-size: 12px; white-space: pre-line; } #panelInfo.bad { color: var(--badText); }
 #presets { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
 .slider { display: grid; grid-template-columns: 72px 1fr 50px 16px; column-gap: 5px; align-items: center; min-height: 28px; } .slider input { width: 100%; min-width: 0; margin: 0; height: 16px; } .slider .value { justify-self: end; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .slider .auto { border: 0; background: none; padding: 0; width: 16px; height: 22px; min-height: 0; color: var(--muted); } .slider.isAuto .auto { visibility: hidden; } .slider.isAuto .value { color: var(--muted); } .slider.isAuto input { opacity: .55; } .slider.isAuto input:is(:hover, :focus-visible) { opacity: 1; }
@@ -191,7 +187,7 @@ body.dropping #dropHint { display: grid; }
   #toolSet { margin: 0; } #tools :is(#lyricsBtn, #panelBtn) { order: 0; } #tools #snap { order: 1; } #tools .zoom { order: 2; } #tools :is(#takeBtn, .views) { order: 3; } #tools :is(#modeSimple, #modeFull) { order: 4; }
   #panel { display: flex; flex-direction: column; max-height: 50%; } #panel > * { flex: none; } #panel .hear { order: 1; } #presets { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -12px 4px; padding: 0 12px; } #panelWord { margin-bottom: 6px; } #panel header { padding: 3px 12px; } .acts { padding: 5px 12px; }
   #exprTools { right: 62px; }
-  body:has(#panel:not([hidden])) #tracks { display: none; } /* the panel says the manner itself: its room goes to the notes */
+  body:has(#panel:not([hidden])) #tracks { display: none; } /* its room goes to the notes */
 }
 /* a phone on its side: menus and transport share a row, the notes get the rest */
 @media (pointer: coarse) and (max-height: 560px) and (min-width: 561px) {

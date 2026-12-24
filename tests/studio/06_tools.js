@@ -31,7 +31,7 @@ const B = async () => {
   await T("loop.a=2;loop.b=3;loop.on=true;syncLoop();playhead=2;play()"); await page.waitForTimeout(200); await T("seek(0.5)"); await page.waitForTimeout(200); const p = await T("playhead"); check("playhead goes into the loop", p >= 2 && p < 3, p); await T("pause();loop.on=false;playhead=1");
   // hearing at once keeps the playhead, and a manner stops at the end
   await T("$('hearNow').checked=true;selected=new Set([proj.notes[1].id]);draw()"); await page.locator("#presets button").nth(0).click(); await page.waitForTimeout(500); await page.locator("#presets button").nth(3).click(); await page.waitForTimeout(300); check("both presets", (await T("proj.notes[1].expr")).dyn === 3 && (await T("proj.notes[1].expr")).vib === 0.7); await T("pause();$('hearNow').checked=false"); check("back to the playhead", true);
-  check("a finite end", await T("(()=>{let b;const o=playRange;playRange=(x,y)=>{b=y};$('hearNow').checked=true;setFeel('rock');playRange=o;$('hearNow').checked=false;return Number.isFinite(b)})()"));
+  check("a finite end", await T("(()=>{let b;const o=playRange;playRange=(x,y)=>{b=y};$('hearNow').checked=true;selected=new Set([proj.notes[0].id]);applyPreset('x',{dyn:3},FORCE);playRange=o;$('hearNow').checked=false;return Number.isFinite(b)})()"));
   // stop stays stopped
   await T("version++;notesVersion++;remember();proj.notes.forEach(n=>n.tone++);proj.notes.at(-1).start+=8;changed();void render()"); await page.waitForTimeout(30); await T("stopSinging()"); await page.waitForTimeout(1500); check("stop is a stop", !(await T("busy")) && !(await T("fresh()")), await T("[busy,fresh(),!!job,autoFailed===keyNow()]"));
   // saving

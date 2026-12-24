@@ -25,7 +25,7 @@ async function sing(m) {
     const a0 = Math.round(t0 * SR); for (let k = 0; k < audio.length; k++) if (a0 + k >= 0 && a0 + k < whole.length) whole[a0 + k] += audio[k];
     self.postMessage({ type: "phrase", id: m.id, phrase: { index: i, t0, ft: FT, phonemes, pitch, own, fresh }, audio });
   }
-  return { report: { line: "feel: lead at 0.8", auto: !p.feel, reused, whispered: g0(notes), gain: 1, sr: SR, lead, tempo: p.tempo, dropped: [] }, audio: whole };
+  return { report: { reused, whispered: g0(notes), gain: 1, sr: SR, lead, tempo: p.tempo, dropped: [] }, audio: whole };
 }
 const g0 = (notes) => notes.filter((n) => n.lyric === "く").map((n) => n.id);
 self.onmessage = (e) => {

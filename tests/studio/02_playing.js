@@ -2,7 +2,7 @@
 const { open } = require("./lib");
 (async () => {
   const s = await open(), { page, T, at, check, st } = s, m = page.mouse;
-  await page.waitForFunction(() => window.T.ev("fresh()"), null, { timeout: 8000 }); check("pre-rendered by itself", true); check("feel told", /정확하게/.test(await page.textContent("#feelBtn")), await page.textContent("#feelBtn"));
+  await page.waitForFunction(() => window.T.ev("fresh()"), null, { timeout: 8000 }); check("pre-rendered by itself", true); check("one way of singing, and none to choose", !(await page.locator("#feelBtn, #feels, .feel, #panelBack").count()) && !/창법/.test(await page.evaluate(() => document.body.innerText)) && (await T("engineProject().feel")) === "exact");
   await page.keyboard.press("Space"); await page.waitForTimeout(400); check("plays", (await T("playing")) && (await T("playhead")) > 0.1); check("button says pause", (await page.textContent("#playText")) === "일시정지"); await page.keyboard.press("Space"); check("pauses", !(await T("playing")));
   // the same press while stale
   await T("selected=new Set([proj.notes[0].id])"); await page.keyboard.press("Home"); await page.keyboard.press("ArrowUp"); await page.keyboard.press("Space"); check("armed", (await T("pending")) === "play"); check("spinner", await page.evaluate(() => document.getElementById("play").classList.contains("armed"))); await page.waitForFunction(() => window.T.ev("playing"), null, { timeout: 5000 }); check("starts by itself", true); await page.keyboard.press("Space"); 
