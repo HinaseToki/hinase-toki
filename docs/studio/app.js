@@ -432,7 +432,7 @@ async function checkLyrics(extra = []) {
   for (const [t, r] of Object.entries(m.result)) readings.set(t, r);
   placeLyric(); draw();
 }
-const WHY_UNREAD = (t) => (/^[っッ]+$/.test(t) ? `"${t}"는 단독으로 부를 수 없습니다. 앞 음표에 붙여 적으세요 (예: かっ).` : /[一-龯]/.test(t) ? `한자 "${t}"는 읽을 수 없습니다. 히라가나나 한글 발음으로 적으세요.` : `"${t}"를 읽을 수 없습니다. 가나, 한글 발음, 로마자로 적으세요.`);
+const WHY_UNREAD = (t) => (/^[っッ]+$/.test(t) ? `"${t}"는 단독으로 부를 수 없습니다. 앞 음표에 붙여 적으세요 (예: かっ).` : HAS_KANJI.test(t) ? `한자 "${t}"는 읽을 수 없습니다. 히라가나나 한글로 적거나, ${t}(읽는 법)처럼 괄호에 읽는 법을 적으세요.` : `"${t}"를 읽을 수 없습니다. 가나, 한글 발음, 로마자로 적으세요.`);
 
 // ---------------------------------------------------------------- singing
 let sung = null; // the last whole take: { key, steps, lead, tempo, segments, phrases, buffer, pcm, line, auto, whispered }
@@ -485,7 +485,7 @@ async function render(intent = "render") {
 }
 function cannotRead(bad, scroll = true) {
   badNotes = new Set(bad.map((n) => n.id)); if (scroll) reveal(bad[0]);
-  alertUser("sing", WHY_UNREAD(bad[0].lyric) + (bad.length > 1 ? ` (빨간 음표 ${bad.length}개)` : ""), ["가사 고치기", () => { const n = byId(bad[0].id); if (n) editLyric(n); }]); draw();
+  alertUser("sing", WHY_UNREAD(bad[0].lyric) + (bad.length > 1 ? ` (빨간 음표 ${bad.length}개)` : ""), bad.length > 1 && HAS_KANJI.test(bad[0].lyric) ? ["한자 읽는 법 적기", () => { selected = new Set(); lyricsDialog(); }] : ["가사 고치기", () => { const n = byId(bad[0].id); if (n) editLyric(n); }]); draw();
 }
 async function sing(intent) { // resolves to the whole take, or null
   clearTimeout(autoTimer);
@@ -1254,7 +1254,7 @@ for (const id of ["rollWrap", "expr", "phonemes", "overview"]) $(id).addEventLis
 const lyricText = (n) => (n.phonemes ? `${n.lyric}[${n.phonemes.join(" ")}]` : n.lyric);
 const written = (t) => t.replace(/[\uff01-\uff9f]+/g, (x) => x.normalize("NFKC")).normalize("NFC").replace(/[\p{Extended_Pictographic}\u{1f1e6}-\u{1f1ff}\u{1f3fb}-\u{1f3ff}\u200d\ufe0e\ufe0f]/gu, ""); // half and full width as usual, letters written in pieces as one, no emoji
 function readLyric(text) { // "か", "か[k a]" or "[k a]": a lyric, and the phonemes to sing instead of its reading
-  text = written(text); const m = /^([^[\]]*)\[([^\]]*)\]?\s*$/.exec(text.trim()); if (!m) return { lyric: text.replace(/[\s[\]]+/g, ""), phonemes: null };
+  text = readKanji(text); const m = /^([^[\]]*)\[([^\]]*)\]?\s*$/.exec(text.trim()); if (!m) return { lyric: text.replace(/[\s[\]]+/g, ""), phonemes: null };
   const phonemes = m[2].trim().split(/[\s,]+/).filter(Boolean); return { lyric: m[1].replace(/\s+/g, ""), phonemes: phonemes.length ? phonemes : null };
 }
 function placeLyric() { // and kept within the roll that can be seen
@@ -1292,7 +1292,7 @@ function closeLyric(keep, whole = false) {
   if (!fresh()) scheduleAuto();
 }
 const syllables = (text) => { // several typed on one note go to the notes after it; "かん", "あー" and "かっ" stay together
-  if (/\[/.test(text)) return [text]; const p = splitLyrics(text.trim()); return p.length > 1 && p.slice(1).every((t) => /^[んンーっッ]$/.test(t)) ? [text] : p;
+  text = readKanji(text); if (/\[/.test(text)) return [text]; const p = splitLyrics(text.trim()); return p.length > 1 && p.slice(1).every((t) => /^[んンーっッ]$/.test(t)) ? [text] : p;
 };
 function applyLyric(n, text, whole = false) { // one undo step; returns the last note written to, or null if nothing changed
   if (!text.trim() || text === lyricText(n)) return null;
@@ -1481,6 +1481,55 @@ function newProject(example) {
 function previousProject() {
   try { const raw = JSON.parse(localStorage.getItem("toki-studio-prev") || "null"); if (!raw) return status("이전 작업이 없습니다."); const p = cleanProject(raw); for (const n of p.notes) nextId = Math.max(nextId, n.id + 1); freshProject(p, `이전 작업을 열었습니다 (음표 ${p.notes.length}개).`); } catch (e) { status("이전 작업을 읽지 못했습니다.", true); }
 }
+// Kanji are read as the person says: 今日(きょう), 今日《きょう》 and ruby copied from a page as they are written; for the other words the
+// reading is asked once (kanjiFields), used for every same word, and kept in this browser. Common words come with a suggestion.
+const KANJI = "[\\u3400-\\u9fff\\uf900-\\ufaff々〆]", RUN = `[0-9]*${KANJI}(?:[0-9ヶヵ]|${KANJI})*`, YOMI = "[ぁ-ゖァ-ヺー가-힣]", HAS_KANJI = new RegExp(KANJI);
+const SUGGESTED = new Map(`君:きみ 僕:ぼく 私:わたし 俺:おれ 彼:かれ 彼女:かのじょ 誰:だれ 何:なに 自分:じぶん 貴方:あなた 人:ひと 友:とも 友達:ともだち 仲間:なかま 大人:おとな 子供:こども 一人:ひとり 二人:ふたり 独:ひと 一緒:いっしょ
+今:いま 今日:きょう 明日:あした 昨日:きのう 毎日:まいにち 日:ひ 日々:ひび 朝:あさ 昼:ひる 夜:よる 夜空:よぞら 夜中:よなか 夜明:よあ 夕日:ゆうひ 夕焼:ゆうや 夕暮:ゆうぐ 時:とき 時間:じかん 時代:じだい 瞬間:しゅんかん 季節:きせつ 春:はる 夏:なつ 秋:あき 冬:ふゆ 未来:みらい 過去:かこ 永遠:えいえん 何度:なんど 何処:どこ 何時:いつ 一度:いちど 一番:いちばん 一つ:ひと 二つ:ふた 最初:さいしょ 最後:さいご 最高:さいこう
+空:そら 海:うみ 星:ほし 月:つき 太陽:たいよう 光:ひかり 光る:ひか 光り:ひか 光っ:ひか 光れ:ひか 影:かげ 闇:やみ 風:かぜ 雨:あめ 雪:ゆき 虹:にじ 雲:くも 波:なみ 花:はな 花火:はなび 桜:さくら 鳥:とり 翼:つばさ 羽:はね 森:もり 川:かわ 山:やま 世界:せかい 街:まち 町:まち 道:みち 場所:ばしょ 部屋:へや 窓:まど 扉:とびら 鍵:かぎ 駅:えき 電車:でんしゃ 旅:たび 地図:ちず 家:いえ 色:いろ 白:しろ 黒:くろ 赤:あか 青:あお
+心:こころ 胸:むね 涙:なみだ 瞳:ひとみ 目:め 手:て 指:ゆび 腕:うで 背中:せなか 頬:ほほ 唇:くちびる 体:からだ 身体:からだ 命:いのち 魂:たましい 声:こえ 歌:うた 音:おと 音楽:おんがく 言葉:ことば 名前:なまえ 夢:ゆめ 希望:きぼう 奇跡:きせき 運命:うんめい 記憶:きおく 約束:やくそく 勇気:ゆうき 自由:じゆう 孤独:こどく 不安:ふあん 笑顔:えがお 気持:きも 幸:しあわ 愛:あい 恋:こい 本当:ほんとう 絶対:ぜったい 全部:ぜんぶ 全:すべ 大切:たいせつ 大事:だいじ 大丈夫:だいじょうぶ 大好:だいす 素敵:すてき 綺麗:きれい
+好:す 嫌:きら 強:つよ 弱:よわ 優:やさ 悲:かな 寂:さび 淋:さび 嬉:うれ 楽:たの 苦し:くる 痛:いた 辛:つら 怖:こわ 美:うつく 切な:せつ 眩:まぶ 近:ちか 遠:とお 高:たか 深:ふか 長:なが 新:あたら 上:うえ 下:した 中:なか 前:まえ 先:さき 隣:となり 側:そば 傍:そば 遥:はる 彼方:かなた
+見:み 聞:き 聴:き 言:い 話し:はな 話す:はな 思:おも 想:おも 願:ねが 祈:いの 信:しん 感:かん 考:かんが 忘:わす 覚え:おぼ 覚め:さ 知:し 教:おし 伝:つた 叫:さけ 囁:ささや 呼:よ 笑:わら 泣:な 歩:ある 走:はし 飛:と 立:た 待:ま 会:あ 逢:あ 出会:であ 別:わか 離:はな 抱:だ 握:にぎ 触:ふ 繋:つな 届:とど 探:さが 求:もと 守:まも 進:すす 戻:もど 帰:かえ 始:はじ 終:お 続:つづ 変:か 起:お 眠:ねむ 目覚:めざ 開:ひら 閉:と 生き:い 生ま:う 死:し 溢:あふ 流:なが 落:お 咲:さ 散:ち 揺:ゆ 輝:かがや 照:て 燃:も 染:そ 溶:と 響:ひび 鳴:な 消え:き 消し:け 消す:け 消さ:け 来る:く 来て:き 来た:き 来な:こ 来い:こ 出る:で 出て:で 出た:で 出し:だ 出す:だ 出せ:だ 行:い`.split(/\s+/).map((w) => w.split(":")));
+const learned = new Map(); try { for (const [k, v] of JSON.parse(localStorage.getItem("toki-kanji") || "[]")) if (typeof k === "string" && typeof v === "string") learned.set(k, v); } catch (e) { /* asked again */ }
+const kanjiKey = (run, tail) => run + (/^[ぁ-ゖ]/.test(tail) && !/^[はがのをにへともで]/.test(tail) ? tail[0] : ""); // 来る and 来た are read apart; the particles are no part of a word
+const yomiOf = (key, run) => learned.get(key) ?? learned.get(run) ?? SUGGESTED.get(key) ?? SUGGESTED.get(run) ?? "";
+function withRuby(text, told = new Map()) { // readings written beside the kanji put in their place; told: which they were, for the same words without one
+  let t = written(text).replace(new RegExp(`\\|([^|《\\n]{1,20})《(${YOMI}+)》`, "g"), "$2"), was = ""; const both = new RegExp(`(${RUN})[(《[](${YOMI}+)[)》\\]](${RUN})[(《[](${YOMI}+)[)》\\]]`, "g");
+  while (t !== was) { was = t; t = t.replace(both, "$1$3($2$4)"); } // 今(きょ)日(う)
+  return t.replace(new RegExp(`(${RUN})([ぁ-ゖ]*)[(《[](${YOMI}+)[)》\\]]([ぁ-ゖ]?)`, "g"), (m, run, okuri, yomi, next) => {
+    if (okuri && !(yomi.endsWith(okuri) && yomi.length > okuri.length)) return m; // (la la) after a word is sung, not read
+    const key = kanjiKey(run, okuri || next); if (!told.has(key)) told.set(key, okuri ? yomi.slice(0, -okuri.length) : yomi); return yomi + next;
+  });
+}
+function readKanji(text, field = () => undefined) { // field: what the dialog says of a word, before what is known of it
+  const told = new Map(), t = withRuby(text, told); return t.replace(new RegExp(`(${RUN})(?=([ぁ-ゖ]?))`, "g"), (m, run, next) => { const key = kanjiKey(run, next); return field(key, run) ?? told.get(key) ?? (yomiOf(key, run) || m); });
+}
+function rubyText(html) { // copied from a page: its ruby as 今日(きょう). The page is only read: nothing in it runs or loads
+  const doc = new DOMParser().parseFromString(html.replace(/\s*\n\s*/g, " "), "text/html"); doc.querySelectorAll("rp, script, style, rtc").forEach((e) => e.remove());
+  doc.querySelectorAll("rt").forEach((e) => { const t = e.textContent.replace(/\s+/g, ""); e.replaceWith(new RegExp(`^${YOMI}+$`).test(t) ? `(${t})` : ""); });
+  doc.querySelectorAll("br").forEach((e) => e.replaceWith("\n")); doc.querySelectorAll("p, div, li, tr, h1, h2, h3").forEach((e) => e.append("\n"));
+  return doc.body.textContent.replace(/\)\(/g, "").replace(/[ \t]*\n[ \t]*/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+function kanjiFields(area, changed) { // under the lyrics: a field for each word in kanji without a reading. read(text): the lyrics to be sung
+  const list = el("div"), box = el("div", { id: "kanji", hidden: true }, el("h3", { textContent: "한자 읽는 법" }), para("가나나 한글로 적으세요. 같은 낱말에 모두 쓰이고 다음에도 기억합니다. 한 곳만 다르면 가사에 生(う)まれる처럼 적으세요."), list), fields = new Map();
+  area.addEventListener("paste", (e) => { const html = e.clipboardData?.getData("text/html") || ""; if (!/<ruby/i.test(html)) return; e.preventDefault(); area.setRangeText(rubyText(html), area.selectionStart, area.selectionEnd, "end"); area.dispatchEvent(new Event("input")); });
+  const make = (key, run, tail) => {
+    const input = el("input", { type: "text", value: yomiOf(key, run), autocomplete: "off", spellcheck: false, maxLength: 30 }), row = field(run, input, tail); input.lang = "ja"; row.querySelector("label").lang = "ja"; const f = { run, row, input, own: false };
+    input.addEventListener("input", () => { f.own = true; for (const o of fields.values()) if (o.run === run && !o.own && (!o.input.value || o.follows)) { o.input.value = input.value; o.follows = true; } changed(); }); // 見る, 見た: mostly read alike
+    input.addEventListener("keydown", (e) => { if (e.key !== "Enter" || e.isComposing) return; const all = [...list.querySelectorAll("input")], next = all[all.indexOf(input) + 1]; if (next) { e.preventDefault(); next.focus(); } });
+    return f;
+  };
+  box.tell = () => {
+    const told = new Map(), seen = new Map(); for (const [, run, tail] of withRuby(area.value, told).matchAll(new RegExp(`(${RUN})([ぁ-ゖ]{0,3})`, "g"))) { const key = kanjiKey(run, tail); if (!told.has(key) && !seen.has(key)) seen.set(key, [run, tail]); }
+    const keys = [...seen.keys()]; if (box.keys === keys.join()) return; box.keys = keys.join(); box.hidden = !keys.length;
+    for (const k of keys) if (!fields.has(k)) fields.set(k, make(k, ...seen.get(k)));
+    box.now = keys.map((k) => fields.get(k)); list.replaceChildren(...[...box.now].sort((a, b) => !!a.input.value - !!b.input.value).map((f) => f.row)); // the unknown ones first
+  };
+  const typed = (k) => { const f = fields.get(k); return f && f.row.isConnected ? f.input.value.replace(/\s+/g, "") || undefined : undefined; }, blank = (k) => { const f = fields.get(k); return !!f && f.row.isConnected && !f.input.value.trim(); };
+  box.read = (text) => { const told = new Map(); withRuby(area.value, told); return readKanji(text, (k, run) => typed(k) ?? told.get(k) ?? (blank(k) ? run : undefined)); };
+  box.keep = () => { let n = 0; for (const [k, f] of fields) { const v = typed(k) || (f.input.value.trim() && f.input.value.replace(/\s+/g, "")); if (v && v !== SUGGESTED.get(k) && v !== learned.get(k) && box.now.includes(f)) { learned.delete(k); learned.set(k, v); n++; } } if (n) try { localStorage.setItem("toki-kanji", JSON.stringify([...learned].slice(-3000))); } catch (e) { /* for this visit */ } };
+  return box;
+}
 function splitLyrics(text) {
   const body = written(text).replace(/\s+$/, ""); // a trailing newline from a paste does not switch to one-per-line
   if (body.includes("\n")) { // one lyric per line; an empty line keeps the old. Verses (several to a line) are read through
@@ -1495,6 +1544,7 @@ function splitLyrics(text) {
   for (let i = 0; i < t.length; i++) { // written together: one note per kana or hangul syllable, a romaji syllable per note
     const ch = t[i], next = t[i + 1] || "", last = out[out.length - 1];
     if (/[、。，．,.!！?？…・「」『』()（）♪~〜"“”'‘’:;—–]/.test(ch) && ch !== "〜" && ch !== "~") continue; // punctuation is not sung
+    if (last !== undefined && HAS_KANJI.test(ch) && HAS_KANJI.test(last)) { out[out.length - 1] += ch; continue; } // a word whose reading is not known yet stays whole
     if (last !== undefined && /[ゃゅょぁぃぅぇぉゎャュョァィゥェォヮっッ]/.test(ch)) { out[out.length - 1] += ch; continue; }
     if (!/[A-Za-z]/.test(ch)) { out.push(ch); continue; }
     if (/m/i.test(ch) && /[bmp]/i.test(next) && last !== undefined && V.test(last.slice(-1))) { out.push("n"); continue; } // shimbun, sampo: the n is written m there
@@ -1554,38 +1604,38 @@ function lyricsDialog() {
   const start = target.map(lyricText).join("\n"), area = el("textarea", { value: start, id: "lyricsArea", spellcheck: false }), count = el("p", { id: "lyricsCount" }), chips = el("div", { className: "chips", id: "lyricsPreview" });
   const [more, moreRow] = check("남는 가사만큼 음표 추가", target[target.length - 1] === order[order.length - 1]), tail = target[target.length - 1], after = order[order.indexOf(tail) + 1], extraLen = Math.max(gridStep(), Math.min(1, tail.len)), room = after ? after.start - tail.start - tail.len : Infinity, warn = unreadLine(), rows0 = start.split("\n"); let timer = 0;
   area.setAttribute("aria-describedby", "lyricsHelp lyricsCount");
-  const byLine = () => { const rows = area.value.replace(/\s+$/, "").split("\n"); return rows.length === target.length && rows.some((r, i) => r === rows0[i]) ? rows.map((r) => (/\[/.test(r) ? r : r.replace(/\s+/g, ""))) : null; }; // the list as it was, with some lines changed: a long lyric stays on its note
-  const parts = () => byLine() || (/\[/.test(area.value) ? area.value.replace(/\s+$/, "").split("\n") : target.length === 1 && !/\s/.test(area.value.trim()) && splitLyrics(area.value).length <= 1 ? [area.value.trim()] : splitLyrics(area.value));
+  const byLine = () => { const rows = area.value.replace(/\s+$/, "").split("\n"); return rows.length === target.length && rows.some((r, i) => r === rows0[i]) ? rows.map((r) => kanji.read(r)).map((r) => (/\[/.test(r) ? r : r.replace(/\s+/g, ""))) : null; }; // the list as it was, with some lines changed: a long lyric stays on its note
+  const kanji = kanjiFields(area, () => show());
+  const parts = () => { const all = byLine(); if (all) return all; const t = kanji.read(area.value); return /\[/.test(t) ? t.replace(/\s+$/, "").split("\n") : target.length === 1 && !/\s/.test(t.trim()) && splitLyrics(t).length <= 1 ? [t.trim()] : splitLyrics(t); };
   const show = () => {
-    const p = parts(), n = p.filter(Boolean).length, over = p.length - target.length; count.textContent = `가사 ${n}개, 음표 ${target.length}개` + (over > 0 ? ` (가사 ${over}개 남음)` : ""); moreRow.hidden = over <= 0 || p.slice(target.length).filter(Boolean).length * extraLen > room + NEAR; if (moreRow.hidden && after) more.checked = false; warn.tell(p.slice(0, more.checked ? undefined : target.length).filter((t) => t && !/\[/.test(t)));
+    kanji.tell(); const p = parts(), n = p.filter(Boolean).length, over = p.length - target.length; count.textContent = `가사 ${n}개, 음표 ${target.length}개` + (over > 0 ? ` (가사 ${over}개 남음)` : ""); moreRow.hidden = over <= 0 || p.slice(target.length).filter(Boolean).length * extraLen > room + NEAR; if (moreRow.hidden && after) more.checked = false; warn.tell(p.slice(0, more.checked ? undefined : target.length).filter((t) => t && !/\[/.test(t)));
     chips.replaceChildren(...p.slice(0, 200).map((t, i) => { const c = el("span", { textContent: t || "·" }); if (i >= target.length) c.className = "over"; else if (t && !/\[/.test(t) && readings.get(t) === null) { c.className = "bad"; c.title = WHY_UNREAD(t); } return c; }));
     clearTimeout(timer); timer = setTimeout(async () => { const ask = p.filter((t) => t && !/\[/.test(t) && !readings.has(t)); if (ask.length && voiceReady) { await checkLyrics(ask); if (area.isConnected) show(); } }, 250);
   };
   area.addEventListener("input", show); show();
   dialog(`가사 입력 (${only >= 0 ? "선택한 음표부터" : selected.size ? "선택한 음표" : "음표"} ${target.length}개)`, [
     el("p", { className: "muted", id: "lyricsHelp", textContent: "한 글자씩 음표에 들어갑니다. 가나, 한글 발음, 로마자를 쓸 수 있습니다. 앞 소리를 이으려면 ー를 적으세요." }),
-    el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, moreRow], () => {
-    if (area.value === start) return;
-    const p = parts(); if (!p.some(Boolean)) return;
+    el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, kanji, moreRow], () => {
+    kanji.keep(); const p = parts(); if (area.value === start && kanji.hidden) return; if (!p.some(Boolean)) return;
     const before = snapshot(); let n = 0; target.forEach((note, i) => { if (p[i] && setLyric(byId(note.id) || note, p[i])) n++; });
     let made = 0; if (more.checked && p.length > target.length) { let b = tail.start + tail.len; for (const t of p.slice(target.length)) { if (!t) continue; const m = addNote(b, tail.tone, extraLen, t); setLyric(m, t); selected.add(m.id); b += extraLen; made++; } trimAround(new Set(selected)); }
-    if (!n && !made) return; const left = more.checked ? 0 : Math.max(0, p.length - target.length); remember(before); edited(target[0].start); changed(); coachStep(1); status(`가사 ${n}개를 바꿨습니다${made ? `. 음표 ${made}개를 추가했습니다` : ""}.${left ? ` 남은 가사 ${left}개는 넣지 않았습니다.` : ""}${redNotes()}`);
+    if (!n && !made) return void (redNotes() && status(redNotes().trim(), true)); const left = more.checked ? 0 : Math.max(0, p.length - target.length); remember(before); edited(target[0].start); changed(); coachStep(1); status(`가사 ${n}개를 바꿨습니다${made ? `. 음표 ${made}개를 추가했습니다` : ""}.${left ? ` 남은 가사 ${left}개는 넣지 않았습니다.` : ""}${redNotes()}`);
   });
   setTimeout(() => { area.focus(); area.select(); }, 0);
 }
 const redNotes = () => { const n = proj.notes.filter(unread).length; return n ? ` 빨간 음표 ${n}개는 가사를 고쳐야 합니다.` : ""; };
 function unreadLine() { // under the lyrics: what in them cannot be sung, and what to write
   const p = el("p", { className: "badText", hidden: true }); p.setAttribute("role", "status");
-  p.tell = (texts) => { const bad = [...new Set(texts.filter((t) => readings.get(t) === null))]; p.hidden = !bad.length; p.textContent = bad.length ? `읽을 수 없는 글자: ${bad.slice(0, 6).join(", ")}${bad.length > 6 ? " 등" : ""}.` + (bad.some((t) => /[一-龯]/.test(t)) ? " 한자는 히라가나나 한글 발음으로 적으세요." : "") : ""; }; return p;
+  p.tell = (texts) => { const bad = [...new Set(texts.filter((t) => readings.get(t) === null))]; p.hidden = !bad.length; p.textContent = bad.length ? `읽을 수 없는 글자: ${bad.slice(0, 6).join(", ")}${bad.length > 6 ? " 등" : ""}.` + (bad.some((t) => HAS_KANJI.test(t)) ? " 한자는 아래에 읽는 법을 적으세요." : "") : ""; }; return p;
 }
 const TUNE = [67, 69, 72, 69, 72, 74, 72, 69]; // a plain up and down on five notes, to be changed by dragging
 function songFromLyrics(anew = false) { // anew: in place of the song there is; an empty score: the lyrics first, the notes made for them
-  const area = el("textarea", { id: "lyricsArea", spellcheck: false, placeholder: "さくら さくら\nのやまも さとも" }), count = el("p", { id: "lyricsCount" }), chips = el("div", { className: "chips", id: "lyricsPreview" }), tune = select([["wave", "오르내리는 멜로디"], ["flat", "같은 높이"]], "wave"), warn = unreadLine(); let timer = 0;
-  const lines = () => area.value.split("\n").map((l) => splitLyrics(l)).filter((l) => l.length);
-  const show = () => { const L = lines(), all = L.flat(); count.textContent = all.length ? `${L.length}줄, 음표 ${all.length}개` : ""; warn.tell(all); $("dlgOk").disabled = !all.length; chips.replaceChildren(...all.slice(0, 200).map((t) => { const c = el("span", { textContent: t }); if (readings.get(t) === null) { c.className = "bad"; c.title = WHY_UNREAD(t); } return c; })); clearTimeout(timer); timer = setTimeout(async () => { const ask = all.filter((t) => !readings.has(t)); if (ask.length && voiceReady) { await checkLyrics(ask); if (area.isConnected) show(); } }, 250); };
+  const area = el("textarea", { id: "lyricsArea", spellcheck: false, placeholder: "さくら さくら\nのやまも さとも" }), count = el("p", { id: "lyricsCount" }), chips = el("div", { className: "chips", id: "lyricsPreview" }), tune = select([["wave", "오르내리는 멜로디"], ["flat", "같은 높이"]], "wave"), warn = unreadLine(), kanji = kanjiFields(area, () => show()); let timer = 0;
+  const lines = () => kanji.read(area.value).split("\n").map((l) => splitLyrics(l)).filter((l) => l.length);
+  const show = () => { kanji.tell(); const L = lines(), all = L.flat(); count.textContent = all.length ? `${L.length}줄, 음표 ${all.length}개` : ""; warn.tell(all); $("dlgOk").disabled = !all.length; chips.replaceChildren(...all.slice(0, 200).map((t) => { const c = el("span", { textContent: t }); if (readings.get(t) === null) { c.className = "bad"; c.title = WHY_UNREAD(t); } return c; })); clearTimeout(timer); timer = setTimeout(async () => { const ask = all.filter((t) => !readings.has(t)); if (ask.length && voiceReady) { await checkLyrics(ask); if (area.isConnected) show(); } }, 250); };
   area.addEventListener("input", show);
-  dialog("가사로 음표 만들기", [para("한 글자가 음표 하나, 한 줄이 한 구절이 됩니다. 가나, 한글 발음, 로마자를 쓸 수 있습니다."), el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, field("음높이", tune)], () => {
-    const L = lines(); if (!L.length) return; if (anew) newProject(false); else remember(); let b = 0; const bar = barBeats(), base = selected = new Set();
+  dialog("가사로 음표 만들기", [para("한 글자가 음표 하나, 한 줄이 한 구절이 됩니다. 가나, 한글 발음, 로마자를 쓸 수 있습니다."), el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, kanji, field("음높이", tune)], () => {
+    kanji.keep(); const L = lines(); if (!L.length) return; if (anew) newProject(false); else remember(); let b = 0; const bar = barBeats(), base = selected = new Set();
     for (const row of L) { row.forEach((t, i) => { const last = i === row.length - 1; addNote(b, tune.value === "flat" ? 69 : last ? 67 : TUNE[i % TUNE.length], last ? 2 : 1, t); b += last ? 2 : 1; }); b = Math.ceil((b + 1) / bar - NEAR) * bar; }
     selected = base; playhead = 0; edited(0); changed(); zoomFit(); coachStep(0); coachStep(1); status(`음표 ${proj.notes.length}개를 만들었습니다.${redNotes()}`);
   }, "음표 만들기"); show(); setTimeout(() => area.focus(), 0);
@@ -1830,7 +1880,7 @@ async function openFile(f, ask = false) { // the engine reads score files with i
   if (proj.notes.length < m.project.notes.length) lost.push(`음역 밖의 음표 ${m.project.notes.length - proj.notes.length}개 제외`);
   const cut = LANES.filter((L) => (m.project.curves[L.id]?.points || []).some(([, v]) => v < L.min - 0.01 || v > L.max + 0.01)); if (cut.length) lost.push(`${cut.map((L) => `${L.name} ${L.min}–${L.max} ${L.unit}`.trim()).join(", ")} 밖의 값`);
   const own = Object.keys(proj.curves).length || proj.notes.some((n) => n.expr);
-  status(`열었습니다: ${f.name} (음표 ${proj.notes.length}개, ${+proj.tempo.toFixed(2)} BPM)` + (lost.length ? ` 변경된 항목: ${lost.join(", ")}.` : "") + (own ? " 파일의 표현만 쓰려면 창법을 '기본'으로 바꾸세요." : ""), !!(m.project.lost || []).length);
+  status(`열었습니다: ${f.name} (음표 ${proj.notes.length}개, ${+proj.tempo.toFixed(2)} BPM)` + (lost.length ? ` 변경된 항목: ${lost.join(", ")}.` : "") + (proj.notes.some((n) => HAS_KANJI.test(n.lyric)) ? " 한자 가사는 '가사'에서 읽는 법을 적으세요." : "") + (own ? " 파일의 표현만 쓰려면 창법을 '기본'으로 바꾸세요." : ""), !!(m.project.lost || []).length);
 }
 $("file").addEventListener("change", () => { const f = $("file").files[0]; $("file").value = ""; openFile(f); });
 $("open").onclick = () => $("file").click();
