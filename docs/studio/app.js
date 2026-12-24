@@ -662,7 +662,7 @@ function play() {
 }
 function intoLoop() { if (loop.on && loop.b - loop.a > 1e-3 && (playhead < loop.a - 1e-6 || playhead >= loop.b - 1e-6)) playhead = playFrom = loop.a; }
 const pastWords = () => { if (/^재생(을 취소했습니다\.| 위치: )/.test($("statusText").textContent)) status(busy && !downloading && /^(play|render)$/.test(job.intent) ? "합성 중" : ""); }; // what they say has passed
-function startOrSing() { if (!playSpan) intoLoop(); if (fresh()) startPlayback(playSpan, true); else render("play"); pastWords(); } // last: by then it is known whether the sing under way is for this play
+function startOrSing() { if (!playSpan) intoLoop(); if (fresh() || (!proj.notes.length && backing && proj.backing)) /* the backing alone */ startPlayback(playSpan, true); else render("play"); pastWords(); } // last: by then it is known whether the sing under way is for this play
 function playRange(a, b) { // the selection, a phrase or the last edit, once
   const back = playSpan && (playing || pending === "play") ? playFrom : playhead; // where the playhead goes back to: not into the preview before this one
   if (playing) pause(); audio(); follow = true; stalled = rewind = false; playFrom = back; playhead = Math.max(0, a); playSpan = { a: playhead, b }; draw(); startOrSing();
@@ -1044,7 +1044,8 @@ function draw() {
 
 // ---------------------------------------------------------------- note edits shared by mouse and keyboard
 const NEAR = 1e-6; // beats: closer than this is the same place
-function addNote(start, tone, len, lyric = "あ", from = null) {
+const plain = () => (/[가-힣]/.test(proj.notes[proj.notes.length - 1]?.lyric || "") ? "아" : "あ"); // a new note says "a" in the letters the song is written in
+function addNote(start, tone, len, lyric = plain(), from = null) {
   const n = { id: nextId++, start, len, tone, lyric };
   if (from) { if (from.phonemes) n.phonemes = [...from.phonemes]; if (from.ph_len) n.ph_len = [...from.ph_len]; if (from.expr) n.expr = { ...from.expr }; }
   proj.notes.push(n); return n;
@@ -1293,7 +1294,7 @@ function endDrag(e) {
   else if (d.kind === "loop") { if (!(loop.b > loop.a)) Object.assign(loop, d.was, { on: false }); syncLoop(); if (loop.on) status(`반복 구간: ${position(loop.a)} – ${position(loop.b)}`); if (playing && !playSpan && (loop.on !== d.was.on || loop.a !== d.was.a || loop.b !== d.was.b)) { const p = playhead; pause(); playhead = p; play(); } }
   else if (d.kind === "newWait") selected = new Set();
   else if (d.kind === "erase") { if (d.did) changed(); }
-  else if (d.kind === "new") { coachStep(0); const gone = trimAround(new Set([d.note.id])); const cut = [...shortened]; changed(); lastDrawn = d.note.id; status(gone ? `겹친 음표 ${gone}개를 새 음표로 바꿨습니다.` : cut.length ? `겹친 음표 "${cut[0].lyric}"의 길이를 ${+(cut[0].len / beatUnit(cut[0].start)).toFixed(3)}박으로 줄였습니다.` : coachDone && !coachDone[1] ? "" : touchy ? "가사: 음표를 한 번 더 누르기" : "가사: 더블클릭 또는 Enter"); }
+  else if (d.kind === "new") { coachStep(0); if (!full && d.note.len <= gridStep() && !(e && Math.hypot(e.clientX - pressed.clientX, e.clientY - pressed.clientY) >= 4)) d.note.len = Math.max(d.note.len, Math.min(1, ...proj.notes.filter((n) => n.start > d.note.start + NEAR).map((n) => n.start - d.note.start))); /* a click there, where no grid is shown, is a beat long or as far as the next note */ const gone = trimAround(new Set([d.note.id])); const cut = [...shortened]; changed(); lastDrawn = d.note.id; status(gone ? `겹친 음표 ${gone}개를 새 음표로 바꿨습니다.` : cut.length ? `겹친 음표 "${cut[0].lyric}"의 길이를 ${+(cut[0].len / beatUnit(cut[0].start)).toFixed(3)}박으로 줄였습니다.` : coachDone && !coachDone[1] ? "" : touchy ? "가사: 음표를 한 번 더 누르기" : "가사: 더블클릭 또는 Enter"); }
   else if (d.kind === "marquee" && selected.size) announce(byTime().find((n) => selected.has(n.id)));
   else if (d.kind === "bend") endBend(d);
   else if (d.kind === "vib") { if (d.did) { if (same(undo[undo.length - 1], snapshot())) { forget(); version++; } edited(d.note.start); changed(); status(vibText({ v: vibOf(d.note) }, d.key)); } }
@@ -1845,14 +1846,14 @@ function unreadLine() { // under the lyrics: what in them cannot be sung, and wh
 }
 const TUNE = [67, 69, 72, 69, 72, 74, 72, 69]; // a plain up and down on five notes, to be changed by dragging
 function songFromLyrics(anew = false, text = "") { // anew: in place of the song there is; an empty score: the lyrics first, the notes made for them
-  const area = el("textarea", { id: "lyricsArea", spellcheck: false, placeholder: "さくら さくら\nのやまも さとも" }), count = el("p", { id: "lyricsCount" }), chips = el("div", { className: "chips", id: "lyricsPreview" }), tune = select([["wave", "오르내리는 멜로디"], ["flat", "같은 높이"]], "wave"), warn = unreadLine(), kanji = kanjiFields(area, () => show()); let timer = 0;
+  const area = el("textarea", { id: "lyricsArea", spellcheck: false, placeholder: "さくら さくら\nのやまも さとも" }), count = el("p", { id: "lyricsCount" }), chips = el("div", { className: "chips", id: "lyricsPreview" }), tune = select([["wave", "오르내리는 멜로디"], ["flat", "같은 높이"]], "wave"), warn = unreadLine(), kanji = kanjiFields(area, () => show()), from = anew ? 0 : Math.round(playhead); let timer = 0; // from: where the playhead was put, past the introduction of a backing
   const lines = () => kanji.read(area.value).split("\n").map((l) => splitLyrics(l)).filter((l) => l.length);
   const show = () => { kanji.tell(); const L = lines(), all = L.flat(); count.textContent = all.length ? `${L.length}줄, 음표 ${all.length}개` : ""; warn.tell(all); $("dlgOk").disabled = !all.length; chips.replaceChildren(...all.slice(0, 200).map((t) => { const c = el("span", { textContent: t }); if (readings.get(t) === null) { c.className = "bad"; c.title = WHY_UNREAD(t); } return c; })); clearTimeout(timer); timer = setTimeout(async () => { const ask = all.filter((t) => !readings.has(t)); if (ask.length && voiceReady) { await checkLyrics(ask); if (area.isConnected) show(); } }, 250); };
   area.addEventListener("input", show); keepWriting(area, { anew });
-  dialog("가사로 음표 만들기", [para("한 글자가 음표 하나, 한 줄이 한 구절이 됩니다. 가나, 한글 발음, 로마자를 쓸 수 있습니다."), el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, kanji, field("음높이", tune)], () => {
-    kanji.keep(); const L = lines(); if (!L.length) return; if (anew) newProject(false); else { remember(); songNo++; } let b = 0; const base = selected = new Set();
+  dialog("가사로 음표 만들기", [para("한 글자가 음표 하나, 한 줄이 한 구절이 됩니다. 가나, 한글 발음, 로마자를 쓸 수 있습니다."), el("label", { htmlFor: "lyricsArea", className: "sr", textContent: "가사" }), area, count, chips, warn, kanji, field("음높이", tune), from ? para(`${position(from)}부터 만듭니다.`) : null].filter(Boolean), () => {
+    kanji.keep(); const L = lines(); if (!L.length) return; if (anew) newProject(false); else { remember(); songNo++; } let b = from; const base = selected = new Set();
     for (const row of L) { row.forEach((t, i) => { const last = i === row.length - 1; addNote(b, tune.value === "flat" ? 69 : last ? 67 : TUNE[i % TUNE.length], last ? 2 : 1, t); b += last ? 2 : 1; }); b = barAfter(b + 1); }
-    selected = base; playhead = 0; edited(0); changed(); zoomFit(); coachStep(0); coachStep(1); status(`음표 ${proj.notes.length}개를 만들었습니다.${redNotes()}`);
+    selected = base; playhead = from; edited(from); changed(); zoomFit(); coachStep(0); coachStep(1); status(`음표 ${proj.notes.length}개를 만들었습니다.${redNotes()}`);
   }, "음표 만들기"); area.value = text; show(); setTimeout(() => area.focus(), 0);
 }
 // tempo and metre: at the start of the song, and where they change after it (a beat; for the metre a bar, from 0)
@@ -1867,8 +1868,10 @@ function tempoDialog(at = playhead, add = false) { // the stretch this beat is i
   const from = add ? tick(at) : proj.tempos ? rowAt(paces(proj), at + NEAR, 0)[0] : 0, was = tempoAt(from);
   const input = el("input", { type: "number", min: 30, max: 300, step: "any", value: +was.toFixed(3) }), taps = [], tap = el("button", { type: "button", className: "chip", textContent: "탭 템포" });
   tap.onclick = () => { const t = performance.now(); if (taps.length && t - taps[taps.length - 1] > 2500) taps.length = 0; taps.push(t); if (taps.length > 2) input.value = clamp((60000 * (taps.length - 1)) / (t - taps[0]), 30, 300).toFixed(1); };
-  dialog("템포", [field("템포", input, "BPM"), tap, from || proj.tempos ? para(`${position(from)}부터 적용됩니다.`) : null].filter(Boolean), () => {
-    const v = Number(input.value); if (!(v >= 30 && v <= 300)) return status("템포는 30–300 BPM으로 입력하세요.", true); if (Math.abs(v - was) < 1e-6) return add && status("앞과 같은 템포입니다."); setChange("tempo", from, v);
+  const find = backing && !from && !proj.tempos ? el("button", { type: "button", className: "chip", textContent: "반주에서 찾기" }) : null, told = para(""); let beat = null; told.hidden = true;
+  if (find) find.onclick = async () => { find.disabled = true; find.textContent = "찾는 중…"; const r = await findBeat(); find.disabled = false; find.textContent = "반주에서 찾기"; if (!input.isConnected) return; beat = r; if (r) input.value = r.bpm; told.textContent = r ? "첫 박 위치도 함께 맞춥니다." : "반주에서 일정한 템포를 찾지 못했습니다."; told.hidden = false; };
+  dialog("템포", [field("템포", input, "BPM"), el("div", { className: "pair" }, tap, find), told, from || proj.tempos ? para(`${position(from)}부터 적용됩니다.`) : null].filter(Boolean), () => {
+    const v = Number(input.value); if (!(v >= 30 && v <= 300)) return status("템포는 30–300 BPM으로 입력하세요.", true); if (beat && v === beat.bpm && backing && proj.backing) return followBeat(beat); if (Math.abs(v - was) < 1e-6) return add && status("앞과 같은 템포입니다."); setChange("tempo", from, v);
   });
   dropButton("tempo", from); setTimeout(() => input.select(), 0);
 }
@@ -2200,9 +2203,12 @@ async function loadBacking(file, again = null) { // again: the id the project al
     let stays = true; if (!again) try { await idbDo("readwrite", (st) => { const q = st.getAllKeys(), before = previousTape(); q.onsuccess = () => { for (const k of q.result) if (!tapes.has(k) && k !== before) st.delete(k); st.put({ name: file.name, type: file.type, bytes }, id); }; return q; }); } catch (e) { stays = false; }
     if (was) { const p = playhead; pause(); playhead = p; play(); }
     syncBacking(); if (!again) saveSoon(); draw(); syncRender(); if (!again) { clearAlert("file"); status(stays ? `반주를 불러왔습니다: ${file.name}` : "반주를 불러왔지만 브라우저에 보관하지 못했습니다. 다음에 열 때 파일을 다시 선택하세요.", !stays); }
+    if (!again && !found && stays && untouched()) findBeat().then(async (r) => { await handsOff(); if (r && backing && backing.id === id && untouched() && !$("dlg").open) followBeat(r); }); // nothing is written yet: the grid follows the backing
     return true;
   } catch (e) { if (mine !== backSeq) return false; loadingBack = false; syncBacking(); alertUser("file", `반주를 읽지 못했습니다: ${file.name}. WAV나 MP3로 변환해 다시 시도하세요.`); return false; }
 }
+let followed = 120; // the tempo last taken from a backing: another one may change it again
+const untouched = () => !proj.notes.length && [120, followed].includes(proj.tempo) && !proj.tempos && !!proj.backing && !proj.backing.offset;
 async function restoreBacking() { // the sound for the backing the project names: from this visit, or kept in this browser
   const b = proj.backing; if (!b) { backing = null; loadingBack = false; backSeq++; syncBacking(); return; }
   const id = tapeId(b); if (backing && backing.id === id) return syncBacking();
@@ -2213,6 +2219,40 @@ async function restoreBacking() { // the sound for the backing the project names
 }
 function removeBacking() { if (!proj.backing) return status("반주가 없습니다."); remember(); pause(); keepMixer(proj.backing); delete proj.backing; backing = null; loadingBack = false; backSeq++; syncBacking(); saveSoon(); draw(); status("반주를 삭제했습니다."); }
 async function resampled(buffer, rate) { const off = new OfflineAudioContext(1, Math.ceil(buffer.duration * rate), rate), src = off.createBufferSource(); src.buffer = buffer; src.connect(off.destination); src.start(); return (await off.startRendering()).getChannelData(0); } // the backing as one channel at the engine's rate
+// what a recording's beat is: its BPM and a second at which a bar begins; null where it keeps no steady one. y: one channel at 11025 Hz, looked at every 10 ms
+async function beatOf(y, bar = 4) {
+  const N = 512, H = N / 2, n = Math.floor((y.length - N) / 110.25), re = new Float32Array(N), im = new Float32Array(N), win = new Float32Array(N), cs = new Float32Array(H), sn = new Float32Array(H), rev = new Uint16Array(N); if (n < 800) return null;
+  for (let i = 0; i < N; i++) { win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N); rev[i] = (rev[i >> 1] >> 1) | (i & 1 ? H : 0); } for (let i = 0; i < H; i++) { cs[i] = Math.cos((2 * Math.PI * i) / N); sn[i] = -Math.sin((2 * Math.PI * i) / N); }
+  const B = 96, mag = new Float32Array(n * B), all = new Float32Array(n), low = new Float32Array(n), last = new Float32Array(H);
+  for (let f = 0; f < n; f += 2) { // two frames in one transform: the second as the imaginary part
+    if (f % 2000 === 0) await new Promise((r) => setTimeout(r, 0)); const a = Math.round(f * 110.25), b = Math.round((f + 1) * 110.25);
+    for (let i = 0; i < N; i++) { re[rev[i]] = y[a + i] * win[i]; im[rev[i]] = (y[b + i] || 0) * win[i]; }
+    for (let s = 2; s <= N; s *= 2) for (let h = s / 2, st = N / s, i = 0; i < N; i += s) for (let j = 0; j < h; j++) { const c = cs[j * st], d = sn[j * st], p = i + j, q = p + h, x = re[q] * c - im[q] * d, z = re[q] * d + im[q] * c; re[q] = re[p] - x; im[q] = im[p] - z; re[p] += x; im[p] += z; }
+    for (let t = f; t < f + 2 && t < n; t++) for (let k = 1; k < H; k++) { const s = t > f ? -1 : 1, u = t > f ? im[k] + im[N - k] : re[k] + re[N - k], v = t > f ? re[k] - re[N - k] : im[k] - im[N - k], a = Math.hypot(u, v), m = Math.log1p(20 * a), was = last[k]; last[k] = a; if (t) { all[t] += Math.max(0, m - Math.log1p(20 * was)); if (k < 7) low[t] += Math.max(0, a - was); } if (k < B) mag[t * B + k] = m; }
+  }
+  const flat = (o) => { const out = new Float32Array(n); let sum = 0, sq = 0; for (let i = -50; i < n; i++) { if (i + 50 < n) sum += o[i + 50]; if (i > 50) sum -= o[i - 51]; if (i >= 0) { out[i] = Math.max(0, o[i] - sum / 101); sq += out[i] ** 2; } } const r = Math.sqrt(sq / n) || 1; return out.map((v) => v / r); };
+  const lo = flat(low), on = flat(all).map((v, i) => v + 0.6 * lo[i]), mean = on.reduce((a, b) => a + b, 0) / n, ac = new Float32Array(480); for (let l = 0; l < 480; l++) { let s = 0; for (let i = l; i < n; i++) s += (on[i] - mean) * (on[i - l] - mean); ac[l] = s / (n - l); }
+  const tap = (a, x) => { const i = Math.floor(x); return i + 1 < a.length ? a[i] + (a[i + 1] - a[i]) * (x - i) : 0; }, top = (from, to, step, f) => { let b = from, s = -Infinity; for (let x = from; x <= to + 1e-9; x += step) { const v = f(x); if (v > s) { s = v; b = x; } } return b; };
+  const rough = top(56, 200, 0.25, (v) => { const L = 6000 / v; let s = 0; for (let k = 1; k < 5; k++) if (k * L < 479) s += Math.max(tap(ac, k * L), tap(ac, k * L + 1), tap(ac, k * L - 1)) / 4; return s * Math.exp(-0.5 * (Math.log2(v / 118) / 0.7) ** 2); });
+  const wave = (v, a = 0, b = n) => { let s = 0; for (const [k, w] of [[1, 1], [2, 0.5], [4, 0.25]]) { const c = Math.cos((2 * Math.PI * v * k) / 6000), d = Math.sin((2 * Math.PI * v * k) / 6000); let x = 1, z = 0, p = 0, q = 0; for (let i = a; i < b; i++) { p += on[i] * x; q += on[i] * z; const t = x * c - z * d; z = x * d + z * c; x = t; } s += w * Math.hypot(p, q); } return s; }; // how strongly the attacks keep to v from a to b
+  const near = top(rough * 0.97, rough * 1.03, 0.04, wave); let bpm = top(near - 0.05, near + 0.05, 0.005, wave); const whole = Math.round(bpm), best = wave(bpm); if (Math.abs(whole - bpm) < 0.08 && wave(whole) > 0.96 * best) bpm = whole;
+  let parts = 0; for (let a = 0; a < n; a += 1000) parts += wave(bpm, a, Math.min(n, a + 1000)); const steady = best / parts, beat = 6000 / bpm, strong = best / (n * (mean || 1));
+  const fold = (o, p) => { let s = 0, c = 0; for (let x = p; x < n; x += beat) { s += tap(o, x); c++; } return s / c; }, turns = (p) => { // per beat of the bar: how much the harmony turns there, and how hard the low notes fall
+    const out = Array.from({ length: bar }, () => [0, 0, 0]); let was = null; for (let k = 0; p + (k + 1) * beat < n; k++) { const s = new Float32Array(B), x = p + k * beat; for (let t = Math.round(x); t < x + 0.9 * beat; t++) for (let i = 4; i < B; i++) s[i] += mag[t * B + i]; const r = Math.hypot(...s) || 1, o = out[k % bar]; for (let i = 0; i < B; i++) s[i] /= r; if (was) { o[0] += Math.hypot(...s.map((v, i) => v - was[i])); o[1] += Math.max(tap(lo, x), tap(lo, x + 1)); o[2]++; } was = s; } return out.map(([t, l, c]) => [t / (c || 1), l / (c || 1)]); };
+  const p0 = top(0, beat, 0.5, (p) => fold(on, p)), sides = [p0, (p0 + beat / 2) % beat].map((p) => ({ p, bars: turns(p), on: fold(on, p), lo: Math.max(fold(lo, p), fold(lo, p + 1)) })), rel = (f) => { const m = Math.max(...sides.map(f)) || 1; return (s) => f(s) / m; }; // the off-beat may be the louder one: the bass drum and the harmony tell
+  const ways = [rel((s) => s.on), rel((s) => s.lo), rel((s) => Math.max(...s.bars.map((b) => b[0])))], side = sides.sort((a, b) => ways.reduce((s, w) => s + w(b) - w(a), 0))[0], mid = [0, 1].map((i) => side.bars.reduce((s, b) => s + b[i], 0) / bar || 1), firsts = side.bars.map((b) => b[0] / mid[0] + (0.3 * b[1]) / mid[1]), one = firsts.indexOf(Math.max(...firsts)); const P = side.p;
+  return steady > 0.92 && strong > 0.1 ? { bpm: +bpm.toFixed(2), at: (P + one * beat) / 100 + 0.035 } : null; // an attack shows 35 ms after its frame begins
+}
+async function findBeat() { // of the backing there is; asked once for each metre
+  const b = backing, bar = Math.round(metreAt(0).len) || 4; if (!b) return null; b.beats ||= {};
+  return (b.beats[bar] ||= resampled(b.buffer, 11025).then((y) => beatOf(y.subarray(0, 11025 * 400), bar)).catch(() => null));
+}
+function followBeat(r) { // the tempo of the backing, and its bars on the bars of the song
+  const b = proj.backing, spb = 60 / r.bpm, bar = spb * (Math.round(metreAt(0).len) || 4), first = Math.max(0, backing.peaks.findIndex((v) => v > 0.02)) / 100, was = playing, heard = secs(playhead) + b.offset; remember(); if (was) pause();
+  b.offset = +(proj.notes.length ? r.at + Math.round((b.offset - r.at) / spb) * spb : r.at + Math.floor((first + 0.06 - r.at) / bar) * bar).toFixed(3); proj.tempo = followed = r.bpm; // a song already in place moves to the nearest beat; else nothing heard comes before the first bar
+  edited(0); changed(); syncBacking(); if (was) { playhead = playFrom = Math.max(0, beatsAt(heard - b.offset)); startOrSing(); } // who is listening goes on listening at the same moment of it
+  status(`반주에 맞췄습니다: ${r.bpm} BPM, 시작 ${b.offset.toFixed(3)}초`);
+}
 async function alignBacking() {
   if (!backing || !proj.backing) return status("반주가 없습니다."); if (engineAlert()) return;
   if (proj.notes.length < 12) return status("자동 정렬은 음표가 12개 이상일 때 쓸 수 있습니다.");
@@ -2226,7 +2266,7 @@ async function alignBacking() {
 $("backOpen").onclick = $("backAdd").onclick = () => $("backFile").click();
 $("backFile").addEventListener("change", () => { const f = $("backFile").files[0]; $("backFile").value = ""; if (f) loadBacking(f); });
 $("backAlign").onclick = alignBacking; $("backRemove").onclick = removeBacking;
-$("backOffset").addEventListener("change", () => { const v = $("backOffset").valueAsNumber; if (Number.isFinite(v)) setOffset(v); syncBacking(); });
+$("backOffset").addEventListener("change", () => { const v = $("backOffset").valueAsNumber; if (Number.isFinite(v)) { setOffset(v); if (proj.backing) status(`반주 시작: ${proj.backing.offset.toFixed(3)}초`); } syncBacking(); });
 $("backVolume").oninput = () => { if (proj.backing) { proj.backing.gain = Number($("backVolume").value); setGain(); saveSoon(); } };
 $("backMute").onclick = () => { if (!proj.backing) return; proj.backing.muted = !proj.backing.muted; syncBacking(); saveSoon(); };
 function syncFeel() { const own = !proj.feel && sung && sung.no === songNo && sung.auto ? autoFeel(sung.line) : ""; $("feelBtn").textContent = `창법: ${proj.feel ? FEELS[proj.feel] : "자동"}${own ? ` (${own})` : ""}`; }
@@ -2311,9 +2351,9 @@ $("panelLyric").addEventListener("change", () => { const n = byId(+$("panelLyric
 // ---------------------------------------------------------------- the simple and the full editor
 let full = true;
 function setMode(on, save = true) {
-  full = on; document.body.classList.toggle("simple", !on); $("modeSimple").hidden = !on; $("modeFull").hidden = on;
+  const wrap = $("rollWrap"), tall = wrap.clientHeight; full = on; document.body.classList.toggle("simple", !on); $("modeSimple").hidden = !on; $("modeFull").hidden = on;
   if (!on && document.querySelector(".curves > button").tabIndex === 0) { document.querySelector(".curves > button").tabIndex = -1; $("menu0").tabIndex = 0; } // Tab still finds the menus
-  if (!on && (tool === "knife" || tool === "bend")) setTool("pen"); applyView(); if (save) saveView(); fitRoll();
+  if (!on && (tool === "knife" || tool === "bend")) setTool("pen"); applyView(); if (save) { saveView(); layout(); wrap.scrollTop += (tall - wrap.clientHeight) / 2; } fitRoll(); // the notes in the middle stay there
 }
 $("modeSimple").onclick = () => { setMode(false); if (!byPointer) $("modeFull").focus(); }; $("modeFull").onclick = () => { setMode(true); if (!byPointer) $("modeSimple").focus(); }; // each stands where the other was
 
