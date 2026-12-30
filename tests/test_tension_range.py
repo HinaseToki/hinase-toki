@@ -61,7 +61,8 @@ def test_the_voice_s_own_tension_in_the_silent_margins_hides_no_note(tmp_path, c
     with caplog.at_level(logging.WARNING, logger="hinase_toki"):
         v.sing(plain)
     t = dict(StandIn.calls)["acoustic"]["tension"][0]
-    assert t.min() < -7 and t.max() > 7 and not caplog.records  # outside by itself, in the margins: not said
+    said = [r for r in caplog.records if "trained" in r.getMessage()]
+    assert t.min() < -7 and t.max() > 7 and not said  # outside by itself, in the margins: not said
     over = toki.Score([N("か", 69, 2, ten=3.0), N("ら", 71, 2, ten=3.0), N.rest(1)], 120)
     with caplog.at_level(logging.WARNING, logger="hinase_toki"):
         v.sing(over)

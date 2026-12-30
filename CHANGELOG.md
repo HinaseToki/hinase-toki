@@ -30,8 +30,6 @@ In every way of singing (there is no switch for the old sound: 17.5 sings it):
   under the lower note of a fifth.
 - `toki sing --quiet-rests` keeps 0.18 s before a note, not 0.15, and the audit no longer takes such a consonant for
   a leak (`toki check`, `refine`, which would have sung the line again).
-- Breathiness and voicing stay in -96..0 dB and tension in -10..10, as in OpenUtau. Only a score that asked for more
-  is changed (`br=40` was sung as noise).
 
 In finished songs (`toki song`, `toki cover`), and in `toki sing --follow` where a reference vocal is named:
 - **A note that stops dead is eased where it is.** The step ran ahead of the song by 2.3 ms a second, so from about a minute

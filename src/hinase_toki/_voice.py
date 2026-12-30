@@ -685,7 +685,7 @@ class Voice:
             )
             fed = fed + phoneme_curve(ph, durs, ph_note, theirs, "ten", ramp=TEN_RAMP)[None]
             out["tension"] = apply_lane(fed, lanes.get("tension"), times).astype(np.float32)
-        return {k: np.clip(v, *_limits.SOUND[k]) for k, v in out.items()}
+        return out
 
     @staticmethod
     def _held(name: str, fed: Array, plan: Plan, notes: list[Note]) -> Array:

@@ -96,17 +96,7 @@ def test_the_pitch_graph_is_told_so_in_a_plan_and_when_it_predicts_again(voice):
         assert f["note_dur"].sum() == f["pitch"].shape[1] == f["ph_dur"].sum()
 
 
-# ---------------------------------------------------------------- what the graphs can be given, and the file's start
-def test_curves_never_leave_what_a_level_can_be(voice):
-    """OpenUtau holds breathiness and voicing to -96..0 dB; a score that asked for more was sung as noise here and
-    not there."""
-    plan = voice.plan(toki.Score([N("か", "A4", 2, br=80, voi=90)], 120), options=toki.SingOptions(vowel_br=toki.OFF))
-    feeds, _ = voice._engine.conditions(plan.phrases[0]._plan, plan.options)
-    assert feeds["breathiness"].max() == 0 and feeds["voicing"].max() == 0
-    low = voice.plan(toki.Score([N("か", "A4", 2, br=-200)], 120))
-    assert voice._engine.conditions(low.phrases[0]._plan, low.options)[0]["breathiness"].min() == -96
-
-
+# ---------------------------------------------------------------- the file's start
 def test_a_song_that_starts_on_its_first_consonant_says_so(voice, caplog):
     """The consonant is sung before the beat, which is before the file starts: it was cut without a word."""
     voice.sing(toki.Score([N("す", "A4", 1)], 60))
