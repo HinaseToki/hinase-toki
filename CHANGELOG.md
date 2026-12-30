@@ -4,6 +4,11 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+## [17.6] - 2026-12-30
+
+17.5 was not tagged and never on PyPI: coming from 17.4, this release also brings what 17.5 lists below, above all
+**the OpenUtau voicebank of Toki 1.6** (`toki voicebank`).
+
 **A line's first consonant is heard whole, and the voice leaves a note on that note's pitch.** Both were found by
 holding the engine against DiffSinger's own code and OpenUtau's. The notes themselves stay as they were: on a test song in
 `exact` with Toki 1.6 no vowel moved by more than 6 cents or 0.2 dB.
@@ -13,7 +18,7 @@ phonemizer and DiffSinger renderer (December 2026) run on the files Toki writes.
 is read as OpenUtau reads it, and sounds different where it was.
 
 ### Sound changes
-In every way of singing (there is no switch for the old sound: 17.5 sings it):
+In every way of singing (there is no switch for the old sound: 17.4 sings it):
 - **The first consonant of a line that starts without a breath** (`breaths: none`, which `toki cover` writes; `few`,
   `score`, and a long line cut at a rest) was cut: a consonant is sung before the beat, and all but its last 40 ms were
   silenced. す lost 0.11 of its 0.15 s, し two thirds of its energy, つ half. It is whole now. Lines that start with a
