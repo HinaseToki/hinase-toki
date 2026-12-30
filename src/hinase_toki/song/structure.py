@@ -121,15 +121,15 @@ def read(
     drums = np.zeros(n_beats, bool)
     chord: list = [None] * n_beats
     if midi is not None:
-        drums = midi_parts(midi, melody_track if melody_track is not None else -1, n_beats)[0]
+        drums = midi_parts(midi, melody_track if melody_track is not None else -1, n_beats, beats_per_bar)[0]
         skip = {melody_track} if melody_track is not None else set()
         chord = chords(midi_notes(midi, skip)[0], n_beats)
     mono = (L + R) / 2
     bars, full = [], np.zeros(n_bars, bool)
-    per = max(1, int(round(beats_per_bar)))
     for i in range(n_bars):
         a, b = i * bar, (i + 1) * bar
-        beats = slice(min(i * per, n_beats - 1), min((i + 1) * per, n_beats))
+        first = min(int(round(i * beats_per_bar)), n_beats - 1)  # a bar of 3.5 beats: 4 and 3 in turn
+        beats = slice(first, max(first + 1, min(int(round((i + 1) * beats_per_bar)), n_beats)))
         has_drums = bool(drums[beats].any())
         full[i] = has_drums if midi is not None else bool(en_beat[beats].mean() >= LOUD)
         bars.append(

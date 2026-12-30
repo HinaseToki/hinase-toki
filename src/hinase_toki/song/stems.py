@@ -168,6 +168,19 @@ def _humanized(ev: Events, tpb: int, tempo_us: int, seed: int, timing_ms: float,
     return [(tick, m) for tick, m in out]
 
 
+def _with_length(ev: Events) -> Events:
+    """The events with a note that ends at the tick it starts on ended one tick later: its end is written before the
+    starts at its tick (see _write), and a note ended before it started sounds on to the end of the file."""
+    out, open_ = [], {}  # type: ignore[var-annotated]
+    for tick, m in ev:
+        if m.type == "note_on" and m.velocity:
+            open_.setdefault((m.channel, m.note), []).append(tick)
+        elif m.type in ("note_off", "note_on") and open_.get((m.channel, m.note)):
+            tick = max(tick, open_[m.channel, m.note].pop(0) + 1)
+        out.append((tick, m))
+    return out
+
+
 def _write(mf: MidiFile, tracks: list[tuple[str, Events]], out: Path) -> Path:
     """A type-1 MIDI of the tempo map and these tracks; written only when it changed (a render kept by its
     file's time stays valid)."""
@@ -183,6 +196,7 @@ def _write(mf: MidiFile, tracks: list[tuple[str, Events]], out: Path) -> Path:
     new.tracks.append(tempo)
     for name, ev in tracks:
         tr, last = mido.MidiTrack([mido.MetaMessage("track_name", name=name or "", time=0)]), 0
+        ev = _with_length(ev)
         # a note's end before the next note's start at the same tick, so a repeated note is not cut
         order = sorted(ev, key=lambda e: (e[0], not (e[1].type == "note_off" or not getattr(e[1], "velocity", 1))))
         for tick, m in order:
@@ -275,11 +289,12 @@ def render(
     missing = [k for k in ("guitar_l", "guitar_r", "bass") if not parts[k]]
     if fill and missing and any(parts.values()):
         from ._band_layers import band_layer_parts
+        from .band_mix import by_track
 
         L, R = _sum(list(out.values()))
         total = max(at_least, len(L))
         L, R = np.pad(L, (0, total - len(L))), np.pad(R, (0, total - len(R)))
-        layers = band_layer_parts(s.midi, s.melody_track, total, L, R)
+        layers = band_layer_parts(by_track(s.midi, work / "band_tracks.mid"), s.melody_track, total, L, R)
         for k in missing:
             if np.abs(layers[k]).max() > 0:
                 out[k] = (layers[k][0], layers[k][1])

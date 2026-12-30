@@ -148,6 +148,17 @@ def align_free(
     return out, info
 
 
+def closed(sung: list[tuple[str, int, float, float]], most: float = 0.01) -> list[tuple[str, int, float, float]]:
+    """The notes with each gap too short to write as a rest (`most` beats or less) sung through: the note before it
+    is that much longer. Left out, such gaps add up, and the voice runs ahead of the MIDI."""
+    ends = [s + d for _, _, s, d in sung]
+    nexts = [s for _, _, s, _ in sung[1:]]
+    return [
+        (ly, p, s, n - s if n is not None and 0 < n - e <= most else d)
+        for (ly, p, s, d), e, n in zip(sung, ends, [*nexts, None])
+    ]
+
+
 def web_score(
     sung: list[tuple[str, int, float, float]], max_rest: float | None = 2.0, start: float | None = None
 ) -> str:
@@ -156,9 +167,11 @@ def web_score(
     render lines up with the original MIDI at its own tempo."""
     lines, t = [], (sung[0][2] if sung else 0.0) if start is None else start
     max_rest = float("inf") if max_rest is None else max_rest
-    for lyric, p, s, d in sung:
+    for lyric, p, s, d in closed(sung):
         if s - t > 0.01:
             lines.append(f"- 0 {min(s - t, max_rest):g}")
-        lines.append(f"{lyric} {midi_to_note(p)} {round(d, 3):g}")
+        lines.append(
+            f"{lyric} {midi_to_note(p)} {d:.6g}"
+        )  # six digits: a triplet cut at three runs ahead by a beat in a song
         t = s + d
     return "\n".join(lines) + "\n"

@@ -4,11 +4,41 @@ and the notes as they are meant to sound (program, volume, expression, pan, sust
 from __future__ import annotations
 
 import bisect
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 from typing import Any
+
+
+def paired(events: Iterable[tuple[int, Any]]) -> list[tuple[int, int, Any]]:
+    """[(on tick, off tick, the note_on)] of a track's events [(tick, message)], in the order the notes end. A pitch
+    struck again before or as it ends is another note: each note_off ends the strike that has sounded longest, and a
+    strike that is never ended is no note (as Score.from_midi reads a file)."""
+    from .._score_io import _paired
+
+    ev = [(t, m) for t, m in events if m.type in ("note_on", "note_off")]
+    struck: dict[int, list[tuple[int, bool]]] = {}
+    for i, (_, m) in enumerate(ev):  # places in `ev` stand in for ticks: they are in time order
+        struck.setdefault(m.channel * 128 + m.note, []).append((i, m.type == "note_on" and m.velocity > 0))
+    return [(ev[a][0], ev[b][0], ev[a][1]) for a, b, _ in _paired(struck)]
+
+
+def timed(track: Any) -> list[tuple[int, Any]]:
+    """A mido track's messages with the tick each comes at."""
+    out, tick = [], 0
+    for m in track:
+        tick += m.time
+        out.append((tick, m))
+    return out
+
+
+def tempo_changes(mid: Any) -> list[tuple[int, int]]:
+    """[(tick, microseconds a beat)] of a mido file, from tick 0 on: 120 BPM until a first change that comes later."""
+    changes = sorted(
+        ((t, m.tempo) for tr in mid.tracks for t, m in timed(tr) if m.type == "set_tempo"), key=lambda c: c[0]
+    )
+    return changes if changes and changes[0][0] == 0 else [(0, 500000), *changes]
 
 
 def beat_clock(mid: Any) -> tuple[Callable[[float], float], Callable[[float, float], float]]:
@@ -17,18 +47,9 @@ def beat_clock(mid: Any) -> tuple[Callable[[float], float], Callable[[float, flo
     beats of the first tempo (MidiFile.beats), so what is read from the file (band layers, flourishes, a melody)
     stays in time with a song sung at that one tempo, where ticks alone drift apart from it after the change."""
     tpb = mid.ticks_per_beat
-    changes: list[tuple[int, int]] = []
-    for tr in mid.tracks:
-        tick = 0
-        for m in tr:
-            tick += m.time
-            if m.type == "set_tempo":
-                changes.append((tick, m.tempo))
-    changes.sort(key=lambda c: c[0])
-    if len({us for _, us in changes}) <= 1:
+    changes = tempo_changes(mid)
+    if len({us for _, us in changes}) == 1:
         return (lambda tick: tick / tpb), (lambda a, b: (b - a) / tpb)
-    if changes[0][0] > 0:
-        changes.insert(0, (0, 500000))
     first = changes[0][1]
     ticks = [t for t, _ in changes]
     at = [0.0]  # beats of the first tempo at each change
@@ -112,16 +133,7 @@ class MidiFile:
 
     def spans(self, track: int) -> list[tuple[int, int, int]]:
         """[(note, on tick, off tick)] of a track."""
-        on: dict[int, int] = {}
-        out = []
-        for t, m in self.tracks[track][1]:
-            if m.type == "note_on" and m.velocity > 0:
-                on[m.note] = t
-            elif m.type in ("note_off", "note_on") and m.note in on:
-                s = on.pop(m.note)
-                if t > s:
-                    out.append((m.note, s, t))
-        return out
+        return [(m.note, a, b) for a, b, m in paired(self.tracks[track][1]) if b > a]
 
     def played(self, track: int) -> list[Played]:
         """The track's notes with everything the channel does to them."""

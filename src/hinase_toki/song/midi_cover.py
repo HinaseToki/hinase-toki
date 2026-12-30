@@ -97,14 +97,14 @@ def score(path: Path, syllables: list[str], track: int, max_rest: float = 4.0) -
     bpm, notes = melody(path, track)
     lines = [f"tempo: {bpm:.1f}", "mode: soft"]
     t, k = 0.0, 0
-    for p, s, d in notes:
+    for _, p, s, d in closed([("", *n) for n in notes]):
         gap = s - t
         if gap > 0.01:
-            lines.append(f"R {midi_to_note(p)} {min(gap, max_rest):.3f}")
+            lines.append(f"R {midi_to_note(p)} {min(gap, max_rest):.6g}")
         lyric = syllables[k] if k < len(syllables) else "ー"
         lyric = "ー" if lyric == "-" else lyric  # a held vowel: "-" is a rest to engine.read_score
         k += 1
-        lines.append(f"{lyric} {midi_to_note(p)} {d:.3f}")
+        lines.append(f"{lyric} {midi_to_note(p)} {d:.6g}")
         t = s + d
     info = {
         "bpm": round(bpm, 1),
@@ -209,7 +209,7 @@ def fit_indexed(units, notes, unit=0.25):
     return out, src
 
 
-from ._midi_lines import align_free, align_lines, web_score  # noqa: E402,F401  (moved; the names stay)
+from ._midi_lines import align_free, align_lines, closed, web_score  # noqa: E402,F401  (moved; the names stay)
 
 
 def main():
