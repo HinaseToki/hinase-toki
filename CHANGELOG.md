@@ -4,6 +4,39 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+Checked against OpenUtau itself: its own loader, Japanese phonemizer and DiffSinger renderer (December 2026) run on
+the files Toki writes. No sound changes: a score sings as it did. A `.ustx` or `.ust` that was read wrong is read as
+OpenUtau reads it, and sounds different where it was.
+
+### Added
+- `toki bake` for the voice's own voicebank (`--singer HinaseToki_1.6` with Toki 1.6) writes the tension the score asks
+  for, a note's `ten` and a tension curve, as TENC. It was in the report's `dropped`, as something OpenUtau has no
+  place for. `tension_cut_short` in the report says where TENC's 5 logit are too few.
+- `cents` on a note is written to a `.ustx` as OpenUtau's tuning, and read from it.
+
+### Fixed
+- **`toki voicebank`: しゃ, しゅ, しょ, ゔ, ゔぁ, うぃ, うぇ, いぇ, くぁ and others were not sung** ("Unrecognized phoneme").
+  OpenUtau looks a kana lyric up in romaji (`sha`), which the bank's dictionary did not have. **Make the zip again** if
+  you made one with 17.5; the published `HinaseToki_1.5` always had しゃ, しゅ, しょ and ゔ.
+- **`toki bake`: a blip at every change of pitch.** Up to 5 ticks before a note OpenUtau's pitch was already on the new
+  note while the baked curve still counted on the old one: for about 10 ms the pitch was off by the whole interval.
+  Bake the project again.
+- A note sung with more phonemes than its lyric has (`か` as `k a cl`, `あ` as `s a`) lost the rest in OpenUtau, in a
+  saved and a baked `.ustx`. It is written with the phonemes as its lyric. A phoneme override left at an index its lyric
+  has no phoneme at is not sung any more: OpenUtau does not sing it either.
+- Dynamics of -24 dB and less in a saved or baked `.ustx` muted the note: OpenUtau takes DYN's lowest value for silence.
+  Only -40 dB and less is written so now, and a DYN of -240 is read as silence, not as -24 dB.
+- Pitch drawn in OpenUtau over the end of the note before was read from the wrong note: a slide up into a note came
+  from below the note before. Bends of two notes that lie over each other are added.
+- Lyrics OpenUtau sings and Toki refused in a `.ustx`: a phonetic hint (`か[s a]`, `[k a]`), romaji (`ka`), and `+2`.
+- A note's tuning and a vibrato's drift in a `.ustx` were dropped without a word. A vibrato's shift still is left out,
+  now with a warning.
+- A scoop in a `.ust` was no scoop in OpenUtau where the note touches the one before (there it moves a note's first pitch
+  point onto that note). It is written as a point of its own, and read back; a scoop written before is still read.
+- A `.ust` with `Delta` and `Duration` (UST 2.0) is read with them, and `?き` and `!k u` as OpenUtau reads them.
+- A vibrato outside OpenUtau's range (5 to 200 cents, a period of 5 to 500 ms) is clipped with a warning when a `.ustx` is
+  saved, and one below 0, which OpenUtau made 5 cents deep, is written half a cycle on.
+
 ## [17.5] - 2026-12-24
 
 **Toki 1.6 sings in OpenUtau**: `toki voicebank` makes its voicebank from the voice, on your computer.
