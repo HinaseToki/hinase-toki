@@ -10,7 +10,8 @@ import numpy as np
 
 from ._audio import HOP, SR
 from ._score import Note, ceiling_gain, phrases
-from ._voice import PAD, Options, Phrase, Voice, _styled
+from ._text import VOWELS
+from ._voice import PAD, Options, Phrase, Voice, _styled, log
 from .errors import LyricError, ScoreError
 
 
@@ -40,6 +41,28 @@ def sung_end(ph: list[str], durs: list[int]) -> int:
     """The sample of a phrase's audio where its last sound that is no rest ends (its length when it ends on one)."""
     last = max((k for k, p in enumerate(ph) if p != "SP"), default=len(ph) - 1)
     return int(sum(durs[: last + 1])) * HOP
+
+
+def lead_of(ph: list[str], durs: list[int]) -> int:
+    """The samples of a phrase's audio before its first note that are the note's own: its leading consonants, which
+    are sung before the beat (0 for a phrase that starts with a breath or a vowel)."""
+    first = next((k for k, p in enumerate(ph) if k and p in VOWELS), 1)
+    return int(sum(durs[1:first])) * HOP
+
+
+def warn_cut_start(ph: list[str], durs: list[int], start: float) -> None:
+    """Says so when a phrase's first consonants fall before the song's start (s; the first note stands on it): a
+    file has no place for them."""
+    v = next((k for k, p in enumerate(ph) if p in VOWELS and p not in ("SP", "AP")), 0)
+    c = max((k + 1 for k, p in enumerate(ph[:v]) if p in VOWELS), default=0)  # its consonants: from the breath or rest
+    cut = PAD - start - float(sum(durs[:c])) * HOP / SR
+    if c < v and cut > 0.02:
+        log.warning(
+            "the first note's consonant (%r) is sung before its beat, and that is before the song starts: "
+            "%.2f s of it are cut (put a rest before the first note to hear it)",
+            " ".join(ph[c:v]),
+            cut,
+        )
 
 
 def tail_of(p: Phrase, o: Options) -> int | None:
@@ -120,8 +143,12 @@ def render(
         p = cache.sing(v, ns, beat, ok, k) if cache is not None else v.sing_phrase(ns, beat, ok)
         p.settings = {**(per_phrase or {}).get(k, {})}
         p.start = start * beat
+        if k == 1:
+            warn_cut_start(p.ph, p.durs, p.start)
         nxt = after[k]
-        place(mix, p.wav, p.start, nxt * beat if nxt is not None else None, tail=tail_of(p, o))
+        place(
+            mix, p.wav, p.start, nxt * beat if nxt is not None else None, tail=tail_of(p, o), lead=lead_of(p.ph, p.durs)
+        )
         done.append(p)
         if progress:
             progress(i + 1, len(todo), p, ns)
@@ -138,12 +165,15 @@ def place(
     next_start: float | None,
     sign: float = 1.0,
     tail: int | None = None,
+    lead: int = 0,
 ) -> None:
     """A phrase's audio (sung with PAD s of margin) added into the song at `start` s, faded in 0.04 s before and
-    out over 0.28 s of release, cut where the next phrase begins (in place; sign -1 takes it out again). tail: the
+    out over 0.28 s of release, cut where the next phrase begins (in place; sign -1 takes it out again). lead: the
+    samples its first consonants take before `start` (`lead_of`): it is faded in before them, so that they are heard
+    whole. tail: the
     sample of `wav` where its last sung frame ends (`sung_end`): from there it fades over TAIL s and is silent
     after, so a voice that hums on into the rest is not heard there; None: the release as the voice sang it."""
-    head, rel = int((PAD - 0.04) * SR), int((PAD - 0.28) * SR)  # 0.04 s before, 0.28 s of release
+    head, rel = max(0, int((PAD - 0.04) * SR) - lead), int((PAD - 0.28) * SR)  # 0.04 s before, 0.28 s of release
     f1, f2 = int(0.02 * SR), int(0.05 * SR)
     y = wav.copy()
     y[:head] = 0

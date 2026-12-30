@@ -90,6 +90,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from ._audio import HOP, SR, Array
+from ._curves import LEAD
 from ._finish import WHISPER
 from ._hn import NFFT, harmonic_mask
 from ._text import SUNG
@@ -1452,9 +1453,9 @@ def _rests(y: Array, rows: Sequence[Span], breath: Sequence[tuple[float, float]]
     sung, edge = np.zeros(len(t), bool), np.zeros(len(t), bool)
     for n in rows:
         sung |= (t >= n.start) & (t < n.end)
-        edge |= (t >= n.start - 0.12) & (t < n.end + 0.15)
+        edge |= (t >= n.start - LEAD) & (t < n.end + 0.15)
     for a, e in breath:
-        edge |= (t >= a - 0.12) & (t < e + 0.15)
+        edge |= (t >= a - LEAD) & (t < e + 0.15)
     if not sung.any():
         return {"leaks": 0, "rest_noise": NAN}
     ref = float(np.percentile(db[sung], 70))

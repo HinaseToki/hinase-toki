@@ -125,8 +125,8 @@ def write_report(s: sp.Spec, r: dict) -> Path:
     lines += [
         "",
         "## Mix",
-        f"- clarity (STOI) {r['clarity']}"
-        + (f" (before {old['clarity']})" if old and old.get("clarity") != r["clarity"] else ""),
+        f"- clarity (STOI) {r['clarity'] if r['clarity'] is not None else 'not measured (too little is sung)'}"
+        + (f" (before {old['clarity']})" if old and old.get("clarity") not in (None, r["clarity"]) else ""),
     ]
     if b:
         lines.append(

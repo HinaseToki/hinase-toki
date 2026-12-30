@@ -6,7 +6,7 @@ from typing import Any
 from pathlib import Path
 import numpy as np
 from .._audio import SR
-from ._midi import beat_clock
+from ._midi import beat_clock, paired, tempo_changes, timed
 
 
 CHORD_SHAPES = {"maj": (0, 4, 7), "min": (0, 3, 7), "pow": (0, 7)}  # pow: major or minor unclear, no third
@@ -18,20 +18,13 @@ def midi_notes(midi: Path, skip: set[int]) -> tuple[list[tuple[float, float, int
     import mido
 
     mf = mido.MidiFile(str(midi))
-    tempo = next((mido.tempo2bpm(m.tempo) for t in mf.tracks for m in t if m.type == "set_tempo"), 120.0)
+    tempo = mido.tempo2bpm(tempo_changes(mf)[0][1])  # what `beat` counts in
     beat, span = beat_clock(mf)
     out: list[Any] = []
     for i, tr in enumerate(mf.tracks):
         if i in skip or "drum" in (tr.name or "").lower():
             continue
-        t, on = 0, {}
-        for m in tr:
-            t += m.time
-            if m.type == "note_on" and m.velocity > 0 and m.channel != 9:
-                on[m.note] = (t, m.velocity)
-            elif m.type in ("note_off", "note_on") and m.note in on:
-                s, v = on.pop(m.note)
-                out.append((beat(s), span(s, t), m.note, v))
+        out += [(beat(a), span(a, b), m.note, m.velocity) for a, b, m in paired(timed(tr)) if m.channel != 9]
     return out, tempo
 
 
@@ -70,8 +63,8 @@ def chords(notes, n_beats: int) -> list[tuple[int, str] | None]:
     return out  # type: ignore[return-value]  # moved code: the value is set on this path
 
 
-def midi_parts(midi: Path, melody_track: int, n_beats: int) -> tuple[np.ndarray, list, list]:
-    """Per beat: whether the MIDI's own drums play in that bar (4 beats); per beat the bass's lowest pitch class
+def midi_parts(midi: Path, melody_track: int, n_beats: int, per_bar: float = 4.0) -> tuple[np.ndarray, list, list]:
+    """Per beat: whether the MIDI's own drums play in that bar (`per_bar` beats); per beat the bass's lowest pitch class
     (None where it rests): a track named bass or on a bass program, or where there is none, the tracks that sit
     low (their median note under C3, e.g. a muted guitar playing the bass line); the melody's (start, beats, note)."""
     import mido
@@ -83,25 +76,24 @@ def midi_parts(midi: Path, melody_track: int, n_beats: int) -> tuple[np.ndarray,
     for i, tr in enumerate(mf.tracks):
         prog = next((m.program for m in tr if m.type == "program_change"), -1)
         is_drum = "drum" in (tr.name or "").lower() or any(m.type == "note_on" and m.channel == 9 for m in tr)
-        t, on, pitches = 0, {}, []
+        events = timed(tr)
+        pitches = []
         low: dict[Any, Any] = {}
-        for m in tr:
-            t += m.time
+        for t, m in events:
             if m.type == "note_on" and m.velocity > 0:
-                on[m.note] = t
                 pitches.append(m.note)
                 if is_drum and int(beat(t)) < n_beats:
-                    b = int(beat(t)) // 4 * 4
-                    drums[b : b + 4] = True
-            elif m.type in ("note_off", "note_on") and m.note in on:
-                s0 = beat(on.pop(m.note))
-                d = beat(t) - s0
-                if i == melody_track:
-                    melody.append((s0, d, m.note))
-                elif not is_drum:
-                    for b in range(int(s0), min(n_beats, int(np.ceil(s0 + d)))):
-                        if min(b + 1, s0 + d) - max(b, s0) >= 0.25:
-                            low[b] = min(low.get(b, 200), m.note)
+                    k = int(beat(t) / per_bar + 1e-9)
+                    drums[int(round(k * per_bar)) : int(round((k + 1) * per_bar))] = True
+        for a, e, m in paired(events):
+            s0 = beat(a)
+            d = beat(e) - s0
+            if i == melody_track:
+                melody.append((s0, d, m.note))
+            elif not is_drum:
+                for b in range(int(s0), min(n_beats, int(np.ceil(s0 + d)))):
+                    if min(b + 1, s0 + d) - max(b, s0) >= 0.25:
+                        low[b] = min(low.get(b, 200), m.note)
         if is_drum or i == melody_track or not pitches:
             continue
         if "bass" in (tr.name or "").lower() or 32 <= prog <= 39:

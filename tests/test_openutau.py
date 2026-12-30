@@ -5,47 +5,47 @@ points (RenderPhrase: the notes as steps, each note's pitch points, then PITD sa
 its source, so a change of the written format that would bend OpenUtau's base pitch fails here.
 """
 
+import contextlib
+
 import numpy as np
 import pytest
 import yaml
 
 import hinase_toki as toki
+from fakes import StandIn
 from hinase_toki import _ustx, openutau
 
 FT = 512 / 44100
 
 
 def openutau_pitch(part: dict, bpm: float, ticks: np.ndarray) -> np.ndarray:
-    """MIDI pitch at `ticks`, the way OpenUtau builds a phrase's pitch from notes and PITD (one tempo)."""
+    """MIDI pitch at `ticks` (every 5th tick from where the phrase starts), the way OpenUtau builds a phrase's pitch
+    from notes and PITD (one tempo). A note's points are walked from the grid tick at or before the first of them,
+    which can lie before the note: there OpenUtau adds the point's pitch to the tone of the note before."""
     notes = sorted(part["notes"], key=lambda n: n["position"])
-    ms = lambda tick: tick / 480 * 60000 / bpm  # noqa: E731
     out = np.zeros(len(ticks))
     for i, x in enumerate(ticks):  # flat pitches: the first note that has not ended
         cur = next((n for n in notes if x < n["position"] + n["duration"]), notes[-1])
         out[i] = cur["tone"] * 100
     for k, n in enumerate(notes):  # pitch points: (pitch at the point) minus the base under it
-        prev = notes[k - 1] if k and notes[k - 1]["position"] + notes[k - 1]["duration"] == n["position"] else None
+        prev = notes[k - 1] if k else None
         pts = [(n["position"] + p["x"] * 480 * bpm / 60000, p["y"] * 10 + n["tone"] * 100) for p in n["pitch"]["data"]]
         if pts[0][0] > n["position"]:
             pts.insert(0, (n["position"], pts[0][1]))
         end = n["position"] + n["duration"]
         if pts[-1][0] < end:
             pts.append((end, pts[-1][1]))
+        i = max(0, int((pts[0][0] - ticks[0]) / 5))
         for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
-            for i, x in enumerate(ticks):
-                if x0 <= x < x1:
-                    pitch = y0 + (y1 - y0) * (x - x0) / max(x1 - x0, 1e-9)
-                    base = (
-                        prev["tone"] * 100
-                        if prev is not None and x < prev["position"] + prev["duration"]
-                        else n["tone"] * 100
-                    )
-                    out[i] += pitch - base
+            while i < len(ticks) and ticks[i] < x1:
+                pitch = y0 + (y1 - y0) * (ticks[i] - x0) / (x1 - x0) if x1 - x0 >= 0.001 else y1
+                under = prev if prev is not None and ticks[i] < prev["position"] + prev["duration"] else n
+                out[i] += pitch - under["tone"] * 100
+                i += 1
         assert (n.get("vibrato") or {}).get("length", 0) == 0  # a vibrato would replace the steps
     pitd = next((c for c in part["curves"] if c["abbr"] == "pitd"), None)
     if pitd:
         out += np.interp(ticks, pitd["xs"], pitd["ys"])
-    assert ms(0) == 0
     return out / 100
 
 
@@ -474,3 +474,232 @@ def test_bake_from_the_command_takes_a_feel_and_single_elements(tmp_path, voice,
     capsys.readouterr()
     assert cli.main(["bake", str(src), "-o", out, "--set", "vibrato"]) == cli.EXIT_SCORE
     assert "ELEMENT=VALUE" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- what OpenUtau does with a project, read and written
+def _project(path, notes, **part):
+    """A .ustx of one part at 120 BPM. notes: [(beats, tone, lyric, {more})] one after another; lyric None: a rest."""
+    out, at = [], 0
+    for beats, tone, lyric, more in notes:
+        if lyric is not None:
+            out.append({"position": at, "duration": round(beats * 480), "tone": tone, "lyric": lyric, **more})
+        at += round(beats * 480)
+    doc = {"ustx_version": "0.6", "resolution": 480, "tempos": [{"position": 0, "bpm": 120}], "tracks": [{}]}
+    doc["voice_parts"] = [{"position": 0, "track_no": 0, "duration": at, "notes": out, **part}]
+    path.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _cents(score, t):
+    points = score.curves["pitch"].points
+    return float(np.interp(t, [p[0] for p in points], [p[1] for p in points], left=0, right=0))
+
+
+def _points(*points, snap=True):
+    return {"pitch": {"data": [{"x": x, "y": y, "shape": s} for x, y, s in points], "snap_first": snap}}
+
+
+def test_a_baked_project_read_again_has_no_drawn_pitch(voice, tmp_path):
+    """The pitch points a bake writes keep OpenUtau's steps where the notes change: they bend nothing."""
+    openutau.bake(voice, song(), tmp_path / "b.ustx", rules=False)
+    doc = yaml.safe_load((tmp_path / "b.ustx").read_text(encoding="utf-8"))
+    doc["voice_parts"][0]["curves"] = []
+    (tmp_path / "b.ustx").write_text(yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
+    assert "pitch" not in toki.Score.load(tmp_path / "b.ustx").curves
+
+
+@pytest.mark.parametrize(
+    "lyric, phonemes, written, overrides",
+    [
+        ("か", ["k", "a", "cl"], "k a cl", []),  # OpenUtau overrides the phonemes a lyric has: the cl was lost
+        ("あ", ["s", "a"], "s a", []),  # and so was the vowel here: it sang an s
+        ("か", ["k", "o"], "か", [{"index": 0, "phoneme": "k"}, {"index": 1, "phoneme": "o"}]),
+    ],
+)
+def test_more_phonemes_than_the_lyric_has_are_written_as_the_lyric(tmp_path, lyric, phonemes, written, overrides):
+    toki.Score([toki.Note(lyric, "A4", 1, phonemes=phonemes)], 120).save(tmp_path / "p.ustx")
+    (note,) = yaml.safe_load((tmp_path / "p.ustx").read_text(encoding="utf-8"))["voice_parts"][0]["notes"]
+    assert note["lyric"] == written and note["phoneme_overrides"] == overrides
+    assert list(toki.Score.load(tmp_path / "p.ustx")[0].phonemes) == phonemes
+
+
+def test_an_override_past_the_lyric_s_phonemes_is_left_out_as_openutau_leaves_it_out(tmp_path):
+    stale = {"phoneme_overrides": [{"index": 2, "phoneme": "cl"}]}  # left from when the lyric was longer
+    every = {"phoneme_overrides": [{"index": i, "phoneme": p} for i, p in enumerate(("k", "a", "cl"))]}
+    ka, whole = toki.Score.load(_project(tmp_path / "o.ustx", [(1, 60, "か", stale), (1, 60, "か", every)]))
+    assert ka.phonemes in (None, ("k", "a"))
+    assert whole.phonemes == ("k", "a", "cl")  # how Score.save wrote more phonemes than a lyric has, up to 17.5
+
+
+def test_a_bend_drawn_over_the_note_before_is_read_from_that_note(tmp_path):
+    """Before a note starts OpenUtau adds the drawn pitch to the note before (RenderPhrase.BuildNotePitches): a
+    slide up from C4 to E4 was read as one that comes from under C4."""
+    slide = _points((-100, 0, "l"), (-30, -10, "l"), (50, 0, "l"))  # the first point is on the note before
+    s = toki.Score.load(_project(tmp_path / "s.ustx", [(1, 60, "か", {}), (1, 64, "ら", slide)]))
+    assert _cents(s, 0.4) == pytest.approx(0, abs=1)
+    assert _cents(s, 0.47) == pytest.approx(300, abs=1)  # E4 less 1 semitone, over C4
+    assert _cents(s, 0.499) == pytest.approx(336, abs=1)
+    assert _cents(s, 0.501) == pytest.approx(-61.25, abs=1)  # and under E4 once it has started
+    assert _cents(s, 0.56) == pytest.approx(0, abs=1)
+
+
+def test_a_bend_over_a_rest_is_read_from_its_own_note(tmp_path):
+    slide = _points((-100, 0, "l"), (-30, -10, "l"), (50, 0, "l"))
+    s = toki.Score.load(_project(tmp_path / "s.ustx", [(1, 60, "か", {}), (1, 60, None, {}), (1, 64, "ら", slide)]))
+    assert _cents(s, 0.97) == pytest.approx(-100, abs=1)  # the first point is on the note itself: nothing before it
+
+
+def test_two_notes_bends_that_overlap_are_added(tmp_path):
+    held = _points((0, 5, "l"), (100, 5, "l"), snap=False)  # 50 cents over か to its end
+    slide = _points((-100, 0, "l"), (-50, 10, "l"), (50, 0, "l"))  # ら starts on か and passes over it
+    s = toki.Score.load(_project(tmp_path / "s.ustx", [(1, 60, "か", held), (1, 60, "ら", slide)]))
+    assert _cents(s, 0.45) == pytest.approx(150, abs=1) and _cents(s, 0.2) == pytest.approx(50, abs=1)
+
+
+@pytest.mark.parametrize(
+    "written, lyric, phonemes",
+    [
+        ("か[s a]", "か", ("s", "a")),  # a phonetic hint is sung in place of the lyric
+        ("[k a]", "k a", ("k", "a")),
+        ("か [k o]", "か", ("k", "o")),
+        ("か[x q]", "か", None),  # a hint of another voice's phonemes: the lyric
+        ("ka", "か", None),
+        ("sha", "しゃ", None),
+        ("+2", "ー", None),
+        ("+*", "ー", None),
+        ("a", "a", ("a",)),  # a phoneme stays one
+    ],
+)
+def test_a_lyric_openutau_sings_is_read(tmp_path, written, lyric, phonemes):
+    s = toki.Score.load(_project(tmp_path / "l.ustx", [(1, 60, "か", {}), (1, 60, written, {})]))
+    assert (s[1].lyric, s[1].phonemes) == (lyric, phonemes)
+
+
+def test_a_hint_takes_the_phonemes_overridden_on_its_note(tmp_path):
+    more = {"phoneme_overrides": [{"index": 1, "phoneme": "o"}]}
+    (n,) = toki.Score.load(_project(tmp_path / "l.ustx", [(1, 60, "か[s a]", more)]))
+    assert n.phonemes == ("s", "o")
+
+
+def _dyn(path):
+    curves = yaml.safe_load(path.read_text(encoding="utf-8"))["voice_parts"][0]["curves"]
+    return next(c for c in curves if c["abbr"] == "dyn")
+
+
+def test_the_bottom_of_dyn_is_silence(tmp_path):
+    """OpenUtau mutes a DYN of -240 and nothing over it: -239 is -23.9 dB."""
+    curves = [{"xs": [0, 240, 480, 960], "ys": [0, 0, -240, -240], "abbr": "dyn"}]
+    s = toki.Score.load(_project(tmp_path / "d.ustx", [(2, 60, "か", {}), (1, 60, "か", {})], curves=curves))
+    points = s.curves["dynamics"].points
+    at = lambda t: float(np.interp(t, [p[0] for p in points], [p[1] for p in points]))  # noqa: E731
+    assert at(0.375) == pytest.approx(-12, abs=0.1)  # the ramp down is OpenUtau's: its middle is -12 dB
+    assert at(0.498) == pytest.approx(-23.9, abs=0.2) and at(0.6) <= -90 and at(1.2) == 0
+    s.save(tmp_path / "again.ustx")
+    again = _dyn(tmp_path / "again.ustx")
+    assert np.interp([240, 360, 479, 480, 960], again["xs"], again["ys"]).tolist() == pytest.approx(
+        [0, -120, -239, -240, -240], abs=1
+    )
+
+
+@pytest.mark.parametrize("db, y", [(-23.9, -239), (-24.0, -239), (-30.0, -239), (-40.0, -240), (-60.0, -240)])
+def test_a_quiet_passage_is_not_muted(voice, tmp_path, db, y):
+    s = toki.Score([toki.Note("か", "A4", 2)], 120)
+    s.curves["dynamics"] = toki.Curve([(0.0, db)], unit="dB")
+    openutau.bake(voice, s, tmp_path / "b.ustx", rules=False)
+    assert set(_dyn(tmp_path / "b.ustx")["ys"][1:-2]) <= {y} and y in _dyn(tmp_path / "b.ustx")["ys"]
+    if db < -23.9:
+        with pytest.warns(UserWarning, match="DYN") if db > -40 else contextlib.nullcontext():
+            s.save(tmp_path / "s.ustx")
+        assert set(_dyn(tmp_path / "s.ustx")["ys"]) == {y}
+
+
+def test_a_note_s_tuning_and_a_vibrato_s_drift_are_read(tmp_path):
+    vib = {"length": 50, "period": 200, "depth": 40, "in": 0, "out": 20, "shift": 0, "drift": 50, "vol_link": 0}
+    notes = [(1, 60, "か", {"tuning": 25}), (2, 60, "ら", {"vibrato": vib}), (1, 60, "か", {})]
+    s = toki.Score.load(_project(tmp_path / "t.ustx", notes))
+    assert s[0].expr == {"cents": 25} and s[2].expr == {}
+    # ら is 1 s long from 0.5 s: its vibrato sings from 1.0 s, 40 x 50 % = 20 cents up, and fades over its last 0.1 s
+    assert [round(_cents(s, t)) for t in (0.9, 1.1, 1.35, 1.45, 1.6)] == [0, 20, 20, 10, 0]
+    s.save(tmp_path / "u.ustx")
+    written = yaml.safe_load((tmp_path / "u.ustx").read_text(encoding="utf-8"))["voice_parts"][0]["notes"]
+    assert [n.get("tuning", 0) for n in written] == [25, 0, 0]
+
+
+def test_a_bend_from_a_tuned_note_starts_on_its_tuning(tmp_path):
+    slide = _points((-100, 0, "l"), (-50, 0, "l"), (50, 10, "l"))
+    s = toki.Score.load(_project(tmp_path / "t.ustx", [(1, 60, "か", {"tuning": 50}), (1, 60, "ら", slide)]))
+    assert _cents(s, 0.4) == pytest.approx(0, abs=1) and _cents(s, 0.45) == pytest.approx(-50, abs=1)
+
+
+def test_a_vibrato_s_shift_is_said_to_be_left_out(tmp_path):
+    vib = {"length": 50, "period": 200, "depth": 40, "in": 10, "out": 10, "shift": 25, "drift": 0, "vol_link": 0}
+    f = _project(tmp_path / "v.ustx", [(1, 60, "か", {}), (2, 60, "ら", {"vibrato": vib})])
+    with pytest.warns(UserWarning, match="shift.*tick 480"):
+        s = toki.Score.load(f)
+    assert s[1].expr["vib"] == 0.4
+
+
+@pytest.mark.parametrize(
+    "expr, said, kept",
+    [
+        ({"vib": 0.03}, "vib", {"depth": 5}),  # OpenUtau's own range: 5 to 200 cents, 5 to 500 ms
+        ({"vib": 3.0}, "vib", {"depth": 200}),
+        ({"vib": 0.3, "vib_rate": 1.5}, "vib_rate", {"period": 500, "depth": 30}),
+        ({"vib": 0.3, "vib_rate": 0}, "vib_rate", {"length": 0}),
+        ({"vib": 0.004}, "vib", {"length": 0}),
+        ({"vib": -0.3}, "vib below 0", {"depth": 30, "shift": 50}),
+        ({"vib": 0.3}, None, {"depth": 30, "shift": 0}),
+    ],
+)
+def test_a_vibrato_openutau_would_clamp_is_clipped_and_said(tmp_path, expr, said, kept):
+    s = toki.Score([toki.Note("か", "A4", 2, **expr)], 120)
+    with pytest.warns(UserWarning, match=said) if said else contextlib.nullcontext():
+        s.save(tmp_path / "v.ustx")
+    (n,) = yaml.safe_load((tmp_path / "v.ustx").read_text(encoding="utf-8"))["voice_parts"][0]["notes"]
+    assert {k: n["vibrato"][k] for k in kept} == kept
+
+
+class _Tensed(StandIn):
+    """The stand-in graphs and a tension predictor, as Toki 1.6 has one."""
+
+    def run(self, out, f):
+        if self.kind == "tenling":
+            return [np.zeros((1, f["tokens"].shape[1], 4), "float32"), np.zeros((1, f["tokens"].shape[1]), bool)]
+        if self.kind == "tenvar":
+            return [np.linspace(-1, 1, f["pitch"].shape[1], dtype="float32")[None]]
+        return super().run(out, f)
+
+
+@pytest.fixture
+def tense(tmp_path):
+    from fakes import TOKI_JSON, make_voice_dir
+    from hinase_toki.voice import Voice
+
+    said = {**TOKI_JSON, "name": "toki-1.6", "tension": {"folder": "tension", "bias": 1.9}}
+    d = make_voice_dir(tmp_path / "tense", said)
+    (d / "acoustic" / "dsconfig.yaml").write_text("use_tension_embed: true\n", encoding="utf-8")
+    (d / "tension").mkdir()
+    for name in ("tenling.x.linguistic.onnx", "tenvar.x.variance.onnx"):
+        (d / "tension" / name).write_bytes(b"")
+    (d / "tension" / "x.phonemes.json").write_bytes((d / "acoustic" / "x.phonemes.json").read_bytes())
+    return Voice(d, feel="plain", _session=_Tensed)
+
+
+def test_tension_is_baked_for_the_voicebank_that_takes_it(tense, tmp_path):
+    score = toki.Score([toki.Note("か", "A4", 2), toki.Note("ら", "B4", 2, ten=-1.5), toki.Note.rest(1)], 120)
+    score.curves["tension"] = toki.Curve([(0.0, 1.0)], unit="logit")
+    own = openutau.bake(tense, score, tmp_path / "b.ustx", rules=False, singer="HinaseToki_1.6", dropped=True)
+    curves = {
+        c["abbr"]: c for c in yaml.safe_load((tmp_path / "b.ustx").read_text("utf-8"))["voice_parts"][0]["curves"]
+    }
+    at = lambda beat: float(np.interp(beat * 480, curves["tenc"]["xs"], curves["tenc"]["ys"]))  # noqa: E731
+    assert at(1) == pytest.approx(20, abs=1) and at(3) == pytest.approx(-10, abs=1)  # 20 steps a logit
+    assert not {"ten", "tension_curve"} & set(own["dropped"]) and "tension_cut_short" not in own
+    other = openutau.bake(tense, score, tmp_path / "c.ustx", rules=False, dropped=True)  # Toki 1.5's bank has none
+    assert "tenc" not in other["curves"] and {"ten", "tension_curve"} <= set(other["dropped"])
+
+
+def test_tension_beyond_tenc_is_said_to_be_cut_short(tense, tmp_path):
+    score = toki.Score([toki.Note("か", "A4", 2, ten=-6.0), toki.Note.rest(1)], 120)
+    report = openutau.bake(tense, score, tmp_path / "b.ustx", rules=False, singer="HinaseToki_1.6")
+    assert report["tension_cut_short"]["most"] == pytest.approx(1.0, abs=0.01)  # TENC's -100 is 5 logit down

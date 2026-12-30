@@ -12,9 +12,9 @@ The song's length never changes; a note starts at most `borrow` s earlier or lat
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Callable
 
+from .._score import read_text, tempo_words
 from . import _en as en
 
 HOLD = ("ー", "-")
@@ -24,9 +24,11 @@ Read = Callable[..., list[str]]
 def note_lines(path) -> list[int]:
     """The score line (1-based) of each note engine.read_score reads from `path`."""
     out = []
-    for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+    for i, line in enumerate(read_text(path).splitlines(), 1):
         p = line.split()
-        if p and not line.lstrip().startswith("#") and p[0].rstrip(":").lower() not in ("tempo", "mode"):
+        if not p or line.lstrip().startswith("#") or p[0].rstrip(":").lower() in ("mode", "signature"):
+            continue
+        if tempo_words(line) is None:
             out.append(i)
     return out
 

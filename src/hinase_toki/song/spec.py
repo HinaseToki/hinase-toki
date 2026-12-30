@@ -190,7 +190,7 @@ def mix_preset(name: str | None) -> dict[str, Any]:
 # below, warmer than above and never strained), as before
 HARMONY = {"enabled": True, "steps": -2, "db": -8.0, "seed": 7, "pan": 0.0, "fit": True}
 # how Toki sings (hinase_toki/song/style.py): push = a supported, forward voice; follow = copy the reference vocal's scoops
-# and levels note by note (reference / reference_vocal)
+# note by note, and with push its levels (reference / reference_vocal)
 # a listening test 2026-12-02 (Toki 1.4, 8 songs x 3 seeds): push doubled the misheard letters (CER .32 -> .63; its breath
 # cuts, br and high, each cost .10-.14) and centering added faults (3.5 -> 1.7 per 100 notes without it): both off
 # follow_fit: the reference is followed only where it lines up with the score at least this well (a reference at

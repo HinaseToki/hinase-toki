@@ -71,10 +71,12 @@ networks are joined to it, and each graph draws the noise the library would have
 in half precision, which moves the mel by about 0.01 dB (`--full` keeps them whole). OpenUtau needs the vocoder
 `pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.oudep` ([openvpi/vocoders](https://github.com/openvpi/vocoders/releases))
 once. The bank's dictionary also reads the lyrics of projects made for UTAU voices (`- か`, `a か`, `a R`), but phonemes
-set by hand for another voice have to be reset, and the track's phonemizer has to be DiffSinger's Japanese one.
+set by hand for another voice have to be reset, and the track's phonemizer has to be DiffSinger's Japanese one. A zip
+made with 17.5 has no しゃ, しゅ or しょ, nor ゔ, うぃ, いぇ and the like: make it again.
 
 A `.ustx` the library writes names `HinaseToki_1.5` unless `--singer` (`openutau.bake(..., singer=...)`) says otherwise.
-Sung by Toki 1.5's bank, a project baked with Toki 1.6 has Toki 1.6's decisions (pitch line, dynamics, breathiness, ...)
+Baked for the voice's own bank (`--voice toki-1.6 --singer HinaseToki_1.6`), a project also has the tension the score
+asks for (TENC): a note's `ten` and a tension curve. Sung by Toki 1.5's bank, a project baked with Toki 1.6 has Toki 1.6's decisions (pitch line, dynamics, breathiness, ...)
 in Toki 1.5's timbre and without tension; the project's comment says so. To bake for exactly that voice, bake with
 `--voice toki-1.5`.
 

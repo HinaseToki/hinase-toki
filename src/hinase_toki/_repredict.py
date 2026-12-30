@@ -13,13 +13,6 @@ from ._lanes import frame_times, per_note
 from ._pitch import consonant_tails
 from ._types import Options, Plan
 
-
-def _fill_rests(mids: list[int | None]) -> list[int]:
-    from ._voice import fill_rests
-
-    return fill_rests(mids)
-
-
 if TYPE_CHECKING:
     from ._voice import Voice
 
@@ -27,13 +20,15 @@ if TYPE_CHECKING:
 def repredict(v: Voice, plan: Plan, o: Options, pitch: Array | None, curves: Array | None) -> Plan:
     """The plan with its pitch (frames where `pitch` [n] is True) and its voice curves (where `curves` [n] is
     True) predicted again around what is kept; None: kept as they are. The phonemes and their lengths stay."""
+    from ._voice import fill_rests, rest_notes
+
     idx = np.array([v.ids[x] for x in plan.ph], np.int64)[None]
     div = np.array([[len(w) for w in plan.words]], np.int64)
     wdur = np.array([plan.nf], np.int64)
     enc, _ = v.run("linguistic", {"tokens": idx, "word_div": div, "word_dur": wdur})
     ph_dur = np.array([plan.durs], np.int64)
     n = int(sum(plan.durs))
-    mids = _fill_rests([x.midi for x in plan.notes])
+    mids = fill_rests([x.midi for x in plan.notes])
     new_pitch = np.array(plan.pitch, copy=True)
     raw = None if plan.raw_pitch is None else np.array(plan.raw_pitch, copy=True)
     vib = plan.vib
@@ -41,14 +36,15 @@ def repredict(v: Voice, plan: Plan, o: Options, pitch: Array | None, curves: Arr
         times = frame_times(v.t0, n, FT)
         expr = per_note(plan.nf, [x.expr.get("expr", 1.0) for x in plan.notes])
         expr = apply_lane(expr, v.lanes.get("expr"), times)
+        note_midi, note_rest, note_dur = rest_notes(plan.notes, plan.nf)
         got = v.run(
             "pitch",
             {
                 "encoder_out": enc,
                 "ph_dur": ph_dur,
-                "note_midi": np.array([mids], np.float32),
-                "note_rest": np.array([[x.midi is None for x in plan.notes]]),
-                "note_dur": wdur,
+                "note_midi": np.array([note_midi], np.float32),
+                "note_rest": np.array([note_rest]),
+                "note_dur": np.array([note_dur], np.int64),
                 "pitch": plan.pitch.astype(np.float32),
                 "expr": expr.astype(np.float32),
                 "retake": pitch[None].astype(bool),

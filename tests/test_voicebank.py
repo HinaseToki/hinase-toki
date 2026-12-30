@@ -173,6 +173,30 @@ def test_the_dictionary_says_only_what_the_voice_can_sing(made):
     assert words["a R"] == ["SP"]
 
 
+@pytest.mark.parametrize(
+    ("kana", "romaji"),
+    [
+        *(
+            ("しゃ", "sha"),
+            ("しゅ", "shu"),
+            ("しょ", "sho"),
+            ("いぇ", "ye"),
+            ("うぃ", "wi"),
+            ("うぇ", "we"),
+            ("うぉ", "wo"),
+        ),
+        *(("くぁ", "kwa"), ("くぃ", "kwi"), ("くぇ", "kwe"), ("くぉ", "kwo"), ("ぐぁ", "gwa"), ("ぐぃ", "gwi")),
+        *(("ぐぇ", "gwe"), ("ぐぉ", "gwo"), ("すぃ", "swi"), ("ずぃ", "zwi")),
+        *(("ゔぁ", "va"), ("ゔぃ", "vi"), ("ゔ", "vu"), ("ゔぇ", "ve"), ("ゔぉ", "vo")),
+    ],
+)
+def test_the_dictionary_has_the_romaji_openutau_looks_a_kana_up_by(kana, romaji):
+    """OpenUtau's Japanese phonemizer spells a kana lyric in romaji (csharp-kana's) before it asks the dictionary:
+    しゃ was looked up as "sha", the bank had "shya", and OpenUtau sang no しゃ, しゅ or しょ."""
+    words = bank.entries(_dictionary())
+    assert words[romaji] == words[kana] == kana_phonemes(_dictionary(), kana)
+
+
 def test_a_broken_run_leaves_no_zip(voice, tmp_path):
     (voice / "variance" / "v.onnx").unlink()
     with pytest.raises(Exception):  # noqa: B017

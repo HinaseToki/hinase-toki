@@ -265,6 +265,11 @@ def phrase_key(engine: _voice.Voice, p: PhrasePlan, plan: Plan) -> str:
     return h.hexdigest()[:32]
 
 
+def _edges(ph: _voice.Phrase, plan: Plan) -> dict[str, Any]:
+    """Where a sung phrase begins and ends in its audio, for `_render.place`."""
+    return {"tail": _render.tail_of(ph, plan.options), "lead": _render.lead_of(ph.ph, ph.durs)}
+
+
 def _trim(folder: Path) -> None:
     files = sorted(folder.glob("*.npy"), key=lambda f: f.stat().st_mtime)
     for f in files[: max(0, len(files) - KEPT)]:
@@ -316,7 +321,7 @@ def sing(
             with ThreadPoolExecutor(workers) as pool:
                 sung = pool.map(one, plan.phrases)  # in the song's order, whichever is ready first
                 for i, (p, ph) in enumerate(zip(plan.phrases, sung)):
-                    _render.place(mix, ph.wav, p.start, p.next_start, tail=_render.tail_of(ph, plan.options))
+                    _render.place(mix, ph.wav, p.start, p.next_start, **_edges(ph, plan))
                     done.append(ph)
                     if progress is not None:
                         progress(i + 1, len(plan.phrases))
@@ -324,10 +329,12 @@ def sing(
             engine._ranged.flush()
     for i, p in enumerate(plan.phrases if workers == 1 else []):
         ph = one(p)
-        _render.place(mix, ph.wav, p.start, p.next_start, tail=_render.tail_of(ph, plan.options))
+        _render.place(mix, ph.wav, p.start, p.next_start, **_edges(ph, plan))
         done.append(ph)
         if progress is not None:
             progress(i + 1, len(plan.phrases))
+    if done:
+        _render.warn_cut_start(done[0].ph, done[0].durs, done[0].start)
     gain = _score.ceiling_gain(mix, any(_voice._styled(p._plan.notes) for p in plan.phrases))
     if cache is not None:
         _trim(cache)
@@ -409,8 +416,8 @@ def retake(
     old = song.phrases[target.index]
     audio = np.array(song.audio, copy=True)
     tmp = np.zeros_like(audio)
-    _render.place(tmp, old.wav, target.start, target.next_start, tail=_render.tail_of(old, plan.options))
-    _render.place(tmp, new.wav, q.start, q.next_start, sign=-1.0, tail=_render.tail_of(new, plan.options))
+    _render.place(tmp, old.wav, target.start, target.next_start, **_edges(old, plan))
+    _render.place(tmp, new.wav, q.start, q.next_start, sign=-1.0, **_edges(new, plan))
     audio -= tmp * song.gain
     phrases = list(song.phrases)
     phrases[target.index] = new
