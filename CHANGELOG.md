@@ -4,6 +4,55 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+### Sound changes
+Finished songs (`toki song`, `toki cover`), and `toki sing --follow` where a reference vocal is named: the engine and the numbers of every way of singing are as they were.
+- **A note that stops dead is eased where it is.** The step ran ahead of the song by 2.3 ms a second, so from about a minute
+  on it leaned the wrong place: at 4 minutes the 0.2 s from 0.55 s after the stop, often the start of the next note, up
+  to 14 dB down.
+- **A reference vocal that is not at 44.1 kHz is followed.** It was read as if it were, matched nothing and was left out.
+- **A reference vocal is placed where most of it lies on the score.** The place was chosen by the share of what
+  overlapped, so notes with rests between them were placed up to 0.4 s off, and a song sung twice through once a whole
+  round late: its scoops were then missed or written on other notes. The way up from a lower note the voice sings on
+  from is no longer written as a scoop. `--follow` places and reads its recording the same way.
+- **Breaths from the takes stop before the next note's consonant** (`assemble: {post: ...}` with `breaths`, the default
+  of `toki song`): 0.16 s before a note that starts on a hiss (s, sh, ts, h ...), 0.08 s before any other consonant. They
+  ran to 15 ms before the note, over the consonant, with the other take's own in them. A short rest before such a note
+  gets no breath.
+- **The second voice.** A phrase of it that goes over C6 is an octave lower all through, one mostly under C3 an octave
+  higher: single notes jumped an octave inside a line. With `fit` (the default), a note the band does not play while it
+  plays the one a semitone away goes to the nearest one the band does play, a minor third to a major sixth under the
+  lead; that happened where a song changes key. Without a band, or with `steps`, the notes are chosen as before.
+- **Curves are kept.** `toki cover` of a score with curves (a `.toki.yaml`, a `.ustx`) dropped them without a word. Its
+  dynamics and breathiness are now the notes' own `dyn` and `br`, and the other curves, which a `.txt` cannot hold,
+  are named. Such a score carries its own expression, so without `--feel` it is sung as written, as `toki sing` sings it;
+  `--feel exact` sings it in the default manner.
+- **A stem's note without length ends** (`band: {source: stems}`): it sounded on to the end of the song.
+- **The band is brought down only for a clarity that was measured**: a song with under 0.4 s of singing on end lost 6 dB
+  of band for nothing. The report says "not measured".
+
+### Fixed
+- `toki cover`: a second voice whose file has another tempo than the lead's is in time with it. Its beats were sung at the
+  lead's tempo (at 60 under a lead at 120: twice too fast).
+- `toki score midi`: a score from a MIDI keeps the MIDI's time. Gaps too short to write as a rest (0.01 beat) were
+  dropped and lengths cut to three digits, so the voice ran ahead: 3.2 beats over 400 sixteenths with 4 ticks between
+  them. Such a gap is now sung through.
+- A pitch struck again on the tick it ends on (note_on written before note_off) is two notes in the melody, the band's
+  chords, layers and piano arrangements. Both were lost, or had no length; `Score.from_midi` read them.
+- A MIDI with every instrument on one track (`melody_track` counts its channels): its sections, chords and the guitars and
+  bass filled in for `stems` are read by channel. The whole track counted as drums, so the whole song was a chorus.
+- Sections and drum bars follow `beats_per_bar`: with 3.5 a chorus was placed 5 s early after 20 bars, with 3 it ended a
+  bar late.
+- A MIDI whose first tempo comes after its start is at 120 BPM until then for the band's layers too.
+- `toki song`'s report counts the levels of a reference vocal that were written. It named all it had read, though with
+  `style: {push: false}` (the default) none is used.
+- `mix.mix` and the mix toward a profile take a sound under 2 seconds.
+- `toki score ust` reads every score the engine reads: breaths (`AP`), `tempo:120`, a byte order mark.
+- A lyric problem is named by its own line in a score with a `signature:` line, a byte order mark or `tempo:120`.
+- `toki score melody` holds a long vowel (ー) in words. It wrote a rest.
+
+### Changed
+- `judge.clarity` gives None where nothing could be measured, and so does `mix.mix_clear`. It was 0.
+
 ## [17.5] - 2026-12-24
 
 **Toki 1.6 sings in OpenUtau**: `toki voicebank` makes its voicebank from the voice, on your computer.

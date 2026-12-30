@@ -29,6 +29,10 @@ only the notes it covers are written, and the command says so.  That needs to kn
 --offset (the recording's time of the score's start; negative when the recording starts after it), or the place
 found by lining it up with the sung notes when that is sure (confidence 4 or more).
 
+A score's curves: the song folder's score is a .txt, which holds none, so its dynamics and breathiness are written on
+the notes (a score that carries its own expression is sung as written unless --feel names a manner) and any other
+curve is named and left out.
+
 --through and --breath are for UST files (see Score.from_ust): gaps up to --through beats inside a line are sung
 through; breaths shorter than --breath beats grow or go.
 """
@@ -77,7 +81,9 @@ def one_tempo(score: Score) -> tuple[Score, float]:
         a, b = score.time_at(beat), score.time_at(beat + n.beats)
         out.append(n.replace(beats=(b - a) * first / 60))
         beat += n.beats
-    return Score(out, first), first
+    whole = Score(out, first)
+    whole.curves = dict(score.curves)  # their points are in seconds: they stay where they are
+    return whole, first
 
 
 def recording_span(
@@ -129,6 +135,22 @@ def band_track(midi: Path, track: int) -> int | None:
     from ._midi import MidiFile
 
     return track if len(MidiFile(midi).tracks) == len(mido.MidiFile(str(midi)).tracks) else None
+
+
+def _write(score: Score, path: Path) -> None:
+    """The score as a .txt, which holds no curves: its dynamics and breathiness become the notes' own levels
+    (feel.bake), and any other curve is named as left out."""
+    from . import feel
+
+    baked = feel.bake(score)
+    if baked.curves:
+        print(
+            f"{path.name}: no place for the score's curves over {', '.join(sorted(baked.curves))}; "
+            "`toki sing` sings them",
+            flush=True,
+        )
+        baked.curves = {}
+    baked.save(path)
 
 
 def prepare(
@@ -197,7 +219,7 @@ def prepare(
                 "score's start) and only the notes it covers are written",
                 flush=True,
             )
-    score.save(out / "score.txt")
+    _write(score, out / "score.txt")
     spec: dict[str, Any] = {"name": out.name, "score": "score.txt", "tempo": round(tempo, 6)}
     if feel and str(feel).lower().endswith((".yaml", ".yml")):
         shutil.copyfile(feel, out / "feel.yaml")
@@ -220,10 +242,14 @@ def prepare(
         spec["harmony"] = {"enabled": False}  # the second voice follows the band's loud stretches: there are none
     parts = []
     for i, (path, pan, db) in enumerate(voices or []):
-        part, _ = one_tempo(load(path, lyrics=None, through=through, breath=0.0 if not breath else 1e9))
+        part, own = one_tempo(load(path, lyrics=None, through=through, breath=0.0 if not breath else 1e9))
+        if own != tempo:  # the song is sung at the lead's tempo: its time counted in those beats
+            curves = part.curves
+            part = Score([n.replace(beats=n.beats * tempo / own) for n in part], tempo)
+            part.curves = curves
         if end is not None:
             part, _ = cut_to(part, end)
-        part.save(out / f"voice{i + 1}.txt")
+        _write(part, out / f"voice{i + 1}.txt")
         parts.append({"score": f"voice{i + 1}.txt", "pan": pan, "db": db})
     if parts:
         spec["voices"] = parts

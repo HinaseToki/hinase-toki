@@ -314,6 +314,30 @@ def test_a_breath_from_another_take_ends_before_the_next_notes_consonant():
             assert np.abs(added[t >= 2.0 - consonant]).max() == 0
 
 
+# ---------------------------------------------------------------- toki cover
+def test_a_second_voice_at_another_tempo_sings_in_time_with_the_lead(tmp_path):
+    (tmp_path / "lead.txt").write_text("tempo: 120\nら A4 4\nら B4 4\n", encoding="utf-8")
+    (tmp_path / "v.txt").write_text("tempo: 60\nら E4 2\nら F#4 2\n", encoding="utf-8")
+    path = cv.prepare(tmp_path / "lead.txt", tmp_path / "out", voices=[(tmp_path / "v.txt", 0.0, -8.0)])
+    tempo = yaml.safe_load(path.read_text(encoding="utf-8"))["tempo"]
+    part = en.read_score(tmp_path / "out" / "voice1.txt")
+    assert [n.beats * 60 / tempo for n in part] == [2.0, 2.0]
+    assert en.score_tempo(tmp_path / "out" / "voice1.txt") == tempo
+
+
+@pytest.mark.parametrize("tempo", [120, [(0, 120), (4, 60)]])
+def test_a_covers_score_keeps_its_curves_as_the_notes_own_levels(tmp_path, capsys, tempo):
+    s = toki.Score([toki.Note("ら", "A4", 4), toki.Note("ら", "B4", 4)], tempo)
+    s.curves["dynamics"] = toki.Curve([(0, -12), (1.9, -12), (2, 0)], unit="dB")
+    s.curves["pitch"] = toki.Curve([(0, 0), (1, 80), (2, 0)], unit="cents")
+    s.save(tmp_path / "s.toki.yaml")
+    cv.prepare(tmp_path / "s.toki.yaml", tmp_path / "out")
+    a, b = en.read_score(tmp_path / "out" / "score.txt")
+    assert a.expr["dyn"] == pytest.approx(-12, abs=0.2) and "dyn" not in b.expr
+    said = capsys.readouterr().out
+    assert "pitch" in said and "dynamics" not in said  # what a .txt cannot hold is said
+
+
 # ---------------------------------------------------------------- very short sound
 @pytest.mark.parametrize("seconds", [0.03, 1.0, 1.99])
 def test_a_clip_under_two_seconds_can_be_mixed(seconds):
