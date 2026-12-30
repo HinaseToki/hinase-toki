@@ -5,8 +5,9 @@ high held notes kept voiced, high notes louder than low ones (a singer's level r
 falls), long notes (VIB_HOLD s or more) a fuller vibrato. Notes that already carry a setting keep it.
 
 follow: a reference vocal (a human cover, separated): where it sits against the score (searched), then for every
-note it sings clearly on pitch its scoop (sung from below) and its level against the song; and how far behind the
-beat it sings. Its level replaces push's base level; the push and pitch terms are added on top.
+note it sings clearly on pitch its scoop (sung from below; not the way up from a lower note it sings on from) and
+its level against the song; and how far behind the beat it sings. Its level replaces push's base level, with the push
+and pitch terms on top: without push only the scoops and the beat are taken from it.
 
 Levels are smoothed over neighbouring notes of a phrase, so no note jumps out of its line.
 """
@@ -106,7 +107,7 @@ def align(
     semitone of the score there)."""
     starts = _starts(notes, beat)
     v = np.isfinite(m)
-    best = (0.0, -1.0)
+    best, most = (0.0, -1.0), 0
     for shift in np.arange(lo, hi + 1e-9, step):
         sc = np.full(len(t), np.nan)
         for n, s in zip(notes, starts):
@@ -116,10 +117,21 @@ def align(
         ok = v & np.isfinite(sc)
         if ok.sum() < 200:
             continue
-        f = float(np.mean(np.abs(m[ok] - sc[ok]) < 0.5))
-        if f > best[1]:
-            best = (float(shift), f)
+        hit = np.abs(m[ok] - sc[ok]) < 0.5
+        if int(hit.sum()) > most:  # the most of it on the score: a share alone is as high where little of it overlaps
+            best, most = (float(shift), float(hit.mean())), int(hit.sum())
     return best
+
+
+def _way_up(m: np.ndarray, a: float, b: float) -> bool:
+    """Whether the pitch track m goes from the lower note `a` straight up to `b` without a break. A scoop breaks off
+    (its consonant), or goes most of the way at once and then stays under the note: its second half takes over
+    twice as long as its first."""
+    share = (m - a) / (b - a)
+    if not np.isfinite(share).all() or not (share > 0.9).any():
+        return False
+    start, half, there = (int(np.argmax(share > x)) for x in (0.1, 0.5, 0.9))
+    return there - half <= 2 * (half - start) + 1
 
 
 def follow(
@@ -142,7 +154,12 @@ def follow(
             continue
         first = x[: max(2, int(0.05 / dt))]
         first = first[np.isfinite(first)]
-        scoop = float(steady - np.median(first)) if len(first) else 0.0
+        low = steady  # what the note's start is measured from
+        prev = notes[i - 1] if i else None
+        if prev is not None and prev.midi is not None and prev.midi < n.midi:
+            if _way_up(m[(t >= s + shift - 0.1) & (t < s + shift + 0.2)], prev.midi, n.midi):
+                low = min(steady, float(prev.midi))
+        scoop = float(low - np.median(first)) if len(first) else 0.0
         if scoop > SCOOP_FROM and "scoop" not in n.expr:
             n.expr["scoop"] = round(min(SCOOP_MAX, scoop * SCOOP_GAIN), 2)
             scoops += 1
@@ -185,10 +202,10 @@ def apply(
     info: dict = {"push": push_on, "reference": str(reference) if reference else None}
     base = None
     if reference:
-        from .._audio import SR, read_wav
+        from .._audio import SR, load
         from . import judge as jd
 
-        y, _ = read_wav(Path(reference))
+        y = load(Path(reference))  # at SR, whatever rate it was recorded at
         t, m, _, db = jd.track(y, SR)
         shift, fit = align(notes, beat, t, m)
         if fit < fit_min:
@@ -201,9 +218,9 @@ def apply(
         lag = float(np.clip(lateness(notes, beat, t, m, shift) - MODEL_LATE, 0.0, 0.04)) if late else 0.0
         if lag and notes and notes[0].midi is None:
             notes[0].beats += lag / beat
-        info.update(
-            shift=round(shift, 3), fit=round(fit, 3), scoops=scoops, levels=len(base), late_ms=round(lag * 1000)
-        )
+        # its levels are part of the push: without it, or on a note that has a level, none is written
+        used = sum("dyn" not in notes[i].expr for i in base) if push_on else 0
+        info.update(shift=round(shift, 3), fit=round(fit, 3), scoops=scoops, levels=used, late_ms=round(lag * 1000))
     if push_on:
         info["pushed"] = push(notes, beat, base)
         smooth_levels(notes)

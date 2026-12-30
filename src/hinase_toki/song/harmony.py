@@ -51,25 +51,86 @@ def key(notes: list[en.Note]) -> tuple[int, str]:
     return t, m
 
 
+def _octaves(line: list[int | None], beats: list[float], low: int, high: int) -> list[int | None]:
+    """The line inside low..high (MIDI). A phrase (between rests) that goes over `high` is an octave lower all
+    through, one mostly under `low` an octave higher, so that the line does not jump inside it; where that would put
+    it out at the other end, only the notes that are out move."""
+    out = list(line)
+    at = 0
+    while at < len(out):
+        end = at
+        while end < len(out) and out[end] is not None:
+            end += 1
+        run = [(m, b) for m, b in zip(out[at:end], beats[at:end]) if m is not None]
+        ms = [m for m, _ in run]
+        under = sum(b for m, b in run if m < low)
+        by = 0
+        if ms and max(ms) > high and min(ms) - 12 >= low:
+            by = -12
+        elif ms and under > 0.5 * sum(beats[at:end]) and max(ms) + 12 <= high:
+            by = 12
+        for i in range(at, end):
+            m = (out[i] or 0) + by
+            out[i] = m + 12 if m < low else m - 12 if m > high else m
+        at = end + 1
+    return out
+
+
 def harmony(
     notes: list[en.Note], steps: int, in_key: tuple[int, str] | None = None, low: int = 48, high: int = 84
 ) -> list[en.Note]:
-    """steps: scale degrees up (2 = a third) or down (-2). A note outside the voice's range moves an octave."""
+    """steps: scale degrees up (2 = a third) or down (-2). A phrase outside the voice's range moves an octave (_octaves)."""
     tonic, mode = in_key or key(notes)
     scale = sorted({(tonic + s) % 12 for s in _SCALE[mode]})
     ladder = [m for m in range(low - 24, high + 25) if m % 12 in scale]
-    out = []
+    line: list[int | None] = []
     for n in notes:
         if n.midi is None:
-            out.append(n)
+            line.append(None)
             continue
         i = min(range(len(ladder)), key=lambda k: abs(ladder[k] - n.midi))  # type: ignore[operator]  # moved code: the value is set on this path
-        m = ladder[i + steps] + (n.midi - ladder[i])
-        m += 12 if m < low else -12 if m > high else 0
+        line.append(ladder[i + steps] + (n.midi - ladder[i]))
+    return _sung_softer(notes, _octaves(line, [n.beats for n in notes], low, high))
+
+
+def _sung_softer(notes: list[en.Note], line: list[int | None]) -> list[en.Note]:
+    """The lead's notes on the line's pitches, softer and breathier; its rests as they are."""
+    out = []
+    for n, m in zip(notes, line):
+        if n.midi is None or m is None:
+            out.append(n)
+            continue
         e = dict(n.expr)
         e["br"], e["dyn"] = e.get("br", 0) + 1.5, e.get("dyn", 0) - 2
         out.append(n.copy(midi=m, expr=e))
     return out
+
+
+SILENT = 0.02  # a pitch class with less of the backing's energy than this (a quarter of an even share) is not played
+PLAYED = 0.1  # one with this much is
+
+
+def _played(chroma: tuple[np.ndarray, np.ndarray] | None, a: float, e: float) -> np.ndarray | None:
+    """The backing's energy by pitch class between a and e (s); None without a backing."""
+    if chroma is None or not len(chroma[0]):
+        return None
+    times, c = chroma
+    w = (times >= a) & (times < e)
+    if not w.any():  # shorter than a frame: the frame nearest its middle
+        w = np.zeros(len(times), bool)
+        w[int(np.argmin(np.abs(times - (a + e) / 2)))] = True
+    out: np.ndarray = c[w].mean(0)
+    return out
+
+
+def _off_the_rub(m: int, lead: int, played: np.ndarray | None) -> int:
+    """A harmony note `m` the backing does not play while it plays the note a semitone from it (a song that has
+    changed key, a passing note): the nearest one the backing plays, a minor third to a major sixth below the lead.
+    Every other note as it is, and one with no such note near."""
+    if played is None or played[m % 12] >= SILENT or max(played[(m + 1) % 12], played[(m - 1) % 12]) < PLAYED:
+        return m
+    near = [k for k in range(lead - 9, lead - 2) if played[k % 12] >= PLAYED]
+    return min(near, key=lambda k: (abs(k - m), -played[k % 12]), default=m)
 
 
 def choose(
@@ -93,7 +154,7 @@ def choose(
     out: list[int | None] = []
     t, last = 0.0, None
     for i, n in enumerate(notes):
-        a, e = t * beat + offset, (t + n.beats) * beat + offset
+        a = t * beat + offset
         t += n.beats
         if not n.sung:
             out.append(None)
@@ -101,15 +162,11 @@ def choose(
                 last = None
             continue
         fits = dict.fromkeys(BELOW, 0.0)
-        if chroma is not None and len(chroma[0]):
-            times, c = chroma
-            w = (times >= a) & (times < e)
-            if not w.any():  # shorter than a frame: the frame nearest its middle
-                w = np.zeros(len(times), bool)
-                w[int(np.argmin(np.abs(times - (a + e) / 2)))] = True
+        played = _played(chroma, a, a + n.beats * beat)
+        if played is not None:
             for k in BELOW:
-                share = float(c[w][:, int(lines[k][i].midi or 0) % 12].mean())
-                fits[k] = share if share >= 0.02 else 0.0  # under a quarter of an even share: not played
+                share = float(played[int(lines[k][i].midi or 0) % 12])
+                fits[k] = share if share >= SILENT else 0.0
         marks = {k: v * (1 + prefer * (k == -2) + smooth * (k == last)) for k, v in fits.items()}
         best = max(BELOW, key=lambda k: (marks[k], k == last, k == -2))
         out.append(best)
@@ -127,11 +184,21 @@ def fitted(
     high: int = 84,
 ) -> list[en.Note]:
     """The harmony line with each note's interval chosen by `choose` (softer and breathier than the lead, as
-    `harmony` makes it; a note outside the voice's range moves an octave)."""
+    `harmony` makes it; a phrase outside the voice's range moves an octave). A note that would still sound a
+    semitone from what the backing plays there goes to one it plays (_off_the_rub)."""
     k = in_key or key(notes)
     steps = choose(notes, beat, chroma, offset, k)
-    lines = {st: harmony(notes, st, k, low, high) for st in BELOW}
-    return [n if st is None else lines[st][i] for i, (n, st) in enumerate(zip(notes, steps))]
+    lines = {st: harmony(notes, st, k, 0, 127) for st in BELOW}
+    line: list[int | None] = []
+    t = 0.0
+    for i, (n, st) in enumerate(zip(notes, steps)):
+        a = t * beat + offset
+        t += n.beats
+        m = lines[st][i].midi if st is not None else None
+        line.append(
+            None if m is None or n.midi is None else _off_the_rub(m, n.midi, _played(chroma, a, a + n.beats * beat))
+        )
+    return _sung_softer(notes, _octaves(line, [n.beats for n in notes], low, high))
 
 
 def under(

@@ -173,6 +173,105 @@ def test_a_stem_note_without_length_ends(tmp_path):
     assert kind == [(ON, 60), (OFF, 60), (ON, 62), (OFF, 62)]
 
 
+# ---------------------------------------------------------------- the reference vocal
+def _sung(notes, beat, sr=SR, scoop=0.0):
+    """The notes as a clean voice, each coming up from `scoop` semitones below over its first 0.1 s."""
+    hz = np.zeros(int(sum(n.beats for n in notes) * beat * sr))
+    at = 0.0
+    for n in notes:
+        a, b = int(at * sr), int((at + n.beats * beat) * sr)
+        if n.midi is not None:
+            t = np.arange(b - a) / sr
+            hz[a:b] = 440 * 2 ** ((n.midi - scoop * np.clip(1 - t / 0.1, 0, 1) - 69) / 12)
+        at += n.beats * beat
+    ph = 2 * np.pi * np.cumsum(hz) / sr
+    return np.where(hz > 0, 0.3 * np.sin(ph) + 0.15 * np.sin(2 * ph), 0.0)
+
+
+TUNE = (60, 64, 62, 67, 65, 60, 64, 69)
+
+
+def _apart(tune=TUNE * 2):
+    return [x for m in tune for x in (en.Note("か", m, 1.0), en.Note("", None, 1.0))]
+
+
+@pytest.mark.parametrize("sr", [22050, 48000])
+def test_a_reference_at_another_rate_is_followed(tmp_path, sr):
+    write_wav(tmp_path / "r.wav", _sung(_apart(), 0.5, sr, scoop=1.0), sr)
+    notes = _apart()
+    info = sy.apply(notes, 0.5, tmp_path / "r.wav", push_on=False, fit_min=0.7)
+    assert info.get("followed", True) and info["fit"] > 0.9 and info["scoops"] == 16
+
+
+def test_a_reference_is_placed_where_all_of_it_fits_not_where_a_part_does(tmp_path):
+    notes = _apart()  # rests between the notes: many places fit what overlaps
+    t, m, _, _ = jd.track(_sung(notes, 0.5), SR)
+    assert abs(sy.align(notes, 0.5, t, m)[0]) <= 0.051
+    twice = [
+        x for i, p in enumerate(TUNE * 2) for x in [en.Note("か", p, 1.0)] + [en.Note("", None, 2.0)] * (i % 4 == 3)
+    ]
+    t, m, _, _ = jd.track(_sung(twice, 0.5, scoop=1.0), SR)  # the same eight notes twice: not one time round late
+    assert abs(sy.align(twice, 0.5, t, m)[0]) <= 0.051
+
+
+def _glide(gap=False):
+    """(times, pitch, level) of a voice that goes 60 -> 64 at 2 s over 80 ms, or stops and comes in at 63."""
+    t = np.arange(0, 4, 0.005)
+    m = np.where(t < 2, 60.0, np.minimum(64.0, 60 + (t - 2) / 0.08 * 4))
+    if gap:
+        m[(t >= 1.95) & (t < 2.01)] = np.nan
+        m[(t >= 2.01) & (t < 2.06)] = 63.0
+    return t, m, np.full(len(t), -20.0)
+
+
+def test_the_way_up_from_the_note_before_is_no_scoop():
+    notes = [en.Note("ら", 60, 4), en.Note("ら", 64, 4)]
+    assert sy.follow(notes, 0.5, *_glide(), 0.0)[1] == 0 and "scoop" not in notes[1].expr
+    assert sy.follow(notes, 0.5, *_glide(gap=True), 0.0)[1] == 1 and notes[1].expr["scoop"] == 1.2  # it comes in low
+
+
+def test_the_report_counts_the_levels_that_were_written(tmp_path):
+    write_wav(tmp_path / "r.wav", _sung(_apart(), 0.5), SR)
+    notes = _apart()
+    info = sy.apply(notes, 0.5, tmp_path / "r.wav", push_on=False)
+    assert info["levels"] == sum("dyn" in n.expr for n in notes) == 0
+    notes = _apart()
+    notes[0].expr["dyn"] = 1.0  # its own level stays
+    info = sy.apply(notes, 0.5, tmp_path / "r.wav", push_on=True)
+    assert info["levels"] == 15
+
+
+# ---------------------------------------------------------------- harmony
+def test_a_harmony_line_does_not_jump_an_octave_inside_a_phrase():
+    high = [en.Note("ら", m, 1.0) for m in (84, 83, 81, 83, 84, 81, 79)]
+    got = [n.midi for n in hm.harmony(high, 2, (0, "major"))]
+    assert got == [76, 74, 72, 74, 76, 72, 71]  # E D C D E C B, all an octave down
+    rest = [en.Note("", None, 2.0)]
+    two = [n.midi for n in hm.harmony(high + rest + [en.Note("ら", 72, 1.0)], 2, (0, "major"))]
+    assert two == [*got, None, 76]  # the next phrase is where it was
+
+
+def _band_of(*bars):
+    """(frame times, chroma) of a band that holds each bar's pitch classes for 2 s."""
+    t = np.arange(0, 2.0 * len(bars), 0.05)
+    c = np.full((len(t), 12), 1e-4)
+    for i, x in enumerate(t):
+        c[i, list(bars[int(x // 2)])] = 1 / len(bars[int(x // 2)])
+    return t, c
+
+
+def test_a_harmony_note_that_rubs_against_the_chord_goes_to_a_note_the_band_plays():
+    C, E = (0, 4, 7), (4, 8, 11)
+    lead = [en.Note("ら", m, 4.0) for m in (72, 76, 80, 83)]  # C E over C major, G# B over E major: another key
+    line = [n.midi for n in hm.fitted(lead, 0.5, _band_of(C, C, E, E), in_key=(0, "major"))]
+    assert line[:2] == [67, 72]  # what fits stays as it was
+    assert [m % 12 in E for m in line[2:]] == [True, True]  # not F and G, a semitone from E and G#
+    assert all(3 <= a.midi - b <= 9 for a, b in zip(lead, line))
+    # nothing the band plays is near enough below: left as it was
+    alone = [n.midi for n in hm.fitted(lead[2:3], 0.5, _band_of((4, 7)), in_key=(0, "major"))]
+    assert alone == [76]
+
+
 # ---------------------------------------------------------------- scores in words
 def test_ust_score_reads_whatever_is_a_score(tmp_path):
     f = tmp_path / "s.txt"
