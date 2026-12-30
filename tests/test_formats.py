@@ -63,7 +63,7 @@ def test_a_ust_is_written_as_utau_reads_it(tmp_path):
     ka = blocks["0001]"]
     assert "Length=480\r\n" in ka and "Lyric=か\r\n" in ka and "NoteNum=69\r\n" in ka
     assert "Intensity=50\r\n" in ka and "Velocity=158\r\n" in ka  # -6 dB, 1.5 x
-    assert "PBS=0;-3\r\n" in ka and "PBY=0,0,-5\r\n" in ka  # a scoop of 0.3 and a fall of 0.5 semitones
+    assert "PBS=0;0\r\n" in ka and "PBY=0,-3,0,0,-5\r\n" in ka  # a scoop of 0.3 and a fall of 0.5 semitones
     assert ka.split("VBR=")[1].split(",")[1:3] == ["182", "30"]  # 5.5 Hz, 30 cents
     assert "Lyric=AP" in blocks["0002]"] and "PBS=0\r\n" in blocks["0003]"]  # a port starts on the note before
     assert "Flags=g-2B55\r\n" in blocks["0003]"]
@@ -97,7 +97,7 @@ def test_a_note_a_tempo_change_cuts_keeps_its_bends_and_vibrato_where_they_were(
     s.save(tmp_path / "c.ust")
     first, held, _ = _blocks(tmp_path / "c.ust")
     assert held["Lyric"] == "+" and held["Intensity"] == first["Intensity"] == "50" and "Velocity" not in held
-    assert first["PBS"] == "0;-5" and set(first["PBY"].split(",")) == {"0"}  # the scoop, no fall at the cut
+    assert first["PBS"] == "0;0" and first["PBY"].split(",") == ["0", "-5", "0", "0"]  # the scoop, no fall at the cut
     assert held["PBY"].split(",")[-1] == "-10" and sum(map(float, held["PBW"].split(","))) == pytest.approx(461.5)
     late = 0.6 - 0.28  # the first piece is 0.6 s; the vibrato starts 0.28 s in (Toki's default delay)
     assert held["VBR"].split(",")[:6] == ["100", "189", "20", "0", "26", str(round(100 * late * 5.3) % 100)]
@@ -146,6 +146,46 @@ def test_a_ust_save_says_what_it_could_not_keep(tmp_path, caplog, notes, tempo, 
 def test_a_fall_alone_starts_its_pitch_points_on_the_note(tmp_path):
     toki.Score([toki.Note("か", "A4", 1, fall=0.5)], tempo=120).save(tmp_path / "f.ust")
     assert _blocks(tmp_path / "f.ust")[0]["PBS"] == "0;0"  # not "0;-0"
+
+
+def test_a_scoop_is_written_after_the_point_openutau_puts_on_the_note_before(tmp_path):
+    """OpenUtau and UTAU put a note's first pitch point on the note before where the two touch, whatever height the
+    file gives it: a scoop written there was no scoop. It comes after two points on the note before."""
+    s = toki.Score([toki.Note("か", "B4", 1), toki.Note("ら", "A4", 1, scoop=2.0, fall=1.0)], tempo=120)
+    s.save(tmp_path / "s.ust")
+    ra = _blocks(tmp_path / "s.ust")[1]
+    assert (ra["PBS"], ra["PBW"], ra["PBY"]) == ("0;0", "0,0,160,140,200", "20,-20,0,0,-10")  # B4, then under A4
+    back = toki.Score.from_ust(tmp_path / "s.ust", expression=True)[1].expr
+    assert back == {"scoop": 2.0, "fall": 1.0}
+    old = _ust(tmp_path, [(480, 60, "か", {"PBS": "0;-20", "PBW": "160", "PBY": "0"})])  # as 17.5 wrote it
+    assert toki.Score.from_ust(old, expression=True)[0].expr == {"scoop": 2.0}
+
+
+def test_a_ust_s_delta_and_duration_place_its_notes(tmp_path):
+    """UST 2.0: Delta is where a note starts after the start of the one before, Duration how long it sounds."""
+    at = lambda delta, duration: {"Delta": delta, "Duration": duration}  # noqa: E731
+    rows = [
+        (960, 60, "か", at(0, 480)),
+        (480, 62, "き", at(960, 960)),
+        (480, 64, "く", at(480, 480)),
+        (480, 65, "け", {}),
+    ]
+    notes = [(n.lyric, n.midi, n.beats) for n in toki.Score.from_ust(_ust(tmp_path, rows), through=0)]
+    # か sounds for a beat of its two; き would run on under く and is cut where く starts; け follows く
+    assert notes == [("か", 60, 1.0), ("", None, 1.0), ("き", 62, 1.0), ("く", 64, 1.0), ("け", 65, 1.0)]
+    blank = _ust(tmp_path, [(480, 60, "か", {"Delta": "", "Duration": ""}), (480, 62, "き", {})])
+    assert [n.beats for n in toki.Score.from_ust(blank)] == [1.0, 1.0]
+    with pytest.raises(toki.ScoreError, match="#0000"):
+        toki.Score.from_ust(_ust(tmp_path, [(480, 60, "か", {"Delta": "0", "Duration": "x"})]))
+
+
+@pytest.mark.parametrize(
+    "lyric, read",
+    [("?き", "き"), ("!k u", "く"), ("!k a cl", "かっ"), ("か [s a]", "さ"), ("!か", "か"), ("? か", "か")],
+)
+def test_a_ust_lyric_openutau_reads_as_phonemes_or_without_a_prefix_map(tmp_path, lyric, read):
+    path = _ust(tmp_path, [(480, 60, "ら", {}), (480, 60, lyric, {})])
+    assert [n.lyric for n in toki.Score.from_ust(path)] == ["ら", read]
 
 
 def test_a_ust_lyric_plus_tilde_holds_the_note_before(tmp_path):

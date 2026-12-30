@@ -12,11 +12,12 @@ A note's expression and its UST fields (written by :func:`save`, read back by :f
     vib, vib_rate,            VBR                 length (% of the note from vib_delay on), cycle (1000 / vib_rate
       vib_delay, vib_in,                          ms), depth (vib x 100 cents), fade in and out (vib_in, vib_out,
       vib_out                                     % of the vibrato's length)
-    scoop, fall, port         PBS, PBW, PBY       pitch points (Mode2): a scoop is the first point, -scoop x 10
-                                                  (tenths of a semitone), back to the note over 160 ms; a fall
-                                                  is the last point, over the note's last 200 ms; port is a first
-                                                  point that starts on the note before (PBS with no y), reached
-                                                  after port x 1000 ms
+    scoop, fall, port         PBS, PBW, PBY       pitch points (Mode2): a scoop is the third point, -scoop x 10
+                                                  (tenths of a semitone), back to the note over 160 ms; the first
+                                                  two, on the same moment, are the pitch of the note before it (0
+                                                  after a rest); a fall is the last point, over the note's last
+                                                  200 ms; port is a first point that starts on the note before
+                                                  (PBS with no y), reached after port x 1000 ms
     gen                       Flags g             -gen x 100 x 5 / 12, -100..100 (as OpenUtau's GENC)
     br (dB)                   Flags B             50 + br / 0.24, 0..100 (50: as sung)
 
@@ -96,6 +97,8 @@ def _bend(kv: dict[str, str]) -> dict[str, float]:
             out["port"] = round((x0 + widths[0]) / 1000, 3)
     elif _number(head[1]):
         out["scoop"] = round(-_number(head[1]) / 10, 3)
+    elif len(widths) > 2 and widths[0] == widths[1] == 0 and ys[1]:  # the note before's two points, then the scoop
+        out["scoop"] = round(-ys[1] / 10, 3)
     if widths and ys[len(widths) - 1]:
         out["fall"] = round(-ys[len(widths) - 1] / 10, 3)
     return out
@@ -236,6 +239,35 @@ def _tempo(text: str, path: str | Path) -> float:
     return bpm
 
 
+def _placed(kv: dict[str, str], last: int, now: int) -> tuple[int, int]:
+    """(start tick, ticks) of a note: after the note before (now) for its Length, or, where the file says Delta and
+    Duration too (UST 2.0), Delta after that note's start (last) for its Duration, as OpenUtau places it."""
+    length = int(float(kv["Length"]))
+    if kv.get("Delta", "").strip() and kv.get("Duration", "").strip():
+        now, length = last + int(float(kv["Delta"])), int(float(kv["Duration"]))
+    if length < 0 or now < last:
+        raise ValueError(length)
+    return now, length
+
+
+def _cut_at(notes: list[Row], now: int) -> None:
+    """The last note ends where the next one starts, at most: one voice sings one note at a time."""
+    if notes and notes[-1][0] + notes[-1][1] > now:
+        start, _, *rest = notes.pop()
+        if now > start:
+            notes.append((start, now - start, *rest))  # type: ignore[arg-type]
+
+
+def _as_sung(raw: str) -> str:
+    """A UST lyric as OpenUtau takes it: without the "?" that keeps a prefix map off it, and a "!" lyric or one with
+    a phonetic hint (か [k o]) as the kana that is sung so, where there is one."""
+    from ._ustx import _hinted
+
+    lyric = raw.strip().removeprefix("?").strip()
+    text, hint = _hinted(f"[{lyric[1:]}]" if lyric.startswith("!") else lyric)
+    return (_kana(hint) if hint else None) or text
+
+
 def read(path: str | Path) -> tuple[list[Row], list[tuple[float, float]]]:
     """A UST's sung notes [(start tick, ticks, pitch, syllable, expression)] and its tempo changes [(beat, bpm)].
     expression: what the note's own fields mean to Toki (the table in this module's doc)."""
@@ -244,21 +276,22 @@ def read(path: str | Path) -> tuple[list[Row], list[tuple[float, float]]]:
         raise ScoreError(f"{path}: not a UST")
     notes: list[Row] = []
     tempos: list[tuple[float, float]] = []
-    now, bpm = 0, 120.0
+    last, now, bpm = 0, 0, 120.0  # where the note before starts and ends
     sung = 0.0  # seconds of the last note so far (its held pieces join it)
     for tag, kv in _sections(text):
+        if tag.isdigit():
+            try:
+                (now, length), pitch = _placed(kv, last, now), int(kv.get("NoteNum", 60))
+            except (KeyError, ValueError, OverflowError):
+                raise ScoreError(f"{path}: note #{tag} has no length or pitch") from None
+            last = now
+            _cut_at(notes, now)
         if "Tempo" in kv and (tag == "SETTING" or tag.isdigit()):
             bpm = _tempo(kv["Tempo"], path)
             tempos.append((now / TICKS, bpm))
         if not tag.isdigit():
             continue
-        try:
-            length, pitch = int(float(kv["Length"])), int(kv.get("NoteNum", 60))
-            if length < 0:
-                raise ValueError(length)
-        except (KeyError, ValueError, OverflowError):
-            raise ScoreError(f"{path}: note #{tag} has no length or pitch") from None
-        lyric = kv.get("Lyric", "").strip()
+        lyric = _as_sung(kv.get("Lyric", ""))
         ly, secs = syllable(lyric), length * 60 / TICKS / bpm
         joined = bool(notes) and notes[-1][0] + notes[-1][1] == now
         if joined and notes[-1][3] == "AP" and lyric not in _HELD:
@@ -382,10 +415,16 @@ def _cut(pts: list[tuple[float, float]], s: float, t: float) -> list[tuple[float
     return [(x - s, y) for x, y in out]
 
 
-def _pitch_lines(pts: list[tuple[float, float]], port: bool) -> list[str]:
-    """PBS, PBW and PBY (Mode2) for a piece's pitch points; port: its first point has no height (the note before)."""
+def _pitch_lines(pts: list[tuple[float, float]], port: bool, step: float) -> list[str]:
+    """PBS, PBW and PBY (Mode2) for a piece's pitch points; port: its first point has no height (the note before).
+    UTAU and OpenUtau put the first point on the note before where the two touch, whatever its height, so a piece
+    that starts off its note has two more before its own, on the same moment. The second is at the pitch of the note
+    before too (step: how far that lies over this one, tenths of a semitone): OpenUtau takes the note before to the
+    second point's height for the few ticks up to the note."""
     if not port and all(y == 0 for _, y in pts):
         return []
+    if not port and pts[0][1]:
+        pts = [(pts[0][0], 0.0), (pts[0][0], step), *pts]
     first = _text(pts[0][0]) if port else f"{_text(pts[0][0])};{_text(pts[0][1])}"
     widths = ",".join(_text(b[0] - a[0]) for a, b in zip(pts, pts[1:]))
     return [f"PBS={first}", f"PBW={widths}", f"PBY={','.join(_text(p[1]) for p in pts[1:])}"]
@@ -435,11 +474,11 @@ def _vibratos(e: Any, cuts: list[float]) -> tuple[list[list[str]], set[str]]:
     return out, told
 
 
-def _fields(e: Any, cuts: list[float]) -> tuple[list[list[str]], set[str]]:
+def _fields(e: Any, cuts: list[float], step: float = 0.0) -> tuple[list[list[str]], set[str]]:
     """A sung note's UST fields for each of its pieces (cuts: their bounds in seconds from its start, its length
-    last; more than one piece where tempo changes cut it), and what had to give (clipped to a field's range or left
-    out).  Intensity and the flags go on every piece; Velocity (the consonant) and a scoop or port on the first;
-    a fall on the last points; a vibrato on the pieces it sings in."""
+    last; more than one piece where tempo changes cut it; step: see _pitch_lines), and what had to give (clipped to a
+    field's range or left out).  Intensity and the flags go on every piece; Velocity (the consonant) and a scoop or
+    port on the first; a fall on the last points; a vibrato on the pieces it sings in."""
     told: set[str] = set()
 
     def bounded(key: str, value: float, low: int, high: int) -> int:
@@ -462,7 +501,7 @@ def _fields(e: Any, cuts: list[float]) -> tuple[list[list[str]], set[str]]:
     out = []
     for k, (s, t) in enumerate(zip(ms, ms[1:])):
         port = not k and bool(e.get("port")) and not e.get("scoop")
-        bend = _pitch_lines(_cut(pts, s, t), port) if pts else []
+        bend = _pitch_lines(_cut(pts, s, t), port, 0.0 if k else step) if pts else []
         out.append(volume + ([] if k else speed) + ([f"Flags={flags}"] if flags else []) + bend + vibratos[k])
     return out, told | bent | shaken
 
@@ -528,6 +567,7 @@ def save(score: Any, path: str | Path) -> list[str]:
     blocks: list[list[str]] = []
     told: set[str] = set()
     pos, sang = 0.0, False
+    was: int | None = None  # the pitch of the note before, where it touches this one
     for n in score:
         a, b = round(pos * TICKS), round((pos + n.beats) * TICKS)
         pos += n.beats
@@ -542,8 +582,10 @@ def save(score: Any, path: str | Path) -> list[str]:
             sang = True
             told |= set(n.expr) - set(CARRIED)
             told |= {k for k in ("phonemes", "ph_len") if getattr(n, k)}
-            fields, more = _fields(n.expr, [score.time_at(t / TICKS) - score.time_at(a / TICKS) for t in cuts])
+            secs = [score.time_at(t / TICKS) - score.time_at(a / TICKS) for t in cuts]
+            fields, more = _fields(n.expr, secs, 0.0 if was is None else 10.0 * (was - int(n.midi)))
             told |= more
+        was = int(n.midi) if sung else 60 if n.lyric == "AP" else None  # as NoteNum says below
         first = _lyric(n, told) if sung else n.lyric
         for k, (x, y) in enumerate(zip(cuts, cuts[1:])):
             lyric = "R" if not sung and n.lyric != "AP" else "+" if k else first  # "+": a split note held
