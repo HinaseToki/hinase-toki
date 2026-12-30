@@ -314,7 +314,7 @@ function startEngine() {
   if (playing) pause();
   engineReady = voiceReady = downloading = false; engineFailed = voiceFailed = ""; busy = false; job = null; again = null; sayBusy(); setPending(null); sung = null; clearAlert("engine");
   progress(true); engineText("엔진 준비 중…"); syncRender();
-  worker = new Worker(`engine.mjs?v=23&device=${cfg.device}&threads=${cfg.threads}${kept ? "&kept=" + kept : ""}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
+  worker = new Worker(`engine.mjs?v=24&device=${cfg.device}&threads=${cfg.threads}${kept ? "&kept=" + kept : ""}${wheels ? "&wheels=" + encodeURIComponent(wheels) : ""}`, { type: "module" });
   const me = worker;
   worker.onmessage = (e) => { if (me === worker) (HEAR[e.data.type] || (() => {}))(e.data); }; // not from an engine that was replaced
   worker.onerror = (e) => { if (me === worker) { e.preventDefault(); const why = e.message || "알 수 없는 오류"; HEAR.fatal({ text: why }); failCalls(engineFailed || why); } };

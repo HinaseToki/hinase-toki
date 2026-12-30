@@ -1,7 +1,7 @@
 # ruff: noqa
 # fmt: off
 """Checks of how the editor reads and writes files, run natively: python tests/studio/files.py
-The Python inside engine.mjs against small made-up songs. Needs `pip install hinase-toki==17.4`."""
+The Python inside engine.mjs against small made-up songs. Needs `pip install hinase-toki==17.6`."""
 import io, json, re, sys, tempfile, types, zipfile
 from pathlib import Path
 
@@ -122,5 +122,10 @@ def ustx(*tracks): return yaml.safe_dump({"ustx_version": "0.6", "resolution": 4
     "voice_parts": [{"name": "p", "track_no": k, "position": 0, "notes": [{"position": 480 * i, "duration": 480, "tone": t, "lyric": l} for i, (t, l) in enumerate(ns)]} for k, (_, ns) in enumerate(tracks)]}, allow_unicode=True).encode()
 two = ustx(("빈 트랙", []), ("주 선율", [(60, "か")] * 20), ("화음", [(64, "き")] * 20)); p = load("a.ustx", two); check("ustx: the tracks with notes", can(p) == ["주 선율", "화음"] and sung(p)[:3] == "か か", p["tracks"]); p = load("a.ustx", two, 2); check("ustx: the one picked", p["track"] == 2 and p["notes"][0]["lyric"] == "き" and p["sig"] == [3, 4], p["track"])
 p = load("a.ustx", ustx(("하나", [(60, "か")] * 3))); check("ustx: one track", len(p["tracks"]) == 1 and len(p["notes"]) == 3); check("ustx: a lyric that is no text", load("a.ustx", ustx(("a", [(60, ["x"] * 9)] * 3)))["notes"][0]["lyric"] in ("a", "あ"))
+def one(*notes): return yaml.safe_dump({"ustx_version": "0.6", "resolution": 480, "tempos": [{"position": 0, "bpm": 100}], "tracks": [{"track_name": "a"}], "voice_parts": [{"name": "p", "track_no": 0, "position": 0, "notes": [{"position": 480 * i, "duration": 480, "tone": 60, **n} for i, n in enumerate(notes)]}]}, allow_unicode=True).encode()
+p = load("a.ustx", one({"lyric": "か", "phoneme_overrides": [{"index": 1, "phoneme": "o"}]}, {"lyric": "っ"}, {"lyric": "た"})); check("ustx: a stop after a note with a phoneme of its own", p["notes"][0].get("phonemes") == ["k", "o", "cl"] and p["notes"][0]["len"] == 2, p["notes"][0])
+p = load("a.ustx", one({"lyric": "か", "tuning": 30}, {"lyric": "た"})); check("ustx: a note's tuning is kept", p["notes"][0].get("expr") == {"cents": 30} and not p["lost"], [p["notes"][0], p["lost"]])
+d, b = E["save"](json.dumps({"tempo": 100, "sig": [4, 4], "notes": [{"id": 1, "start": 0, "len": 1, "tone": 60, "lyric": "か", "expr": {"cents": 30}}]}), "ustx"); n = yaml.safe_load(b)["voice_parts"][0]["notes"][0]; check("ustx: and written", n.get("tuning") == 30 and not json.loads(d)["lost"], [n.get("tuning"), d])
+wave = {"length": 50, "period": 175, "depth": 30, "in": 10, "out": 10, "drift": 0}; p = load("a.ustx", one({"lyric": "か", "vibrato": {**wave, "shift": 25}}, {"lyric": "た", "vibrato": {**wave, "shift": 0}})); check("ustx: where a vibrato's wave starts is said to be left out", any("비브라토" in x for x in p["lost"]), p["lost"]); p = load("a.ustx", one({"lyric": "か", "vibrato": {**wave, "shift": 0}}, {"lyric": "た", "vibrato": {**wave, "length": 0, "shift": 25}})); check("ustx: but not where there is none", not p["lost"], p["lost"])
 p = load("a.toki.yaml", E["save"](json.dumps({"tempo": 120, "sig": [4, 4], "notes": [{"id": 1, "start": 0, "len": 1, "tone": 60, "lyric": "か"}]}), "toki.yaml")[1]); check("yaml as before", line(p) == [(0, 1, 60, "か")] and p["tracks"] == [], p)
 print(f"{ok} passed, {bad} failed"); sys.exit(bool(bad))
