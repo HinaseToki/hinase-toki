@@ -133,6 +133,7 @@ voice_parts:
       vol_link: 0
     phoneme_expressions: []
     phoneme_overrides: []
+    tuning: -20
   - position: 2400
     duration: 960
     tone: 69
