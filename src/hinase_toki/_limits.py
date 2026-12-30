@@ -20,6 +20,9 @@ TRAINED: dict[str, tuple[float, float]] = {
     "voicing": (-96.0, -12.0),
     "tension": (-4.0, 2.5),
 }
+# what the graph is given at the most, whoever asked for it (OpenUtau holds the curves to the same): no level is over
+# 0 dB, and beyond these there is only noise
+SOUND: dict[str, tuple[float, float]] = {"breathiness": (-96.0, 0.0), "voicing": (-96.0, 0.0), "tension": (-10.0, 10.0)}
 UNITS = {"breathiness": "dB", "voicing": "dB", "tension": "logit"}
 VELOCITY = (0.5, 2.0)  # x: what the consonants' speed stays in where a style moves it
 KEYS = {"breathiness": "br", "voicing": "voi", "tension": "ten"}  # the note expression added to each curve

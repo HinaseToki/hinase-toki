@@ -153,6 +153,7 @@ def test_attack_brings_a_late_note_onto_its_pitch_in_time_and_leaves_the_rest_al
 def test_hold_keeps_a_phrase_end_from_falling_into_the_rest_and_only_there():
     p = np.full((1, 200), 69, "float32")
     p[0, 70:120] = np.linspace(69, 65, 50)  # falls from the note's last .35 s into the rest
+    p[0, 120:] = 65
     notes = [en.Note("ら", 69, 1), en.Note("", None, 1)]
     out = en.steady_notes(p, [100, 100], notes, attack=None, hold=0.5)
     fall = 69 - out[0, 70:120]  # (the release: up to .3 s into the rest)
@@ -262,14 +263,16 @@ def test_render_with_attack_and_hold_sings_the_same_notes(voice):
     assert len(held.audio) == len(plain.audio) and np.isfinite(held.audio).all()
 
 
-def test_hold_late_sings_the_old_order_and_only_with_hold(voice):
+def test_hold_late_keeps_the_vibrato_too_and_changes_nothing_without_hold(voice):
+    """The old order put the hold on a line that had its vibrato, and cut the vibrato's lower half; the hold
+    knows a vibrato from a fall now, so the order no longer matters to it."""
     ns = _notes(("", None, 2), ("か", 69, 2), ("ら", 72, 4), ("", None, 4))
     f0 = lambda o: [f for k, f in FakeSession.calls if k == "acoustic"][-1]["f0"][0].copy()
     en.render(voice, ns, tempo=120, options=en.Options(hold=0.0))
     first = f0(None)
     en.render(voice, ns, tempo=120, options=en.Options(hold=0.0, hold_late=True))
     late = f0(None)
-    assert first.shape == late.shape and not np.allclose(first, late)
+    assert first.shape == late.shape and np.abs(1200 * np.log2(first / late)).max() < 5
     en.render(voice, ns, tempo=120, options=en.Options())
     plain = f0(None)
     en.render(voice, ns, tempo=120, options=en.Options(hold_late=True))

@@ -30,6 +30,7 @@ MIN_DUR = {
     "r": 0.03,
 }
 MIN_CONS, MAX_CONS, MIN_VOWEL = 0.025, 0.16, 0.04
+LEAD = 0.18  # s before a note that are its first consonant's (one is MAX_CONS long at the most): sound there is no leak
 
 
 FAST_NOTE = 0.2

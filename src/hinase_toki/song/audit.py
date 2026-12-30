@@ -60,6 +60,7 @@ import numpy as np
 
 from .. import rules as _rules
 from .._audio import FT, SR
+from .._curves import LEAD
 from .._pitch import GESTURES, consonant_tails, gesture_pitch, shape_pitch
 from .._voice import PAD
 from ..score import Note, Score
@@ -231,7 +232,7 @@ def _measure(
     for a, e, ly, _midi in notes:
         w = (t >= a) & (t < e)
         kind[w] = 2 if ly == "AP" else 1
-        edge |= (t >= a - 0.12) & (t < e + 0.15)
+        edge |= (t >= a - LEAD) & (t < e + 0.15)
     least, most = np.zeros(len(t)), np.zeros(len(t))  # how far from the note its own gestures ask the pitch to go
     for n, (under, over) in zip(sung, asked_moves(score, plan)):  # a whispered note has no pitch to be off
         if not n.whisper:
@@ -431,7 +432,7 @@ def guards(
         rep = audit(np.asarray(y, np.float32), score, sr, plan=plan)
     sung, rest = np.zeros(len(y), bool), np.ones(len(y), bool)
     for a, e, lyric, midi in spans(score):
-        rest[max(0, int((a - 0.12) * sr)) : int((e + 0.15) * sr)] = False  # its consonant before, its release after
+        rest[max(0, int((a - LEAD) * sr)) : int((e + 0.15) * sr)] = False  # its consonant before, its release after
         if midi is not None and lyric != "AP":
             sung[max(0, int(a * sr)) : int(e * sr)] = True
     noise = None
@@ -503,7 +504,7 @@ def mend(
     return song
 
 
-def quiet_rests(audio: np.ndarray, score: Score, sr: int = SR, lead: float = 0.15, tail: float = 0.25) -> np.ndarray:
+def quiet_rests(audio: np.ndarray, score: Score, sr: int = SR, lead: float = LEAD, tail: float = 0.25) -> np.ndarray:
     """Nothing sounds where the score has neither a note nor a breath (lead s before a note for its consonant,
     tail s after it for its release)."""
     keep = np.zeros(len(audio))

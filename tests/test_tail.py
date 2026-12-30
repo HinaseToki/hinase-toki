@@ -104,9 +104,9 @@ def test_phrases_sung_side_by_side_and_from_the_cache_fade_the_same(tmp_path, mo
 
     real = _render.place
 
-    def place(mix, wav, start, next_start, sign=1.0, tail=None):
+    def place(mix, wav, start, next_start, sign=1.0, tail=None, lead=0):
         tails.append(tail)
-        real(mix, wav, start, next_start, sign, tail)
+        real(mix, wav, start, next_start, sign, tail, lead)
 
     monkeypatch.setattr(_plan, "ThreadPoolExecutor", Pool)
     monkeypatch.setattr(_render, "place", place)

@@ -666,7 +666,8 @@ value by hand); a performed score read back from any other format is a score lik
 then counts as written. The values a style
 may write on a note are narrower and are clamped (`hinase_toki._limits`: `br` within 6 dB, `voi` and `ten` never
 raised, the gains on the harmonics within 6 dB together), and the `ten` the performance wrote is kept inside
-the tension range ([above](#tension-on-a-voice-that-takes-it)); nothing a person writes is clamped.
+the tension range ([above](#tension-on-a-voice-that-takes-it)); nothing a person writes is clamped to these. Only what no
+sound can be is cut, for anyone and as in OpenUtau: breathiness and voicing end at -96 and 0 dB, tension at -10 and 10.
 
 **Speed.** `python tools/bench_speed.py` splits a render's time into the model's graphs and everything the engine
 does itself, and of that times the steps after the vocoder one by one (a note's level, tone and consonants; the

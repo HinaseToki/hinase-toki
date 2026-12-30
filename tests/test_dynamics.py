@@ -389,7 +389,7 @@ def test_a_level_vibrato_follows_a_retake_of_part_of_the_line(voice):
 
 def test_a_level_vibrato_follows_the_vibrato_a_late_hold_leaves(voice):
     """The option to compare with (hold_late) limits a phrase's last note after its vibrato is in the pitch: the
-    level moves with what is left of it."""
+    vibrato stays whole (it lost its lower half), and the level moves with it."""
 
     def planned(late, **expr):
         notes = [N("か", "E4", 2), N("ら", "A4", 6, **expr), N.rest(2)]
@@ -401,8 +401,8 @@ def test_a_level_vibrato_follows_the_vibrato_a_late_hold_leaves(voice):
             (pl, level), (still, flat) = planned(late, vib=0.5, lvib=2, **shape), planned(late, vib=0, **shape)
             pitch, level = (pl.pitch[0] - still.pitch[0]).astype(float) * 100, level - flat
             vowel = _frames_of(pl, 3)[6:-6]  # (a breath, か, ら)
-            end = vowel[len(vowel) * 2 // 3 :]  # the hold takes from the vibrato's way down, late in the note
-            assert pitch[end].max() > 45 and (pitch[end].min() > -40) == late
+            end = vowel[len(vowel) * 2 // 3 :]  # late in the note, where the hold is: it leaves the vibrato whole
+            assert pitch[end].max() > 45 and pitch[end].min() < -45
             assert np.allclose(level[vowel], 2.0 * pitch[vowel] / 50, atol=0.02)
             assert np.corrcoef(pitch[vowel], level[vowel])[0, 1] > 0.999
 

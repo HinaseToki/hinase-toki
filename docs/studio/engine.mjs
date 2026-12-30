@@ -352,6 +352,10 @@ def _phrase_key(ns, beat, o, seed, start, lanes):
         if (v[on] != (1 if lane.mode == "scale" else 0)).any(): near.append((k, lane.mode, v.tobytes(), on.tobytes()))
     return repr((said, beat, o, seed)), tuple(near)
 
+def _lead(pp):
+    """A phrase's first consonants, sung before its beat, kept whole where the package can (after 17.5)."""
+    return {"lead": _render.lead_of(pp._plan.ph, pp._plan.durs)} if hasattr(_render, "lead_of") else {}
+
 def _make_in_turn(engine, notes, tempo, o, seed, seeds, lanes):
     """plan.make, phrase by phrase, each sung as soon as it is planned."""
     job = _job
@@ -387,7 +391,7 @@ def _make_in_turn(engine, notes, tempo, o, seed, seeds, lanes):
         _kept[key] = pp._plan, wav; pp.wav = wav
         if not bridge.fresh(): job.reused += 1
         part = np.zeros(len(wav), np.float32)  # as Voice.render places it, from the phrase's own start
-        _render.place(part, wav, PAD, pp.next_start - pp.start + PAD if pp.next_start is not None else None)
+        _render.place(part, wav, PAD, pp.next_start - pp.start + PAD if pp.next_start is not None else None, **_lead(pp))
         bridge.phrase(json.dumps(_told(pp, job)), to_js(part))
     while len(_kept) > max(80, 2 * len(segs)): del _kept[next(iter(_kept))]
     return out
@@ -395,7 +399,7 @@ def _make_in_turn(engine, notes, tempo, o, seed, seeds, lanes):
 def _whole(plan):
     """The song from its phrases, as Voice.render puts it together: (audio, what the ceiling turned it down by)."""
     mix = np.zeros(int((plan.length + 2) * 44100), np.float32)
-    for p in plan.phrases: _render.place(mix, p.wav, p.start, p.next_start)
+    for p in plan.phrases: _render.place(mix, p.wav, p.start, p.next_start, **_lead(p))
     gain = _score.ceiling_gain(mix, any(_voice_module._styled(p._plan.notes) for p in plan.phrases))
     return mix * gain, gain
 _plan.make = _make_in_turn

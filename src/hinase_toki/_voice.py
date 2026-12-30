@@ -352,6 +352,7 @@ class Voice:
             durs = set_lengths(ph, durs, words, ph_note, notes)
         ph_dur, n_frames = i64(durs), sum(durs)
         base = np.concatenate([np.full(f, m, np.float32) for f, m in zip(nf, mids)])[None]
+        note_midi, note_rest, note_dur = rest_notes(notes, nf)
         times = frame_times(self.t0, int(base.shape[1]), FT)
         expr = per_note(nf, [n.expr.get("expr", 1.0) for n in notes])
         expr = apply_lane(expr, self.lanes.get("expr"), times)
@@ -360,9 +361,9 @@ class Voice:
             {
                 "encoder_out": enc,
                 "ph_dur": ph_dur,
-                "note_midi": np.array([mids], np.float32),
-                "note_rest": np.array([[n.midi is None for n in notes]]),
-                "note_dur": wdur,
+                "note_midi": np.array([note_midi], np.float32),
+                "note_rest": np.array([note_rest]),
+                "note_dur": i64(note_dur),
                 "pitch": base,
                 "expr": expr.astype(np.float32),
                 "retake": np.ones(base.shape, bool),
@@ -684,7 +685,7 @@ class Voice:
             )
             fed = fed + phoneme_curve(ph, durs, ph_note, theirs, "ten", ramp=TEN_RAMP)[None]
             out["tension"] = apply_lane(fed, lanes.get("tension"), times).astype(np.float32)
-        return out
+        return {k: np.clip(v, *_limits.SOUND[k]) for k, v in out.items()}
 
     @staticmethod
     def _held(name: str, fed: Array, plan: Plan, notes: list[Note]) -> Array:
@@ -761,6 +762,35 @@ def fill_rests(mids: list[int | None]) -> list[int]:
     return [int(m) for m in out if m is not None]
 
 
+def rest_notes(notes: list[Note], nf: list[int]) -> tuple[list[int], list[bool], list[int]]:
+    """The notes as the pitch graph is told them (its note_midi, note_rest and note_dur): each run of silences (a
+    rest, a breath) takes the pitch of the sung note nearest to it, as DiffSinger's training data and OpenUtau have
+    it: its first half the note before, the rest of it the note after. A silence alone between two notes is told in
+    two halves. So the voice leaves a note on that note's pitch, and is on the next one's before it starts."""
+    midi: list[int] = []
+    rest: list[bool] = []
+    dur: list[int] = []
+    i = 0
+    while i < len(notes):
+        own = notes[i].midi
+        if own is not None:
+            midi, rest, dur = [*midi, own], [*rest, False], [*dur, nf[i]]
+            i += 1
+            continue
+        j = next((k for k in range(i, len(notes)) if notes[k].midi is not None), len(notes))
+        before, after = notes[i - 1].midi if i else None, notes[j].midi if j < len(notes) else None
+        spans = list(nf[i:j])
+        if len(spans) == 1 and before is not None and after is not None and spans[0] > 1:
+            spans = [spans[0] // 2, spans[0] - spans[0] // 2]
+        for k, f in enumerate(spans):
+            near = [before, after] if 2 * k < len(spans) else [after, before]
+            midi.append(next((m for m in near if m is not None), 60))
+            rest.append(True)
+            dur.append(f)
+        i = j
+    return midi, rest, dur
+
+
 __all__ = [
     "NOISE_GRAPHS",
     "PAD",
@@ -773,4 +803,5 @@ __all__ = [
     "fill_rests",
     "log",
     "ort_sessions",
+    "rest_notes",
 ]

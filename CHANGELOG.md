@@ -4,6 +4,34 @@ All notable changes are listed here ([Keep a Changelog](https://keepachangelog.c
 
 ## [Unreleased]
 
+**A line's first consonant is heard whole, and the voice leaves a note on that note's pitch.** Both were found by
+holding the engine against DiffSinger's own code and OpenUtau's. The notes themselves stay as they were: on a test song in
+`exact` with Toki 1.6 no vowel moved by more than 6 cents or 0.2 dB.
+
+### Sound changes
+These are in every way of singing; there is no switch for the old sound (17.5 sings it).
+- **The first consonant of a line that starts without a breath** (`breaths: none`, which `toki cover` writes; `few`,
+  `score`, and a long line cut at a rest) was cut: a consonant is sung before the beat, and all but its last 40 ms were
+  silenced. す lost 0.11 of its 0.15 s, し two thirds of its energy, つ half. It is whole now. Lines that start with a
+  breath sing as before.
+- **A rest inside a line**: the pitch model was told the whole rest at the pitch of the note after it, so the voice
+  left a note for the next one's pitch: 11 semitones up in the rest between a C4 and a C5. It is now told what it was trained on and what OpenUtau tells it, the nearest note: the first half of the rest is the note
+  before, the second the note after. Lines with no rest inside sing as before.
+- **The vibrato of a line's last note keeps its lower half** (outside `exact`). `hold` 0, which the voices ask for,
+  took every dip under the note for a fall and pressed it flat: a vibrato of +-0.5 semitones was +0.5 / -0.13.
+- **A long note held level** (`flat`; the rule `flat_long`, notes of 1 s or more) is joined to its start and its end
+  over 70 ms. It stepped there, by up to 0.8 semitones between two frames where the voice sagged most.
+- **`port`** starts on the note before. It was added to the voice's own way up and started past it, 3.5 semitones
+  under the lower note of a fifth.
+- `toki sing --quiet-rests` keeps 0.18 s before a note, not 0.15, and the audit no longer takes such a consonant for
+  a leak (`toki check`, `refine`, which would have sung the line again).
+- Breathiness and voicing stay in -96..0 dB and tension in -10..10, as in OpenUtau. Only a score that asked for more
+  is changed (`br=40` was sung as noise).
+
+### Added
+- A warning when a song starts on its first consonant: it is sung before the beat, so before the file starts, and was
+  cut without a word. A rest before the first note keeps it.
+
 ## [17.5] - 2026-12-24
 
 **Toki 1.6 sings in OpenUtau**: `toki voicebank` makes its voicebank from the voice, on your computer.

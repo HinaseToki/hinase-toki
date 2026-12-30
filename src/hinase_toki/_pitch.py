@@ -41,13 +41,25 @@ def center_notes(
     return pitch
 
 
+SWINGS = 0.12  # s: a dip that is over within this long is a vibrato's lower half (4.2 Hz or faster), and no fall
+
+
+def _undipped(x: Array, k: int) -> Array:
+    """x with every dip shorter than k frames filled up to its edges; all else (a fall, a step) as it is."""
+    wide = np.pad(x, k, mode="edge")
+    tops = np.lib.stride_tricks.sliding_window_view(wide, k).max(axis=1)
+    out: Array = np.lib.stride_tricks.sliding_window_view(tops, k).min(axis=1)[1 : len(x) + 1]
+    return out
+
+
 def steady_notes(
     pitch: Array, frames: list[int], notes: list[Note], attack: float | None, hold: float | None, near: float = 0.3
 ) -> Array:
     """Pitch curve [1, n] (MIDI). attack (s): a note reached from the note before it is within `near` semitones of
     its steady pitch by then (the glide starts where the model starts it and is only made shorter). hold
     (semitones): a phrase's last note falls at most this far into the rest after it, plus a quarter of the rest of
-    the fall. Notes are measured against their own steady part (25-85 %), so detune and vibrato stay."""
+    the fall. Notes are measured against their own steady part (25-85 %), so detune and vibrato stay: a dip that
+    is over within `SWINGS` s is the lower half of a vibrato, and no fall."""
     p = np.array(pitch, dtype="float32", copy=True)
     if attack is None and hold is None:
         return p
@@ -70,8 +82,9 @@ def steady_notes(
         if hold is not None and (nxt is None or nxt.midi is None):
             rest = frames[i + 1] if nxt is not None else 0
             lo, hi = a + int(n * 0.55), min(p.shape[1], b + min(rest, int(0.3 / FT)))
-            drop = steady - p[0, lo:hi]
-            p[0, lo:hi] = np.where(drop > hold, steady - (hold + (drop - hold) * 0.25), p[0, lo:hi])
+            k = round(SWINGS / FT)
+            way = _undipped(p[0, max(0, lo - k) : hi + k], k)[lo - max(0, lo - k) :][: hi - lo]
+            p[0, lo:hi] += 0.75 * np.maximum(steady - way - hold, 0.0).astype("float32")
     return p
 
 
@@ -95,12 +108,16 @@ def _wobble(x: Array, a: int, rate: float, jitter: bool, ramp: Array | None = No
     return phase, 1 + 0.15 * np.sin(2 * np.pi * 0.45 * x + 2 * a)
 
 
+JOIN = 6  # frames (70 ms) over which a levelled middle is joined to the note's own start and end
+
+
 def flatten_notes(
     pitch: Array, frames: list[int], notes: list[Note], window: float = 0.4, lead: float = 0.15, tail: float = 0.08
 ) -> Array:
     """Pitch curve [1, n] (MIDI): on notes marked flat (0..1), the slow drift of the held part (a moving average over
     `window` s, longer than a vibrato's cycle) taken out by that share, around the held part's median: a long high note
-    the model lets sag a semitone or two halfway stays level, its vibrato and its way in and out kept."""
+    the model lets sag a semitone or two halfway stays level, its vibrato and its way in and out kept (the
+    correction grows in and goes over `JOIN` frames, so that there is no step at its ends)."""
     p = np.array(pitch, dtype="float32", copy=True)
     pos, k = 0, max(3, int(window / FT) | 1)
     for n, note in zip(frames, notes):
@@ -112,7 +129,9 @@ def flatten_notes(
             continue
         x = p[0, lo:hi].astype(float)
         slow = np.convolve(np.pad(x, k // 2, mode="edge"), np.ones(k) / k, "valid")[: len(x)]
-        p[0, lo:hi] = (x - amt * (slow - np.median(x))).astype("float32")
+        at = np.minimum(np.arange(len(x)), np.arange(len(x))[::-1])
+        join = _half((at + 1) / (min(JOIN, len(x) // 3) + 1))
+        p[0, lo:hi] = (x - amt * join * (slow - np.median(x))).astype("float32")
     return p
 
 
@@ -292,7 +311,8 @@ SCOOP_MS = 160.0  # a scoop's length where the note has no scoop_ms
 
 def shape_pitch(pitch: Array, frames: list[int], notes: list[Note]) -> Array:
     """The notes' own detune (cents), scoop (over `scoop_ms`) and fall (semitones), and portamento: `port` seconds
-    gliding in from the sung note before (eased)."""
+    gliding in from the sung note before (eased): the voice's own way in gives way to it, so that the slide starts on
+    the note before."""
     p = np.array(pitch, dtype="float32", copy=True)
     pos, prev = 0, None
     for n, note in zip(frames, notes):
@@ -302,7 +322,8 @@ def shape_pitch(pitch: Array, frames: list[int], notes: list[Note]) -> Array:
         if note.midi is not None and e.get("port") and prev is not None and n > 1:
             k = min(n, max(1, round(e["port"] / FT)))
             x = np.linspace(0, 1, k)
-            p[0, a : a + k] += ((prev - note.midi) * (1 - (3 * x**2 - 2 * x**3))).astype("float32")
+            w = 3 * x**2 - 2 * x**3
+            p[0, a : a + k] = (prev + (p[0, a : a + k] - prev) * w).astype("float32")
         if note.midi is not None:
             prev = note.midi
         if note.midi is None or not e.keys() & {"cents", "scoop", "fall"}:
