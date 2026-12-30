@@ -3,7 +3,7 @@ const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const ORT_VERSION = "1.31.1", ORT = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
 const REVISION = "c0afd540e9d3e5720609d307b038c6b438af99e7"; // the voice files this page was tested with
 const VOICE = `https://huggingface.co/HinaseToki/toki-1.6/resolve/${REVISION}/`;
-const PACKAGES = ["mido==1.3.3", "hinase-toki==17.4"]; // pinned: PY below also reaches into the package's private modules
+const PACKAGES = ["mido==1.3.3", "hinase-toki==17.6"]; // pinned: PY below also reaches into the package's private modules
 const SMALL = [
   "toki.json", "acoustic/dictionary-ja.txt", "acoustic/dsconfig.yaml", "acoustic/toki_jaten1_acoustic.languages.json",
   "acoustic/toki_jaten1_acoustic.phonemes.json", "variance/dictionary-ja.txt", "variance/dsconfig.yaml",
@@ -353,8 +353,8 @@ def _phrase_key(ns, beat, o, seed, start, lanes):
     return repr((said, beat, o, seed)), tuple(near)
 
 def _lead(pp):
-    """A phrase's first consonants, sung before its beat, kept whole where the package can (after 17.5)."""
-    return {"lead": _render.lead_of(pp._plan.ph, pp._plan.durs)} if hasattr(_render, "lead_of") else {}
+    """A phrase's first consonants, sung before its beat: they are placed whole."""
+    return {"lead": _render.lead_of(pp._plan.ph, pp._plan.durs)}
 
 def _make_in_turn(engine, notes, tempo, o, seed, seeds, lanes):
     """plan.make, phrase by phrase, each sung as soon as it is planned."""
@@ -652,7 +652,7 @@ def _tidy_ustx(data, pick=None):
     curves = {str(c.get("abbr", "")).lower() for p in parts for c in p.get("curves") or [] if any(c.get("ys") or [])} - {*_ustx.LANES, "rpit"}
     if curves: lost.append("곡선 " + ", ".join(sorted(curves)).upper())
     if any(n.get("phoneme_expressions") for p in parts for n in p.get("notes") or []): lost.append("음소별 표현")
-    if any(n.get("tuning") for p in parts for n in p.get("notes") or []): lost.append("음표 미세 조율")
+    if any(float(v.get("length") or 0) > 0 and float(v.get("depth") or 0) > 0 and float(v.get("shift") or 0) % 100 for p in parts for n in p.get("notes") or [] for v in [n.get("vibrato") or {}]): lost.append("비브라토 시작 위상")
     if any(o.get("offset") for p in parts for n in p.get("notes") or [] for o in n.get("phoneme_overrides") or []): lost.append("음소 위치")
     for part in raw.get("voice_parts") or []:
         if int(part.get("track_no", 0)) != 0: continue
@@ -671,7 +671,7 @@ def _tidy_ustx(data, pick=None):
             part["notes"] = [x for x in part["notes"] if x is not n]
             if last and last[0] + int(last[1]["duration"]) == at and last[1]["lyric"] not in ("AP", "R"):
                 p = last[1]; p["duration"] = int(p["duration"]) + int(n["duration"])
-                if any(o.get("phoneme") for o in p["phoneme_overrides"]): p["phoneme_overrides"].append({"index": 99, "phoneme": "cl"})
+                if any(o.get("phoneme") for o in p["phoneme_overrides"]): p["phoneme_overrides"].append({"index": 1 + max(int(o["index"]) for o in p["phoneme_overrides"] if o.get("phoneme")), "phoneme": "cl"})   # the next one: a gap before it and it is not sung
                 elif " " in p["lyric"]: p["lyric"] += " cl"
                 else: p["lyric"] = (sung_lyric(p["lyric"]) or "").rstrip("っッ") + "っ"
             continue
@@ -1049,7 +1049,7 @@ def save(text, ext):
             take = next((takes[str(k)] for k in sung[first[i]:first[i + 1]] if str(k) in takes), None)
             if take is not None: score.phrase_seeds[i] = int(take)
     if ext == "ustx":
-        if any(set(n.expr) - {"vib", "vib_rate", "vib_delay", "vib_in", "vib_out"} for n in score): lost.append("음표 표현(비브라토 제외)")
+        if any(set(n.expr) - {"cents", "vib", "vib_rate", "vib_delay", "vib_in", "vib_out"} for n in score): lost.append("음표 표현(비브라토·음정 보정 제외)")
         if any(n.ph_len for n in score): lost.append("음소 길이")
         if set(score.curves) & {"expr", "roughness"}: lost.append("억양·거칠기 곡선")
         if takes: lost.append("다르게 부르기 설정")

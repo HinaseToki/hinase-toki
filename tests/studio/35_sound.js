@@ -1,5 +1,5 @@
 // A phrase that is kept is the phrase a fresh engine sings: the Python inside engine.mjs, natively, with graphs that answer every change
-// of what they are given. Needs `pip install hinase-toki==17.4`; without it there is nothing to run here.
+// of what they are given. Needs `pip install hinase-toki==17.6`; without it there is nothing to run here.
 const { spawnSync } = require("child_process"), path = require("path"), root = path.join(__dirname, "../..");
 const py = String.raw`
 import copy, hashlib, json, random, re, sys, tempfile, types, logging
