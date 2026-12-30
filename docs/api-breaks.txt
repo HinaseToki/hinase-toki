@@ -32,3 +32,6 @@ song/feel.py: sections: Public object points to a different kind of object: func
 # Also what comes out, not a signature: mix.polish, mix.voice_chain, backing_mix.vocal_chain and mix.mix level and
 # compress the voice around what the singing means (2:1, not 3:1 toward one level), and the voice's hall is ducked
 # 6 dB under the words (mix: {reverb_duck: 0} turns that off). tests/song/golden/mix_default.json was written again.
+
+# 17.6: 0.18 s are kept before a note (hinase_toki._curves.LEAD), room for the longest consonant sung there
+song/audit.py: quiet_rests(lead): Parameter default was changed: 0.15 -> LEAD
