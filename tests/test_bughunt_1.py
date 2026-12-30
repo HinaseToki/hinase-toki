@@ -471,7 +471,7 @@ def test_a_ustx_curve_is_written_as_openutau_reads_one(tmp_path):
         s.save(tmp_path / "c.ustx")
     assert sorted(str(w.message).split(": ", 1)[1][:16] for w in said) == ["curve 'dynamics'", "curve 'pitch': v"]
     curves = {c["abbr"]: (c["xs"], c["ys"]) for c in _part(tmp_path / "c.ustx")["curves"]}
-    assert curves["dyn"] == ([0, 480, 960], [0, -12, -240])  # whole numbers (UCurve's ys are ints), in DYN's range
+    assert curves["dyn"] == ([0, 480, 960], [0, -12, -239])  # whole numbers (UCurve's ys are ints), over DYN's mute
     assert curves["pitd"] == ([0, 480, 481, 960], [0, 33, 1200, 1200])  # no two points on a tick; held to the end
     assert curves["genc"] == ([0, 960], [-21, 0])
     assert all(type(v) is int for xs, ys in curves.values() for v in xs + ys)

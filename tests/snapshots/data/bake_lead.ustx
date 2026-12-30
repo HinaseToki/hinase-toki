@@ -62,9 +62,12 @@ voice_parts:
     pitch:
       data:
       - x: 0
-        y: 0
+        y: -30
         shape: l
-      - x: 1
+      - x: 0
+        y: -30
+        shape: l
+      - x: 0
         y: 0
         shape: l
       snap_first: false
@@ -88,9 +91,12 @@ voice_parts:
     pitch:
       data:
       - x: 0
-        y: 0
+        y: 10
         shape: l
-      - x: 1
+      - x: 0
+        y: 10
+        shape: l
+      - x: 0
         y: 0
         shape: l
       snap_first: false
@@ -162,9 +168,12 @@ voice_parts:
     pitch:
       data:
       - x: 0
-        y: 0
+        y: -20
         shape: l
-      - x: 1
+      - x: 0
+        y: -20
+        shape: l
+      - x: 0
         y: 0
         shape: l
       snap_first: false
