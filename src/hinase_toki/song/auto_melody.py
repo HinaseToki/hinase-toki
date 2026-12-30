@@ -104,7 +104,11 @@ def read_lines(text: str) -> list[list[str]]:
             toks
             if all(is_mora(t) or t in ("-", "R") for t in toks)
             # read word by word (spaces kept) so particles are found, then split into morae
-            else kana_syllables(re.sub(r"[\s、。,.!?！？「」]", "", to_kana(lyric_particles(raw))))
+            # (a long vowel is held: "-" would be a rest in the score)
+            else [
+                "ー" if x == "-" else x
+                for x in kana_syllables(re.sub(r"[\s、。,.!?！？「」]", "", to_kana(lyric_particles(raw))))
+            ]
         )
     return out
 

@@ -8,7 +8,7 @@ from .._audio import SR
 from ._band_reading import chords, clear_of, energy, follow_bass, midi_notes, midi_parts, section_starts, segments  # noqa: E402,F401  (moved; the names stay)
 from ._band_layers import band_layers, follow_stops, noise_hit, place, saw, under_band  # noqa: E402,F401  (moved; the names stay)
 from ._band_reading import CHORD_SHAPES
-from ._midi import beat_clock
+from ._midi import beat_clock, paired, tempo_changes, timed
 
 
 def _bm():  # noqa: ANN202 (the module this was moved from, imported when first used: no import cycle)
@@ -28,15 +28,10 @@ def intro_hook(midi: Path, end: float) -> list[tuple[float, float, int]]:
     for tr in mf.tracks:
         if not any(k in (tr.name or "").lower() for k in _bm().TOYS):
             continue
-        t, on = 0, {}
-        for m in tr:
-            t += m.time
-            if m.type == "note_on" and m.velocity > 0:
-                on[m.note] = t
-            elif m.type in ("note_off", "note_on") and m.note in on:
-                s0 = beat(on.pop(m.note))
-                if s0 < end - 1e-6 and (round(s0, 3) not in hook or m.note > hook[round(s0, 3)][1]):
-                    hook[round(s0, 3)] = (min(beat(t), end) - s0, m.note)
+        for a, e, m in paired(timed(tr)):
+            s0 = beat(a)
+            if s0 < end - 1e-6 and (round(s0, 3) not in hook or m.note > hook[round(s0, 3)][1]):
+                hook[round(s0, 3)] = (min(beat(e), end) - s0, m.note)
     return sorted((s0, d, n) for s0, (d, n) in hook.items())
 
 
@@ -113,7 +108,7 @@ def flourish_band(
     import mido
 
     mf = mido.MidiFile(str(midi))
-    tempo_us = next((m.tempo for t in mf.tracks for m in t if m.type == "set_tempo"), 500000)
+    tempo_us = tempo_changes(mf)[0][1]
     beat = tempo_us / 1e6
     total = len(L)
     n_beats = int(total / SR / beat) + 1

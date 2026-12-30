@@ -226,7 +226,7 @@ def ease_ends(y: np.ndarray, sr: int, notes: list[jd.Sung], drop: float = 26.0) 
         u = int(np.argmax(g))
         if g[u] < drop or z[u] < -45:
             continue
-        x = int((max(0, e0 - 8) + u + 1) * 0.005 * sr)
+        x = (max(0, e0 - 8) + u + 1) * 220  # the same frames
         f = min(int(0.18 * sr), x)
         r = 10 ** (-min(14, g[u] - 13) / 20)
         y[x - f : x] *= r + (1 - r) * (1 + np.cos(np.linspace(0, np.pi, f))) / 2

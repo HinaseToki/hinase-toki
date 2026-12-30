@@ -33,8 +33,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .._audio import midi_to_note, note_to_midi
-from ._midi import beat_clock
+from .._audio import midi_to_note
+from . import _en as en
+from ._midi import beat_clock, paired, timed
 
 TICKS = 480
 VOWELS = set("あいうえお")
@@ -58,13 +59,10 @@ def read_ust(path: Path) -> list[tuple[float, str, float, int]]:
 def read_score(path: Path) -> tuple[list[list], float]:
     """Sung notes [start beat, lyric, beats, MIDI] of a score and its total beats."""
     notes, t = [], 0.0
-    for line in path.read_text(encoding="utf-8").splitlines():
-        p = line.split()
-        if not p or line.lstrip().startswith("#") or p[0].rstrip(":").lower() in ("tempo", "mode"):
-            continue
-        if p[0] not in ("-", "R"):
-            notes.append([t, p[0], float(p[2]), note_to_midi(p[1])])
-        t += float(p[2])
+    for n in en.read_score(path):
+        if n.sung:
+            notes.append([t, n.lyric, n.beats, n.midi])
+        t += n.beats
     return notes, t
 
 
@@ -146,18 +144,11 @@ def midi_melody(path: Path, track: int = 0) -> list[tuple[float, float, int]]:
 
     mf = mido.MidiFile(str(path))
     beat, span = beat_clock(mf)
-    t = 0
-    on: dict[Any, Any] = {}
     top: dict[Any, Any] = {}
-    for m in mf.tracks[track]:
-        t += m.time
-        if m.type == "note_on" and m.velocity:
-            on[m.note] = t
-        elif m.type in ("note_off", "note_on") and m.note in on:
-            s = on.pop(m.note)
-            k = round(beat(s) * 96) / 96
-            if k not in top or m.note > top[k][1]:
-                top[k] = (span(s, t), m.note)
+    for a, b, m in paired(timed(mf.tracks[track])):
+        k = round(beat(a) * 96) / 96
+        if k not in top or m.note > top[k][1]:
+            top[k] = (span(a, b), m.note)
     return [(s, d, n) for s, (d, n) in sorted(top.items())]
 
 

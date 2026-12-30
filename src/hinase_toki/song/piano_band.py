@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from . import ust_score as us
-from ._midi import beat_clock
+from ._midi import beat_clock, paired, tempo_changes, timed
 
 TPB = 480
 DRUM_CH = 9
@@ -42,16 +42,9 @@ def midi_tracks(path: Path) -> tuple[list[tuple[int | None, list[tuple[float, fl
     beat, span = beat_clock(mf)
     out = []
     for tr in mf.tracks:
-        t, on, ns, ch = 0, {}, [], None
-        for m in tr:
-            t += m.time
-            if m.type == "note_on" and m.velocity:
-                on[(m.channel, m.note)] = (t, m.velocity)
-                ch = m.channel
-            elif m.type in ("note_off", "note_on") and (m.channel, m.note) in on:
-                s, v = on.pop((m.channel, m.note))
-                ns.append((beat(s), span(s, t), m.note, v))
-        out.append((ch, sorted(ns)))
+        events = timed(tr)
+        ch = next((m.channel for _, m in reversed(events) if m.type == "note_on" and m.velocity), None)
+        out.append((ch, sorted((beat(a), span(a, b), m.note, m.velocity) for a, b, m in paired(events))))
     return out, mf.ticks_per_beat
 
 
@@ -344,9 +337,7 @@ def main(argv=None):
         return
     import mido
 
-    tempo = a.tempo or next(
-        (mido.tempo2bpm(m.tempo) for t in mido.MidiFile(str(a.piano)).tracks for m in t if m.type == "set_tempo"), 120.0
-    )
+    tempo = a.tempo or mido.tempo2bpm(tempo_changes(mido.MidiFile(str(a.piano)))[0][1])
     ev, runs = follow(notes, mel, tempo)  # type: ignore[assignment]  # moved code: the value is set on this path
     write_midi(a.out, band_tracks(notes, ev), tempo)  # type: ignore[arg-type]  # moved code: the value is set on this path
     print(f"wrote {a.out}: dense bars {runs}, notes { ({k: len(v) for k, v in ev.items()}) }")  # type: ignore[attr-defined]  # moved code: the value is set on this path

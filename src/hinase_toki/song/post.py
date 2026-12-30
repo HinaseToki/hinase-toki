@@ -8,7 +8,8 @@
 2. attacks: the band over 3 kHz is held to +4 dB over its own 30 ms before (or half the body under 3 kHz),
    at most 6 dB of reduction - a consonant's spike, not the consonant (a global breathiness cut weakens them);
 3. breaths: rests of .2 s or more get the loudest breath the full takes drew there, 21 dB (rests of .4 s or
-   more) or 25 dB (shorter) under the next note, a 60 ms rise and a 12 ms release before it;
+   more) or 25 dB (shorter) under the next note, a 60 ms rise and a 12 ms release before its
+   consonant;
 4. booth: diffuse early reflections (6 short noise bursts 4-23 ms, not a comb), a soft top (~-2 dB over 15 kHz),
    a gentle tanh preamp and a -68 dB band-limited (120 Hz-9 kHz) mic floor faded in and out over 2 s.
 """
@@ -20,6 +21,7 @@ from typing import Any
 import argparse
 import glob
 import json
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -99,6 +101,20 @@ def ease_attacks(
     return low + high * gain, float(20 * np.log10(gain.min()))
 
 
+CONSONANT = 0.08  # s before a note its first consonant takes (as sung: k .07, m .08, h .05)
+HISS = 0.16  # and one that hisses (s .16, sh .11, ts .09)
+
+
+@lru_cache(maxsize=None)
+def lead_in(lyric: str) -> float:
+    """Seconds before a note that belong to its own first consonant; 0 for a vowel (and a lyric no one can read)."""
+    from .diction import _reader, class_of
+
+    ph = _reader()(lyric)
+    kind = class_of(ph[0]) if ph else None
+    return 0.0 if kind is None else HISS if kind in ("fricative", "affricate") else CONSONANT
+
+
 def add_breaths(
     v: np.ndarray,
     sources: dict[str, np.ndarray],
@@ -110,7 +126,8 @@ def add_breaths(
     under_short: float = 25.0,
     floor_db: float = -60.0,
 ) -> list[float]:
-    """Breaths (in place) into the rests, from the take that drew the loudest one there. Returns their times."""
+    """Breaths (in place) into the rests, from the take that drew the loudest one there, up to the next note's own
+    consonant (the other take's, laid over it, would sound it twice). Returns their times."""
     if not sources:
         return []
     sources = {k: fit(x, len(v)) for k, x in sources.items()}
@@ -121,7 +138,7 @@ def add_breaths(
         gap = st - end
         if gap < min_rest:
             continue
-        a, b = max(end + 0.08, st - min(0.45, gap * 0.8)), st - 0.015
+        a, b = max(end + 0.08, st - min(0.45, gap * 0.8)), st - max(0.015, lead_in(q.lyric))
         if b - a < 0.08:
             continue
         k, j = int(a * sr), int(b * sr)

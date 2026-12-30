@@ -14,6 +14,7 @@ from . import profile as pf
 from . import structure as sx
 from . import spec as sp
 from . import takes as tk
+from .band_mix import by_track
 from ._run_report import listen_here, previous_reports, write_report  # noqa: E402,F401  (moved; the names stay)
 from ._run_steps import _cache, hear, measured, moved_notes, naturalness, next_version  # noqa: E402,F401  (moved; the names stay)
 
@@ -43,7 +44,8 @@ def structure(s: sp.Spec, score: Path, L: np.ndarray, R: np.ndarray) -> sx.Struc
     notes = en.read_score(score)
     try:
         try:
-            st = sx.read(notes, s.beat, L, R, s.midi, s.melody_track, s.beats_per_bar)
+            midi = by_track(s.midi, s.work / "band_tracks.mid") if s.midi else None
+            st = sx.read(notes, s.beat, L, R, midi, s.melody_track, s.beats_per_bar)
         except Exception:  # noqa: BLE001  (whatever a MIDI can do to its reader)
             if s.midi is None:
                 raise
@@ -206,7 +208,7 @@ def _mix_and_report(
         "clicks": jd.clicks(voice, SR),
         "rests_cleaned": rests,
         "clicks_mended": mended,
-        "clarity": round(clear, 3),
+        "clarity": round(clear, 3) if clear is not None else None,
         "tidy": tidied,
         "habit_notes": moved,
         "rough_notes_smoothed": smoothed,
