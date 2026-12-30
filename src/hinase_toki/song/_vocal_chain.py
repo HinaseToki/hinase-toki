@@ -75,11 +75,13 @@ def de_ess(x: np.ndarray, freq: float = 5500.0, share: float = 0.3, ratio: float
     lo = x - hi  # zero-phase split: lo + hi == x
     B = 256
     n = len(x) // B * B
+    if not n:  # under 6 ms: nothing to measure
+        return np.asarray(x, "float32")
     e_hi = np.sqrt(np.mean(hi[:n].reshape(-1, B) ** 2, 1)) + 1e-9
     e_all = np.sqrt(np.mean(x[:n].reshape(-1, B) ** 2, 1)) + 1e-9
     r = e_hi / e_all
     g = np.where(r > share, (share / r) ** (1 - 1 / ratio), 1.0)
-    g = np.convolve(g, np.ones(5) / 5, mode="same")  # smooth (about 30 ms)
+    g = np.convolve(g, np.ones(5) / 5, mode="same")[: len(g)]  # smooth (about 30 ms)
     gain = np.ones(len(x), "float32")
     gain[:n] = np.repeat(g, B)
     return (lo + hi * gain).astype("float32")
@@ -90,12 +92,14 @@ def level(x: np.ndarray, window: float = 2.0, limit_db: float = 3.0) -> np.ndarr
     nudged toward the song's typical sung level, by at most `limit_db`, changing slowly."""
     B = int(0.05 * SR)
     n = len(x) // B * B
+    if not n:
+        return x
     e = np.sqrt(np.mean(x[:n].reshape(-1, B) ** 2, 1)) + 1e-9
     sung = e > 0.1 * e.max()  # type: ignore[call-overload]  # moved code: the value is set on this path
     if not sung.any():
         return x
     target = np.median(e[sung])
-    w = max(1, int(window / 0.05))
+    w = min(len(e), max(1, int(window / 0.05)))  # a sound shorter than the window: all of it
     ker = np.ones(w) / w
     local = np.sqrt(
         np.convolve(np.where(sung, e**2, 0), ker, "same") / np.maximum(np.convolve(sung * 1.0, ker, "same"), 1e-3)

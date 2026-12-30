@@ -303,9 +303,9 @@ def breaths(y: np.ndarray, sr: int, notes: list[Sung], tr=None) -> dict:
 
 
 # ---------------------------------------------------------------- the voice inside a mix
-def clarity(clean: np.ndarray, mix: np.ndarray, sr: int) -> float:
+def clarity(clean: np.ndarray, mix: np.ndarray, sr: int) -> float | None:
     """STOI (Taal et al. 2011) with one-third-octave bands from 600 Hz (a high voice has nothing to hide
-    below); 1 = every syllable's shape survives the mix."""
+    below); 1 = every syllable's shape survives the mix; None where no 0.4 s are sung through: nothing to measure."""
     k = min(len(clean), len(mix))
     x, y = (resample_poly(np.asarray(z[:k], float), 100, sr // 100) for z in (clean, mix))
     win = np.hanning(258)[1:-1]
@@ -329,4 +329,4 @@ def clarity(clean: np.ndarray, mix: np.ndarray, sr: int) -> float:
         )
         u, v = u - u.mean(1, keepdims=True), v - v.mean(1, keepdims=True)
         out.append(np.mean((u * v).sum(1) / (np.linalg.norm(u, axis=1) * np.linalg.norm(v, axis=1) + 1e-9)))
-    return float(np.mean(out)) if out else 0.0
+    return float(np.mean(out)) if out else None

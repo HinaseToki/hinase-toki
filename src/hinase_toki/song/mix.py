@@ -263,10 +263,10 @@ def mix_clear(
     band_fir: np.ndarray | None = None,
     step: float = 1.0,
     sides: Sequence[Side] | None = None,
-) -> tuple[np.ndarray, float, float]:
+) -> tuple[np.ndarray, float, float | None]:
     """mix(), with the band brought down `step` dB at a time (to s['band_floor'] dB at most) until the voice's
     clarity in it (judge.clarity, STOI) reaches s['clarity']; None: as set. Returns the mix, the dB the band
-    was lowered and the clarity."""
+    was lowered and the clarity (None: too little is sung to measure it, and the band stays as set)."""
     from . import judge as jd
 
     clean = voice_chain(np.pad(vocal, (0, max(0, len(L) - len(vocal))))[: len(L)], s.get("intent"))
@@ -276,7 +276,7 @@ def mix_clear(
     if not (np.abs(L) > 1e-6).any() and not (np.abs(R) > 1e-6).any():
         target = None  # no band (band.source none): there is nothing to bring down
     down = 0.0
-    while target and c < target and down - step >= low - 1e-9:
+    while target and c is not None and c < target and down - step >= low - 1e-9:
         down -= step
         st = mix(vocal, L, R, {**s, "level": s["level"] * 10 ** (down / 20)}, band_fir, sides)
         c = jd.clarity(clean, st.mean(1), SR)

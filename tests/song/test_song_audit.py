@@ -272,6 +272,66 @@ def test_a_harmony_note_that_rubs_against_the_chord_goes_to_a_note_the_band_play
     assert alone == [76]
 
 
+# ---------------------------------------------------------------- the assembled voice
+@pytest.mark.parametrize("at", [2.0, 240.0])
+def test_a_dead_stop_is_eased_where_it_is_however_late_in_the_song(at):
+    y = np.zeros(int((at + 3) * SR))
+    t = np.arange(len(y)) / SR
+    notes = [jd.Sung("ら", 60, at, 1.0), jd.Sung("ら", 60, at + 1.4, 1.0)]
+    for n in notes:
+        y[(t >= n.start) & (t < n.start + n.dur)] = 0.3
+    y *= np.sin(2 * np.pi * 262 * t)
+    was = y.copy()
+    assert asm.ease_ends(y, SR, notes) == 2
+    moved = np.flatnonzero(np.abs(y - was) > 1e-6) / SR
+    ends = [at + 1.0, at + 2.4]
+    assert all(min(abs(e - x) for e in ends if x <= e + 0.07) <= 0.2 for x in moved[:: SR // 200])
+    assert not ((moved > at + 1.35) & (moved < at + 2.1)).any()  # the next note's start is left alone
+    for e in ends:
+        last = slice(int((e - 0.01) * SR), int(e * SR))
+        assert np.abs(y[last]).max() < 0.5 * np.abs(was[last]).max()
+
+
+def test_a_breath_from_another_take_ends_before_the_next_notes_consonant():
+    rng = np.random.default_rng(0)
+    t = np.arange(int(3.5 * SR)) / SR
+
+    def take(consonant, breath):
+        y = np.where((t >= 0.2) & (t < 1.2) | (t >= 2.0) & (t < 3.0), 0.3 * np.sin(2 * np.pi * 261.6 * t), 0.0)
+        for a, b, g in ((2.0 - consonant, 2.0, 0.05), (1.6, 1.8, breath)):
+            w = (t >= a) & (t < b)
+            y[w] += g * rng.standard_normal(w.sum())
+        return y
+
+    for lyric, consonant in (("す", 0.15), ("ま", 0.07), ("あ", 0.0)):
+        sung = [jd.Sung("ら", 60, 0.2, 1.0), jd.Sung(lyric, 60, 2.0, 1.0)]
+        v = take(consonant, 0.0)
+        was = v.copy()
+        assert po.add_breaths(v, {"b": take(consonant, 0.01)}, SR, sung) == [2.0]
+        added = v - was
+        assert np.abs(added[(t > 1.65) & (t < 1.75)]).max() > 0
+        if consonant:
+            assert np.abs(added[t >= 2.0 - consonant]).max() == 0
+
+
+# ---------------------------------------------------------------- very short sound
+@pytest.mark.parametrize("seconds", [0.03, 1.0, 1.99])
+def test_a_clip_under_two_seconds_can_be_mixed(seconds):
+    v = np.sin(np.arange(int(SR * seconds)) * 0.05) * 0.3
+    for name in ({}, {"profile": "band"}):
+        st = mx.mix(v, v * 0.1, v * 0.1, mx.preset("sweet", **name))
+        assert st.shape == (len(v), 2) and np.isfinite(st).all()
+
+
+def test_the_band_stays_where_its_clarity_cannot_be_measured():
+    t = np.arange(3 * SR) / SR
+    v = np.where(t < 0.2, 0.3 * np.sin(2 * np.pi * 440 * t), 0.0)  # too little is sung to measure
+    band = _noise(3) * 0.5
+    assert jd.clarity(v, v, SR) is None
+    _, down, clear = mx.mix_clear(v, band, band.copy(), mx.preset("sweet"))
+    assert down == 0.0 and clear is None
+
+
 # ---------------------------------------------------------------- scores in words
 def test_ust_score_reads_whatever_is_a_score(tmp_path):
     f = tmp_path / "s.txt"
