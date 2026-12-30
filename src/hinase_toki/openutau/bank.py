@@ -27,6 +27,7 @@ import numpy as np
 import yaml
 
 from .._text import kana_phonemes, read_dictionary
+from .._ustx import own_bank
 from ..errors import MissingExtra, VoiceNotFound
 
 __all__ = ["build", "entries"]
@@ -37,6 +38,13 @@ _BORROWED = (
     "ぢぇ ぢゃ ぢゅ ぢょ ちぇ つぁ つぃ つぇ つぉ てぃ てゅ でぃ でゅ とぅ どぅ にぇ ひぇ びぇ ぴぇ "
     "ふぁ ふぃ ふぇ ふぉ ふゅ みぇ りぇ ゔぁ ゔぃ ゔぇ ゔぉ ゔゅ"
 ).split()
+# The romaji OpenUtau's Japanese phonemizer looks a kana lyric up by (csharp-kana's), where it is not the syllable's
+# phonemes in a row: しゃ is asked for as "sha", and "sh ya" gives "shya".
+_ROMAJI = {
+    **{"しゃ": "sha", "しゅ": "shu", "しょ": "sho", "いぇ": "ye", "うぃ": "wi", "うぇ": "we", "うぉ": "wo"},
+    **{"くぁ": "kwa", "くぃ": "kwi", "くぇ": "kwe", "くぉ": "kwo", "ぐぁ": "gwa", "ぐぃ": "gwi", "ぐぇ": "gwe"},
+    **{"ぐぉ": "gwo", "すぃ": "swi", "ずぃ": "zwi", "ゔぁ": "va", "ゔぃ": "vi", "ゔ": "vu", "ゔぇ": "ve", "ゔぉ": "vo"},
+}
 _FOLDERS = {"dsdur": "dur", "dspitch": "pitch", "dsvariance": "variance"}
 _VOWELS = {"a", "i", "u", "e", "o", "ya", "yu", "yo", "wa", "N", "SP", "AP"}
 
@@ -58,14 +66,15 @@ def entries(dictionary: dict[str, list[str]]) -> dict[str, list[str]]:
     for k in list(out):
         if all("ぁ" <= c <= "ゖ" for c in k):
             out.setdefault("".join(chr(ord(c) + 96) for c in k), out[k])
-    kana = list(out)
+    for k, romaji in _ROMAJI.items():
+        out.setdefault(romaji, kana_phonemes(dictionary, k))
+    kana = [k for k in out if not k.isascii()]
     for k in kana:
-        if not k.isascii() and out[k] and out[k][-1] not in ("cl", "N") and "ぁ" <= k[0] <= "ゖ":
+        if out[k] and out[k][-1] not in ("cl", "N") and "ぁ" <= k[0] <= "ゖ":
             out.setdefault("".join(out[k]), out[k])
     for k in kana:
-        if not k.isascii():
-            for v in "-aiueonN":
-                out.setdefault(f"{v} {k}", out[k])
+        for v in "-aiueonN":
+            out.setdefault(f"{v} {k}", out[k])
     for v in "aiueonN":
         for r in ("R", "-"):
             out.setdefault(f"{v} {r}", ["SP"])
@@ -252,7 +261,7 @@ def build(voice: str | Path, out: str | Path, *, half: bool = True) -> dict[str,
         folder = Path(fetch(str(voice)))
     toki = json.loads((folder / "toki.json").read_text(encoding="utf-8")) if (folder / "toki.json").exists() else {}
     name = str(toki.get("name") or folder.name)
-    singer = "HinaseToki_" + name.split("-", 1)[1] if name.startswith("toki-") else name
+    singer = own_bank(name)
     configs = {}
     for part in ("acoustic", "variance"):
         file = folder / part / "dsconfig.yaml"
